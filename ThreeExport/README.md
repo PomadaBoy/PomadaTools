@@ -44,6 +44,7 @@ Colours come from the materials, not from view overrides.
 | **Colour** | colour by any parameter, with a legend: each value, or a number range. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
 | **Quantities** | a take-off table along the bottom: elements grouped by any parameters (Category and Type to start), a **Count** and the totals of any parameters (**Sum**, Average, Min or Max), **+ Formula** columns such as `[Volume] * 2400`, **Every element** for one row per element. Counts the elements **Shown** (filter, hide and isolate apply) or **All**. Click a header to sort, a row to highlight and zoom to its elements, the row's buttons to isolate or hide them. **Excel** (.xlsx) and **CSV** download the table. Drag the top edge to resize |
 | **Copy filtered IDs** | comma-separated IDs for Revit's *Select by ID* (elements of linked models are left out) |
+| **Views** | **Save view** keeps what is shown now under a name: the camera, Explode, the filter, the cube, Colour by, hide and isolate, cuts and the section box, measurements, the selected element and the Quantities table. Click a view to go back to it; **Update** replaces it with what is shown now; **Whole model** clears everything. **Save file** writes a copy of the page with the views in it, which opens as you leave it now: send that file and whoever opens it sees the same. Chrome and Edge ask where to save it (pick the same file to replace it); other browsers download it. Views not saved in the file yet are lost when the page is closed: the browser asks first |
 | **Download .glb** | the 3D model as glTF binary, for Blender and other tools |
 
 Numeric rules read the number at the start of a value, so `Volume > 8` matches
@@ -80,7 +81,7 @@ On the test bridge in software rendering (like a slow PC), orbiting went from 19
 a frame, with rebar from 579 to 43 ms.
 
 `viewer/bench.mjs <file.html>` measures a file; `viewer/repack.mjs <old.html> <new.html>`
-puts the model of an older export into the current viewer.
+puts the model of an older export into the current viewer, with its saved views.
 
 Measurements are in metres, between the points as built: measuring an exploded model gives
 the same numbers as before exploding. Positions use the project's shared (survey) coordinates when it has
@@ -134,10 +135,21 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   totals, the filter, columns, grouping, sorting, rows that isolate or hide, formulas, the
   Excel and CSV downloads, remembered setup, resizing), the layout on desktop and phone (icons,
   folding model information, closing the details sheet with ×, a swipe and Back), drawing only
-  on changes, the batches following selection / hide / ghost, the same hits with and without
+  on changes, views (saved, shown again, Whole model, Update, Delete) and Save file (the copy
+  opens as it was left with its views, saving that copy again keeps them, the .glb inside is
+  byte for byte the same), the batches following selection / hide / ghost, the same hits with and without
   the spatial index and the lighter versions, and measuring 1234.5 mm and 16 mm 20 km out.
 
 ## File format
+
+A page saved with **Save file** has its views in front of the model, in
+`<script id="rte-views" type="application/json">`: `{ version, savedAt, start, views: [{ name,
+state }] }`, where `start` is the state the page opens with. A state holds the camera
+(position and target, viewer metres), explode, the filter (search, rules, unticked checkboxes,
+mode), the cube, colour by (parameter, kind), hidden / legend-unticked / isolated elements (their
+index in this file's model), the cuts (planes, the box in its own frame and its turn),
+measurements (points as element index + point as built), the selected element and the
+Quantities table. The model in a saved page is the same .glb, packed again.
 
 The .glb inside the page (gzip + base64 in `<script id="model-glb" data-encoding="gzip-base64">`)
 uses the prototype's layout: a root node with the export info in `extras`, one node per category,

@@ -404,3 +404,16 @@ test('Cuts: a turned section box keeps what is inside it; turning keeps its cent
   assert.ok(changes > n);
   assert.equal(cuts.handleObjects().length, 7);
 });
+
+test('Save file: the views go in front of the model; their JSON cannot end the script element', async () => {
+  const { jsonForScript, pageParts, viewsTag } = await import('../src/page.js');
+  const data = { views: [{ name: 'a</script><script>alert(1)</script><!-- b' }] };
+  const json = jsonForScript(data);
+  assert.ok(!json.includes('<'));
+  assert.deepEqual(JSON.parse(json), data);
+  assert.ok(viewsTag(data).endsWith('</script>') && viewsTag(data).indexOf('</script>') === viewsTag(data).length - 9);
+  const page = pageParts('<!doctype html>\n<html><body><!--here--><script>app()</script></body></html>', data, 'H4sIAAA', '<!--here-->').join('');
+  assert.equal(page, '<!doctype html>\n<html><body>' + viewsTag(data) +
+    '<script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64">H4sIAAA</script><script>app()</script></body></html>');
+  assert.throws(() => pageParts('<html></html>', data, '', '<!--here-->'), /no place for the model/);
+});

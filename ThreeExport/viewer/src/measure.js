@@ -129,7 +129,8 @@ export class Measure {
       const [la, lb, t] = b.at ?? [b.from, b.to, 0.5];
       marks.push({ el: this.el('mlabel', `${b.label} ${metres(b.d)}`, b.colour), at: () => drawnAt(la).lerp(drawnAt(lb), t) });
     }
-    return this.add({ kind: 'laser', anchors: [origin, ...ends], origin: this.revit(origin), info, lines, marks });
+    // beams kept as given: a saved view writes them down again
+    return this.add({ kind: 'laser', anchors: [origin, ...ends], origin: this.revit(origin), info, beams, lines, marks });
   }
 
   remove(item) {

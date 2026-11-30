@@ -856,6 +856,152 @@ test('Transparent rest: the cube shows what the filter, Isolate and the colour l
   await page.close();
 });
 
+// ---------- views ----------
+const noPicker = () => { window.showSaveFilePicker = undefined; };   // headless: download instead of the save dialog
+
+/** Everything a view restores, as the page reports it. */
+async function viewState(page) {
+  const s = await state(page);
+  const e = await els(page);
+  return {
+    filterActive: s.filterActive, resultMode: s.resultMode, ghostRest: s.ghostRest,
+    hidden: s.hidden, off: s.off, isolated: s.isolated, selected: s.selected,
+    colour: s.colour && { field: s.colour.field, kind: s.colour.kind, entries: s.colour.entries },
+    explode: { mode: s.explode.mode, amount: s.explode.amount },
+    cuts: s.cuts,
+    shown: e.map((x) => x.shown), ghost: e.map((x) => x.ghost), positions: e.map((x) => x.position),
+    measures: (await page.evaluate(() => window.viewer.measures())).map(({ kind, d, points, info }) => ({ kind, d, points, info })),
+    camera: await page.evaluate(() => window.viewer.camera()),
+    qto: (await page.evaluate(() => window.viewer.qto())).open,
+  };
+}
+
+/** Sets up a bit of everything: measurements, colour, explode, a turned box, a filter with the cube, a hidden and a selected wall, quantities, a camera. */
+async function setUpEverything(page) {
+  const box = await page.locator('#viewport canvas').boundingBox();
+  const at = [box.x + box.width * 0.42, box.y + box.height / 2];
+  await page.click('#tb-measure');
+  await page.click('#m-mode [data-mode="point"]');
+  await page.mouse.click(...at);
+  await page.click('#m-mode [data-mode="laser"]');
+  await page.mouse.click(...at);
+  assert.equal((await page.evaluate(() => window.viewer.measures())).length, 2, 'a position and a laser');
+  await page.click('#m-close');
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Type"]');
+  await page.click('#c-close');
+  await page.click('#tb-explode');
+  await page.locator('#explode-amount').fill('40');
+  const column = (await els(page)).find((e) => e.category === 'Structural Columns');
+  await selectById(page, column.id);
+  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  await page.fill('#cut-list li[data-id="box"] input[type="number"]', '15');
+  await page.evaluate(() => document.activeElement.blur());
+  await setRule(page, 'Category', 'eq', 'Walls');
+  await page.click('#vis-ghost');
+  await page.locator('#f-list button[data-i]').nth(0).click();
+  await page.click('#pk-hide');
+  await page.locator('#f-list button[data-i]').nth(1).click();
+  await page.click('#tb-qto');
+  await page.evaluate(() => window.viewer.fitBox([-12, 0, -9], [14, 9, 11]));
+  const s = await viewState(page);
+  assert.ok(s.filterActive && s.ghostRest && s.colour && s.cuts.box && s.explode.amount === 0.4 && s.hidden === 1 && s.selected && s.qto);
+  return s;
+}
+
+test('Views: a saved view brings everything back; Whole model clears it; Update and Delete', async () => {
+  const { page, errors } = await open({ init: noPicker });
+  const before = await setUpEverything(page);
+  await page.click('#tb-views');
+  await page.fill('#v-name', 'Walls, cut');
+  await page.press('#v-name', 'Enter');
+  let list = await page.evaluate(() => window.viewer.views());
+  assert.equal(list.length, 1);
+  assert.equal(list[0].name, 'Walls, cut');
+  assert.equal(list[0].summary, 'filter · colour: Type · hidden · box · exploded · 2 measures · quantities');
+  assert.equal(await page.textContent('#tb-views-n'), '1');
+  assert.match(await page.textContent('#v-note'), /not in the file yet/);
+
+  // the whole model: nothing filtered, coloured, hidden, cut, exploded or measured
+  await page.click('#v-home');
+  const home = await viewState(page);
+  assert.deepEqual([home.filterActive, home.colour, home.hidden, home.isolated, home.cuts.box, home.cuts.planes.length, home.explode.amount, home.measures.length, home.selected],
+    [false, null, 0, null, null, 0, 0, 0, null]);
+  assert.ok(home.shown.every(Boolean) && !home.ghost.some(Boolean));
+
+  // the view again: exactly as it was
+  await page.click('#v-list [data-a="go"]');
+  assert.deepEqual(await viewState(page), before);
+  assert.equal(await page.getAttribute('#v-list li', 'aria-current'), 'true');
+
+  // Update takes what is shown now; a view saved under the same name replaces it
+  await page.click('#v-home');
+  await page.click('#v-list [data-a="update"]');
+  assert.equal((await page.evaluate(() => window.viewer.views()))[0].summary, 'quantities');
+  await page.fill('#v-name', 'Walls, cut');
+  await page.press('#v-name', 'Enter');
+  assert.equal((await page.evaluate(() => window.viewer.views())).length, 1);
+  // an unnamed view gets a number; Delete removes it
+  await page.press('#v-name', 'Enter');
+  list = await page.evaluate(() => window.viewer.views());
+  assert.deepEqual(list.map((v) => v.name), ['Walls, cut', 'View 2']);
+  await page.click('#v-list li:nth-child(2) [data-a="remove"]');
+  assert.deepEqual((await page.evaluate(() => window.viewer.views())).map((v) => v.name), ['Walls, cut']);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Views: Save file writes a page that opens as it was left, with its views; saving that copy again keeps them', async () => {
+  const first = await open({ init: noPicker });
+  const before = await setUpEverything(first.page);
+  await first.page.click('#tb-views');
+  await first.page.fill('#v-name', 'Walls, cut');
+  await first.page.press('#v-name', 'Enter');
+  const [dl] = await Promise.all([first.page.waitForEvent('download'), first.page.click('#v-file')]);
+  assert.equal(dl.suggestedFilename(), 'synthetic.html', 'the same name as the file');
+  const saved = path.join(out, 'views-saved.html');
+  await dl.saveAs(saved);
+  await first.page.waitForFunction(() => /^Saved at/.test(document.querySelector('#v-note').textContent));
+  assert.deepEqual(first.errors(), []);
+  await first.page.close();
+
+  // one model, one views block; the model is the same .glb
+  const text = fs.readFileSync(saved, 'utf8');
+  // (the page's own code has these tags' text too: count the ones with data after them)
+  assert.equal(text.match(/data-encoding="gzip-base64">H4sI/g).length, 1);
+  assert.equal(text.match(/<script id="rte-views" type="application\/json">{/g).length, 1);
+  assert.ok(text.startsWith('<!doctype html>'));
+
+  // the copy opens as it was left, with the view listed and the Views card open
+  const second = await open({ file: saved, init: noPicker });
+  assert.deepEqual(await viewState(second.page), before);
+  assert.deepEqual((await second.page.evaluate(() => window.viewer.views())).map((v) => v.name), ['Walls, cut']);
+  assert.ok(await second.page.isVisible('#views'));
+  assert.doesNotMatch(await second.page.textContent('#v-note'), /not in the file yet/);
+  // its view works, and its own Save file keeps the views and adds new ones
+  await second.page.click('#v-home');
+  await second.page.press('#v-name', 'Enter');
+  const [dl2] = await Promise.all([second.page.waitForEvent('download'), second.page.click('#v-file')]);
+  const again = path.join(out, 'views-saved-again.html');
+  await dl2.saveAs(again);
+  await second.page.waitForFunction(() => /^Saved at/.test(document.querySelector('#v-note').textContent));
+  assert.deepEqual(second.errors(), []);
+  await second.page.close();
+
+  const third = await open({ file: again, init: noPicker });
+  assert.deepEqual((await third.page.evaluate(() => window.viewer.views())).map((v) => v.name), ['Walls, cut', 'View 2']);
+  const home = await viewState(third.page);
+  assert.deepEqual([home.filterActive, home.cuts.box, home.measures.length, home.explode.amount], [false, null, 0, 0], 'it opens as the whole model, as it was left');
+  await third.page.click('#v-list li:first-child [data-a="go"]');
+  assert.deepEqual(await viewState(third.page), before);
+  // the model is the same .glb as the exported one
+  const [dlGlb] = await Promise.all([third.page.waitForEvent('download'), third.page.click('#tb-download')]);
+  assert.ok(fs.readFileSync(await dlGlb.path()).equals(glb), 'the .glb inside is unchanged');
+  assert.deepEqual(third.errors(), []);
+  await third.page.close();
+});
+
 // ---------- measure ----------
 /** Screen point a few pixels inside a corner of an element's top face, towards the face centre. */
 async function nearCorner(page, corner, centre) {
@@ -1352,7 +1498,7 @@ test('toolbar buttons have icons; phones show the icons only, on one row', async
   const { page, errors } = await open();
   const tools = page.locator('#tools .tool');
   const n = await tools.count();
-  assert.equal(n, 6);
+  assert.equal(n, 7);
   for (let i = 0; i < n; i++) assert.equal(await tools.nth(i).locator('svg').count(), 1, `tool ${i} has an icon`);
   assert.ok(await page.isVisible('#tb-filter .tl'), 'wide screens: labels shown');
   for (const id of ['#fit', '#vis-undo', '#vis-all', '#q-xlsx', '#q-csv']) assert.equal(await page.locator(`${id} svg`).count(), 1, `${id} has an icon`);
@@ -1365,7 +1511,7 @@ test('toolbar buttons have icons; phones show the icons only, on one row', async
   const label = await phone.locator('#tb-filter .tl').boundingBox();
   assert.ok(label.width <= 1, 'phones: the label is only for screen readers');
   // the names stay
-  for (const name of ['Explode', 'Filter', 'Colour', 'Measure', 'Quantities']) {
+  for (const name of ['Explode', 'Filter', 'Colour', 'Measure', 'Quantities', 'Views']) {
     assert.equal(await phone.getByRole('button', { name, exact: true }).count(), 1, `button named ${name}`);
   }
   await phone.close();
@@ -1435,7 +1581,8 @@ test('phones: the inspect sheet closes with ×, a swipe down and the Back button
     const sx = h.x + h.width / 2, sy = h.y + 8;
     await page.mouse.move(sx, sy);
     await page.mouse.down();
-    await page.mouse.move(sx, sy + dy, { steps: 8 });
+    // a finger's pace: a move a frame
+    for (let k = 1; k <= 8; k++) { await page.mouse.move(sx, sy + (dy * k) / 8); await page.waitForTimeout(16); }
     await page.mouse.up();
   };
   await openSheet();

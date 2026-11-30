@@ -364,6 +364,20 @@
   #pk-menu button:hover, #pk-menu button:focus-visible { background: var(--well); }
   #pk-menu .n { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
   /* Cuts */
+  #views { flex: none; }
+  #v-add .field { flex: 1; min-width: 0; }
+  #v-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+  #v-list li { display: flex; align-items: center; gap: 6px; min-width: 0; border-radius: 8px; padding: 2px 2px 2px 0; }
+  #v-list li[aria-current="true"] { background: var(--accent-soft); }
+  #v-list .v-go {
+    flex: 1; min-width: 0; display: grid; text-align: left; gap: 1px; padding: 5px 8px; border: 0; border-radius: 8px;
+    background: none; color: var(--ink); cursor: pointer; font: inherit;
+  }
+  #v-list .v-go:hover { background: var(--well); }
+  #v-list .v-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #v-list .v-sum { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #v-list button.icon { font-size: 18px; }
+  #v-list:empty { display: none; }
   #cuts { flex: none; }
   #cuts .f-head .badge { margin-left: -2px; }
   #cut-list { list-style: none; margin: 0; padding: 6px 10px 8px 14px; display: grid; gap: 6px; font-size: 12.5px; }
@@ -518,6 +532,7 @@
     <button id="tb-colour" class="tool" type="button" aria-expanded="false" aria-controls="colour" data-icon="colour" title="Colour by a parameter"><span class="tl">Colour</span><span id="tb-colour-dot" class="cdot" hidden></span></button>
     <button id="tb-measure" class="tool" type="button" aria-expanded="false" aria-controls="measure" data-icon="measure" title="Measure distances and positions"><span class="tl">Measure</span></button>
     <button id="tb-qto" class="tool" type="button" aria-expanded="false" aria-controls="qto" data-icon="table" title="Quantity take-off: a table of counts and totals"><span class="tl">Quantities</span></button>
+    <button id="tb-views" class="tool" type="button" aria-expanded="false" aria-controls="views" data-icon="bookmark" title="Views: save the view, filter, colours and cuts, and save the file with them"><span class="tl">Views</span><span id="tb-views-n" class="badge" hidden></span></button>
     <button id="tb-download" class="tool" type="button" data-icon="download" title="Download the 3D model as a .glb file" aria-label="Download .glb"><span class="tl">.glb</span></button>
   </div>
   <div id="vis" class="card" hidden>
@@ -534,6 +549,23 @@
       <button id="cut-clear" class="ghost" type="button">Remove all</button>
     </header>
     <ul id="cut-list"></ul>
+  </section>
+  <section id="views" class="card" aria-label="Views" hidden>
+    <header class="f-head">
+      <h2>Views</h2>
+      <span style="margin-right: auto"></span>
+      <button id="v-file" class="ghost" type="button" data-icon="download" title="Save a copy of this page with your views. It opens as you leave it now">Save file</button>
+      <button id="v-close" class="icon" type="button" title="Close" aria-label="Close views">×</button>
+    </header>
+    <div class="f-body">
+      <form id="v-add" class="ctl-row">
+        <input id="v-name" class="field" placeholder="Name, e.g. Deck rebar" aria-label="Name of the new view" autocomplete="off" maxlength="80">
+        <button class="ghost" type="submit">Save view</button>
+      </form>
+      <ul id="v-list" aria-label="Saved views"></ul>
+      <div class="ctl-row"><button id="v-home" class="ghost" type="button" data-icon="fit" title="No filter, colours, hiding, cuts, explode or measurements; the whole model in view">Whole model</button></div>
+      <p id="v-note" class="note"></p>
+    </div>
   </section>
   <section id="explode" class="card" aria-label="Explode" hidden>
     <div id="explode-mode" class="seg" role="group" aria-label="Explode mode">

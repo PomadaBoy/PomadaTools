@@ -19,5 +19,8 @@ const model = old.match(/<script id="model-glb"[^>]*data-encoding="gzip-base64"[
 if (!model) throw new Error(`${src}: no gzip-base64 model found`);
 const title = old.match(/<title>([^<]*)<\/title>/)?.[1] ?? 'Revit model';   // already HTML-escaped
 const html = template.split('__TITLE__').join(title).replace('__MODEL_BASE64__', () => model[1]);
-fs.writeFileSync(dst, html);
-console.log(`${dst}: ${(html.length / 1048576).toFixed(1)} MB`);
+// saved views (the viewer's Save file) go along, in front of the model
+const views = old.match(/<script id="rte-views"[^>]*>[^<]*<\/script>/)?.[0];   // its JSON has no "<"
+const out = views ? html.replace('<script id="model-glb"', () => views + '<script id="model-glb"') : html;
+fs.writeFileSync(dst, out);
+console.log(`${dst}: ${(out.length / 1048576).toFixed(1)} MB${views ? ", with its saved views" : ""}`);

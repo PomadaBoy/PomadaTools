@@ -93,7 +93,7 @@ export class Cuts {
     group.add(frame, handle);
     this.overlay.add(group);
     const item = {
-      id: this.nextId++, kind: 'plane', normal, base: point.clone(), offset: 0,
+      id: this.nextId++, kind: 'plane', normal, base: point.clone(), offset: 0, size: s,
       plane: new THREE.Plane(), group, frame, handle,
     };
     handle.userData.grab.userData.handle = {

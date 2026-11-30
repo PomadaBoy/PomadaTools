@@ -26,6 +26,8 @@ export const ICONS = {
   cube: svg('<path d="M12 3.5 4.5 7.8v8.4l7.5 4.3 7.5-4.3V7.8z"/><path d="M4.5 7.8 12 12l7.5-4.2M12 12v8.5"/><path d="M4.5 16.2 12 12" stroke-dasharray="1.6 1.8" opacity=".6"/>'),
   // a turning arrow
   turn: svg('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 3.8v3.6h-3.6"/>'),
+  // a bookmark: saved views
+  bookmark: svg('<path d="M7 3.5h10a1 1 0 0 1 1 1V20.5l-6-4-6 4V4.5a1 1 0 0 1 1-1z"/>'),
   eye: svg('<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/>'),
 };
 
