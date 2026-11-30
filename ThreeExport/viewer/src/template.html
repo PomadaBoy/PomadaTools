@@ -286,6 +286,12 @@
   #c-legend label:hover { background: var(--well); }
   #c-legend input { accent-color: var(--accent); margin: 0; flex: none; }
   #c-legend .sw { width: 16px; height: 16px; }
+  #c-legend input.sw { -webkit-appearance: none; appearance: none; width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 4px; background: none; cursor: pointer; overflow: hidden; }
+  #c-legend input.sw::-webkit-color-swatch-wrapper { padding: 0; }
+  #c-legend input.sw::-webkit-color-swatch { border: 0; border-radius: 3px; }
+  #c-legend input.sw::-moz-color-swatch { border: 0; border-radius: 3px; }
+  #c-legend input.sw:hover, #c-legend input.sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  @media (pointer: coarse) { #c-legend input.sw { width: 28px; height: 28px; } }
   #c-legend .v { overflow-wrap: anywhere; }
   #c-legend .c { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; padding-left: 8px; }
   #c-legend details { margin: 0 0 4px 50px; border: 0; padding: 0; }
@@ -612,6 +618,7 @@
     <header class="f-head">
       <h2>Colour by</h2>
       <span style="margin-right: auto"></span>
+      <button id="c-reset" class="ghost" type="button" title="Back to the colours the viewer gives" hidden>Reset colours</button>
       <button id="c-off" class="ghost" type="button" title="Back to the model's own colours">Off</button>
       <button id="c-close" class="icon" type="button" title="Close" aria-label="Close colour by">×</button>
     </header>

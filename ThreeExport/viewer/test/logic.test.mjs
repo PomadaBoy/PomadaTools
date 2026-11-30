@@ -155,7 +155,7 @@ test('explode offsets', () => {
 });
 
 // ---------- colour by parameter ----------
-import { colourScheme, valueKey, numberOf, formatBound, SLOTS, BINS, OTHER, NOT_A_NUMBER } from '../src/colour.js';
+import { colourScheme, valueKey, numberOf, formatBound, extraColour, cleanHex, SLOTS, BINS, MAX_VALUES, OTHER, NOT_A_NUMBER } from '../src/colour.js';
 
 const tones = (s) => s.entries.map((e) => e.tone);
 const labels = (s) => s.entries.map((e) => e.label);
@@ -180,22 +180,54 @@ test('values: one colour per value in natural order, (none) last and grey', () =
   assert.equal(s.canRange, false);
 });
 
-test(`values: the ${SLOTS} most common get colours, the rest fold into Other`, () => {
-  // v1 x10, v2 x9 ... v12 x1 (a numbered name, so natural order is v1, v2 ... v10)
-  const items = [];
-  for (let i = 1; i <= 12; i++) for (let k = 0; k <= 12 - i; k++) items.push(`v${i}`);
+test(`values: every value has its own colour; the ${SLOTS} most common get the palette`, () => {
+  // b1 x12 ... b12 x1, a1 x1 (natural order: a1, b1, b2 ... b12)
+  const items = ['a1'];
+  for (let i = 1; i <= 12; i++) for (let k = 0; k <= 12 - i; k++) items.push(`b${i}`);
   const s = colourScheme(items, 'values');
-  assert.equal(s.entries.length, SLOTS + 1);
-  assert.deepEqual(labels(s).slice(0, SLOTS), ['v1', 'v2', 'v3', 'v4', 'v5', 'v6', 'v7', 'v8']);
-  assert.deepEqual(tones(s), ['s1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 'other']);
-  const other = s.entries.at(-1);
-  assert.equal(other.label, OTHER);
-  assert.deepEqual(other.keys.map((k) => k.label), ['v9', 'v10', 'v11', 'v12']);
-  assert.equal(other.count, 4 + 3 + 2 + 1);
-  assert.equal(s.entries[s.entryOf('v11')].tone, 'other');
+  assert.deepEqual(labels(s), ['a1', ...Array.from({ length: 12 }, (_, i) => `b${i + 1}`)]);
+  // b1..b8 are the most common: palette slots; a1 and b9..b12 generated, in natural order
+  assert.deepEqual(tones(s), ['x1', 's1', 's2', 's3', 's4', 's5', 's6', 's7', 's8', 'x2', 'x3', 'x4', 'x5']);
+  assert.ok(!s.entries.some((e) => e.tone === 'other'), 'no Other');
+  assert.equal(s.entries[s.entryOf('b11')].tone, 'x4');
   // the colours follow the values, not the order they came in
   const again = colourScheme([...items].reverse(), 'values');
   assert.deepEqual(again.entries.map((e) => [e.label, e.tone]), s.entries.map((e) => [e.label, e.tone]));
+});
+
+test(`values: past ${MAX_VALUES} values the least common fold into Other`, () => {
+  const items = [];
+  for (let i = 1; i <= MAX_VALUES + 10; i++) for (let k = 0; k < (i <= MAX_VALUES ? 2 : 1); k++) items.push(`v${i}`);
+  const s = colourScheme(items, 'values');
+  assert.equal(s.entries.length, MAX_VALUES + 1);
+  const other = s.entries.at(-1);
+  assert.equal(other.label, OTHER);
+  assert.equal(other.tone, 'other');
+  assert.equal(other.keys.length, 10);
+  assert.equal(other.count, 10);
+  assert.equal(s.entries[s.entryOf(`v${MAX_VALUES + 3}`)].tone, 'other');
+});
+
+test('generated colours: valid, all different, coloured (not grey), neighbours far apart', () => {
+  const cols = Array.from({ length: MAX_VALUES }, (_, j) => extraColour(j));
+  for (const c of cols) assert.match(c, /^#[0-9a-f]{6}$/);
+  assert.equal(new Set(cols).size, cols.length);
+  const rgb = (c) => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16));
+  for (const c of cols) {
+    const [r, g, b] = rgb(c);
+    assert.ok(Math.max(r, g, b) - Math.min(r, g, b) >= 40, `${c} is nearly grey`);
+  }
+  for (let j = 1; j < cols.length; j++) {
+    const a = rgb(cols[j - 1]), b = rgb(cols[j]);
+    assert.ok(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) >= 80, `${cols[j - 1]} and ${cols[j]}`);
+  }
+  assert.equal(extraColour(3), extraColour(3), 'the same every time');
+});
+
+test('cleanHex: only #rrggbb', () => {
+  assert.equal(cleanHex('#FF00aa'), '#ff00aa');
+  assert.equal(cleanHex(' #123456 '), '#123456');
+  for (const v of ['#fff', 'red', '#12345g', '', null, 5, 'url(x)']) assert.equal(cleanHex(v), null, String(v));
 });
 
 test('several values per element (materials) count each element once', () => {

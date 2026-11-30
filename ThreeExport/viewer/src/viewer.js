@@ -12,7 +12,7 @@ import {
   OPERATORS, FACETS, FIELDS, NONE, emptyFilter, filterActive, matches, searchText, facetValues,
   operatorNeedsValue, fieldValue,
 } from './filter.js';
-import { colourScheme, valueKey, SLOTS, BINS } from './colour.js';
+import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex } from './colour.js';
 import { Cuts } from './cuts.js';
 import { Measure } from './measure.js';
 import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, faceEdgeDirection, bestTurn } from './geom.js';
@@ -1622,6 +1622,65 @@ function readTones() {
   return Object.fromEntries(TONES.map((t) => [t, css.getPropertyValue(`--cb-${t}`).trim()]));
 }
 
+// Colours picked in the legend: parameter -> { value: '#rrggbb' }. Remembered in this browser
+// for every file (the same parameter and value get the same colour), and kept in saved views.
+const COLOURS_KEY = 'rte-colours';
+/** Only parameter -> { value: '#rrggbb' }; anything else is dropped. */
+function cleanColours(v) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [label, hex] of Object.entries(v)) {
+    const c = cleanHex(hex);
+    if (c) out[label] = c;
+  }
+  return out;
+}
+const customColours = (() => {
+  try {
+    const all = JSON.parse(localStorage.getItem(COLOURS_KEY) || '{}');
+    const out = {};
+    if (all && typeof all === 'object') for (const [field, map] of Object.entries(all)) out[field] = cleanColours(map);
+    return out;
+  } catch { return {}; }
+})();
+function rememberColours() {
+  try { localStorage.setItem(COLOURS_KEY, JSON.stringify(customColours)); } catch { /* private window */ }
+}
+const colourField = () => (colour.field.trim() ? resolveName(colour.field.trim()) : '');
+const pickedColours = () => customColours[colourField()] ?? {};
+
+/** The colour of every tone in use: the page's palette, generated colours, then the picked ones. */
+function buildTones() {
+  const tones = readTones();
+  const s = colour.scheme;
+  if (!s) return tones;
+  const picked = pickedColours();
+  for (const en of s.entries) {
+    if (en.tone[0] === 'x') tones[en.tone] = extraColour(Number(en.tone.slice(1)) - 1);
+    if (picked[en.label]) tones[en.tone] = picked[en.label];
+  }
+  return tones;
+}
+
+/** A colour picked in the legend for entry i: shown at once, remembered. */
+let colourFrame = 0;
+function pickColour(i, hex) {
+  const s = colour.scheme;
+  const c = cleanHex(hex);
+  if (!s || !s.entries[i] || !c) return;
+  const field = colourField();
+  (customColours[field] ??= {})[s.entries[i].label] = c;
+  rememberColours();
+  colour.tones[s.entries[i].tone] = c;
+  $('#c-reset').hidden = false;
+  // while the picker is dragged: one repaint per frame
+  if (colourFrame) return;
+  colourFrame = requestAnimationFrame(() => {
+    colourFrame = 0;
+    for (const e of elements) paint(e);
+  });
+}
+
 const meshMaterialName = (m) => baseMaterial.get(m).name || 'Default';
 
 function applyColour() {
@@ -1649,7 +1708,7 @@ function applyColour() {
       }
     });
   }
-  colour.tones = readTones();
+  colour.tones = buildTones();
   applyVisibility();   // with the cube on, elements without a value are ghosts
   for (const e of elements) paint(e);
   renderLegend();
@@ -1657,7 +1716,11 @@ function applyColour() {
 
 /** Theme switched: the colours come from the page tokens, so rebuild the colour materials. */
 function refreshColourTheme() {
-  colour.tones = readTones();
+  colour.tones = buildTones();
+  for (const inp of document.querySelectorAll('#c-legend input[data-colour]')) {
+    const en = colour.scheme?.entries[Number(inp.dataset.colour)];
+    if (en) inp.value = colour.tones[en.tone];
+  }
   for (const m of colourMats.values()) {
     highlights.get(m)?.dispose();
     highlights.delete(m);
@@ -1670,8 +1733,9 @@ function refreshColourTheme() {
 function renderLegend() {
   const s = colour.scheme;
   const legend = $('#c-legend'), note = $('#c-note');
-  const field = colour.field.trim() ? resolveName(colour.field.trim()) : '';
+  const field = colourField();
   for (const b of document.querySelectorAll('#c-quick button')) b.setAttribute('aria-pressed', String(b.dataset.field === field));
+  $('#c-reset').hidden = !s || !Object.keys(pickedColours()).length;
   $('#tb-colour-dot').hidden = !s;
   const kinds = document.querySelectorAll('#c-kind button');
   for (const b of kinds) {
@@ -1684,14 +1748,15 @@ function renderLegend() {
     return;
   }
   const valued = s.entries.filter((en) => en.tone !== 'none');
+  const how = 'Click a colour to change it; untick a row to hide those elements.';
   if (s.kind === 'range') {
-    note.textContent = `Up to ${BINS} steps with about as many elements in each, light (small) to dark (large). Untick a row to hide those elements.`;
+    note.textContent = `Up to ${BINS} steps with about as many elements in each, light (small) to dark (large). ${how}`;
   } else {
     const other = s.entries.find((en) => en.tone === 'other');
     const nValues = valued.length - (other ? 1 : 0) + (other ? other.keys.length : 0);
     note.textContent = other
-      ? `${nValues} values: the ${SLOTS} most common have colours, the rest are grey. Untick a row to hide those elements.`
-      : `${nValues} value${nValues === 1 ? '' : 's'}. Untick a row to hide those elements.`;
+      ? `${nValues} values: the ${MAX_VALUES} most common have their own colour, the rest are grey. ${how}`
+      : `${nValues} value${nValues === 1 ? '' : 's'}, each with its own colour. ${how}`;
   }
   legend.innerHTML = s.entries.map((en, i) => {
     let more = '';
@@ -1702,7 +1767,8 @@ function renderLegend() {
       more = `<details><summary>${en.keys.length} value${en.keys.length === 1 ? '' : 's'}</summary><ul>${shown}${extra}</ul></details>`;
     }
     return `<li><label><input type="checkbox" checked data-entry="${i}">` +
-      `<span class="sw" style="background:var(--cb-${en.tone})"></span><span class="v">${esc(en.label)}</span>` +
+      `<input type="color" class="sw" data-colour="${i}" value="${colour.tones[en.tone] || '#a0a0a0'}" title="Change the colour" aria-label="Colour of ${esc(en.label)}">` +
+      `<span class="v">${esc(en.label)}</span>` +
       `<span class="c">${en.count}</span></label>${more}</li>`;
   }).join('');
   syncLegend();
@@ -1743,6 +1809,18 @@ function setupColour() {
     b.addEventListener('click', () => { colour.kind = b.dataset.kind; applyColour(); });
   }
   $('#c-off').addEventListener('click', () => { colour.field = ''; input.value = ''; applyColour(); });
+  $('#c-reset').addEventListener('click', () => {
+    delete customColours[colourField()];
+    rememberColours();
+    applyColour();
+  });
+  // a colour picked in the legend; 'input' follows the picker while it is dragged
+  for (const type of ['input', 'change']) {
+    $('#c-legend').addEventListener(type, (ev) => {
+      const inp = ev.target.closest('input[data-colour]');
+      if (inp) pickColour(Number(inp.dataset.colour), inp.value);
+    });
+  }
   $('#c-legend').addEventListener('change', (ev) => {
     const cb = ev.target.closest('input[data-entry]');
     if (!cb) return;
@@ -2146,7 +2224,7 @@ function captureState() {
       excluded: Object.fromEntries(FACETS.map((f) => [f.key, [...filter.excluded[f.key]]])),
     },
     ghostRest,
-    colour: colour.field.trim() ? { field: colour.field.trim(), kind: colour.kind } : null,
+    colour: colour.field.trim() ? { field: colour.field.trim(), kind: colour.kind, colours: { ...pickedColours() } } : null,
     hidden: [...manual.hidden], off: [...manual.off], isolated: manual.isolated ? [...manual.isolated] : null,
     cuts: {
       planes: cuts.items.map((i) => ({ base: i.base.toArray(), normal: i.normal.toArray(), offset: i.offset, size: i.size })),
@@ -2202,6 +2280,8 @@ function applyState(s, { animate = true } = {}) {
     colour.field = s.colour?.field ? String(s.colour.field) : '';
     colour.kind = ['values', 'range'].includes(s.colour?.kind) ? s.colour.kind : 'auto';
     $('#c-field').value = colour.field;
+    // the colours as they were when the view was saved (not remembered in this browser)
+    if (colour.field.trim()) customColours[colourField()] = cleanColours(s.colour?.colours);
     applyColour();
   }
   if (s.explode) {
@@ -2526,7 +2606,7 @@ window.viewer = {
     colour: colour.scheme ? {
       field: resolveName(colour.field.trim()), kind: colour.scheme.kind, canRange: colour.scheme.canRange,
       entries: colour.scheme.entries.map(({ label, tone, count }) => ({ label, tone, count })),
-      tones: colour.tones,
+      tones: colour.tones, picked: { ...pickedColours() },
     } : null,
     cuts: {
       planes: cuts.items.map((i) => ({ offset: i.offset, normal: i.normal.toArray(), constant: i.plane.constant })),

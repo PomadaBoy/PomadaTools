@@ -41,7 +41,7 @@ Colours come from the materials, not from view overrides.
 | Property row (hover, or tap on phones) | **Copy** the value, **Colour by** this parameter, **Filter on value** |
 | **Explode** | From centre, Vertical or By category, 0–100 %, **Reset** |
 | **Filter** | search, Category/Family/Type/Level/Material checkboxes, rules (equals, contains, >, ≥, has value …, combined with all/any), **Isolate / Ghost / Hide matching** (Ghost is Isolate with the cube pressed), a list of the matching elements |
-| **Colour** | colour by any parameter, with a legend: each value, or a number range. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
+| **Colour** | colour by any parameter, with a legend: each value, or a number range. Click a colour in the legend to pick your own; **Reset colours** goes back to the viewer's. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
 | **Quantities** | a take-off table along the bottom: elements grouped by any parameters (Category and Type to start), a **Count** and the totals of any parameters (**Sum**, Average, Min or Max), **+ Formula** columns such as `[Volume] * 2400`, **Every element** for one row per element. Counts the elements **Shown** (filter, hide and isolate apply) or **All**. Click a header to sort, a row to highlight and zoom to its elements, the row's buttons to isolate or hide them. **Excel** (.xlsx) and **CSV** download the table. Drag the top edge to resize |
 | **Copy filtered IDs** | comma-separated IDs for Revit's *Select by ID* (elements of linked models are left out) |
 | **Views** | **Save view** keeps what is shown now under a name: the camera, Explode, the filter, the cube, Colour by, hide and isolate, cuts and the section box, measurements, the selected element and the Quantities table. Click a view to go back to it; **Update** replaces it with what is shown now; **Whole model** clears everything. **Save file** writes a copy of the page with the views in it, which opens as you leave it now: send that file and whoever opens it sees the same. Chrome and Edge ask where to save it (pick the same file to replace it); other browsers download it. Views not saved in the file yet are lost when the page is closed: the browser asks first |
@@ -88,13 +88,17 @@ the same numbers as before exploding. Positions use the project's shared (survey
 them, as in Revit's survey point; ΔX ΔY ΔZ of a distance are along the project axes. Picking and measuring skip hidden,
 ghosted and cut-away parts.
 
-**Colour** gives the 8 most common values their own colours and the rest grey ("Other"),
-because more colours can't be told apart. Elements with no value are light grey. Material
+**Colour** gives every value its own colour: the 8 most common get the palette, which is
+checked for colour-blind readers, and the others get generated colours (hues spread around
+the colour wheel at three lightness levels, so neighbours in the legend differ). With many
+values some look alike: click a colour in the legend to pick your own. Picked colours are
+remembered in the browser for every file (the same parameter and value get the same colour)
+and kept in saved views; **Reset colours** forgets them. Past 250 values the least common
+fold into grey "Other". Elements with no value are light grey. Material
 colours each part of an element by its own material. A number range has up to 4 steps
 with about as many elements in each, light for small numbers and dark for large, so one
 very large element doesn't put everything else in the first step. Codes such as BOQ
-positions "5.1.3" count as text. The colours are checked for colour-blind readers, and
-follow the light or dark theme.
+positions "5.1.3" count as text. The palette follows the light or dark theme.
 
 ## Build
 
@@ -120,7 +124,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   `stress.html`, `far.html`, and `turned.html` with skewed elements for the section box).
 - `viewer/test/glb.test.mjs`: the Khronos glTF validator and three's GLTFLoader on those files.
 - `viewer/test/logic.test.mjs`: filter operators, number parsing, explode offsets, colour
-  schemes (values, Other, ranges, codes), cut and measure geometry (handle drag, clipping
+  schemes (values, generated colours, Other past 250, ranges, codes), cut and measure geometry (handle drag, clipping
   side, Revit axes, the turned section box and how far to turn it).
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
@@ -128,7 +132,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/viewer.test.mjs` (Playwright, headless Chromium, `file://`): loading, picking,
   explode and exact Reset, every operator, Isolate/Ghost/Hide, search, facets, the list,
   Copy IDs, Download .glb, hide/isolate from the bar and the keys, property row actions,
-  colour by (theme change included), the cube (ghosts from the filter, Isolate, the legend and
+  colour by (theme change included; picked colours drawn, remembered, kept in a view, reset), the cube (ghosts from the filter, Isolate, the legend and
   missing colour values; Hide still hides), cuts (picking through them, dragging the arrows,
   turning the box with its field and its round arrow, Box cut fitted to skewed elements),
   measuring (corner snapping, exploded model, laser hits on element faces), quantities (exact
@@ -146,7 +150,7 @@ A page saved with **Save file** has its views in front of the model, in
 `<script id="rte-views" type="application/json">`: `{ version, savedAt, start, views: [{ name,
 state }] }`, where `start` is the state the page opens with. A state holds the camera
 (position and target, viewer metres), explode, the filter (search, rules, unticked checkboxes,
-mode), the cube, colour by (parameter, kind), hidden / legend-unticked / isolated elements (their
+mode), the cube, colour by (parameter, kind, picked colours as value -> #rrggbb), hidden / legend-unticked / isolated elements (their
 index in this file's model), the cuts (planes, the box in its own frame and its turn),
 measurements (points as element index + point as built), the selected element and the
 Quantities table. The model in a saved page is the same .glb, packed again.

@@ -469,7 +469,7 @@ test('property rows: Filter on value, Colour by and Copy value', async () => {
   await page.close();
 });
 
-test('Colour by: values, Other, number range, material per part, legend, theme and Off', async () => {
+test('Colour by: values, every one coloured, number range, material per part, legend, theme and Off', async () => {
   const { page, errors } = await open();
   const original = await els(page);
   await page.click('#tb-colour');
@@ -497,13 +497,17 @@ test('Colour by: values, Other, number range, material per part, legend, theme a
   assert.ok(await page.isVisible('#tb-colour-dot'));
   await checkColours();
 
-  // ten types: eight colours and Other
+  // ten types: each its own colour, eight from the palette and two generated
   await page.click('#c-quick [data-field="Type"]');
   s = (await state(page)).colour;
-  assert.equal(s.entries.length, 9);
-  assert.equal(s.entries.at(-1).label, 'Other');
-  assert.match(await page.textContent('#c-note'), /^10 values: the 8 most common have colours/);
-  assert.equal(await page.textContent('#c-legend details summary'), '2 values');
+  assert.equal(s.entries.length, 10);
+  assert.ok(!s.entries.some((e) => e.label === 'Other'));
+  assert.deepEqual(s.entries.map((e) => e.tone).filter((t) => t[0] === 'x').sort(), ['x1', 'x2']);
+  assert.equal(new Set(s.entries.map((e) => s.tones[e.tone])).size, 10, 'ten different colours');
+  assert.match(await page.textContent('#c-note'), /^10 values, each with its own colour/);
+  assert.equal(await page.locator('#c-legend details').count(), 0);
+  // each legend swatch is the colour drawn
+  for (const [i, e] of s.entries.entries()) assert.equal(await page.inputValue(`#c-legend input[data-colour="${i}"]`), s.tones[e.tone]);
   await checkColours();
 
   // materials colour each part: the floors' ceramic top differs from the concrete body
@@ -544,6 +548,64 @@ test('Colour by: values, Other, number range, material per part, legend, theme a
   assert.equal((await state(page)).colour, null);
   assert.ok(await page.isHidden('#tb-colour-dot'));
   assert.deepEqual((await els(page)).map((e) => e.colours), original.map((e) => e.colours));
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Colour by: pick your own colours; remembered, kept in views, Reset colours', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Category"]');
+  let s = (await state(page)).colour;
+  const first = s.entries[0];
+  const drawn = async (label) => {
+    const st = (await state(page)).colour;
+    const tone = st.entries.find((e) => e.label === label).tone;
+    const cols = new Set();
+    for (const e of await els(page)) if (e.tones?.length === 1 && e.tones[0] === tone) for (const c of e.colours) cols.add(c);
+    return [...cols];
+  };
+  assert.ok(await page.isHidden('#c-reset'));
+
+  // a colour picked in the legend is drawn at once
+  await page.locator('#c-legend input[data-colour="0"]').fill('#ff00ff');
+  await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#ff00ff')));
+  assert.deepEqual(await drawn(first.label), ['#ff00ff']);
+  s = (await state(page)).colour;
+  assert.deepEqual(s.picked, { [first.label]: '#ff00ff' });
+  assert.equal(s.tones[first.tone], '#ff00ff');
+  assert.ok(await page.isVisible('#c-reset'));
+  // the other categories keep theirs
+  assert.notEqual(s.tones[s.entries[1].tone], '#ff00ff');
+
+  // a view keeps the colours as they were
+  await page.click('#tb-views');
+  await page.fill('#v-name', 'Magenta');
+  await page.press('#v-name', 'Enter');
+  assert.deepEqual((await page.evaluate(() => window.viewer.capture())).colour.colours, { [first.label]: '#ff00ff' });
+  // (on a wide screen both cards stay open)
+  await page.locator('#c-legend input[data-colour="0"]').fill('#00ff00');
+  await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#00ff00')));
+  await page.click('#v-list [data-a="go"]');
+  await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#ff00ff')));
+  assert.deepEqual(await drawn(first.label), ['#ff00ff']);
+
+  // remembered in this browser: after a reload the same category is green again
+  await page.reload();
+  await page.waitForSelector('#status', { state: 'hidden' });
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Category"]');
+  assert.deepEqual(await drawn(first.label), ['#00ff00']);
+  assert.equal(await page.inputValue('#c-legend input[data-colour="0"]'), '#00ff00');
+
+  // Reset colours: the viewer's own again, and forgotten
+  await page.click('#c-reset');
+  s = (await state(page)).colour;
+  assert.deepEqual(s.picked, {});
+  assert.equal(s.tones[first.tone], '#2a78d6');
+  assert.deepEqual(await drawn(first.label), ['#2a78d6']);
+  assert.ok(await page.isHidden('#c-reset'));
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('rte-colours')).Category), undefined);
   assert.deepEqual(errors(), []);
   await page.close();
 });

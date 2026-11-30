@@ -1,8 +1,9 @@
 // Colour by parameter: pure logic, testable in Node. The viewer turns each entry's
 // tone into a colour from the page's CSS tokens (--cb-s1 ... in template.html).
 //
-// Values: one colour per distinct value, at most SLOTS of them, in a fixed slot
-//   order; the rest fold into "Other" (grey). More hues would not be told apart.
+// Values: one colour per distinct value. The SLOTS most common get the page's palette
+//   (fixed slot order, tones s1..s8); the others get generated colours (x1, x2 ...), which
+//   anyone can change in the legend. Past MAX_VALUES the rest fold into "Other" (grey).
 // Range:  numbers in up to BINS steps with about as many elements each, on a one-hue
 //   ramp, light (low) to dark (high). Equal-width steps would put nearly everything in
 //   the first step whenever one element is much bigger than the rest.
@@ -10,6 +11,7 @@ import { parseNumber, NONE } from './filter.js';
 
 export const SLOTS = 8;
 export const BINS = 4;          // the light-theme ramp has four steps that stay distinct
+export const MAX_VALUES = 250;  // values with their own colour; a longer legend would not be read
 export const OTHER = 'Other';
 export const NOT_A_NUMBER = 'Not a number';
 
@@ -62,7 +64,7 @@ export function formatBound(x, step, locale) {
  *   entries: [{ label, tone, count, keys?: [..] (Other), lo?, hi? (range) }],
  *   entryOf(key) -> index into entries
  * }
- * tones: 's1'..'s8', 'q1'..'q4', 'other', 'none'.
+ * tones: 's1'..'s8', 'x1'.. (generated: extraColour), 'q1'..'q4', 'other', 'none'.
  */
 export function colourScheme(rawItems, mode = 'auto', locale = undefined) {
   const items = rawItems.map((it) => (Array.isArray(it)
@@ -93,11 +95,14 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined) {
   };
 
   if (kind === 'values') {
-    // the most common values get colours; shown, and coloured, in natural order
+    // the most common values get the palette, the next ones generated colours, each group in
+    // natural order; all are shown in natural order
     const byCount = [...keys].sort((a, b) => counts.get(b) - counts.get(a) || natural(a, b));
-    const coloured = byCount.slice(0, SLOTS).sort(natural);
-    coloured.forEach((k, i) => add({ label: k, tone: `s${i + 1}`, count: counts.get(k) }, [k]));
-    const rest = byCount.slice(SLOTS).sort(natural);
+    const tone = new Map();
+    byCount.slice(0, SLOTS).sort(natural).forEach((k, i) => tone.set(k, `s${i + 1}`));
+    byCount.slice(SLOTS, MAX_VALUES).sort(natural).forEach((k, i) => tone.set(k, `x${i + 1}`));
+    for (const k of [...tone.keys()].sort(natural)) add({ label: k, tone: tone.get(k), count: counts.get(k) }, [k]);
+    const rest = byCount.slice(MAX_VALUES).sort(natural);
     if (rest.length) {
       const n = countItems(items, new Set(rest));
       add({ label: OTHER, tone: 'other', count: n, keys: rest.map((k) => ({ label: k, count: counts.get(k) })) }, rest);
@@ -150,4 +155,42 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined) {
   }
   if (counts.has(NONE)) add({ label: NONE, tone: 'none', count: counts.get(NONE) }, [NONE]);
   return { kind, canRange, entries, entryOf: (value) => index.get(valueKey(value)) ?? index.get(NONE) ?? -1 };
+}
+
+// ---------- generated colours ----------
+// OKLCH (perceptual lightness, chroma, hue) to sRGB. Hues step by the golden angle, so
+// neighbours in the list are far apart on the colour wheel, and the lightness takes turns
+// at three levels; chroma is lowered where a colour would not fit in sRGB.
+const GOLDEN = 137.508;
+const LEVELS = [0.68, 0.52, 0.8];
+
+function oklchToRgb(L, C, hDeg) {
+  const h = (hDeg * Math.PI) / 180;
+  const a = C * Math.cos(h), b = C * Math.sin(h);
+  const l = (L + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (L - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (L - 0.0894841775 * a - 1.291485548 * b) ** 3;
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ];
+}
+const gamma = (x) => (x <= 0.0031308 ? 12.92 * x : 1.055 * x ** (1 / 2.4) - 0.055);
+
+/** The colour of generated tone x(j+1), as '#rrggbb'. */
+export function extraColour(j) {
+  const L = LEVELS[j % LEVELS.length];
+  const hue = (40 + j * GOLDEN) % 360;
+  let rgb;
+  for (let C = 0.15; ; C -= 0.01) {
+    rgb = oklchToRgb(L, C, hue);
+    if (rgb.every((v) => v >= 0 && v <= 1) || C <= 0.03) break;
+  }
+  return `#${rgb.map((v) => Math.round(gamma(Math.min(1, Math.max(0, v))) * 255).toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** '#rrggbb' in lower case, or null for anything else. */
+export function cleanHex(v) {
+  return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toLowerCase() : null;
 }
