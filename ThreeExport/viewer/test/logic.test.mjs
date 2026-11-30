@@ -344,3 +344,63 @@ test('faceEdgeDirection: the laser follows the element, not the grid', async () 
   // a face in another plane is not this face
   assert.equal(faceEdgeDirection((i) => tris[i], 6, new Vector3(0, 1, 0), at(0, 0, 5)), null);
 });
+
+test('bestTurn: the box turns to fit a skewed element; square and round ones stay square', async () => {
+  const { bestTurn, convexHull } = await import('../src/geom.js');
+  const deg = (r) => (r * 180) / Math.PI;
+  // a 6 x 0.3 m beam turned 30° anticlockwise, with points inside that are not on the hull
+  const rect = (w, h, a, cx = 0, cy = 0) => {
+    const c = Math.cos(a), s = Math.sin(a), out = [];
+    for (const [u, v] of [[0, -h / 2], [w, -h / 2], [w, h / 2], [0, h / 2], [w / 2, 0], [w / 3, 0.01]]) out.push(cx + u * c - v * s, cy + u * s + v * c);
+    return out;
+  };
+  assert.equal(convexHull(rect(6, 0.3, 0.5)).length, 4);
+  let t = bestTurn(rect(6, 0.3, Math.PI / 6, 100, -50));
+  assert.ok(Math.abs(deg(t.angle) - 30) < 1e-9, `${deg(t.angle)}`);
+  assert.ok(Math.abs(t.area - 1.8) < 1e-9 && t.axisArea > 5);
+  // turned the other way, and past 45°: a box turned 90° more is the same box
+  assert.ok(Math.abs(deg(bestTurn(rect(6, 0.3, -Math.PI / 9)).angle) + 20) < 1e-9);
+  assert.ok(Math.abs(deg(bestTurn(rect(6, 0.3, (110 * Math.PI) / 180)).angle) - 20) < 1e-9);
+  // square to the axes: no turn
+  t = bestTurn(rect(0.4, 0.4, 0));
+  assert.equal(t.angle, 0);
+  // a round pier (48 corners): a turned box is hardly smaller, the caller keeps it square
+  const round = [];
+  for (let k = 0; k < 48; k++) round.push(Math.cos(k * Math.PI / 24 + 0.1), Math.sin(k * Math.PI / 24 + 0.1));
+  t = bestTurn(round);
+  assert.ok(t.area > t.axisArea * 0.97, `${t.area} / ${t.axisArea}`);
+});
+
+test('Cuts: a turned section box keeps what is inside it; turning keeps its centre', async () => {
+  const { Cuts, normaliseAngle } = await import('../src/cuts.js');
+  const { Scene, Box3, Quaternion } = await import('three');
+  assert.ok(Math.abs(normaliseAngle((190 * Math.PI) / 180) - (-170 * Math.PI) / 180) < 1e-12);
+  assert.ok(Math.abs(normaliseAngle(-Math.PI) - Math.PI) < 1e-12);
+  let changes = 0;
+  const cuts = new Cuts(new Scene(), () => { changes++; });
+  const a = Math.PI / 6;
+  cuts.setBox(new Box3(new Vector3(-1, 0, -2), new Vector3(1, 1, 2)), a);
+  const R = new Quaternion().setFromAxisAngle(new Vector3(0, 1, 0), a);
+  const world = (x, y, z) => new Vector3(x, y, z).applyQuaternion(R);
+  assert.equal(cuts.isKept(world(0.9, 0.5, 1.9)), true);
+  assert.equal(cuts.isKept(world(1.1, 0.5, 0)), false);
+  assert.equal(cuts.isKept(world(0, 0.5, -2.1)), false);
+  assert.equal(cuts.isKept(world(0, 1.1, 0)), false);
+  // the planes really turned: that point is outside the same box square to the axes, and a
+  // point inside that one is outside the turned box
+  assert.ok(world(0.9, 0.5, 1.9).x > 1);
+  assert.equal(cuts.isKept(new Vector3(-0.95, 0.5, -1.9)), false);
+  const bounds = cuts.boxBounds();
+  for (const p of [world(-1, 0, -2), world(1, 1, 2), world(1, 0, -2), world(-1, 1, 2)]) assert.ok(bounds.containsPoint(p));
+  // turning about its centre: the centre stays, the size stays
+  cuts.box.box.translate(new Vector3(3, 0, 0));
+  cuts.placeBox();
+  const centre = () => cuts.box.box.getCenter(new Vector3()).applyQuaternion(cuts.box.group.quaternion);
+  const before = centre(), size = cuts.box.box.getSize(new Vector3());
+  const n = changes;
+  cuts.setBoxAngle(-Math.PI / 4);
+  assert.ok(centre().distanceTo(before) < 1e-9);
+  assert.ok(cuts.box.box.getSize(new Vector3()).distanceTo(size) < 1e-12);
+  assert.ok(changes > n);
+  assert.equal(cuts.handleObjects().length, 7);
+});

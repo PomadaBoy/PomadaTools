@@ -157,5 +157,46 @@ namespace RevitThreeExport.Tests
             using (var fs = new FileStream(Path.Combine(TestUtil.OutDir, "far.html"), FileMode.Create, FileAccess.Write))
                 HtmlPackager.Write(fs, HtmlPackager.LoadTemplate(), "Daleko", s => s.Write(glb, 0, glb.Length));
         }
+
+        /// <summary>
+        /// tests/out/turned.html: for the viewer's turned section box. A beam turned 30° by its
+        /// family instance, a wall turned 20° in its own geometry, a square column and a round
+        /// pier (twelve thin boxes, 15° apart).
+        /// </summary>
+        [Fact]
+        public void WritesTurnedModelForTheViewer()
+        {
+            GlbElement Make(long id, string category, double[] origin, double[] basis, Action<GlbPrimitive> shape)
+            {
+                var e = new GlbElement
+                {
+                    Category = category, NodeName = category + " [" + id + "]", MeshName = id.ToString(),
+                    Origin = origin, Basis = basis,
+                    Extras = new JsonObject { { "id", id }, { "category", category } },
+                };
+                var p = new GlbPrimitive();
+                shape(p);
+                e.Primitives.Add(p);
+                return e;
+            }
+            double c = Math.Cos(Math.PI / 6), s = Math.Sin(Math.PI / 6);
+            var beam = Make(900101, "Structural Framing", new[] { 0.0, 0, 3 }, new[] { c, s, 0, -s, c, 0, 0, 0, 1 },
+                p => TestUtil.AddBox(p, 0, -0.15, 0, 6, 0.15, 0.5));
+            var wall = Make(900102, "Walls", new[] { 10.0, 0, 0 }, null,
+                p => TestUtil.AddBox(p, -4, -0.125, 0, 4, 0.125, 3, rotateDeg: 20));
+            var column = Make(900103, "Structural Columns", new[] { -6.0, 0, 0 }, null,
+                p => TestUtil.AddBox(p, -0.2, -0.2, 0, 0.2, 0.2, 3));
+            var pier = Make(900104, "Generic Models", new[] { -6.0, 8, 0 }, null, p =>
+            {
+                for (var k = 0; k < 12; k++) TestUtil.AddBox(p, -0.6, -0.16, 0, 0.6, 0.16, 3, rotateDeg: k * 15);
+            });
+            var scene = Scene(beam, wall, column, pier);
+            scene.Name = "Zaokrenuto";
+            scene.RootExtras = new JsonObject { { "document", "Zaokrenuto" }, { "view", "Export" }, { "exportedAt", "2026-11-30 12:00" } };
+            var glb = TestUtil.WriteGlb(scene, out var stats);
+            Assert.Equal(4, stats.Elements);
+            using (var fs = new FileStream(Path.Combine(TestUtil.OutDir, "turned.html"), FileMode.Create, FileAccess.Write))
+                HtmlPackager.Write(fs, HtmlPackager.LoadTemplate(), "Zaokrenuto", st => st.Write(glb, 0, glb.Length));
+        }
     }
 }

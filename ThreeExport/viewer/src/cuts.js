@@ -1,6 +1,10 @@
 // Section cuts: planes ("Add cut") and one section box ("Box cut"). The model is drawn
 // with renderer.clippingPlanes = cuts.planes; the frames and arrow handles live in the
 // overlay scene, which is drawn afterwards without clipping.
+//
+// The section box can turn about the vertical, like Revit's: box.box is its extent in its
+// own frame, turned by box.angle (radians, anticlockwise seen from above) about the viewer's
+// origin; world = R(angle) * local.
 import * as THREE from 'three';
 import { axisParam, keptBy } from './geom.js';
 
@@ -8,6 +12,13 @@ const HANDLE = 0xeb6834;     // orange arrows: stand out on grey concrete and on
 const LINE = 0x1f6feb;
 const MIN_BOX = 0.05;        // the box never gets thinner than 5 cm
 const Y = new THREE.Vector3(0, 1, 0);
+const DEG = Math.PI / 180;
+
+/** An angle in (-180, 180] degrees, in radians. */
+export function normaliseAngle(a) {
+  const t = a - 2 * Math.PI * Math.floor((a + Math.PI) / (2 * Math.PI));
+  return t <= -Math.PI + 1e-12 ? t + 2 * Math.PI : t;
+}
 
 /** A double arrow along +Y, about 2 units long, with a bigger invisible sphere to grab it by. */
 function arrow() {
@@ -23,6 +34,29 @@ function arrow() {
   g.add(shaft, up, down, grab);
   g.renderOrder = 10;
   for (const m of [shaft, up, down]) m.renderOrder = 10;
+  g.userData.grab = grab;
+  return g;
+}
+
+/** A turn arrow lying flat: three quarters of a ring with a head at each end, and a grab sphere. */
+function turnArrow() {
+  const mat = new THREE.MeshBasicMaterial({ color: HANDLE, depthTest: false, transparent: true });
+  const g = new THREE.Group();
+  const flat = new THREE.Group();
+  const R = 1.1, arc = Math.PI * 1.5;
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(R, 0.1, 8, 40, arc), mat);
+  const head = (a, sign) => {
+    const c = new THREE.Mesh(new THREE.ConeGeometry(0.34, 0.66, 20), mat);
+    c.position.set(R * Math.cos(a), R * Math.sin(a), 0);
+    c.quaternion.setFromUnitVectors(Y, new THREE.Vector3(-Math.sin(a), Math.cos(a), 0).multiplyScalar(sign));
+    return c;
+  };
+  flat.add(ring, head(0, -1), head(arc, 1));
+  flat.rotation.x = -Math.PI / 2;   // the ring's plane (XY) becomes horizontal
+  const grab = new THREE.Mesh(new THREE.SphereGeometry(1.5, 12, 8), new THREE.MeshBasicMaterial({ visible: false }));
+  g.add(flat, grab);
+  g.renderOrder = 10;
+  flat.traverse((m) => { m.renderOrder = 10; });
   g.userData.grab = grab;
   return g;
 }
@@ -99,14 +133,22 @@ export class Cuts {
     this.onChange();
   }
 
-  /** The section box; replaces an earlier one. */
-  setBox(box) {
+  /**
+   * The section box; replaces an earlier one. box: its extent in its own frame, turned by
+   * angle (radians) about the vertical; with angle 0 it is the box in viewer space.
+   */
+  setBox(box, angle = 0) {
     if (this.box) this.removeBox(false);
     const group = new THREE.Group();
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
       new THREE.LineBasicMaterial({ color: LINE, transparent: true, opacity: 0.8 }));
     group.add(edges);
-    const b = { kind: 'box', box: box.clone(), group, edges, handles: [], planes: [] };
+    const b = {
+      kind: 'box', box: box.clone(), angle: normaliseAngle(angle), group, edges, handles: [], turn: null,
+      planes: [], normals: [],
+    };
+    group.quaternion.setFromAxisAngle(Y, b.angle);
+    const toWorld = (v) => v.applyQuaternion(group.quaternion);
     for (const axis of ['x', 'y', 'z']) {
       for (const side of ['min', 'max']) {
         const h = arrow();
@@ -115,8 +157,8 @@ export class Cuts {
         h.quaternion.setFromUnitVectors(Y, dir);
         h.userData.grab.userData.handle = {
           item: b, axis, side,
-          origin: () => this.faceCentre(b, axis, side),
-          dir: () => dir,
+          origin: () => toWorld(this.faceCentre(b, axis, side)),
+          dir: () => toWorld(dir.clone()),
           get: () => b.box[side][axis],
           set: (v) => {
             const other = b.box[side === 'min' ? 'max' : 'min'][axis];
@@ -129,12 +171,24 @@ export class Cuts {
         group.add(h);
       }
     }
-    // keep x >= min.x, x <= max.x ... as six planes
+    // the turn arrow at a top corner: turns the box about the vertical through its centre
+    const turn = turnArrow();
+    turn.userData.grab.userData.handle = {
+      item: b, axis: 'turn', side: null, turn: true,
+      centre: () => toWorld(b.box.getCenter(new THREE.Vector3())),
+      height: () => turn.getWorldPosition(new THREE.Vector3()).y,
+      get: () => b.angle,
+      set: (a) => this.setBoxAngle(a),
+    };
+    b.turn = turn;
+    group.add(turn);
+    // keep x >= min.x, x <= max.x ... (in the box's frame) as six planes
     for (const axis of ['x', 'y', 'z']) {
       for (const sign of [1, -1]) {
         const n = new THREE.Vector3();
         n[axis] = sign;
-        b.planes.push(new THREE.Plane(n, 0));
+        b.normals.push(n);
+        b.planes.push(new THREE.Plane(n.clone(), 0));
       }
     }
     this.box = b;
@@ -153,11 +207,14 @@ export class Cuts {
   placeBox() {
     const b = this.box;
     const size = b.box.getSize(new THREE.Vector3());
+    b.group.quaternion.setFromAxisAngle(Y, b.angle);
     b.edges.position.copy(b.box.getCenter(new THREE.Vector3()));
     b.edges.scale.copy(size);
+    // in the box's frame: min face x - min >= 0, max face -x + max >= 0. A world point p has
+    // x = (R^-1 p).ex = p.(R ex): the same constants, with the normals turned
+    b.planes.forEach((pl, i) => pl.normal.copy(b.normals[i]).applyQuaternion(b.group.quaternion));
     let i = 0;
     for (const axis of ['x', 'y', 'z']) {
-      // min face: x - min >= 0; max face: -x + max >= 0
       b.planes[i++].constant = -b.box.min[axis];
       b.planes[i++].constant = b.box.max[axis];
     }
@@ -165,6 +222,35 @@ export class Cuts {
       const { axis, side } = h.userData.grab.userData.handle;
       h.position.copy(this.faceCentre(b, axis, side));
     });
+    b.turn.position.set(b.box.max.x, b.box.max.y, b.box.max.z);
+    b.group.updateMatrixWorld(true);
+  }
+
+  /** Turns the section box to angle (radians) about the vertical through its centre. */
+  setBoxAngle(angle) {
+    const b = this.box;
+    if (!b || !Number.isFinite(angle)) return;
+    const centre = b.box.getCenter(new THREE.Vector3()).applyQuaternion(b.group.quaternion);
+    b.angle = normaliseAngle(angle);
+    b.group.quaternion.setFromAxisAngle(Y, b.angle);
+    // the same centre in the turned frame
+    const local = centre.applyQuaternion(b.group.quaternion.clone().invert());
+    b.box.translate(local.sub(b.box.getCenter(new THREE.Vector3())));
+    this.placeBox();
+    this.onChange();
+  }
+
+  /** The section box's bounds in viewer space (around its eight corners), or null. */
+  boxBounds() {
+    const b = this.box;
+    if (!b) return null;
+    const out = new THREE.Box3();
+    const q = new THREE.Quaternion().setFromAxisAngle(Y, b.angle);
+    for (let k = 0; k < 8; k++) {
+      out.expandByPoint(new THREE.Vector3(
+        k & 1 ? b.box.max.x : b.box.min.x, k & 2 ? b.box.max.y : b.box.min.y, k & 4 ? b.box.max.z : b.box.min.z).applyQuaternion(q));
+    }
+    return out;
   }
 
   removeBox(notify = true) {
@@ -206,7 +292,7 @@ export class Cuts {
 
   handleObjects() {
     const out = this.items.map((i) => i.handle);
-    if (this.box) out.push(...this.box.handles);
+    if (this.box) out.push(...this.box.handles, this.box.turn);
     return out;
   }
 
@@ -218,6 +304,15 @@ export class Cuts {
   }
 
   beginDrag(handle, ray) {
+    if (handle.turn) {
+      // turning: the angle of the pointer about the box's centre, on the ring's level
+      const plane = new THREE.Plane(Y.clone(), -handle.height());
+      const centre = handle.centre();
+      const p = ray.intersectPlane(plane, new THREE.Vector3());
+      if (!p) return false;
+      this.drag = { handle, plane, centre, a0: handle.get(), phi0: Math.atan2(-(p.z - centre.z), p.x - centre.x) };
+      return true;
+    }
     const origin = handle.origin(), dir = handle.dir().clone();
     const t0 = axisParam(origin, dir, ray.origin, ray.direction);
     if (t0 == null) return false;
@@ -228,6 +323,14 @@ export class Cuts {
   dragTo(ray) {
     const d = this.drag;
     if (!d) return;
+    if (d.handle.turn) {
+      const p = ray.intersectPlane(d.plane, new THREE.Vector3());
+      if (!p) return;
+      // anticlockwise seen from above, in whole degrees from where the turn started
+      const phi = Math.atan2(-(p.z - d.centre.z), p.x - d.centre.x);
+      d.handle.set(d.a0 + Math.round(normaliseAngle(phi - d.phi0) / DEG) * DEG);
+      return;
+    }
     const t = axisParam(d.origin, d.dir, ray.origin, ray.direction);
     if (t != null) d.handle.set(d.v0 + (t - d.t0));
   }

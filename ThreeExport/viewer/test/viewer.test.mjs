@@ -27,7 +27,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ args }); });
 after(async () => { await browser?.close(); });
 
-async function open({ viewport = { width: 1280, height: 800 }, reducedMotion = 'reduce', init } = {}) {
+async function open({ viewport = { width: 1280, height: 800 }, reducedMotion = 'reduce', init, file = html } = {}) {
   const page = await browser.newPage({ viewport, reducedMotion, acceptDownloads: true });
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
@@ -35,7 +35,7 @@ async function open({ viewport = { width: 1280, height: 800 }, reducedMotion = '
   if (init) await page.addInitScript(init);
   // the offline file must not need the network (fonts may fail; they fall back)
   await page.route(/^https?:/, (route) => route.abort());
-  await page.goto(pathToFileURL(html).href);
+  await page.goto(pathToFileURL(file).href);
   assert.equal(await page.evaluate(() => window.viewer.ready), true);
   await page.waitForSelector('#status', { state: 'hidden' });
   const fontErrors = (e) => !/fonts\.googleapis|ERR_FAILED|net::/.test(e);
@@ -649,7 +649,8 @@ test('Cut: Box cut around an element; arrows resize the box; Remove all', async 
     assert.ok(c.box[0][k] < column.box[0][k] && c.box[1][k] > column.box[1][k], `box contains the column on axis ${k}`);
     assert.ok(column.box[0][k] - c.box[0][k] < 1, 'only a little bigger');
   }
-  assert.equal((await page.evaluate(() => window.viewer.handles())).length, 6);
+  assert.equal((await page.evaluate(() => window.viewer.handles())).length, 7, 'six arrows and the turn arrow');
+  assert.equal(c.boxAngle, 0, 'a square column gets a box square to the axes');
   assert.match(await page.textContent('#cut-list'), /Box/);
 
   // drag the top arrow up
@@ -669,6 +670,188 @@ test('Cut: Box cut around an element; arrows resize the box; Remove all', async 
   c = await cutState(page);
   assert.deepEqual([c.planes.length, c.box], [0, null]);
   assert.equal((await page.evaluate(() => window.viewer.handles())).length, 0);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+/** The centre of the section box in viewer space: its own centre, turned by its angle. */
+const boxCentre = (c) => {
+  const m = [0, 1, 2].map((k) => (c.box[0][k] + c.box[1][k]) / 2), a = (c.boxAngle * Math.PI) / 180;
+  return [m[0] * Math.cos(a) + m[2] * Math.sin(a), m[1], -m[0] * Math.sin(a) + m[2] * Math.cos(a)];
+};
+const boxSize = (c) => [0, 1, 2].map((k) => c.box[1][k] - c.box[0][k]);
+const close = (a, b, eps = 1e-6) => a.every((v, i) => Math.abs(v - b[i]) < eps);
+
+test('Cut: the section box turns with its angle field and its round arrow; the arrows resize along its turned sides', async () => {
+  const { page, errors } = await open();
+  const column = (await els(page)).find((e) => e.category === 'Structural Columns');
+  await selectById(page, column.id);
+  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  const c0 = await cutState(page);
+  const turnField = '#cut-list li[data-id="box"] input[type="number"]';
+  assert.equal(await page.inputValue(turnField), '0');
+
+  // 30° in the field: turned about its centre, the same size; its sides face the turned axes
+  await page.fill(turnField, '30');
+  let c = await cutState(page);
+  assert.ok(Math.abs(c.boxAngle - 30) < 1e-9);
+  assert.ok(close(boxCentre(c), boxCentre(c0)), 'turned about its centre');
+  assert.ok(close(boxSize(c), boxSize(c0)), 'the same size');
+  const xMin = c.boxPlanes[0].normal;
+  assert.ok(close(xMin, [Math.cos(Math.PI / 6), 0, -Math.sin(Math.PI / 6)]), `x side faces 30° anticlockwise: ${xMin}`);
+  assert.ok(close(c.boxPlanes[2].normal, [0, 1, 0]), 'the bottom stays level');
+  await page.evaluate(() => document.activeElement.blur());
+
+  // the round arrow turns it in whole degrees from where it started, and the view stays
+  await page.waitForTimeout(100);
+  const ref = await page.evaluate((id) => window.viewer.screenPoint(id), column.id);
+  const turn = (await page.evaluate(() => window.viewer.handles())).find((h) => h.axis === 'turn');
+  assert.ok(turn, 'a turn arrow');
+  await page.mouse.move(...turn.at);
+  await page.mouse.down();
+  await page.mouse.move(turn.at[0] + 30, turn.at[1] + 25, { steps: 6 });
+  await page.mouse.move(turn.at[0] + 60, turn.at[1] + 50, { steps: 6 });
+  await page.mouse.up();
+  const c1 = await cutState(page);
+  const step = c1.boxAngle - 30;
+  assert.ok(Math.abs(step) >= 1, `turned: ${c1.boxAngle}`);
+  assert.ok(Math.abs(step - Math.round(step)) < 1e-9, `whole degrees: ${step}`);
+  assert.ok(close(boxCentre(c1), boxCentre(c0)), 'still about its centre');
+  assert.equal(await page.inputValue(turnField), String(Math.round(c1.boxAngle * 100) / 100));
+  assert.deepEqual(await page.evaluate((id) => window.viewer.screenPoint(id), column.id), ref, 'no orbit while turning');
+
+  // the x arrow moves the turned side out: only that side changes
+  const xMax = (await page.evaluate(() => window.viewer.handles())).find((h) => h.axis === 'x' && h.side === 'max');
+  const from = await page.evaluate((c) => window.viewer.project(c), boxCentre(c1));
+  const dx = xMax.at[0] - from[0], dy = xMax.at[1] - from[1], len = Math.hypot(dx, dy);
+  await page.mouse.move(...xMax.at);
+  await page.mouse.down();
+  await page.mouse.move(xMax.at[0] + (dx / len) * 20, xMax.at[1] + (dy / len) * 20, { steps: 4 });
+  await page.mouse.move(xMax.at[0] + (dx / len) * 40, xMax.at[1] + (dy / len) * 40, { steps: 4 });
+  await page.mouse.up();
+  const c2 = await cutState(page);
+  assert.ok(c2.box[1][0] > c1.box[1][0] + 0.05, `x side moved out: ${c1.box[1][0]} -> ${c2.box[1][0]}`);
+  assert.deepEqual([c2.box[0], c2.box[1][1], c2.box[1][2], c2.boxAngle], [c1.box[0], c1.box[1][1], c1.box[1][2], c1.boxAngle]);
+
+  // clicks: what the turned box cuts away is not picked, the column inside is
+  await page.keyboard.press('Escape');
+  await page.mouse.click(...(await page.evaluate((id) => window.viewer.screenPoint(id), column.id)));
+  assert.equal((await state(page)).selected, column.id);
+  await page.click('#cut-clear');
+  assert.equal((await cutState(page)).box, null);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Cut: Box cut turns the box to fit a skewed beam or wall; a column and a round pier keep it square', async () => {
+  const { page, errors } = await open({ file: path.join(out, 'turned.html') });
+  // beam: 6 x 0.3 m turned 30° by its family instance; wall: 8 x 0.25 m turned 20° in its geometry
+  for (const [id, angle, plan] of [[900101, 30, [6, 0.3]], [900102, 20, [8, 0.25]], [900103, 0, null], [900104, 0, null]]) {
+    await selectById(page, id);
+    await page.click('#pick .pk-more[data-act="cut"]');
+    await page.click('#pk-menu [data-scope="box"]');
+    const c = await cutState(page);
+    assert.ok(Math.abs(c.boxAngle - angle) < 1e-4, `${id}: turned ${c.boxAngle}°, expected ${angle}°`);
+    if (plan) {
+      // tight: the element's own length and width plus the margin (5% of the box's diagonal)
+      const s = boxSize(c);
+      const bare = [plan[0], s[1], plan[1]];
+      const m = (s[0] - plan[0]) / 2;
+      assert.ok(m > 0 && Math.abs(s[2] - (plan[1] + 2 * m)) < 1e-4, `${id}: ${s} for ${bare}`);
+      const height = s[1] - 2 * m;
+      assert.ok(Math.abs(m - 0.05 * Math.hypot(plan[0], height, plan[1])) < 1e-4, `${id}: margin ${m}`);
+    }
+    await page.click('#cut-clear');
+    await page.keyboard.press('Escape');
+  }
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Transparent rest: the cube shows what the filter, Isolate and the colour legend leave out as ghosts; Hide still hides', async () => {
+  const { page, errors } = await open();
+  const all = stats.elements;
+  const summary = async () => {
+    const e = await els(page);
+    return { shown: e.filter((x) => x.shown).length, ghost: e.filter((x) => x.ghost).length };
+  };
+  assert.ok(await page.isHidden('#vis'), 'nothing left out: no bar');
+
+  // a filter on walls: the bar shows; the cube is off, so the rest is hidden as before
+  await page.click('#tb-filter');
+  await setRule(page, 'Category', 'eq', 'Walls');
+  const walls = stats.perCategory.Walls;
+  assert.ok(await page.isVisible('#vis'));
+  assert.equal(await page.textContent('#vis-text'), `Filter: ${walls} of ${all}`);
+  assert.ok(await page.isHidden('#vis-all'), 'nothing hidden by hand: no Show all');
+  assert.deepEqual(await summary(), { shown: walls, ghost: 0 });
+  // the cube: the rest are ghosts, and the filter's own buttons say Ghost
+  await page.click('#vis-ghost');
+  assert.equal(await page.getAttribute('#vis-ghost', 'aria-pressed'), 'true');
+  assert.deepEqual(await summary(), { shown: all, ghost: all - walls });
+  assert.equal(await page.getAttribute('#f-mode [data-mode="ghost"]', 'aria-pressed'), 'true');
+  assert.equal((await state(page)).resultMode, 'ghost');
+  // the filter's Isolate turns it off again; its Ghost turns it on
+  await page.click('#f-mode [data-mode="isolate"]');
+  assert.equal(await page.getAttribute('#vis-ghost', 'aria-pressed'), 'false');
+  assert.deepEqual(await summary(), { shown: walls, ghost: 0 });
+  await page.click('#f-mode [data-mode="ghost"]');
+  assert.equal(await page.getAttribute('#vis-ghost', 'aria-pressed'), 'true');
+  // Hide matching hides, cube or not
+  await page.click('#f-mode [data-mode="hide"]');
+  assert.deepEqual(await summary(), { shown: all - walls, ghost: 0 });
+  await page.click('#f-mode [data-mode="ghost"]');
+  await page.click('#f-clear');
+  assert.ok(await page.isHidden('#vis'));
+  assert.deepEqual(await summary(), { shown: all, ghost: 0 });
+  await page.click('#f-close');
+
+  // Isolate by hand: the rest are ghosts that cannot be picked; Hide still hides
+  const d = await clickModel(page);
+  await page.click('#pick .pk-more[data-act="isolate"]');
+  await page.click('#pk-menu [data-scope="category"]');
+  const n = stats.perCategory[d.category];
+  assert.deepEqual(await summary(), { shown: all, ghost: all - n });
+  assert.equal(await page.textContent('#vis-text'), `Isolated: ${n} elements`);
+  await page.click('#pk-hide');
+  assert.deepEqual(await summary(), { shown: all - 1, ghost: all - n });
+  assert.equal(await page.textContent('#vis-text'), `Isolated: ${n} elements · Hidden: 1 element`);
+  // the cube off: the same as before it existed
+  await page.click('#vis-ghost');
+  assert.deepEqual(await summary(), { shown: n - 1, ghost: 0 });
+  await page.click('#vis-ghost');
+  await page.click('#vis-all');
+  assert.deepEqual(await summary(), { shown: all, ghost: 0 });
+
+  // colour by Mark: elements without a mark are ghosts with the cube on, grey without it
+  const marked = data.filter((x) => x.mark).length;
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Type"]');
+  await page.fill('#c-field', 'Mark');
+  assert.equal((await state(page)).colour.field, 'Mark');
+  assert.deepEqual(await summary(), { shown: all, ghost: all - marked });
+  assert.equal(await page.textContent('#vis-text'), 'Colour: Mark');
+  await page.click('#vis-ghost');
+  assert.deepEqual(await summary(), { shown: all, ghost: 0 });
+  await page.click('#vis-ghost');
+  // a legend row unticked: its elements are ghosts too, and come back when ticked
+  const entries = (await state(page)).colour.entries;
+  const first = entries[0].count;
+  await page.locator('#c-legend input[data-entry="0"]').uncheck();
+  assert.deepEqual(await summary(), { shown: all, ghost: all - marked + first });
+  assert.equal((await state(page)).off, first);
+  assert.equal(await page.textContent('#vis-text'), `Colour: Mark · Transparent: ${first} element${first === 1 ? '' : 's'}`);
+  await page.click('#vis-ghost');
+  assert.deepEqual(await summary(), { shown: all - first, ghost: 0 }, 'cube off: the unticked row is hidden');
+  await page.locator('#c-legend input[data-entry="0"]').check();
+  assert.deepEqual(await summary(), { shown: all, ghost: 0 });
+  // remembered for the next file opened in this browser
+  await page.click('#vis-ghost');
+  assert.equal(await page.evaluate(() => localStorage.getItem('rte-ghost')), '1');
+  await page.reload();
+  await page.waitForSelector('#status', { state: 'hidden' });
+  assert.equal(await page.getAttribute('#vis-ghost', 'aria-pressed'), 'true');
   assert.deepEqual(errors(), []);
   await page.close();
 });

@@ -34,13 +34,14 @@ Colours come from the materials, not from view overrides.
 | Drag / right-drag / scroll | orbit / pan / zoom; double-click or **Fit model** fits the view |
 | <kbd>F</kbd> / <kbd>Esc</kbd> | fit the selection / clear it |
 | **Hide / Isolate** | the bar at the clicked element (in the inspect sheet on phones). ▼ offers this element, same type, family, category or level. **Undo** and **Show all** appear under the tools |
+| Cube under the tools | shows while a filter, a colour or Isolate is on. Pressed, what they leave out (outside the filter, isolated away, an unticked legend row, no value for the coloured parameter) stays as a faint transparent ghost instead of disappearing; ghosts cannot be clicked. **Hide** still hides. Remembered in the browser |
 | <kbd>H</kbd><kbd>H</kbd> <kbd>H</kbd><kbd>I</kbd> <kbd>H</kbd><kbd>C</kbd> <kbd>I</kbd><kbd>C</kbd> <kbd>H</kbd><kbd>R</kbd> | Revit's keys: hide / isolate the element, hide / isolate its category, show all. <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes |
-| **Cut** (same bar) | **Add cut**: a section plane on the clicked face, keeping what is behind it. **Box cut**: a section box around the element. Drag the orange arrows to move a plane or resize the box; the **Cuts** card under the tools has a slider, **Flip**, **Zoom to** and **Remove** |
+| **Cut** (same bar) | **Add cut**: a section plane on the clicked face, keeping what is behind it. **Box cut**: a section box around the element, turned about the vertical to fit it in plan (a skewed beam, wall or deck; a column or round pier keeps a box square to the axes). Drag the orange arrows to move a plane or resize the box, the round arrow on its top corner to turn it in whole degrees; the **Cuts** card under the tools has a slider, **Flip**, the box's turn in degrees (anticlockwise seen from above), **Zoom to** and **Remove** |
 | **Measure** | **Point to point** (corners within 12 px snap; shows the distance and ΔX ΔY ΔZ), **3-axis laser** (click a surface: its **length** and **width** on a floor, deck or footing, along the nearest edge of the clicked face and square to it, so skewed elements are measured along their own sides; **length** and **height** on a wall; its **thickness** through the element; the **clear** distance straight out to the next surface), **Position** (survey coordinates East, North and elevation, or Revit's internal ones when the model has no shared coordinates). <kbd>Esc</kbd> drops a first point, then stops measuring |
 | Property row (hover, or tap on phones) | **Copy** the value, **Colour by** this parameter, **Filter on value** |
 | **Explode** | From centre, Vertical or By category, 0–100 %, **Reset** |
-| **Filter** | search, Category/Family/Type/Level/Material checkboxes, rules (equals, contains, >, ≥, has value …, combined with all/any), **Isolate / Ghost / Hide matching**, a list of the matching elements |
-| **Colour** | colour by any parameter, with a legend: each value, or a number range. Untick a legend row to hide those elements |
+| **Filter** | search, Category/Family/Type/Level/Material checkboxes, rules (equals, contains, >, ≥, has value …, combined with all/any), **Isolate / Ghost / Hide matching** (Ghost is Isolate with the cube pressed), a list of the matching elements |
+| **Colour** | colour by any parameter, with a legend: each value, or a number range. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
 | **Quantities** | a take-off table along the bottom: elements grouped by any parameters (Category and Type to start), a **Count** and the totals of any parameters (**Sum**, Average, Min or Max), **+ Formula** columns such as `[Volume] * 2400`, **Every element** for one row per element. Counts the elements **Shown** (filter, hide and isolate apply) or **All**. Click a header to sort, a row to highlight and zoom to its elements, the row's buttons to isolate or hide them. **Excel** (.xlsx) and **CSV** download the table. Drag the top edge to resize |
 | **Copy filtered IDs** | comma-separated IDs for Revit's *Select by ID* (elements of linked models are left out) |
 | **Download .glb** | the 3D model as glTF binary, for Blender and other tools |
@@ -115,18 +116,20 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   gzip + base64 round trip, HTML streaming, shared vertices of flat facets, element origins
   and turned elements, shared meshes, and a box 20 km out that keeps its 1234.5 × 16 mm to
   the micrometre. Writes `tests/out/` (cube, synthetic model, a 28,000-element steel hall
-  `stress.html`, `far.html`).
+  `stress.html`, `far.html`, and `turned.html` with skewed elements for the section box).
 - `viewer/test/glb.test.mjs`: the Khronos glTF validator and three's GLTFLoader on those files.
 - `viewer/test/logic.test.mjs`: filter operators, number parsing, explode offsets, colour
   schemes (values, Other, ranges, codes), cut and measure geometry (handle drag, clipping
-  side, Revit axes).
+  side, Revit axes, the turned section box and how far to turn it).
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
   and their errors), CSV for comma and point regions, and the .xlsx zip (CRCs, parts, cells).
 - `viewer/test/viewer.test.mjs` (Playwright, headless Chromium, `file://`): loading, picking,
   explode and exact Reset, every operator, Isolate/Ghost/Hide, search, facets, the list,
   Copy IDs, Download .glb, hide/isolate from the bar and the keys, property row actions,
-  colour by (theme change included), cuts (picking through them, dragging the arrows),
+  colour by (theme change included), the cube (ghosts from the filter, Isolate, the legend and
+  missing colour values; Hide still hides), cuts (picking through them, dragging the arrows,
+  turning the box with its field and its round arrow, Box cut fitted to skewed elements),
   measuring (corner snapping, exploded model, laser hits on element faces), quantities (exact
   totals, the filter, columns, grouping, sorting, rows that isolate or hide, formulas, the
   Excel and CSV downloads, remembered setup, resizing), the layout on desktop and phone (icons,

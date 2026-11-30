@@ -296,6 +296,13 @@
   /* Hide / isolate bar in the tools column */
   #vis { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; font-size: 12.5px; flex-wrap: wrap; align-self: flex-start; max-width: 100%; }
   #vis-text { margin-right: auto; font-weight: 600; font-variant-numeric: tabular-nums; }
+  button.cube {
+    flex: none; width: 30px; height: 30px; margin-left: -4px; padding: 0; display: grid; place-items: center;
+    border: 1px solid transparent; border-radius: 8px; background: none; color: var(--muted); cursor: pointer;
+  }
+  button.cube svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  button.cube:hover { color: var(--ink); background: var(--well); }
+  button.cube[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); }
   button.ghost:disabled { opacity: .45; cursor: default; border-color: var(--line); color: var(--ink); }
 
   /* Actions on a property row: copy, colour by, filter on value */
@@ -365,6 +372,12 @@
   #cut-list input[type="range"] { flex: 1; min-width: 60px; accent-color: #eb6834; }
   #cut-list output { font: 11.5px var(--font-mono); color: var(--muted); min-width: 6.5em; text-align: right; }
   #cut-list .note { margin-right: auto; }
+  #cut-list label.turn { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; color: var(--muted); }
+  #cut-list label.turn svg { width: 15px; height: 15px; flex: none; fill: none; stroke: #eb6834; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  #cut-list label.turn input {
+    width: 5.2em; padding: 3px 4px; border: 1px solid var(--line); border-radius: 6px; background: var(--card-solid);
+    color: var(--ink); font: 12px var(--font-mono); text-align: right;
+  }
   #cut-list button.icon { font-size: 18px; }
 
   /* Measure */
@@ -507,8 +520,9 @@
     <button id="tb-qto" class="tool" type="button" aria-expanded="false" aria-controls="qto" data-icon="table" title="Quantity take-off: a table of counts and totals"><span class="tl">Quantities</span></button>
     <button id="tb-download" class="tool" type="button" data-icon="download" title="Download the 3D model as a .glb file" aria-label="Download .glb"><span class="tl">.glb</span></button>
   </div>
-  <div id="vis" class="card" role="status" hidden>
-    <span id="vis-text"></span>
+  <div id="vis" class="card" hidden>
+    <button id="vis-ghost" class="cube" type="button" aria-pressed="false" data-icon="cube" title="Show what is left out (outside the filter, isolated away, not coloured) as transparent instead of hidden"><span class="sr">Show the rest transparent</span></button>
+    <span id="vis-text" role="status"></span>
     <button id="vis-undo" class="ghost" type="button" data-icon="undo" title="Undo the last hide or isolate (Ctrl+Z)">Undo</button>
     <button id="vis-all" class="ghost" type="button" data-icon="eye" title="Show all hidden elements (HR)">Show all</button>
   </div>

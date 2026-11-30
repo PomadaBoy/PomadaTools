@@ -112,6 +112,56 @@ export function faceEdgeDirection(corners, count, n, p, planeTol = 1e-3) {
   return dir.lengthSq() > 1e-12 ? dir.normalize() : null;
 }
 
+/** Convex hull of plan points (flat [x0, y0, x1, y1, ...]), anticlockwise, as [[x, y], ...]. */
+export function convexHull(flat) {
+  const pts = [];
+  for (let i = 0; i + 1 < flat.length; i += 2) pts.push([flat[i], flat[i + 1]]);
+  pts.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (pts.length < 3) return pts;
+  const cross = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const half = (list) => {
+    const h = [];
+    for (const p of list) {
+      while (h.length >= 2 && cross(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop();
+      h.push(p);
+    }
+    h.pop();
+    return h;
+  };
+  return [...half(pts), ...half(pts.reverse())];
+}
+
+/**
+ * How far to turn a box so that it fits plan points (flat [x, y, ...]) the tightest: the
+ * smallest rectangle around them has a side along an edge of their convex hull. Returns
+ * { angle } in radians in (-45, 45] degrees (a box turned by 90 degrees is the same box), its
+ * area, and the area of the rectangle along the axes.
+ */
+export function bestTurn(flat) {
+  const hull = convexHull(flat);
+  const areaAt = (a) => {
+    const c = Math.cos(a), s = Math.sin(a);
+    let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+    for (const [x, y] of hull) {
+      const u = x * c + y * s, v = -x * s + y * c;
+      u0 = Math.min(u0, u); u1 = Math.max(u1, u); v0 = Math.min(v0, v); v1 = Math.max(v1, v);
+    }
+    return (u1 - u0) * (v1 - v0);
+  };
+  const axisArea = hull.length ? areaAt(0) : 0;
+  let best = { angle: 0, area: axisArea, axisArea };
+  for (let i = 0; i < hull.length; i++) {
+    const [x0, y0] = hull[i], [x1, y1] = hull[(i + 1) % hull.length];
+    if (x0 === x1 && y0 === y1) continue;
+    let a = Math.atan2(y1 - y0, x1 - x0);
+    a -= (Math.PI / 2) * Math.round(a / (Math.PI / 2));       // into [-45, 45] degrees
+    if (a <= -Math.PI / 4 + 1e-12) a += Math.PI / 2;
+    const area = areaAt(a);
+    if (area < best.area - 1e-12) best = { angle: a, area, axisArea };
+  }
+  return best;
+}
+
 /** True when every clipping plane keeps the point (three.js clips negative distances). */
 export function keptBy(planes, p, eps = 1e-4) {
   for (const pl of planes) if (pl.distanceToPoint(p) < -eps) return false;

@@ -15,7 +15,7 @@ import {
 import { colourScheme, valueKey, SLOTS, BINS } from './colour.js';
 import { Cuts } from './cuts.js';
 import { Measure } from './measure.js';
-import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, faceEdgeDirection } from './geom.js';
+import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, faceEdgeDirection, bestTurn } from './geom.js';
 import { buildQto, cellText, toCsv, toSheet, compileFormula, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
@@ -276,7 +276,7 @@ function boundsOf(obj) {
   if (b.isEmpty()) b.setFromObject(model);
   // with a section box, what is left of the model is inside it
   if (cuts.box) {
-    const inside = b.clone().intersect(cuts.box.box);
+    const inside = b.clone().intersect(cuts.boxBounds());
     if (!inside.isEmpty()) return inside;
   }
   return b;
@@ -834,7 +834,12 @@ function setupExplode() {
 
 // ---------- filter ----------
 const filter = emptyFilter();
-let resultMode = 'isolate';     // isolate | ghost | hide
+let resultMode = 'isolate';     // isolate | hide (matching); the filter's "Ghost" is isolate with ghostRest
+// The cube in the visibility bar: what is left out (outside the filter, isolated away, an
+// unticked colour row, no value for the colour) is drawn as a faint ghost instead of hidden.
+// Hidden on purpose (Hide, HH, the filter's Hide matching) stays hidden.
+const GHOST_KEY = 'rte-ghost';
+let ghostRest = (() => { try { return localStorage.getItem(GHOST_KEY) === '1'; } catch { return false; } })();
 let listOrder = [];              // elements sorted for the results list
 const LIST_LIMIT = 300;
 const canonicalName = new Map(); // lower-case parameter name -> name as written in the model
@@ -861,21 +866,24 @@ function applyFilter() {
 const applyFilterSoon = debounce(applyFilter, 120);
 
 // ---------- hide / isolate (on top of the filter) ----------
-// hidden: elements hidden by hand; isolated: when set, only these can show.
-const manual = { hidden: new Set(), isolated: null, undo: [] };
-const handHidden = (e) => manual.hidden.has(e.i) || (manual.isolated != null && !manual.isolated.has(e.i));
+// hidden: elements hidden by hand; off: left out with the colour legend; isolated: when set,
+// only these can show.
+const manual = { hidden: new Set(), off: new Set(), isolated: null, undo: [] };
+const isolatedAway = (e) => manual.isolated != null && !manual.isolated.has(e.i);
+const handHidden = (e) => manual.hidden.has(e.i) || manual.off.has(e.i) || isolatedAway(e);
+/** Coloured by a parameter, and the element has no value for it (grey "(none)"). */
+const colourless = (e) => !!colour.scheme &&
+  (colour.byMesh ? e.meshes.every((m) => meshTone.get(m) === 'none') : e.tone === 'none');
 
-/** Shows, hides and ghosts every element from the filter result and the hand-made hide / isolate. */
+/** Shows, hides and ghosts every element from the filter result, colour and the hand-made hide / isolate. */
 function applyVisibility() {
   const active = filterActive(filter);
   for (const e of elements) {
     let shown = true, ghost = false;
-    if (active) {
-      if (resultMode === 'isolate') shown = e.match;
-      else if (resultMode === 'ghost') ghost = !e.match;
-      else shown = !e.match;
-    }
-    if (handHidden(e)) { shown = false; ghost = false; }
+    if (manual.hidden.has(e.i) || (active && resultMode === 'hide' && e.match)) shown = false;
+    else if ((active && resultMode === 'isolate' && !e.match) || isolatedAway(e) || manual.off.has(e.i)) {
+      if (ghostRest) ghost = true; else shown = false;
+    } else if (ghostRest && colourless(e)) ghost = true;
     const repaint = ghost !== e.ghost;
     e.shown = shown;
     e.ghost = ghost;
@@ -896,12 +904,18 @@ function applyVisibility() {
 }
 
 function remember() {
-  manual.undo.push({ hidden: new Set(manual.hidden), isolated: manual.isolated && new Set(manual.isolated) });
+  manual.undo.push({ hidden: new Set(manual.hidden), off: new Set(manual.off), isolated: manual.isolated && new Set(manual.isolated) });
   if (manual.undo.length > 50) manual.undo.shift();
 }
 function hideElements(list) {
   remember();
   for (const e of list) manual.hidden.add(e.i);
+  applyVisibility();
+}
+/** Unticked in the colour legend: hidden, or a ghost with the cube on. */
+function leaveOut(list) {
+  remember();
+  for (const e of list) manual.off.add(e.i);
   applyVisibility();
 }
 function isolateElements(list) {
@@ -913,13 +927,14 @@ function isolateElements(list) {
 /** Makes hand-hidden elements visible again (the filter still applies). */
 function revealElements(list) {
   remember();
-  for (const e of list) { manual.hidden.delete(e.i); manual.isolated?.add(e.i); }
+  for (const e of list) { manual.hidden.delete(e.i); manual.off.delete(e.i); manual.isolated?.add(e.i); }
   applyVisibility();
 }
 function showAll() {
-  if (!manual.hidden.size && !manual.isolated) return;
+  if (!manual.hidden.size && !manual.off.size && !manual.isolated) return;
   remember();
   manual.hidden.clear();
+  manual.off.clear();
   manual.isolated = null;
   applyVisibility();
 }
@@ -927,15 +942,42 @@ function undoVisibility() {
   const last = manual.undo.pop();
   if (!last) return;
   manual.hidden = last.hidden;
+  manual.off = last.off;
   manual.isolated = last.isolated;
   applyVisibility();
 }
 
+function setGhostRest(on) {
+  ghostRest = on;
+  try { localStorage.setItem(GHOST_KEY, on ? '1' : '0'); } catch { /* private window */ }
+  renderFilterMode();
+  applyVisibility();
+}
+/** The filter's Isolate / Ghost / Hide matching buttons: Ghost is Isolate with the cube on. */
+const filterMode = () => (resultMode === 'isolate' && ghostRest ? 'ghost' : resultMode);
+function renderFilterMode() {
+  for (const b of document.querySelectorAll('#f-mode button')) b.setAttribute('aria-pressed', String(b.dataset.mode === filterMode()));
+}
+
 function renderVisibility() {
-  const h = manual.hidden.size, iso = manual.isolated;
+  const iso = manual.isolated;
+  const offOnly = [...manual.off].filter((i) => !manual.hidden.has(i)).length;
+  const h = manual.hidden.size + (ghostRest ? 0 : offOnly);
   const n = (k) => `${k} element${k === 1 ? '' : 's'}`;
-  $('#vis').hidden = !h && !iso;
-  $('#vis-text').textContent = [iso && `Isolated: ${n(iso.size)}`, h && `Hidden: ${n(h)}`].filter(Boolean).join(' · ');
+  const handMade = manual.hidden.size + manual.off.size > 0 || !!iso;
+  const active = filterActive(filter);
+  $('#vis').hidden = !handMade && !active && !colour.scheme;
+  const matching = active ? elements.filter((e) => e.match).length : 0;
+  $('#vis-text').textContent = [
+    active && `Filter: ${matching} of ${elements.length}`,
+    colour.scheme && `Colour: ${resolveName(colour.field.trim())}`,
+    iso && `Isolated: ${n(iso.size)}`,
+    h && `Hidden: ${n(h)}`,
+    ghostRest && offOnly && `Transparent: ${n(offOnly)}`,
+  ].filter(Boolean).join(' · ');
+  $('#vis-ghost').setAttribute('aria-pressed', String(ghostRest));
+  $('#vis-all').hidden = !handMade;
+  $('#vis-undo').hidden = !handMade && !manual.undo.length;
   $('#vis-undo').disabled = !manual.undo.length;
 }
 
@@ -950,7 +992,7 @@ const SCOPES = [
 const alike = (e, scope) => elements.filter((x) => SCOPES.find((s) => s.id === scope).like(x, e));
 const CUT_OPTIONS = [
   { id: 'plane', label: 'Add cut', title: 'A section plane on the clicked face; drag the arrow to move it' },
-  { id: 'box', label: 'Box cut', title: 'A section box around this element; drag the arrows to resize it' },
+  { id: 'box', label: 'Box cut', title: 'A section box around this element, turned to fit it in plan; drag the arrows to resize it, the round arrow to turn it' },
 ];
 function runScope(action, scope, e) {
   if (action === 'cut') { if (scope === 'box') boxCut(e); else planeCut(e); return; }
@@ -1076,6 +1118,7 @@ function setupPick() {
   renderer.domElement.addEventListener('wheel', () => closePickMenu(), { passive: true });
   $('#vis-undo').addEventListener('click', undoVisibility);
   $('#vis-all').addEventListener('click', showAll);
+  $('#vis-ghost').addEventListener('click', () => setGhostRest(!ghostRest));
 }
 
 function renderList() {
@@ -1183,11 +1226,15 @@ function setupFilter() {
   search.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') applyFilter(); });
   for (const b of document.querySelectorAll('#f-mode button')) {
     b.addEventListener('click', () => {
-      resultMode = b.dataset.mode;
-      for (const x of document.querySelectorAll('#f-mode button')) x.setAttribute('aria-pressed', String(x === b));
+      // Ghost is Isolate with the rest transparent: the same as the cube in the visibility bar
+      resultMode = b.dataset.mode === 'hide' ? 'hide' : 'isolate';
+      if (b.dataset.mode !== 'hide') ghostRest = b.dataset.mode === 'ghost';
+      try { localStorage.setItem(GHOST_KEY, ghostRest ? '1' : '0'); } catch { /* private window */ }
+      renderFilterMode();
       applyFilter();
     });
   }
+  renderFilterMode();
   $('#f-add').addEventListener('click', () => {
     filter.rules.push({ name: '', op: 'eq', value: '' });
     renderRules();
@@ -1263,11 +1310,45 @@ function planeCut(e) {
 
 /** Box cut: a section box a little bigger than the element, and the view fitted to it. */
 function boxCut(e) {
-  const b = e.box0.clone().translate(e.offset);
-  b.expandByScalar(Math.max(b.getSize(new THREE.Vector3()).length() * 0.05, 0.05));
-  cuts.setBox(b);
-  fit(b);
+  const { box, angle } = fittedBox(e);
+  box.expandByScalar(Math.max(box.getSize(new THREE.Vector3()).length() * 0.05, 0.05));
+  cuts.setBox(box, angle);
+  fit(cuts.boxBounds());
 }
+
+/**
+ * The box around an element where it is drawn now, turned about the vertical to fit it the
+ * tightest in plan (a skewed beam or wall, a bridge deck). An element that a box square to the
+ * axes fits nearly as well (a column, a round pier) gets that one: { box (in the turned frame), angle }.
+ */
+const TURN_GAIN = 0.97;   // turn only when the box's plan gets at least 3% smaller
+function fittedBox(e) {
+  const square = { box: e.box0.clone().translate(e.offset), angle: 0 };
+  let n = 0;
+  for (const m of e.meshes) n += m.geometry.attributes.position.count;
+  if (n < 3) return square;
+  const world = new Float64Array(n * 3), plan = new Float64Array(n * 2);
+  const v = new THREE.Vector3();
+  let k = 0;
+  for (const m of e.meshes) {
+    m.updateWorldMatrix(true, false);
+    const pos = m.geometry.attributes.position;
+    for (let i = 0; i < pos.count; i++, k++) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      world[3 * k] = v.x; world[3 * k + 1] = v.y; world[3 * k + 2] = v.z;
+      plan[2 * k] = v.x; plan[2 * k + 1] = -v.z;   // Revit x, y: anticlockwise seen from above
+    }
+  }
+  const t = bestTurn(plan);
+  if (!(t.area < t.axisArea * TURN_GAIN)) return square;
+  const back = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -t.angle);
+  const box = new THREE.Box3();
+  for (let i = 0; i < n; i++) box.expandByPoint(v.set(world[3 * i], world[3 * i + 1], world[3 * i + 2]).applyQuaternion(back));
+  return { box, angle: t.angle };
+}
+
+/** Degrees with up to two decimals, for the box's turn field. */
+const degrees = (a) => Math.round(THREE.MathUtils.radToDeg(a) * 100) / 100;
 
 let cutsKey = '';
 function renderCuts() {
@@ -1283,7 +1364,9 @@ function renderCuts() {
       `<input type="range" min="${-range}" max="${range}" step="0.01" value="${item.offset}" aria-label="Move cut ${n + 1}">` +
       `<output></output><button type="button" class="ghost" data-a="flip" title="Keep the other side">Flip</button>` +
       `<button type="button" class="icon" data-a="remove" title="Remove this cut" aria-label="Remove cut ${n + 1}">×</button></li>`).join('') +
-      (cuts.box ? '<li data-id="box"><span class="cl">Box</span><span class="note">Drag the arrows to resize</span>' +
+      (cuts.box ? '<li data-id="box"><span class="cl">Box</span>' +
+        '<label class="turn" title="Turn the box about the vertical, anticlockwise seen from above. Or drag the round arrow on its top corner; the straight arrows resize it.">' +
+        `${ICONS.turn}<input type="number" step="1" min="-180" max="180" aria-label="Turn the section box, degrees"><span>°</span></label>` +
         '<button type="button" class="ghost" data-a="fit">Zoom to</button>' +
         '<button type="button" class="icon" data-a="remove" title="Remove the section box" aria-label="Remove the section box">×</button></li>' : '');
   }
@@ -1292,6 +1375,10 @@ function renderCuts() {
     const input = li.querySelector('input');
     if (document.activeElement !== input) input.value = String(item.offset);
     li.querySelector('output').textContent = `${item.offset >= 0 ? '+' : '−'}${metres(Math.abs(item.offset))} m`;
+  }
+  if (cuts.box) {
+    const turn = list.querySelector('li[data-id="box"] input');
+    if (document.activeElement !== turn) turn.value = String(degrees(cuts.box.angle));
   }
   $('#cut-count').textContent = cuts.count ? `${cuts.count}` : '';
 }
@@ -1303,6 +1390,7 @@ function setupCuts() {
     const li = ev.target.closest('li');
     const item = li && itemOf(li);
     if (item?.kind === 'plane') cuts.setOffset(item, Number(ev.target.value));
+    else if (item?.kind === 'box' && ev.target.value.trim() !== '') cuts.setBoxAngle(THREE.MathUtils.degToRad(Number(ev.target.value)));
   });
   list.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-a]');
@@ -1310,7 +1398,7 @@ function setupCuts() {
     if (!item) return;
     if (b.dataset.a === 'remove') cuts.remove(item);
     else if (b.dataset.a === 'flip') cuts.flip(item);
-    else if (b.dataset.a === 'fit') fit(item.box);
+    else if (b.dataset.a === 'fit') fit(cuts.boxBounds());
   });
   $('#cut-clear').addEventListener('click', () => cuts.clear());
 }
@@ -1559,6 +1647,7 @@ function applyColour() {
     });
   }
   colour.tones = readTones();
+  applyVisibility();   // with the cube on, elements without a value are ghosts
   for (const e of elements) paint(e);
   renderLegend();
 }
@@ -1656,7 +1745,7 @@ function setupColour() {
     if (!cb) return;
     const i = Number(cb.dataset.entry);
     const group = elements.filter((e) => e.colourEntries?.includes(i));
-    if (cb.checked) revealElements(group); else hideElements(group);
+    if (cb.checked) revealElements(group); else leaveOut(group);
   });
   renderLegend();
 }
@@ -2138,9 +2227,9 @@ window.viewer = {
   })),
   state: () => ({
     explode: { mode: explode.mode, amount: explode.f, animating: !!explode.anim },
-    filterActive: filterActive(filter), resultMode,
+    filterActive: filterActive(filter), resultMode: filterMode(), ghostRest,
     selected: selected ? selected.userData.id : null,
-    hidden: manual.hidden.size, isolated: manual.isolated ? manual.isolated.size : null, undo: manual.undo.length,
+    hidden: new Set([...manual.hidden, ...manual.off]).size, off: manual.off.size, isolated: manual.isolated ? manual.isolated.size : null, undo: manual.undo.length,
     colour: colour.scheme ? {
       field: resolveName(colour.field.trim()), kind: colour.scheme.kind, canRange: colour.scheme.canRange,
       entries: colour.scheme.entries.map(({ label, tone, count }) => ({ label, tone, count })),
@@ -2148,7 +2237,10 @@ window.viewer = {
     } : null,
     cuts: {
       planes: cuts.items.map((i) => ({ offset: i.offset, normal: i.normal.toArray(), constant: i.plane.constant })),
+      // the box in its own frame, and its turn in degrees (anticlockwise seen from above)
       box: cuts.box ? [cuts.box.box.min.toArray(), cuts.box.box.max.toArray()] : null,
+      boxAngle: cuts.box ? THREE.MathUtils.radToDeg(cuts.box.angle) : null,
+      boxPlanes: cuts.box ? cuts.box.planes.map((p) => ({ normal: p.normal.toArray(), constant: p.constant })) : null,
     },
     measure: { active: mState.active, mode: mState.mode, first: !!mState.first },
   }),
@@ -2181,10 +2273,12 @@ window.viewer = {
       return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
     };
     cuts.items.forEach((i) => out.push({ kind: 'plane', at: scr(i.handle) }));
-    cuts.box?.handles.forEach((h) => {
-      const { axis, side } = h.userData.grab.userData.handle;
-      out.push({ kind: 'box', axis, side, at: scr(h) });
-    });
+    if (cuts.box) {
+      for (const h of [...cuts.box.handles, cuts.box.turn]) {
+        const { axis, side } = h.userData.grab.userData.handle;
+        out.push({ kind: 'box', axis, side, at: scr(h) });
+      }
+    }
     return out;
   },
   /** Screen position (client px) of an element's current centre. */

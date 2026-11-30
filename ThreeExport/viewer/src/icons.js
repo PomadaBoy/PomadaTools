@@ -22,6 +22,10 @@ export const ICONS = {
   zoom: svg('<circle cx="10.5" cy="10.5" r="6"/><path d="m20 20-5.2-5.2M10.5 8v5M8 10.5h5"/>'),
   chevron: svg('<path d="m6 9 6 6 6-6"/>'),
   undo: svg('<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>'),
+  // a box drawn with its hidden edges: see-through
+  cube: svg('<path d="M12 3.5 4.5 7.8v8.4l7.5 4.3 7.5-4.3V7.8z"/><path d="M4.5 7.8 12 12l7.5-4.2M12 12v8.5"/><path d="M4.5 16.2 12 12" stroke-dasharray="1.6 1.8" opacity=".6"/>'),
+  // a turning arrow
+  turn: svg('<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3"/><path d="M19.8 3.8v3.6h-3.6"/>'),
   eye: svg('<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/>'),
 };
 
