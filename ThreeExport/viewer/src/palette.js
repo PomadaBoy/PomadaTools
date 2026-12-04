@@ -1,0 +1,12 @@
+// The Palette tab of the legend's colour picker: print-ink style colours, uncoated look.
+// Twelve ink families (columns) in five shades (rows: pale, light, the ink, deep, dark),
+// then a row of warm and cool greys. Made in OKLCH so each row has an even lightness.
+export const PALETTE_COLUMNS = 12;
+export const PALETTE = [
+  ['Pale yellow', '#f9f0bd'], ['Pale marigold', '#fee0bb'], ['Pale orange', '#fed4bd'], ['Pale warm red', '#fecbc0'], ['Pale rubine', '#f7bec7'], ['Pale rhodamine', '#f7c4db'], ['Pale purple', '#e2c4e6'], ['Pale violet', '#cdc3ec'], ['Pale reflex blue', '#b5c6ef'], ['Pale process blue', '#b8d8f1'], ['Pale teal', '#b8ded7'], ['Pale green', '#bce0c0'],
+  ['Light yellow', '#fae989'], ['Light marigold', '#fec985'], ['Light orange', '#ffaf81'], ['Light warm red', '#fd9a87'], ['Light rubine', '#e58598'], ['Light rhodamine', '#e892bb'], ['Light purple', '#c490cc'], ['Light violet', '#a08dd3'], ['Light reflex blue', '#7790d7'], ['Light process blue', '#7ab4e1'], ['Light teal', '#79c1b5'], ['Light green', '#83c38c'],
+  ['Yellow', '#f9e034'], ['Marigold', '#fea91e'], ['Orange', '#f67f2f'], ['Warm red', '#eb5e45'], ['Rubine', '#c33a61'], ['Rhodamine', '#cd5394'], ['Purple', '#9c52a8'], ['Violet', '#6d4cad'], ['Reflex blue', '#334db0'], ['Process blue', '#2288c6'], ['Teal', '#079b8b'], ['Green', '#369e4e'],
+  ['Deep yellow', '#d0b808'], ['Deep marigold', '#cf8700'], ['Deep orange', '#c75e07'], ['Deep warm red', '#bb3d28'], ['Deep rubine', '#951641'], ['Deep rhodamine', '#a03370'], ['Deep purple', '#74327f'], ['Deep violet', '#4b2b82'], ['Deep reflex blue', '#192b82'], ['Deep process blue', '#016398'], ['Deep teal', '#027367'], ['Deep green', '#117731'],
+  ['Dark yellow', '#a89621'], ['Dark marigold', '#a36900'], ['Dark orange', '#974608'], ['Dark warm red', '#8a2a1a'], ['Dark rubine', '#670328'], ['Dark rhodamine', '#73204e'], ['Dark purple', '#4e1c56'], ['Dark violet', '#2d1455'], ['Dark reflex blue', '#0d1a5c'], ['Dark process blue', '#00446a'], ['Dark teal', '#015148'], ['Dark green', '#03541e'],
+  ['Warm grey 1', '#e3ddd6'], ['Warm grey 2', '#c3bdb6'], ['Warm grey 3', '#a39d97'], ['Warm grey 4', '#857f79'], ['Warm grey 5', '#68625c'], ['Warm grey 6', '#47413c'], ['Cool grey 1', '#d8dfe6'], ['Cool grey 2', '#b8bec5'], ['Cool grey 3', '#999fa6'], ['Cool grey 4', '#7b8187'], ['Cool grey 5', '#5e646a'], ['Cool grey 6', '#3e4349'],
+].map(([name, hex]) => ({ name, hex }));

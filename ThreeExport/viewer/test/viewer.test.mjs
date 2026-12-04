@@ -507,7 +507,7 @@ test('Colour by: values, every one coloured, number range, material per part, le
   assert.match(await page.textContent('#c-note'), /^10 values, each with its own colour/);
   assert.equal(await page.locator('#c-legend details').count(), 0);
   // each legend swatch is the colour drawn
-  for (const [i, e] of s.entries.entries()) assert.equal(await page.inputValue(`#c-legend input[data-colour="${i}"]`), s.tones[e.tone]);
+  for (const [i, e] of s.entries.entries()) assert.equal(await swatchHex(page, i), s.tones[e.tone]);
   await checkColours();
 
   // materials colour each part: the floors' ceramic top differs from the concrete body
@@ -552,8 +552,128 @@ test('Colour by: values, every one coloured, number range, material per part, le
   await page.close();
 });
 
+/** The colour shown on legend swatch i, as '#rrggbb'. */
+const swatchHex = (page, i) => page.evaluate((i) => {
+  const m = getComputedStyle(document.querySelector(`#c-legend button[data-colour="${i}"]`)).backgroundColor.match(/\d+/g);
+  return `#${m.slice(0, 3).map((v) => Number(v).toString(16).padStart(2, '0')).join('')}`;
+}, i);
+
+test('Colour by: the picker: Palette first, one click; Custom with the full picker, hex and RGB; keys', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Category"]');
+  const s = (await state(page)).colour;
+  const first = s.entries[0];
+  assert.ok(await page.isHidden('#cpick'));
+
+  // a swatch opens the picker on the Palette tab, named after the row
+  await page.click('#c-legend button[data-colour="0"]');
+  assert.ok(await page.isVisible('#cpick'));
+  assert.equal(await page.textContent('#cp-title'), first.label);
+  assert.equal(await page.getAttribute('#c-legend button[data-colour="0"]', 'aria-expanded'), 'true');
+  assert.equal(await page.getAttribute('#cp-t-pal', 'aria-selected'), 'true');
+  assert.ok(await page.isVisible('#cp-grid'));
+  assert.ok(await page.isHidden('#cp-own'));
+  assert.equal(await page.locator('#cp-grid button').count(), 72);
+  assert.equal(await page.textContent('#cp-name'), 'Custom colour');   // the viewer's blue is not in the palette
+  // the picker stays on screen, below the swatch
+  const sw = await page.locator('#c-legend button[data-colour="0"]').boundingBox();
+  const box = await page.locator('#cpick').boundingBox();
+  assert.ok(box.y >= sw.y + sw.height && box.y + box.height <= 800 && box.x >= 0 && box.x + box.width <= 1280, JSON.stringify(box));
+
+  // pointing at a colour names it; one click colours the row and closes the picker
+  await page.hover('#cp-grid button[aria-label="Rubine"]');
+  assert.equal(await page.textContent('#cp-name'), 'Rubine');
+  const rubine = await page.getAttribute('#cp-grid button[aria-label="Rubine"]', 'data-hex');
+  await page.click('#cp-grid button[aria-label="Rubine"]');
+  assert.ok(await page.isHidden('#cpick'));
+  assert.equal((await state(page)).colour.picked[first.label], rubine);
+  assert.equal(await swatchHex(page, 0), rubine);
+  await page.waitForFunction((c) => window.viewer.elements().some((e) => e.colours.includes(c)), rubine);   // drawn on the next frame
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.colour), '0', 'the focus is back on the swatch');
+
+  // again: the colour in use is marked and named
+  await page.click('#c-legend button[data-colour="0"]');
+  assert.equal(await page.getAttribute('#cp-grid button[aria-label="Rubine"]', 'aria-pressed'), 'true');
+  assert.equal(await page.textContent('#cp-name'), 'Rubine');
+  // the same swatch again closes it
+  await page.click('#c-legend button[data-colour="0"]');
+  assert.ok(await page.isHidden('#cpick'));
+
+  // Custom: clicking the tab opens the browser's own picker at once (counted here, not opened)
+  await page.evaluate(() => { window.shownPickers = 0; HTMLInputElement.prototype.showPicker = function () { window.shownPickers++; }; });
+  await page.click('#c-legend button[data-colour="0"]');
+  await page.click('#cp-t-own');
+  assert.equal(await page.evaluate(() => window.shownPickers), 1);
+  assert.equal(await page.getAttribute('#cp-t-own', 'aria-selected'), 'true');
+  assert.ok(await page.isVisible('#cp-own'));
+  assert.ok(await page.isHidden('#cp-grid'));
+  assert.equal(await page.inputValue('#cp-input'), rubine);
+  await page.locator('#cp-input').fill('#ff00ff');
+  await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#ff00ff')));
+  assert.equal(await page.inputValue('#cp-hex'), '#ff00ff');
+  assert.equal(await page.inputValue('#cp-rgb'), '255 0 255');
+  assert.equal(await swatchHex(page, 0), '#ff00ff');
+  // a typed code applies as soon as it is whole; Revit's RGB too
+  await page.fill('#cp-hex', '#12');
+  assert.equal(await page.getAttribute('#cp-hex', 'aria-invalid'), '');
+  assert.equal((await state(page)).colour.picked[first.label], '#ff00ff');
+  await page.fill('#cp-hex', '2a9d8f');
+  await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#2a9d8f')));
+  assert.equal(await page.getAttribute('#cp-hex', 'aria-invalid'), null);
+  assert.equal(await page.inputValue('#cp-rgb'), '42 157 143');
+  await page.fill('#cp-rgb', '200, 16, 46');
+  await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#c8102e')));
+  assert.equal(await page.inputValue('#cp-rgb'), '200, 16, 46', 'the box being typed in is left alone');
+  assert.equal(await page.inputValue('#cp-hex'), '#c8102e');
+  assert.equal(await page.textContent('#cp-name'), 'Custom colour');
+
+  // Esc closes the picker only: the colour stays, and the swatch has the focus
+  await page.press('#cp-rgb', 'Escape');
+  assert.ok(await page.isHidden('#cpick'));
+  assert.equal(await page.evaluate(() => document.activeElement?.dataset.colour), '0');
+  assert.equal((await state(page)).colour.picked[first.label], '#c8102e');
+  // a click elsewhere closes it too
+  await page.click('#c-legend button[data-colour="1"]');
+  assert.equal(await page.textContent('#cp-title'), s.entries[1].label);
+  await page.mouse.click(900, 400);
+  assert.ok(await page.isHidden('#cpick'));
+
+  // keys: Enter opens on the Palette tab, arrows move, Enter picks
+  await page.focus('#c-legend button[data-colour="1"]');
+  await page.keyboard.press('Enter');
+  assert.ok(await page.isVisible('#cpick'));
+  assert.equal(await page.getAttribute('#cp-t-pal', 'aria-selected'), 'true', 'Palette first every time');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Pale yellow');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement?.getAttribute('aria-label')), 'Marigold');
+  assert.equal(await page.textContent('#cp-name'), 'Marigold');
+  const marigold = await page.evaluate(() => document.activeElement.dataset.hex);
+  await page.keyboard.press('Enter');
+  assert.ok(await page.isHidden('#cpick'));
+  assert.equal((await state(page)).colour.picked[s.entries[1].label], marigold);
+
+  // changing what is coloured closes an open picker
+  await page.click('#c-legend button[data-colour="0"]');
+  await page.click('#c-quick [data-field="Level"]');
+  assert.ok(await page.isHidden('#cpick'));
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('Colour by: pick your own colours; remembered, kept in views, Reset colours', async () => {
   const { page, errors } = await open();
+  // the browser's own picker is not opened in the tests
+  await page.evaluate(() => { HTMLInputElement.prototype.showPicker = () => {}; });
+  /** Colour legend row i through the picker's Custom tab. */
+  const setColour = async (i, hex) => {
+    await page.click(`#c-legend button[data-colour="${i}"]`);
+    await page.click('#cp-t-own');
+    await page.locator('#cp-input').fill(hex);
+    await page.keyboard.press('Escape');
+  };
   await page.click('#tb-colour');
   await page.click('#c-quick [data-field="Category"]');
   let s = (await state(page)).colour;
@@ -568,7 +688,7 @@ test('Colour by: pick your own colours; remembered, kept in views, Reset colours
   assert.ok(await page.isHidden('#c-reset'));
 
   // a colour picked in the legend is drawn at once
-  await page.locator('#c-legend input[data-colour="0"]').fill('#ff00ff');
+  await setColour(0, '#ff00ff');
   await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#ff00ff')));
   assert.deepEqual(await drawn(first.label), ['#ff00ff']);
   s = (await state(page)).colour;
@@ -584,7 +704,7 @@ test('Colour by: pick your own colours; remembered, kept in views, Reset colours
   await page.press('#v-name', 'Enter');
   assert.deepEqual((await page.evaluate(() => window.viewer.capture())).colour.colours, { [first.label]: '#ff00ff' });
   // (on a wide screen both cards stay open)
-  await page.locator('#c-legend input[data-colour="0"]').fill('#00ff00');
+  await setColour(0, '#00ff00');
   await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#00ff00')));
   await page.click('#v-list [data-a="go"]');
   await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#ff00ff')));
@@ -596,7 +716,7 @@ test('Colour by: pick your own colours; remembered, kept in views, Reset colours
   await page.click('#tb-colour');
   await page.click('#c-quick [data-field="Category"]');
   assert.deepEqual(await drawn(first.label), ['#00ff00']);
-  assert.equal(await page.inputValue('#c-legend input[data-colour="0"]'), '#00ff00');
+  assert.equal(await swatchHex(page, 0), '#00ff00');
 
   // Reset colours: the viewer's own again, and forgotten
   await page.click('#c-reset');
@@ -1599,6 +1719,34 @@ test('model information folds away to the title, remembered; folded at first on 
   assert.ok(await phone.isHidden('#doc-meta'), 'phones: folded at first');
   assert.equal(await phone.textContent('#doc-title'), 'Sintetički model');
   await phone.close();
+});
+
+test('phones: the colour picker fits on the screen and a tap picks a colour', async () => {
+  const ctx = await browser.newContext({ ...devices['iPhone 13'], reducedMotion: 'reduce' });
+  const page = await ctx.newPage();
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.route(/^https?:/, (route) => route.abort());
+  await page.goto(pathToFileURL(html).href);
+  await page.waitForSelector('#status', { state: 'hidden' });
+  await page.tap('#tb-colour');
+  await page.tap('#c-quick [data-field="Category"]');
+  const n = (await state(page)).colour.entries.length;
+  const last = n - 1;
+  await page.tap(`#c-legend button[data-colour="${last}"]`);   // the legend scrolls it into view
+  await page.waitForTimeout(150);
+  assert.ok(await page.isVisible('#cpick'), 'still open after the legend scrolled the swatch into view');
+  const vp = page.viewportSize();
+  const box = await page.locator('#cpick').boundingBox();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= vp.width && box.y + box.height <= vp.height, JSON.stringify(box));
+  const cell = await page.locator('#cp-grid button').first().boundingBox();
+  assert.ok(cell.width >= 20, `palette cells ${cell.width}px wide`);
+  await page.tap('#cp-grid button[aria-label="Process blue"]');
+  assert.ok(await page.isHidden('#cpick'));
+  const label = (await state(page)).colour.entries[last].label;
+  assert.ok((await state(page)).colour.picked[label]);
+  assert.deepEqual(errors, []);
+  await ctx.close();
 });
 
 test('phones: the inspect sheet closes with ×, a swipe down and the Back button; × stays in view', async () => {

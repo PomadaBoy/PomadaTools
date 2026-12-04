@@ -155,7 +155,8 @@ test('explode offsets', () => {
 });
 
 // ---------- colour by parameter ----------
-import { colourScheme, valueKey, numberOf, formatBound, extraColour, cleanHex, SLOTS, BINS, MAX_VALUES, OTHER, NOT_A_NUMBER } from '../src/colour.js';
+import { colourScheme, valueKey, numberOf, formatBound, extraColour, cleanHex, parseColour, rgbText, SLOTS, BINS, MAX_VALUES, OTHER, NOT_A_NUMBER } from '../src/colour.js';
+import { PALETTE, PALETTE_COLUMNS } from '../src/palette.js';
 
 const tones = (s) => s.entries.map((e) => e.tone);
 const labels = (s) => s.entries.map((e) => e.label);
@@ -228,6 +229,34 @@ test('cleanHex: only #rrggbb', () => {
   assert.equal(cleanHex('#FF00aa'), '#ff00aa');
   assert.equal(cleanHex(' #123456 '), '#123456');
   for (const v of ['#fff', 'red', '#12345g', '', null, 5, 'url(x)']) assert.equal(cleanHex(v), null, String(v));
+});
+
+test('parseColour: hex with or without #, short hex, RGB as Revit shows it', () => {
+  for (const [v, want] of [
+    ['#3A7BD5', '#3a7bd5'], ['3a7bd5', '#3a7bd5'], [' #37d ', '#3377dd'],
+    ['58 123 213', '#3a7bd5'], ['58, 123, 213', '#3a7bd5'], ['58;123;213', '#3a7bd5'], ['rgb(58, 123, 213)', '#3a7bd5'], ['0 0 0', '#000000'],
+  ]) assert.equal(parseColour(v), want, v);
+  for (const v of ['', 'red', '#12', '#1234', '256 0 0', '1 2', '1 2 3 4', null]) assert.equal(parseColour(v), null, String(v));
+  // the Hex box takes only hex, the RGB box only RGB: "123" is not #112233 there
+  assert.equal(parseColour('123', 'rgb'), null);
+  assert.equal(parseColour('58 123 213', 'hex'), null);
+  assert.equal(parseColour('abc', 'hex'), '#aabbcc');
+  assert.equal(rgbText('#3a7bd5'), '58 123 213');
+});
+
+test('palette: twelve ink families in five shades, then greys; all different, named', () => {
+  assert.equal(PALETTE_COLUMNS, 12);
+  assert.equal(PALETTE.length, PALETTE_COLUMNS * 6);
+  for (const p of PALETTE) assert.match(p.hex, /^#[0-9a-f]{6}$/);
+  assert.equal(new Set(PALETTE.map((p) => p.hex)).size, PALETTE.length);
+  assert.equal(new Set(PALETTE.map((p) => p.name)).size, PALETTE.length);
+  // a column is one ink: pale (light) at the top to dark at the bottom
+  const lum = (h) => { const [r, g, b] = [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+  for (let c = 0; c < PALETTE_COLUMNS; c++) {
+    const col = [0, 1, 2, 3, 4].map((r) => PALETTE[r * PALETTE_COLUMNS + c].hex);
+    for (let r = 1; r < 5; r++) assert.ok(lum(col[r]) < lum(col[r - 1]), `column ${c}: ${col.join(' ')}`);
+  }
+  assert.equal(PALETTE[2 * PALETTE_COLUMNS + 4].name, 'Rubine');
 });
 
 test('several values per element (materials) count each element once', () => {

@@ -41,7 +41,7 @@ Colours come from the materials, not from view overrides.
 | Property row (hover, or tap on phones) | **Copy** the value, **Colour by** this parameter, **Filter on value** |
 | **Explode** | From centre, Vertical or By category, 0–100 %, **Reset** |
 | **Filter** | search, Category/Family/Type/Level/Material checkboxes, rules (equals, contains, >, ≥, has value …, combined with all/any), **Isolate / Ghost / Hide matching** (Ghost is Isolate with the cube pressed), a list of the matching elements |
-| **Colour** | colour by any parameter, with a legend: each value, or a number range. Click a colour in the legend to pick your own; **Reset colours** goes back to the viewer's. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
+| **Colour** | colour by any parameter, with a legend: each value, or a number range. Click a colour in the legend to pick your own: **Palette** (72 print-ink colours, one click) or **Custom** (the browser's full colour picker, or a Hex or RGB code); **Reset colours** goes back to the viewer's. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
 | **Quantities** | a take-off table along the bottom: elements grouped by any parameters (Category and Type to start), a **Count** and the totals of any parameters (**Sum**, Average, Min or Max), **+ Formula** columns such as `[Volume] * 2400`, **Every element** for one row per element. Counts the elements **Shown** (filter, hide and isolate apply) or **All**. Click a header to sort, a row to highlight and zoom to its elements, the row's buttons to isolate or hide them. **Excel** (.xlsx) and **CSV** download the table. Drag the top edge to resize |
 | **Copy filtered IDs** | comma-separated IDs for Revit's *Select by ID* (elements of linked models are left out) |
 | **Views** | **Save view** keeps what is shown now under a name: the camera, Explode, the filter, the cube, Colour by, hide and isolate, cuts and the section box, measurements, the selected element and the Quantities table. Click a view to go back to it; **Update** replaces it with what is shown now; **Whole model** clears everything. **Save file** writes a copy of the page with the views in it, which opens as you leave it now: send that file and whoever opens it sees the same. Chrome and Edge ask where to save it (pick the same file to replace it); other browsers download it. Views not saved in the file yet are lost when the page is closed: the browser asks first |
@@ -91,7 +91,14 @@ ghosted and cut-away parts.
 **Colour** gives every value its own colour: the 8 most common get the palette, which is
 checked for colour-blind readers, and the others get generated colours (hues spread around
 the colour wheel at three lightness levels, so neighbours in the legend differ). With many
-values some look alike: click a colour in the legend to pick your own. Picked colours are
+values some look alike: click a colour in the legend to pick your own. The picker opens on
+**Palette**: 72 colours in the style of printing inks (uncoated look), twelve ink families
+(yellow, marigold, orange, warm red, rubine, rhodamine, purple, violet, reflex blue, process
+blue, teal, green) in five shades each, plus warm and cool greys; point at one to see its
+name, click to use it. They are the viewer's own colours made in OKLCH, not a licensed
+colour library such as PANTONE. **Custom** opens the browser's full colour picker and takes
+a Hex code (`#3a7bd5`, `3a7bd5`, `#37d`) or RGB as Revit's colour dialog shows it
+(`58 123 213`, commas allowed). Picked colours are
 remembered in the browser for every file (the same parameter and value get the same colour)
 and kept in saved views; **Reset colours** forgets them. Past 250 values the least common
 fold into grey "Other". Elements with no value are light grey. Material
@@ -124,7 +131,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   `stress.html`, `far.html`, and `turned.html` with skewed elements for the section box).
 - `viewer/test/glb.test.mjs`: the Khronos glTF validator and three's GLTFLoader on those files.
 - `viewer/test/logic.test.mjs`: filter operators, number parsing, explode offsets, colour
-  schemes (values, generated colours, Other past 250, ranges, codes), cut and measure geometry (handle drag, clipping
+  schemes (values, generated colours, Other past 250, ranges, codes), the palette and typed
+  Hex / RGB codes, cut and measure geometry (handle drag, clipping
   side, Revit axes, the turned section box and how far to turn it).
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
@@ -132,7 +140,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/viewer.test.mjs` (Playwright, headless Chromium, `file://`): loading, picking,
   explode and exact Reset, every operator, Isolate/Ghost/Hide, search, facets, the list,
   Copy IDs, Download .glb, hide/isolate from the bar and the keys, property row actions,
-  colour by (theme change included; picked colours drawn, remembered, kept in a view, reset), the cube (ghosts from the filter, Isolate, the legend and
+  colour by (theme change included; the picker's Palette and Custom tabs, keys, Esc, phones;
+  picked colours drawn, remembered, kept in a view, reset), the cube (ghosts from the filter, Isolate, the legend and
   missing colour values; Hide still hides), cuts (picking through them, dragging the arrows,
   turning the box with its field and its round arrow, Box cut fitted to skewed elements),
   measuring (corner snapping, exploded model, laser hits on element faces), quantities (exact

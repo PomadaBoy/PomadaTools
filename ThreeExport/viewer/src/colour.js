@@ -194,3 +194,23 @@ export function extraColour(j) {
 export function cleanHex(v) {
   return typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v.trim()) ? v.trim().toLowerCase() : null;
 }
+
+/**
+ * A colour typed by hand: #3a7bd5, 3a7bd5, #37d, or RGB as "58 123 213" / "58, 123, 213".
+ * only: 'hex' or 'rgb' to take just that form. '#rrggbb' or null.
+ */
+export function parseColour(text, only = null) {
+  const t = String(text ?? '').trim();
+  const rgb = only === 'hex' ? null : /^(?:rgb\s*\(?)?\s*(\d{1,3})\s*[,;\s]\s*(\d{1,3})\s*[,;\s]\s*(\d{1,3})\s*\)?$/i.exec(t);
+  if (rgb) {
+    const v = rgb.slice(1, 4).map(Number);
+    return v.every((x) => x <= 255) ? `#${v.map((x) => x.toString(16).padStart(2, '0')).join('')}` : null;
+  }
+  const h = only === 'rgb' ? null : /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(t);
+  if (!h) return null;
+  const d = h[1].length === 3 ? [...h[1]].map((c) => c + c).join('') : h[1];
+  return `#${d.toLowerCase()}`;
+}
+
+/** '#rrggbb' as "r g b", the way Revit's colour dialog shows it. */
+export const rgbText = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(' ');

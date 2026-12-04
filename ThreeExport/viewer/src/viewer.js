@@ -12,7 +12,8 @@ import {
   OPERATORS, FACETS, FIELDS, NONE, emptyFilter, filterActive, matches, searchText, facetValues,
   operatorNeedsValue, fieldValue,
 } from './filter.js';
-import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex } from './colour.js';
+import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText } from './colour.js';
+import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts } from './cuts.js';
 import { Measure } from './measure.js';
 import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, faceEdgeDirection, bestTurn } from './geom.js';
@@ -595,7 +596,8 @@ window.addEventListener('keydown', (ev) => {
   chord = null;
   if ((k === 'h' || k === 'i') && model) { chord = { key: k, t: performance.now() }; return; }
   if (k === 'Escape') {
-    if (!pickMenu.hidden) closePickMenu(true);
+    if (!cpick.hidden) closeColourPicker(true);
+    else if (!pickMenu.hidden) closePickMenu(true);
     else if (measureMode()) escapeMeasuring();
     else { clearMarks(); select(null); }
   }
@@ -1673,6 +1675,10 @@ function pickColour(i, hex) {
   rememberColours();
   colour.tones[s.entries[i].tone] = c;
   $('#c-reset').hidden = false;
+  const sw = document.querySelector(`#c-legend button[data-colour="${i}"]`);
+  if (sw) sw.style.background = c;
+  // the open picker follows, except the code box being typed in
+  if (cpEntry === i && !cpick.hidden) syncPicker(document.activeElement?.closest?.('#cpick .field') ?? null);
   // while the picker is dragged: one repaint per frame
   if (colourFrame) return;
   colourFrame = requestAnimationFrame(() => {
@@ -1717,10 +1723,11 @@ function applyColour() {
 /** Theme switched: the colours come from the page tokens, so rebuild the colour materials. */
 function refreshColourTheme() {
   colour.tones = buildTones();
-  for (const inp of document.querySelectorAll('#c-legend input[data-colour]')) {
-    const en = colour.scheme?.entries[Number(inp.dataset.colour)];
-    if (en) inp.value = colour.tones[en.tone];
+  for (const b of document.querySelectorAll('#c-legend button[data-colour]')) {
+    const en = colour.scheme?.entries[Number(b.dataset.colour)];
+    if (en) b.style.background = colour.tones[en.tone];
   }
+  if (!cpick.hidden) syncPicker();
   for (const m of colourMats.values()) {
     highlights.get(m)?.dispose();
     highlights.delete(m);
@@ -1731,6 +1738,7 @@ function refreshColourTheme() {
 }
 
 function renderLegend() {
+  closeColourPicker();   // its row may be gone
   const s = colour.scheme;
   const legend = $('#c-legend'), note = $('#c-note');
   const field = colourField();
@@ -1767,7 +1775,8 @@ function renderLegend() {
       more = `<details><summary>${en.keys.length} value${en.keys.length === 1 ? '' : 's'}</summary><ul>${shown}${extra}</ul></details>`;
     }
     return `<li><label><input type="checkbox" checked data-entry="${i}">` +
-      `<input type="color" class="sw" data-colour="${i}" value="${colour.tones[en.tone] || '#a0a0a0'}" title="Change the colour" aria-label="Colour of ${esc(en.label)}">` +
+      `<button type="button" class="sw" data-colour="${i}" style="background:${cleanHex(colour.tones[en.tone]) || '#a0a0a0'}" ` +
+      `title="Change the colour" aria-label="Colour of ${esc(en.label)}" aria-haspopup="dialog" aria-expanded="false"></button>` +
       `<span class="v">${esc(en.label)}</span>` +
       `<span class="c">${en.count}</span></label>${more}</li>`;
   }).join('');
@@ -1814,13 +1823,16 @@ function setupColour() {
     rememberColours();
     applyColour();
   });
-  // a colour picked in the legend; 'input' follows the picker while it is dragged
-  for (const type of ['input', 'change']) {
-    $('#c-legend').addEventListener(type, (ev) => {
-      const inp = ev.target.closest('input[data-colour]');
-      if (inp) pickColour(Number(inp.dataset.colour), inp.value);
-    });
-  }
+  // a legend swatch opens the colour picker (again: closes it)
+  $('#c-legend').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-colour]');
+    if (!b) return;
+    ev.preventDefault();
+    const i = Number(b.dataset.colour);
+    if (!cpick.hidden && cpEntry === i) closeColourPicker(true);
+    else openColourPicker(i, b);
+  });
+  setupColourPicker();
   $('#c-legend').addEventListener('change', (ev) => {
     const cb = ev.target.closest('input[data-entry]');
     if (!cb) return;
@@ -1829,6 +1841,156 @@ function setupColour() {
     if (cb.checked) revealElements(group); else leaveOut(group);
   });
   renderLegend();
+}
+
+// ---------- the legend's colour picker ----------
+// Two tabs: Palette (print-ink colours, one click) and Custom (the browser's own picker, hex or RGB).
+const cpick = $('#cpick');
+let cpEntry = -1;   // the legend row being coloured
+let cpScroll = 0;   // where the legend was scrolled when the picker opened
+const PALETTE_NAME = new Map(PALETTE.map((p) => [p.hex, p.name]));
+const cpColour = () => {
+  const en = colour.scheme?.entries[cpEntry];
+  return (en && cleanHex(colour.tones[en.tone])) || '#a0a0a0';
+};
+
+/** The name, swatch and code under the tabs: the colour pointed at, else the row's own. */
+function showCpInfo(hex) {
+  $('#cp-sw').style.background = hex;
+  $('#cp-name').textContent = PALETTE_NAME.get(hex) ?? 'Custom colour';
+  $('#cp-code').textContent = `${hex}  ·  RGB ${rgbText(hex)}`;
+}
+
+/** Everything in the picker shows the row's colour; the box being typed in is left alone. */
+function syncPicker(typing = null) {
+  const c = cpColour();
+  let tabStop = null;
+  for (const b of $('#cp-grid').children) {
+    const on = b.dataset.hex === c;
+    b.setAttribute('aria-pressed', String(on));
+    if (on) tabStop = b;
+  }
+  for (const b of $('#cp-grid').children) b.tabIndex = b === (tabStop ?? $('#cp-grid').firstElementChild) ? 0 : -1;
+  $('#cp-input').value = c;
+  for (const [id, text] of [['#cp-hex', c], ['#cp-rgb', rgbText(c)]]) {
+    const f = $(id);
+    if (f === typing) continue;
+    f.value = text;
+    f.removeAttribute('aria-invalid');
+  }
+  showCpInfo(c);
+}
+
+function showCpTab(which, openNative = false) {
+  const own = which === 'own';
+  $('#cp-t-pal').setAttribute('aria-selected', String(!own));
+  $('#cp-t-own').setAttribute('aria-selected', String(own));
+  $('#cp-t-pal').tabIndex = own ? -1 : 0;
+  $('#cp-t-own').tabIndex = own ? 0 : -1;
+  $('#cp-pal').hidden = own;
+  $('#cp-own').hidden = !own;
+  cpick.dataset.tab = own ? 'own' : 'pal';
+  // clicking Custom opens the browser's picker at once (it needs the click to be allowed to)
+  if (own && openNative) try { $('#cp-input').showPicker(); } catch { /* click the swatch instead */ }
+}
+
+function openColourPicker(i, opener) {
+  const en = colour.scheme?.entries[i];
+  if (!en) return;
+  cpEntry = i;
+  $('#cp-title').textContent = en.label;
+  $('#cp-title').title = en.label;
+  cpick.setAttribute('aria-label', `Colour of ${en.label}`);
+  showCpTab('pal');
+  syncPicker();
+  for (const b of document.querySelectorAll('#c-legend button.sw')) b.setAttribute('aria-expanded', String(b === opener));
+  cpick.hidden = false;
+  // beside the swatch: below it, or above when there is no room below
+  const r = opener.getBoundingClientRect();
+  const w = cpick.offsetWidth, h = cpick.offsetHeight, W = innerWidth, H = innerHeight;
+  const left = Math.max(8, Math.min(r.left - 6, W - w - 8));
+  const top = r.bottom + 6 + h <= H - 8 ? r.bottom + 6 : Math.max(8, Math.min(r.top - 6 - h, H - h - 8));
+  cpick.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
+  cpScroll = $('#colour .f-body').scrollTop;
+  $('#cp-grid').querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
+  showCpInfo(cpColour());   // the row's colour, not the swatch that took the focus
+}
+
+function closeColourPicker(refocus = false) {
+  if (cpick.hidden) return;
+  cpick.hidden = true;
+  const opener = document.querySelector('#c-legend button.sw[aria-expanded="true"]');
+  opener?.setAttribute('aria-expanded', 'false');
+  if (refocus) opener?.focus({ preventScroll: true });
+  cpEntry = -1;
+}
+
+function setupColourPicker() {
+  const grid = $('#cp-grid');
+  grid.innerHTML = PALETTE.map((p) =>
+    `<button type="button" data-hex="${p.hex}" style="background:${p.hex}" aria-label="${p.name}" aria-pressed="false" tabindex="-1"></button>`).join('');
+  // one click: the colour, and the picker closes
+  grid.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-hex]');
+    if (!b) return;
+    pickColour(cpEntry, b.dataset.hex);
+    closeColourPicker(true);
+  });
+  // the name of the colour pointed at
+  grid.addEventListener('pointerover', (ev) => { const b = ev.target.closest('button[data-hex]'); if (b) showCpInfo(b.dataset.hex); });
+  grid.addEventListener('focusin', (ev) => { const b = ev.target.closest('button[data-hex]'); if (b) showCpInfo(b.dataset.hex); });
+  grid.addEventListener('pointerleave', () => showCpInfo(cpColour()));
+  // arrow keys move around the grid
+  grid.addEventListener('keydown', (ev) => {
+    const items = [...grid.children];
+    const i = items.indexOf(document.activeElement);
+    const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -PALETTE_COLUMNS, ArrowDown: PALETTE_COLUMNS }[ev.key];
+    let j = step != null ? i + step : ev.key === 'Home' ? 0 : ev.key === 'End' ? items.length - 1 : null;
+    if (j == null || i < 0) return;
+    ev.preventDefault();
+    j = Math.max(0, Math.min(items.length - 1, j));
+    for (const b of items) b.tabIndex = b === items[j] ? 0 : -1;
+    items[j].focus();
+  });
+
+  // tabs: click, or the arrow keys between them
+  $('#cp-t-pal').addEventListener('click', () => showCpTab('pal'));
+  $('#cp-t-own').addEventListener('click', () => showCpTab('own', true));
+  for (const t of [$('#cp-t-pal'), $('#cp-t-own')]) {
+    t.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+      ev.preventDefault();
+      const other = t.id === 'cp-t-pal' ? $('#cp-t-own') : $('#cp-t-pal');
+      showCpTab(other.id === 'cp-t-own' ? 'own' : 'pal');
+      other.focus();
+    });
+  }
+
+  // Custom: the browser's picker follows the drag; the codes apply as soon as they are whole
+  $('#cp-input').addEventListener('input', () => pickColour(cpEntry, $('#cp-input').value));
+  for (const [id, only] of [['#cp-hex', 'hex'], ['#cp-rgb', 'rgb']]) {
+    const f = $(id);
+    f.addEventListener('input', () => {
+      const c = parseColour(f.value, only);
+      f.toggleAttribute('aria-invalid', !c && f.value.trim() !== '');
+      if (c && c !== cpColour()) pickColour(cpEntry, c);
+    });
+    f.addEventListener('change', () => syncPicker());   // leaving the box: show the colour as it is
+    f.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); syncPicker(); f.select(); } });
+  }
+
+  // Esc closes the picker only; a click elsewhere, the wheel or scrolling the legend closes it too
+  cpick.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') { ev.stopPropagation(); closeColourPicker(true); }
+  });
+  document.addEventListener('pointerdown', (ev) => {
+    if (!cpick.hidden && !cpick.contains(ev.target) && !ev.target.closest('#c-legend button.sw')) closeColourPicker();
+  });
+  renderer.domElement.addEventListener('wheel', () => closeColourPicker(), { passive: true });
+  // a tap may nudge the legend; scrolled further, the swatch has moved away from the picker
+  $('#colour .f-body').addEventListener('scroll', (ev) => {
+    if (Math.abs(ev.currentTarget.scrollTop - cpScroll) > 24) closeColourPicker();
+  }, { passive: true });
 }
 
 /** "Filter on value" in the inspect panel: one rule, field = value, in place of an earlier one for the field. */
