@@ -5,7 +5,7 @@ __doc__ = """Cross-section outlines of bridge elements (straight or curved), eve
 2. Choose 'every X m' or 'N sections', and square to the bridge or skewed like the ends.
 The first and last sections follow the real end faces. Creates 3D model lines (one line style
 'PB CS - <family>' per element), a new wireframe 3D view, and a DXF (state grid, real heights, metres, labels)
-plus a CSV point list. Works in Revit 2023 and 2025."""
+plus a point file for Civil 3D / survey software (PENZD, comma separated) and a report. Works in Revit 2023 and 2025."""
 
 import datetime
 import io
@@ -28,8 +28,9 @@ from Autodesk.Revit.UI.Selection import ISelectionFilter, ObjectType
 from Autodesk.Revit.Exceptions import OperationCanceledException
 
 from pomadadxf import DxfWriter, nearest_aci, ACI_RGB
-from pomadasections import (centre_line, clockwise_from_top_left, crossing, dominant_direction, long_direction,
-                            readable_angle, section_label, section_name, stations)
+from pomadasections import (centre_line, clockwise_from_top_left, crossing, dominant_direction, label_height,
+                            long_direction, point_digits, point_id, point_number, readable_angle, section_label,
+                            section_name, segment_distance, stations)
 
 doc = revit.doc
 uidoc = revit.uidoc
@@ -38,15 +39,15 @@ TITLE = "Cross Sections"
 
 FT = 0.3048                     # metres per foot (Revit works in feet)
 INSET_M = 0.001                 # the end sections are cut this far inside the end faces
-POINT_TOL_M = 0.001             # CSV points closer than this are one point
+POINT_TOL_M = 0.001             # outline points closer than this are one point
 ON_PLANE_FT = 0.0001            # a face is on the section plane when nearer than this (0.03 mm)
 PRISM_FT = 0.1                  # thickness of the helper prisms that merge an element's pieces
 EDGE_SAMPLE_M = 0.5             # edges are sampled this often to find the centre line
 FIT_HALF_M = 10.0               # the centre line is smoothed over +- this
 END_FACE_MIN_M2 = 0.005         # end faces smaller than this are ignored
 END_FACE_TOL_M = 0.001          # an end face must pass this close to the outermost point
-TEXT_HEIGHT_M = 0.5
-TEXT_GAP_M = 0.5                # labels sit this far outside the left edge
+TEXT_HEIGHT_M = 0.5             # the largest label height; with close sections it is half the spacing
+LABEL_CLEAR = 1.3               # labels closer than this many text heights move to the other side
 STYLE_PREFIX = u"PB CS - "
 VIEW_PREFIX = u"PB Cross Sections - "
 LABEL_LAYER = u"PB CS - Labels"
@@ -731,48 +732,97 @@ def ordered_loops(loops, sec):
     return out
 
 
+def label_spot(sec, pts, side, gap_ft):
+    """A label just outside one edge of a section (side -1 left, +1 right as seen from the start), along the
+    section's line: (anchor in plan, unit direction away from the bridge)."""
+    out = right_of(sec).Multiply(side)
+    o = XYZ(sec.origin.X, sec.origin.Y, 0.0)
+    u = max(xyz_dot(p, out) for p in pts) - xyz_dot(o, out) + gap_ft
+    return o + out.Multiply(u), out
+
+
+def place_labels(w, layer, labels, total, height, sh):
+    """Flat labels at the top of each section, outside the left edge, or the right edge when the left one would
+    sit on another label (end sections at an angle, a short last gap). The regular sections go first."""
+    h_ft = height / FT
+    placed = []                                     # (start, end) of each label in plan, feet
+
+    def clearance(a, b):
+        reach = 2.0 * math.hypot(b[0] - a[0], b[1] - a[1]) + LABEL_CLEAR * h_ft     # farther starts cannot touch
+        return min([segment_distance(a, b, c, d) for c, d in placed
+                    if abs(c[0] - a[0]) < reach and abs(c[1] - a[1]) < reach] or [1e9])
+
+    ends = (0, total - 1)
+    order = [x for x in labels if x[0].k not in ends] + [x for x in labels if x[0].k in ends]
+    for sec, pts in order:
+        text = section_label(sec.k, total, sec.dist)
+        long_ft = len(text) * h_ft                  # a generous width for the label
+        best = None
+        for side in (-1, 1):
+            at, out = label_spot(sec, pts, side, h_ft)
+            a, b = (at.X, at.Y), (at.X + out.X * long_ft, at.Y + out.Y * long_ft)
+            room = clearance(a, b)
+            if best is None or (best[0] < LABEL_CLEAR * h_ft and room > best[0]):
+                best = (room, at, out, a, b)
+        _, at, out, a, b = best
+        placed.append((a, b))
+        ov = sh.v(out)
+        angle, flipped = readable_angle(math.degrees(math.atan2(ov[1], ov[0])))
+        w.text(layer, sh.p(XYZ(at.X, at.Y, max(p.Z for p in pts))), height, text, angle,
+               "right" if flipped else "left")
+
+
+def file_paths(path_dxf):
+    base = os.path.splitext(path_dxf)[0]
+    return base + u" - Points.csv", base + u" - Report.csv"
+
+
 def write_files(path_dxf, parts, sections, sh, notes):
+    """The DXF (lines, labels), the point file for Civil 3D and survey software (PENZD: number, E, N, H,
+    description, comma separated, no header) and the report (the same points with their ID, section,
+    distance and element, with a header). Returns (points path, report path, point count, label height)."""
     w = DxfWriter()
     layers = {}
     for part in parts:
         layers[part.style_name] = w.add_layer(part.style_name, part.aci)
     label_layer = w.add_layer(LABEL_LAYER, 7)
-    rows = [u"Point,E,N,H,Section,Distance_m,Element"]
+    total = len(sections)
+    points, labels, counts = [], [], {}
     for sec in sections:
-        k = sec.k
-        name = section_name(k, len(sections))
         all_pts = []
-        n = 0
         for part in parts:
-            loops = part.outlines.get(k) or []
+            loops = part.outlines.get(sec.k) or []
             for loop in loops:
                 for c in loop:
                     curve_to_dxf(w, layers[part.style_name], c, sh, sec.n, notes)
             for loop in ordered_loops(loops, sec):
                 for p in outline_points(loop, sec):
-                    n += 1
-                    e, nn, h = sh.p(p)
-                    rows.append(u",".join([u"{}-{:03d}".format(name, n), u"{:.3f}".format(e), u"{:.3f}".format(nn),
-                                           u"{:.3f}".format(h), name, u"{:.3f}".format(sec.dist),
-                                           csv_field(u"{} [{}]".format(part.label, id_int(part.element.Id)))]))
+                    counts[sec.k] = counts.get(sec.k, 0) + 1
+                    points.append((sec, part, p, counts[sec.k]))
                 all_pts.extend(c.GetEndPoint(0) for c in loop)
-        if not all_pts:
-            continue
-        # the label: flat, at the top, just outside the left edge, along this section's line
-        left = right_of(sec).Negate()
-        o = XYZ(sec.origin.X, sec.origin.Y, 0.0)
-        u = max(xyz_dot(p, left) for p in all_pts) - xyz_dot(o, left) + TEXT_GAP_M / FT
-        at = o + left.Multiply(u)
-        top = max(p.Z for p in all_pts)
-        lv = sh.v(left)
-        angle, flipped = readable_angle(math.degrees(math.atan2(lv[1], lv[0])))
-        w.text(label_layer, sh.p(XYZ(at.X, at.Y, top)), TEXT_HEIGHT_M, section_label(k, len(sections), sec.dist),
-               angle, "right" if flipped else "left")
+        if all_pts:
+            labels.append((sec, all_pts))
+    height = label_height([sec.dist for sec in sections], largest=TEXT_HEIGHT_M)
+    place_labels(w, label_layer, labels, total, height, sh)
     w.save(path_dxf)
-    path_csv = os.path.splitext(path_dxf)[0] + ".csv"
-    with io.open(path_csv, "w", encoding="utf-8", newline="") as f:
-        f.write(u"\r\n".join(rows) + u"\r\n")
-    return path_csv, len(rows) - 1
+
+    digits = point_digits(max(counts.values()) if counts else 0)
+    point_rows = []
+    report_rows = [u"No,Point,E,N,H,Section,Distance_m,Element"]
+    for sec, part, p, n in points:
+        no = str(point_number(sec.k, n, digits))
+        pid = point_id(sec.k, total, n, digits)
+        enh = [u"{:.3f}".format(v) for v in sh.p(p)]
+        point_rows.append(u",".join([no] + enh + [pid]))
+        report_rows.append(u",".join([no, pid] + enh + [
+            section_name(sec.k, total), u"{:.3f}".format(sec.dist),
+            csv_field(u"{} [{}]".format(part.label, id_int(part.element.Id)))]))
+    path_points, path_report = file_paths(path_dxf)
+    with io.open(path_points, "w", encoding="ascii", newline="") as f:
+        f.write(u"".join(r + u"\r\n" for r in point_rows))
+    with io.open(path_report, "w", encoding="utf-8", newline="") as f:
+        f.write(u"﻿" + u"".join(r + u"\r\n" for r in report_rows))   # the mark lets Excel read č, ć, š
+    return path_points, path_report, len(point_rows), height
 
 
 # ---------------- the steps ----------------
@@ -972,7 +1022,7 @@ def main():
     default = safe_file_name(u"{} - Cross Sections - {} - {}".format(
         doc.Title, spacing, datetime.date.today().isoformat())) + u".dxf"
     path_dxf = forms.save_file(file_ext="dxf", init_dir=folder, default_name=default, restore_dir=False,
-                               title="Save the DXF and CSV for the survey team (Cancel = no files)")
+                               title="Save the DXF, point file and report for the survey team (Cancel = no files)")
     if path_dxf and not path_dxf.lower().endswith(".dxf"):
         path_dxf += ".dxf"
 
@@ -981,10 +1031,10 @@ def main():
 
     # the files
     sh = Shared()
-    path_csv, n_points, file_error = None, 0, None
+    files, file_error = None, None
     if path_dxf:
         try:
-            path_csv, n_points = write_files(path_dxf, parts, sections, sh, notes)
+            files = write_files(path_dxf, parts, sections, sh, notes)
         except Exception as ex:
             file_error = u"{}".format(ex)
 
@@ -995,7 +1045,7 @@ def main():
                 uiv.ZoomToFit()
 
     report(parts, skipped, sections, axis, ends, sh, length_m, spacing, created, failed, new_view,
-           path_dxf if path_dxf and not file_error else None, path_csv, n_points, file_error, notes)
+           path_dxf if files else None, files, file_error, notes)
 
 
 def bearing(sh, v):
@@ -1004,7 +1054,7 @@ def bearing(sh, v):
 
 
 def report(parts, skipped, sections, axis, ends, sh, length_m, spacing, created, failed, view, path_dxf,
-           path_csv, n_points, file_error, notes):
+           files, file_error, notes):
     output.print_md(u"## Cross Sections - {}".format(spacing))
     output.print_md(u"Axis from the start to the end: bearing **{:.3f}°** at the start, **{:.3f}°** at the "
                     u"end (grid north = 0°, turns {:.2f}°). Length along the axis **{:.3f} m**, usual width "
@@ -1045,8 +1095,12 @@ def report(parts, skipped, sections, axis, ends, sh, length_m, spacing, created,
     if file_error:
         output.print_md(u"**The files could not be written:** {}".format(file_error))
     elif path_dxf:
-        output.print_md(u"**DXF:** {}  \n**CSV:** {} ({} points)  \nCoordinates: shared (state grid) E/N and "
-                        u"heights, in metres.".format(path_dxf, path_csv, n_points))
+        path_points, path_report, n_points, height = files
+        output.print_md(u"**DXF:** {} (labels {:.2f} m high)  \n**Points:** {} ({} points: number, E, N, H, "
+                        u"description; no header. In Civil 3D import with the format *PENZD (comma delimited)*.)  \n"
+                        u"**Report:** {} (the same points with their section, distance and element)  \n"
+                        u"Coordinates: shared (state grid) E/N and heights, in metres. Point numbers read like the "
+                        u"IDs: P03-001 is point 3001.".format(path_dxf, height, path_points, n_points, path_report))
     else:
         output.print_md(u"No files were saved (the save dialog was cancelled).")
 

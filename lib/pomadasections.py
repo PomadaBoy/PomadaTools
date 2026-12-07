@@ -332,6 +332,52 @@ def section_label(index, total, distance):
     return u"{}  {:.2f} m".format(section_name(index, total), distance)
 
 
+def point_digits(most):
+    """Digits for the point counter in a section: 3, more when a section has 1000 points or more."""
+    return max(3, len(str(int(most))))
+
+
+def point_id(index, total, n, digits=3):
+    """P03-001: section P03, its point 1."""
+    return u"{0}-{1:0{2}d}".format(section_name(index, total), n, digits)
+
+
+def point_number(index, n, digits=3):
+    """The point number for survey software, read like the ID: P03-001 -> 3001, P337-012 -> 337012."""
+    return (index + 1) * 10 ** digits + n
+
+
+def label_height(distances, largest=0.5, share=0.5, step=0.05, smallest=0.05):
+    """Text height for the section labels: `share` of the usual gap between sections (the median, so a
+    short last gap does not shrink them all), to the nearest `step`, between `smallest` and `largest`."""
+    gaps = sorted(b - a for a, b in zip(distances, distances[1:]))
+    if not gaps:
+        return largest
+    m = len(gaps)
+    median = gaps[m // 2] if m % 2 else (gaps[m // 2 - 1] + gaps[m // 2]) / 2.0
+    h = math.floor(share * median / step + 0.5) * step     # not round(): IronPython and CPython differ on halves
+    return max(smallest, min(largest, h))
+
+
+def _point_segment(p, a, b):
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    ll = dx * dx + dy * dy
+    t = 0.0 if ll == 0 else max(0.0, min(1.0, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / ll))
+    return math.hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+
+
+def segment_distance(a0, a1, b0, b1):
+    """Shortest distance between two segments in the plane (0 when they cross)."""
+    def side(p, q, r):
+        return (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0])
+    d1, d2 = side(b0, b1, a0), side(b0, b1, a1)
+    d3, d4 = side(a0, a1, b0), side(a0, a1, b1)
+    if ((d1 > 0) != (d2 > 0)) and ((d3 > 0) != (d4 > 0)) and d1 and d2 and d3 and d4:
+        return 0.0
+    return min(_point_segment(a0, b0, b1), _point_segment(a1, b0, b1),
+               _point_segment(b0, a0, a1), _point_segment(b1, a0, a1))
+
+
 def signed_area(points):
     a = 0.0
     n = len(points)
