@@ -1,0 +1,851 @@
+# -*- coding: utf-8 -*-
+__title__ = "Cross\nSections"
+__doc__ = """Cross-section outlines of straight bridge elements, every X m or N sections, for the survey team.
+1. Select the elements (deck, asphalt, kerbs, ...) or pick them, then click one near the START (section P01).
+2. Choose 'every X m' or 'N sections'.
+Creates 3D model lines (one line style 'PB CS - <family>' per element) in vertical planes square to the
+bridge, a new wireframe 3D view, and a DXF (state grid, real heights, metres, labels) plus a CSV point list.
+Works in Revit 2023 and 2025."""
+
+import datetime
+import io
+import math
+import os
+
+import clr
+clr.AddReference("System")
+from System.Collections.Generic import List
+
+from pyrevit import revit, forms, script
+from Autodesk.Revit.DB import (Arc, BooleanOperationsType, BooleanOperationsUtils, BuiltInCategory, CategoryType,
+                               Color, CurveElement, CurveElementType, CurveLoop, DisplayStyle, Element, ElementId,
+                               Ellipse, FailureProcessingResult, FailureSeverity, FamilyInstance,
+                               FilteredElementCollector, GeometryCreationUtilities, GeometryInstance,
+                               GraphicsStyleType, HermiteSpline, IFailuresPreprocessor, ImportInstance, Line, NurbSpline,
+                               Options, Plane, PlanarFace, SketchPlane, Solid, Transaction, TransactionGroup, View,
+                               View3D, ViewDetailLevel, ViewFamily, ViewFamilyType, ViewPlan, ViewSection, XYZ)
+from Autodesk.Revit.UI.Selection import ISelectionFilter, ObjectType
+from Autodesk.Revit.Exceptions import OperationCanceledException
+
+from pomadadxf import DxfWriter, layer_name, nearest_aci, ACI_RGB
+from pomadasections import (clockwise_from_top_left, dominant_direction, long_direction, readable_angle,
+                            section_label, section_name, stations)
+
+doc = revit.doc
+uidoc = revit.uidoc
+output = script.get_output()
+TITLE = "Cross Sections"
+
+FT = 0.3048                     # metres per foot (Revit works in feet)
+INSET_M = 0.001                 # the two end sections are cut this far inside the elements
+POINT_TOL_M = 0.001             # CSV points closer than this are one point
+ON_PLANE_FT = 0.0001            # a face is on the section plane when nearer than this (0.03 mm)
+PRISM_FT = 0.1                  # thickness of the helper prisms that merge an element's pieces
+TEXT_HEIGHT_M = 0.5
+TEXT_GAP_M = 0.5                # labels sit this far outside the left edge
+STYLE_PREFIX = u"PB CS - "
+VIEW_PREFIX = u"PB Cross Sections - "
+LABEL_LAYER = u"PB CS - Labels"
+BAD_NAME_CHARS = u'\\:{}[]|;<>?`~'
+# colours of new line styles, as AutoCAD colour numbers: azure, orange, magenta, red, green, violet,
+# rose, gold, blue, spring green, cyan, yellow
+PALETTE = [150, 30, 210, 10, 90, 190, 230, 40, 170, 110, 130, 50]
+
+XAML = """
+<Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Cross Sections" Width="420" SizeToContent="Height"
+        WindowStartupLocation="CenterScreen" ResizeMode="NoResize" ShowInTaskbar="False">
+  <StackPanel Margin="14">
+    <TextBlock x:Name="info_tb" TextWrapping="Wrap" Foreground="#555555" Margin="0,0,0,12"/>
+    <RadioButton x:Name="every_rb" GroupName="mode" Margin="0,0,0,8" Checked="changed">
+      <StackPanel Orientation="Horizontal">
+        <TextBlock Text="A section every" VerticalAlignment="Center"/>
+        <TextBox x:Name="every_tb" Width="70" Margin="8,0,6,0" Padding="2"
+                 TextChanged="changed" GotFocus="every_focus"/>
+        <TextBlock Text="m  (and always one at the end)" VerticalAlignment="Center"/>
+      </StackPanel>
+    </RadioButton>
+    <RadioButton x:Name="count_rb" GroupName="mode" Checked="changed">
+      <StackPanel Orientation="Horizontal">
+        <TextBox x:Name="count_tb" Width="70" Margin="0,0,6,0" Padding="2"
+                 TextChanged="changed" GotFocus="count_focus"/>
+        <TextBlock Text="sections, equal gaps, first and last at the ends" VerticalAlignment="Center"/>
+      </StackPanel>
+    </RadioButton>
+    <TextBlock x:Name="preview_tb" TextWrapping="Wrap" Margin="0,12,0,0"/>
+    <TextBlock x:Name="error_tb" TextWrapping="Wrap" Foreground="#C0392B" Margin="0,4,0,0"/>
+    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+      <Button Content="Create" Width="90" Margin="0,0,8,0" IsDefault="True" Click="ok_click"/>
+      <Button Content="Cancel" Width="80" IsCancel="True"/>
+    </StackPanel>
+  </StackPanel>
+</Window>
+"""
+
+
+# ---------------- small helpers ----------------
+
+def id_int(eid):
+    return eid.Value if hasattr(eid, "Value") else eid.IntegerValue
+
+
+def ename(e):
+    try:
+        return e.Name
+    except Exception:
+        return Element.Name.__get__(e)
+
+
+def clean_name(text):
+    return u"".join(u"_" if c in BAD_NAME_CHARS else c for c in text).strip()
+
+
+def element_label(e):
+    if isinstance(e, FamilyInstance):
+        return clean_name(e.Symbol.Family.Name)
+    try:
+        type_name = ename(doc.GetElement(e.GetTypeId()))
+    except Exception:
+        type_name = ename(e)
+    return clean_name(u"{} {}".format(e.Category.Name, type_name).strip())
+
+
+def safe_file_name(text):
+    return u"".join(u"_" if c in u'\\/:*?"<>|' else c for c in text).strip()
+
+
+def parse_number(text):
+    try:
+        return float(text.strip().replace(",", "."))
+    except Exception:
+        return None
+
+
+def xyz_dot(p, d):
+    return p.X * d.X + p.Y * d.Y + p.Z * d.Z
+
+
+# ---------------- selection ----------------
+
+def is_candidate(e):
+    if e is None or e.Category is None or isinstance(e, (CurveElement, ImportInstance, View)):
+        return False
+    return e.Category.CategoryType == CategoryType.Model
+
+
+class CandidateFilter(ISelectionFilter):
+    def AllowElement(self, e):
+        return is_candidate(e)
+
+    def AllowReference(self, ref, pt):
+        return False
+
+
+class ChosenFilter(ISelectionFilter):
+    def __init__(self, ids):
+        self.ids = set(id_int(i) for i in ids)
+
+    def AllowElement(self, e):
+        return id_int(e.Id) in self.ids
+
+    def AllowReference(self, ref, pt):
+        return True
+
+
+def get_elements():
+    chosen = [doc.GetElement(i) for i in uidoc.Selection.GetElementIds()]
+    chosen = [e for e in chosen if is_candidate(e)]
+    if chosen:
+        return chosen
+    try:
+        refs = uidoc.Selection.PickObjects(ObjectType.Element, CandidateFilter(),
+                                           "Select the bridge elements (deck, asphalt, kerbs, ...), then Finish")
+    except OperationCanceledException:
+        return []
+    return [doc.GetElement(r.ElementId) for r in refs]
+
+
+# ---------------- geometry ----------------
+
+def solids_of(e):
+    opt = Options()
+    opt.DetailLevel = ViewDetailLevel.Fine
+    found = []
+
+    def walk(geo):
+        for g in geo:
+            if isinstance(g, GeometryInstance):
+                walk(g.GetInstanceGeometry())
+            elif isinstance(g, Solid) and g.Volume > 1e-9 and g.Faces.Size > 0:
+                found.append(g)
+
+    geo = e.get_Geometry(opt)
+    if geo is not None:
+        walk(geo)
+    return found
+
+
+def solid_points(solid):
+    pts = []
+    for edge in solid.Edges:
+        pts.extend(edge.Tessellate())
+    return pts
+
+
+class Piece(object):
+    """One solid of an element and how far it reaches along the bridge."""
+    def __init__(self, solid):
+        self.solid = solid
+        self.points = solid_points(solid)
+        self.lo = self.hi = 0.0
+
+    def measure(self, d):
+        s = [xyz_dot(p, d) for p in self.points]
+        self.lo, self.hi = min(s), max(s)
+
+
+class Part(object):
+    """A selected element: its pieces, line style and outlines per section."""
+    def __init__(self, e):
+        self.element = e
+        self.label = element_label(e)
+        self.style_name = STYLE_PREFIX + self.label
+        self.pieces = [Piece(s) for s in solids_of(e)]
+        self.outlines = {}      # section index -> list of loops (each a list of Revit curves)
+        self.style = None
+        self.aci = 7
+
+
+def faces_on_plane(solid, d, origin):
+    out = []
+    for f in solid.Faces:
+        if isinstance(f, PlanarFace) and abs(f.FaceNormal.DotProduct(d)) > 0.9999 \
+                and abs((f.Origin - origin).DotProduct(d)) < ON_PLANE_FT:
+            out.append(f)
+    return out
+
+
+def loop_key(loop):
+    pts = sorted((round(c.GetEndPoint(0).X, 4), round(c.GetEndPoint(0).Y, 4), round(c.GetEndPoint(0).Z, 4))
+                 for c in loop)
+    return tuple(pts)
+
+
+def merge_faces(faces, d, origin, notes):
+    """One element's cut faces at one section, merged into one outline (pieces joined)."""
+    if len(faces) == 1:
+        return [list(loop) for loop in faces[0].GetEdgesAsCurveLoops()]
+    try:
+        union = None
+        for f in faces:
+            loops = List[CurveLoop](f.GetEdgesAsCurveLoops())
+            prism = GeometryCreationUtilities.CreateExtrusionGeometry(loops, d, PRISM_FT)
+            union = prism if union is None else BooleanOperationsUtils.ExecuteBooleanOperation(
+                union, prism, BooleanOperationsType.Union)
+        merged = faces_on_plane(union, d, origin)
+        if merged:
+            return [list(loop) for f in merged for loop in f.GetEdgesAsCurveLoops()]
+    except Exception:
+        pass
+    notes["merge_fallback"] = notes.get("merge_fallback", 0) + 1
+    loops, seen = [], set()
+    for f in faces:
+        for loop in f.GetEdgesAsCurveLoops():
+            key = loop_key(loop)
+            if key not in seen:
+                seen.add(key)
+                loops.append(list(loop))
+    return loops
+
+
+def cut_part(part, s_ft, d, notes):
+    origin = XYZ(d.X * s_ft, d.Y * s_ft, 0.0)
+    plane = Plane.CreateByNormalAndOrigin(d, origin)
+    faces = []
+    for pc in part.pieces:
+        if s_ft < pc.lo - 0.01 or s_ft > pc.hi + 0.01:
+            continue
+        try:
+            kept = BooleanOperationsUtils.CutWithHalfSpace(pc.solid, plane)
+        except Exception:
+            notes["cut_failed"] = notes.get("cut_failed", 0) + 1
+            continue
+        if kept is not None and kept.Volume > 1e-12:
+            faces.extend(faces_on_plane(kept, d, origin))
+    if not faces:
+        return []
+    return merge_faces(faces, d, origin, notes)
+
+
+# ---------------- the window ----------------
+
+class SpacingWindow(forms.WPFWindow):
+    def __init__(self, length_m, cfg, info):
+        forms.WPFWindow.__init__(self, XAML, literal_string=True)
+        self.length_m = length_m
+        self.result = None
+        self.info_tb.Text = info
+        self.every_tb.Text = cfg.get_option("every", "5.00")
+        self.count_tb.Text = cfg.get_option("count", "11")
+        if cfg.get_option("mode", "every") == "count":
+            self.count_rb.IsChecked = True
+        else:
+            self.every_rb.IsChecked = True
+        self.changed(None, None)
+
+    def every_focus(self, sender, args):
+        self.every_rb.IsChecked = True
+
+    def count_focus(self, sender, args):
+        self.count_rb.IsChecked = True
+
+    def read(self):
+        if self.count_rb.IsChecked:
+            n = parse_number(self.count_tb.Text)
+            if n is None or n != int(n) or n < 2:
+                return None, "Type a whole number of sections, 2 or more."
+            if n > 2000:
+                return None, "That is too many sections."
+            return ("count", int(n)), ""
+        v = parse_number(self.every_tb.Text)
+        if v is None or v <= 0:
+            return None, "Type the distance in metres, for example 5 or 2.5."
+        if self.length_m / v > 2000:
+            return None, "That distance is too small for this bridge."
+        return ("every", v), ""
+
+    def changed(self, sender, args):
+        if not hasattr(self, "length_m"):
+            return
+        choice, error = self.read()
+        self.error_tb.Text = error
+        if choice is None:
+            self.preview_tb.Text = ""
+            return
+        mode, value = choice
+        try:
+            st = stations(self.length_m, every=value if mode == "every" else None,
+                          count=value if mode == "count" else None, inset=INSET_M)
+        except ValueError as ex:
+            self.error_tb.Text = str(ex)
+            self.preview_tb.Text = ""
+            return
+        shown = [u"{:.2f}".format(s) for s in st]
+        if len(shown) > 7:
+            shown = shown[:4] + [u"..."] + shown[-2:]
+        self.preview_tb.Text = u"{} sections at {} m".format(len(st), u", ".join(shown))
+
+    def ok_click(self, sender, args):
+        choice, error = self.read()
+        if choice is None:
+            self.error_tb.Text = error
+            return
+        self.result = choice
+        self.Close()
+
+
+# ---------------- line styles and view ----------------
+
+def lines_category():
+    return doc.Settings.Categories.get_Item(BuiltInCategory.OST_Lines)
+
+
+def existing_styles():
+    return dict((s.Name, s) for s in lines_category().SubCategories)
+
+
+def make_styles(parts):
+    """One line style per element label. Existing styles keep their colour; new ones get the next free one."""
+    subs = existing_styles()
+    used = set(nearest_aci((s.LineColor.Red, s.LineColor.Green, s.LineColor.Blue))
+               for n, s in subs.items() if n.startswith(STYLE_PREFIX) and s.LineColor.IsValid)
+    free = [a for a in PALETTE if a not in used] or PALETTE[:]
+    k = 0
+    for part in parts:
+        sub = subs.get(part.style_name)
+        if sub is None:
+            aci = free[k % len(free)]
+            k += 1
+            sub = doc.Settings.Categories.NewSubcategory(lines_category(), part.style_name)
+            r, g, b = ACI_RGB[aci]
+            sub.LineColor = Color(r, g, b)
+            sub.SetLineWeight(1, GraphicsStyleType.Projection)
+            subs[part.style_name] = sub
+        part.style = sub.GetGraphicsStyle(GraphicsStyleType.Projection)
+        c = sub.LineColor
+        part.aci = nearest_aci((c.Red, c.Green, c.Blue)) if c.IsValid else 7
+
+
+def old_lines(parts):
+    subs = existing_styles()
+    style_ids = set()
+    for part in parts:
+        sub = subs.get(part.style_name)
+        if sub is not None:
+            style_ids.add(id_int(sub.GetGraphicsStyle(GraphicsStyleType.Projection).Id))
+    found = []
+    if style_ids:
+        for c in FilteredElementCollector(doc).OfClass(CurveElement):
+            if c.CurveElementType == CurveElementType.ModelCurve and id_int(c.LineStyle.Id) in style_ids:
+                found.append(c)
+    return found
+
+
+def delete_old(lines, view_prefix, notes):
+    plane_ids = [c.SketchPlane.Id for c in lines if c.SketchPlane is not None]
+    doc.Delete(List[ElementId]([c.Id for c in lines]))
+    # the sketch planes of the old lines, when nothing else uses them any more
+    done = set()
+    for pid in plane_ids:
+        if id_int(pid) in done:
+            continue
+        done.add(id_int(pid))
+        sp = doc.GetElement(pid)
+        if sp is None:
+            continue
+        try:
+            if all(id_int(x) == id_int(pid) for x in sp.GetDependentElements(None)):
+                doc.Delete(pid)
+        except Exception:
+            pass
+    active = id_int(doc.ActiveView.Id)
+    old_views = [v for v in FilteredElementCollector(doc).OfClass(View3D)
+                 if not v.IsTemplate and v.Name.startswith(view_prefix)]
+    for v in old_views:
+        if id_int(v.Id) == active:
+            notes["view_kept"] = v.Name
+        else:
+            doc.Delete(v.Id)
+
+
+def unique_view_name(base):
+    names = set(v.Name for v in FilteredElementCollector(doc).OfClass(View))
+    if base not in names:
+        return base
+    k = 2
+    while u"{} ({})".format(base, k) in names:
+        k += 1
+    return u"{} ({})".format(base, k)
+
+
+def make_view(name, keep_ids):
+    vft = [t for t in FilteredElementCollector(doc).OfClass(ViewFamilyType)
+           if t.ViewFamily == ViewFamily.ThreeDimensional][0]
+    view = View3D.CreateIsometric(doc, vft.Id)
+    view.Name = unique_view_name(name)
+    view.DisplayStyle = DisplayStyle.Wireframe
+    view.DetailLevel = ViewDetailLevel.Fine
+    ids = List[ElementId](keep_ids)
+    try:
+        view.IsolateElementsTemporary(ids)
+        view.ConvertTemporaryHideIsolateToPermanent()
+    except Exception:
+        doc.Regenerate()
+        keep = set(id_int(i) for i in keep_ids)
+        hide = [e.Id for e in FilteredElementCollector(doc, view.Id).WhereElementIsNotElementType()
+                if e.CanBeHidden(view) and id_int(e.Id) not in keep]
+        if hide:
+            view.HideElements(List[ElementId](hide))
+    return view
+
+
+# ---------------- output files ----------------
+
+class Shared(object):
+    """Revit internal coordinates (feet) to the shared coordinates (state grid, heights) in metres."""
+    def __init__(self):
+        self.t = doc.ActiveProjectLocation.GetTotalTransform().Inverse
+
+    def p(self, xyz):
+        q = self.t.OfPoint(xyz)
+        return (q.X * FT, q.Y * FT, q.Z * FT)
+
+    def v(self, xyz):
+        q = self.t.OfVector(xyz)
+        return (q.X, q.Y, q.Z)
+
+
+def curve_to_dxf(w, layer, c, sh, d, notes):
+    if isinstance(c, Line):
+        w.line(layer, sh.p(c.GetEndPoint(0)), sh.p(c.GetEndPoint(1)))
+    elif isinstance(c, Arc):
+        if not c.IsBound or c.Length >= 2 * math.pi * c.Radius - 1e-9:
+            w.circle(layer, sh.p(c.Center), c.Radius * FT, sh.v(c.Normal))
+        else:
+            w.arc(layer, sh.p(c.Center), c.Radius * FT, sh.v(c.Normal), sh.p(c.GetEndPoint(0)),
+                  sh.p(c.GetEndPoint(1)), sh.p(c.Evaluate(0.5, True)))
+    elif isinstance(c, Ellipse) and c.IsBound:
+        t0, t1 = c.GetEndParameter(0), c.GetEndParameter(1)
+        if c.RadiusX >= c.RadiusY:
+            major, ratio = c.XDirection.Multiply(c.RadiusX), c.RadiusY / c.RadiusX
+        else:
+            major, ratio = c.YDirection.Multiply(c.RadiusY), c.RadiusX / c.RadiusY
+            t0, t1 = t0 - math.pi / 2, t1 - math.pi / 2
+        mv = sh.v(major)
+        w.ellipse(layer, sh.p(c.Center), (mv[0] * FT, mv[1] * FT, mv[2] * FT),
+                  sh.v(c.XDirection.CrossProduct(c.YDirection)), ratio, t0, t1)
+    elif isinstance(c, (NurbSpline, HermiteSpline)):
+        ns = c if isinstance(c, NurbSpline) else NurbSpline.Create(c)
+        weights = list(ns.Weights) if ns.isRational else None
+        w.spline(layer, ns.Degree, [sh.p(p) for p in ns.CtrlPoints], list(ns.Knots), weights,
+                 normal=sh.v(d))
+    else:
+        pts = c.Tessellate()
+        for a, b in zip(pts, list(pts)[1:]):
+            w.line(layer, sh.p(a), sh.p(b))
+        notes["tessellated"] = notes.get("tessellated", 0) + 1
+
+
+def csv_field(v):
+    v = u"{}".format(v)
+    if u"," in v or u'"' in v:
+        v = u'"' + v.replace(u'"', u'""') + u'"'
+    return v
+
+
+def outline_points(loop, d):
+    """Corner points of one outline, clockwise as seen from the start, from the top-left corner."""
+    right = XYZ(d.Y, -d.X, 0.0)
+    pts = [c.GetEndPoint(0) for c in loop]
+    flat = [(xyz_dot(p, right) * FT, p.Z * FT) for p in pts]
+    keep, prev = [], None
+    for k, f in enumerate(flat):
+        if prev is None or math.hypot(f[0] - prev[0], f[1] - prev[1]) >= POINT_TOL_M:
+            keep.append(k)
+            prev = f
+    if len(keep) > 1 and math.hypot(flat[keep[0]][0] - flat[keep[-1]][0],
+                                    flat[keep[0]][1] - flat[keep[-1]][1]) < POINT_TOL_M:
+        keep.pop()
+    order = clockwise_from_top_left([flat[k] for k in keep])
+    return [pts[keep[k]] for k in order]
+
+
+def ordered_loops(loops, d):
+    """Outer outlines left to right, each followed by the holes inside it."""
+    right = XYZ(d.Y, -d.X, 0.0)
+    boxes = []
+    for loop in loops:
+        xs = [xyz_dot(c.GetEndPoint(0), right) for c in loop]
+        zs = [c.GetEndPoint(0).Z for c in loop]
+        boxes.append((min(xs), max(xs), min(zs), max(zs)))
+
+    def inside(a, b):
+        return a != b and boxes[a][0] >= boxes[b][0] and boxes[a][1] <= boxes[b][1] \
+            and boxes[a][2] >= boxes[b][2] and boxes[a][3] <= boxes[b][3]
+
+    idx = range(len(loops))
+    outers = sorted([i for i in idx if not any(inside(i, j) for j in idx)], key=lambda i: boxes[i][0])
+    out = []
+    for o in outers:
+        out.append(loops[o])
+        holes = sorted([i for i in idx if inside(i, o) and i not in outers], key=lambda i: boxes[i][0])
+        out.extend(loops[h] for h in holes)
+    return out
+
+
+def write_files(path_dxf, parts, sections, d, sh, notes):
+    w = DxfWriter()
+    layers = {}
+    for part in parts:
+        layers[part.style_name] = w.add_layer(part.style_name, part.aci)
+    label_layer = w.add_layer(LABEL_LAYER, 7)
+    left = XYZ(-d.Y, d.X, 0.0)
+    lv = sh.v(left)
+    angle, flipped = readable_angle(math.degrees(math.atan2(lv[1], lv[0])))
+    rows = [u"Point,E,N,H,Section,Distance_m,Element"]
+    for k, (s_ft, dist_m) in enumerate(sections):
+        name = section_name(k, len(sections))
+        all_pts = []
+        n = 0
+        for part in parts:
+            loops = part.outlines.get(k) or []
+            for loop in loops:
+                for c in loop:
+                    curve_to_dxf(w, layers[part.style_name], c, sh, d, notes)
+            for loop in ordered_loops(loops, d):
+                for p in outline_points(loop, d):
+                    n += 1
+                    e, nn, h = sh.p(p)
+                    rows.append(u",".join([u"{}-{:03d}".format(name, n), u"{:.3f}".format(e), u"{:.3f}".format(nn),
+                                           u"{:.3f}".format(h), name, u"{:.3f}".format(dist_m),
+                                           csv_field(u"{} [{}]".format(part.label, id_int(part.element.Id)))]))
+                all_pts.extend(c.GetEndPoint(0) for c in loop)
+        if not all_pts:
+            continue
+        far_left = max(xyz_dot(p, left) for p in all_pts)
+        top = max(p.Z for p in all_pts)
+        at = d.Multiply(s_ft) + left.Multiply(far_left + TEXT_GAP_M / FT)
+        w.text(label_layer, sh.p(XYZ(at.X, at.Y, top)), TEXT_HEIGHT_M, section_label(k, len(sections), dist_m),
+               angle, "right" if flipped else "left")
+    w.save(path_dxf)
+    path_csv = os.path.splitext(path_dxf)[0] + ".csv"
+    with io.open(path_csv, "w", encoding="utf-8", newline="") as f:
+        f.write(u"\r\n".join(rows) + u"\r\n")
+    return path_csv, len(rows) - 1
+
+
+# ---------------- the steps ----------------
+
+def prepare(elements):
+    """The elements with solids (sorted by name), the ones without, the bridge direction (sign not
+    known yet) and the bridge width in feet."""
+    parts = [Part(e) for e in elements]
+    skipped = [p for p in parts if not p.pieces]
+    parts = sorted([p for p in parts if p.pieces], key=lambda p: (p.label.lower(), id_int(p.element.Id)))
+    if not parts:
+        return parts, skipped, None, 0.0
+    # roughly: the long side of the smallest rectangle around everything in plan; then exactly: the
+    # direction most of the pieces (by volume) share, so curved approach pieces do not tilt it
+    plan = [(p.X, p.Y) for part in parts for pc in part.pieces for p in pc.points]
+    rough = long_direction(plan)[:2]
+    votes = []
+    for part in parts:
+        for pc in part.pieces:
+            try:
+                votes.append((long_direction([(p.X, p.Y) for p in pc.points])[:2], pc.solid.Volume))
+            except ValueError:
+                pass
+    ux, uy = dominant_direction(rough, votes)
+    across = [p[0] * uy - p[1] * ux for p in plan]
+    return parts, skipped, XYZ(ux, uy, 0.0), max(across) - min(across)
+
+
+def orient(parts, d, start_point):
+    """Turn the direction so it runs from the end nearest start_point. Returns (d, lo, hi):
+    the start and end of the elements along d, in feet."""
+    for part in parts:
+        for pc in part.pieces:
+            pc.measure(d)
+    lo = min(pc.lo for part in parts for pc in part.pieces)
+    hi = max(pc.hi for part in parts for pc in part.pieces)
+    s0 = xyz_dot(start_point, d)
+    if abs(s0 - lo) > abs(s0 - hi):
+        d = d.Negate()
+        for part in parts:
+            for pc in part.pieces:
+                pc.measure(d)
+        lo, hi = -hi, -lo
+    return d, lo, hi
+
+
+def cut_all(parts, sections, d, notes, progress=None):
+    """Every element at every section. progress(k, n) returns False to stop."""
+    for k, (s_ft, _) in enumerate(sections):
+        for part in parts:
+            loops = cut_part(part, s_ft, d, notes)
+            if loops:
+                part.outlines[k] = loops
+        if progress is not None and progress(k + 1, len(sections)) is False:
+            return False
+    return True
+
+
+def view_prefix_of(parts):
+    labels = sorted(set(p.label for p in parts))
+    sel_label = labels[0] if len(labels) == 1 else u"{} +{}".format(labels[0], len(labels) - 1)
+    return VIEW_PREFIX + sel_label + u" - "
+
+
+class QuietWarnings(IFailuresPreprocessor):
+    """Revit warns 'Line is slightly off axis' for many exact section edges (a kerb face tilted a
+    fraction of a degree); the lines are right, so the warnings are dropped and counted."""
+    def __init__(self, notes):
+        self.notes = notes
+
+    def PreprocessFailures(self, accessor):
+        for f in accessor.GetFailureMessages():
+            if f.GetSeverity() == FailureSeverity.Warning:
+                accessor.DeleteWarning(f)
+                self.notes["warnings"] = self.notes.get("warnings", 0) + 1
+        return FailureProcessingResult.Continue
+
+
+def build_model(parts, sections, d, old, view_prefix, spacing, notes):
+    """Old sections out, line styles, model lines and the view - one Undo step.
+    Returns (created line ids, edges not drawn, the view)."""
+    created, failed = [], 0
+    tg = TransactionGroup(doc, TITLE)
+    t = Transaction(doc, TITLE)
+    quiet = QuietWarnings(notes)
+    tg.Start()
+    try:
+        t.Start()
+        opts = t.GetFailureHandlingOptions()
+        opts.SetFailuresPreprocessor(quiet)
+        t.SetFailureHandlingOptions(opts)
+        if old:
+            delete_old(old, view_prefix, notes)
+        make_styles(parts)
+        short = doc.Application.ShortCurveTolerance
+        for k, (s_ft, _) in enumerate(sections):
+            loops_here = [(part, loop) for part in parts for loop in part.outlines.get(k) or []]
+            if not loops_here:
+                continue
+            sp = SketchPlane.Create(doc, Plane.CreateByNormalAndOrigin(d, XYZ(d.X * s_ft, d.Y * s_ft, 0.0)))
+            for part, loop in loops_here:
+                for c in loop:
+                    if c.Length < short:
+                        failed += 1
+                        continue
+                    try:
+                        mc = doc.Create.NewModelCurve(c, sp)
+                        mc.LineStyle = part.style
+                        created.append(mc.Id)
+                    except Exception:
+                        failed += 1
+        view = make_view(view_prefix + spacing, [p.element.Id for p in parts] + created)
+        t.Commit()
+        tg.Assimilate()
+    except Exception:
+        if t.HasStarted() and not t.HasEnded():
+            t.RollBack()
+        tg.RollBack()
+        raise
+    return created, failed, view
+
+
+# ---------------- main ----------------
+
+def main():
+    view = doc.ActiveView
+    if not isinstance(view, (View3D, ViewPlan, ViewSection)):
+        forms.alert("Open a 3D view, plan or section that shows the bridge elements.", title=TITLE)
+        return
+    elements = get_elements()
+    if not elements:
+        return
+    parts, skipped, d, width_ft = prepare(elements)
+    if not parts:
+        forms.alert("None of the selected elements has solid geometry.", title=TITLE)
+        return
+
+    ids = [p.element.Id for p in parts]
+    try:
+        ref = uidoc.Selection.PickObject(ObjectType.PointOnElement, ChosenFilter(ids),
+                                         "Click one of the selected elements near the START of the bridge "
+                                         "(section P01)")
+    except OperationCanceledException:
+        return
+    d, lo, hi = orient(parts, d, ref.GlobalPoint)
+    length_m = (hi - lo) * FT
+
+    cfg = script.get_config()
+    info = u"{} element(s), {:.2f} m long, {:.2f} m wide. P01 is at the end you clicked.".format(
+        len(parts), length_m, width_ft * FT)
+    if skipped:
+        info += u"\nSkipped (no solid geometry): " + u", ".join(p.label for p in skipped)
+    win = SpacingWindow(length_m, cfg, info)
+    win.ShowDialog()
+    if not win.result:
+        return
+    mode, value = win.result
+    cfg.mode = mode
+    if mode == "every":
+        cfg.every = u"{:.2f}".format(value)
+        spacing = u"{:.2f} m".format(value)
+        dists = stations(length_m, every=value, inset=INSET_M)
+    else:
+        cfg.count = str(value)
+        spacing = u"{} sections".format(value)
+        dists = stations(length_m, count=value, inset=INSET_M)
+    script.save_config()
+    sections = [(lo + dm / FT, dm) for dm in dists]
+
+    # replace the old sections of these elements?
+    old = old_lines(parts)
+    if old:
+        if not forms.alert(u"These elements already have {} cross-section lines from an earlier run.\n\n"
+                           u"Replace the old sections?".format(len(old)), title=TITLE,
+                           sub_msg="Yes deletes the old lines and their view. No cancels.", yes=True, no=True):
+            return
+
+    # cut
+    notes = {}
+    with forms.ProgressBar(title="Cutting sections ({value} of {max_value})", cancellable=True) as pb:
+        def progress(k, n):
+            pb.update_progress(k, n)
+            return not pb.cancelled
+        if not cut_all(parts, sections, d, notes, progress):
+            return
+    view_prefix = view_prefix_of(parts)
+
+    # the files: asked before the model changes, written after
+    folder = os.path.dirname(doc.PathName) if doc.PathName else os.path.join(os.path.expanduser("~"), "Desktop")
+    default = safe_file_name(u"{} - Cross Sections - {} - {}".format(
+        doc.Title, spacing, datetime.date.today().isoformat())) + u".dxf"
+    path_dxf = forms.save_file(file_ext="dxf", init_dir=folder, default_name=default, restore_dir=False,
+                               title="Save the DXF and CSV for the survey team (Cancel = no files)")
+    if path_dxf and not path_dxf.lower().endswith(".dxf"):
+        path_dxf += ".dxf"
+
+    # the model
+    created, failed, new_view = build_model(parts, sections, d, old, view_prefix, spacing, notes)
+
+    # the files
+    sh = Shared()
+    path_csv, n_points, file_error = None, 0, None
+    if path_dxf:
+        try:
+            path_csv, n_points = write_files(path_dxf, parts, sections, d, sh, notes)
+        except Exception as ex:
+            file_error = u"{}".format(ex)
+
+    if new_view is not None:
+        uidoc.ActiveView = new_view
+        for uiv in uidoc.GetOpenUIViews():
+            if uiv.ViewId == new_view.Id:
+                uiv.ZoomToFit()
+
+    report(parts, skipped, sections, d, sh, length_m, width_ft * FT, spacing, created, failed, new_view,
+           path_dxf if path_dxf and not file_error else None, path_csv, n_points, file_error, notes)
+
+
+def report(parts, skipped, sections, d, sh, length_m, width_m, spacing, created, failed, view, path_dxf,
+           path_csv, n_points, file_error, notes):
+    dv = sh.v(d)
+    bearing = math.degrees(math.atan2(dv[0], dv[1])) % 360.0
+    output.print_md(u"## Cross Sections - {}".format(spacing))
+    output.print_md(u"Bridge direction from the start to the end: **bearing {:.3f}°** (grid north = 0°). "
+                    u"Length **{:.3f} m**, width {:.2f} m.".format(bearing, length_m, width_m))
+    first = sh.p(XYZ(d.X * sections[0][0], d.Y * sections[0][0], 0.0))
+    output.print_md(u"Section P01 plane passes through E {:.3f}, N {:.3f}.".format(first[0], first[1]))
+    rows = []
+    for k, (s_ft, dist) in enumerate(sections):
+        cells = [section_name(k, len(sections)), u"{:.3f}".format(dist)]
+        for part in parts:
+            cells.append(str(len(part.outlines.get(k) or [])))
+        rows.append(cells)
+    output.print_table(rows, columns=[u"Section", u"Distance m"] + [p.label for p in parts],
+                       title=u"Outlines per element and section")
+    for part in parts:
+        n = sum(1 for k in range(len(sections)) if part.outlines.get(k))
+        output.print_md(u"- {} {}: cut in {} of {} sections".format(
+            output.linkify(part.element.Id), part.label, n, len(sections)))
+    if skipped:
+        output.print_md(u"**Skipped (no solid geometry):** " + u", ".join(
+            u"{} {}".format(output.linkify(p.element.Id), p.label) for p in skipped))
+    output.print_md(u"Created **{}** model lines in view **{}**.".format(len(created), view.Name if view else "-"))
+    if failed:
+        output.print_md(u"{} edges were too short (under 0.8 mm) or could not be drawn in Revit.".format(failed))
+    if notes.get("cut_failed"):
+        output.print_md(u"**Warning:** {} cuts failed in Revit; those pieces are missing.".format(notes["cut_failed"]))
+    if notes.get("merge_fallback"):
+        output.print_md(u"{} times the pieces of an element could not be merged; their outlines are drawn "
+                        u"separately.".format(notes["merge_fallback"]))
+    if notes.get("warnings"):
+        output.print_md(u"{} Revit warnings were dropped (typically 'Line is slightly off axis': those edges are "
+                        u"slightly tilted in the model, and the lines follow them exactly).".format(notes["warnings"]))
+    if notes.get("view_kept"):
+        output.print_md(u"The old view '{}' is open, so it was kept. Delete it by hand.".format(notes["view_kept"]))
+    if file_error:
+        output.print_md(u"**The files could not be written:** {}".format(file_error))
+    elif path_dxf:
+        output.print_md(u"**DXF:** {}  \n**CSV:** {} ({} points)  \nCoordinates: shared (state grid) E/N and "
+                        u"heights, in metres.".format(path_dxf, path_csv, n_points))
+    else:
+        output.print_md(u"No files were saved (the save dialog was cancelled).")
+
+
+if __name__ == "__main__":
+    main()

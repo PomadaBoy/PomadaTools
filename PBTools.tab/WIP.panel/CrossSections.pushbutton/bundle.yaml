@@ -1,0 +1,3 @@
+title: "Cross\nSections"
+tooltip: Select straight bridge elements (deck, asphalt, kerbs...), click one near the START, choose 'every X m' or 'N sections'. Creates 3D model lines in vertical planes square to the bridge (one line style 'PB CS - <family>' per element), a wireframe 3D view, and a DXF (state grid, real heights, metres, labels P01...) plus a CSV point list for the survey team.
+author: Slobodan Vesovic
