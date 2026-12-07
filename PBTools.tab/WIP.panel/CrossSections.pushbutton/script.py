@@ -29,7 +29,7 @@ from Autodesk.Revit.Exceptions import OperationCanceledException
 
 from pomadadxf import DxfWriter, nearest_aci, ACI_RGB
 from pomadasections import (centre_line, clockwise_from_top_left, crossing, dominant_direction, label_height,
-                            long_direction, point_digits, point_id, point_number, readable_angle, section_label,
+                            long_direction, point_digits, point_id, readable_angle, section_label,
                             section_name, segment_distance, stations)
 
 doc = revit.doc
@@ -809,8 +809,8 @@ def write_files(path_dxf, parts, sections, sh, notes):
     digits = point_digits(max(counts.values()) if counts else 0)
     point_rows = []
     report_rows = [u"No,Point,E,N,H,Section,Distance_m,Element"]
-    for sec, part, p, n in points:
-        no = str(point_number(sec.k, n, digits))
+    for i, (sec, part, p, n) in enumerate(points):
+        no = str(i + 1)                             # 1, 2, 3 ... (Civil 3D refused 337002 and the like)
         pid = point_id(sec.k, total, n, digits)
         enh = [u"{:.3f}".format(v) for v in sh.p(p)]
         point_rows.append(u",".join([no] + enh + [pid]))
@@ -1099,8 +1099,9 @@ def report(parts, skipped, sections, axis, ends, sh, length_m, spacing, created,
         output.print_md(u"**DXF:** {} (labels {:.2f} m high)  \n**Points:** {} ({} points: number, E, N, H, "
                         u"description; no header. In Civil 3D import with the format *PENZD (comma delimited)*.)  \n"
                         u"**Report:** {} (the same points with their section, distance and element)  \n"
-                        u"Coordinates: shared (state grid) E/N and heights, in metres. Point numbers read like the "
-                        u"IDs: P03-001 is point 3001.".format(path_dxf, height, path_points, n_points, path_report))
+                        u"Coordinates: shared (state grid) E/N and heights, in metres. Points are numbered 1, 2, "
+                        u"3 ...; the description is the ID (P03-001).".format(path_dxf, height, path_points, n_points,
+                                                                             path_report))
     else:
         output.print_md(u"No files were saved (the save dialog was cancelled).")
 

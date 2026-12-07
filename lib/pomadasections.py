@@ -342,11 +342,6 @@ def point_id(index, total, n, digits=3):
     return u"{0}-{1:0{2}d}".format(section_name(index, total), n, digits)
 
 
-def point_number(index, n, digits=3):
-    """The point number for survey software, read like the ID: P03-001 -> 3001, P337-012 -> 337012."""
-    return (index + 1) * 10 ** digits + n
-
-
 def label_height(distances, largest=0.5, share=0.5, step=0.05, smallest=0.05):
     """Text height for the section labels: `share` of the usual gap between sections (the median, so a
     short last gap does not shrink them all), to the nearest `step`, between `smallest` and `largest`."""
