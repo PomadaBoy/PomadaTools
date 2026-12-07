@@ -86,6 +86,212 @@ def dominant_direction(rough, pieces):
     return math.cos(a), math.sin(a)
 
 
+def _local_fit(xs, ys, x0, half):
+    """Least squares y = b0 + b1 u + b2 u^2 (u = x - x0) over |u| <= half.
+    Returns (value, slope, curvature) at x0 - (b0, b1, 2 b2) - or None.
+    Falls back to a straight line when there are too few points for a curve."""
+    s = [0.0] * 5
+    t = [0.0] * 3
+    n = 0
+    for x, y in zip(xs, ys):
+        u = x - x0
+        if abs(u) > half:
+            continue
+        n += 1
+        p = 1.0
+        for k in range(5):
+            s[k] += p
+            if k < 3:
+                t[k] += p * y
+            p *= u
+    if n >= 5:
+        m = [[s[0], s[1], s[2], t[0]], [s[1], s[2], s[3], t[1]], [s[2], s[3], s[4], t[2]]]
+        size = 3
+    elif n >= 2:
+        m = [[s[0], s[1], t[0]], [s[1], s[2], t[1]]]
+        size = 2
+    else:
+        return None
+    for c in range(size):                      # Gauss-Jordan with partial pivoting
+        piv = max(range(c, size), key=lambda r: abs(m[r][c]))
+        if abs(m[piv][c]) < 1e-12:
+            return None
+        m[c], m[piv] = m[piv], m[c]
+        for r in range(size):
+            if r != c:
+                f = m[r][c] / m[c][c]
+                m[r] = [m[r][k] - f * m[c][k] for k in range(size + 1)]
+    b2 = m[2][size] / m[2][2] if size == 3 else 0.0
+    return m[0][size] / m[0][0], m[1][size] / m[1][1], 2.0 * b2
+
+
+class CentreLine(object):
+    """The bridge axis as a = f(s) in a frame along a rough direction: s along it, a across it.
+    Between the grid points values are interpolated. Beyond the ends it keeps bending as it did at
+    the end (curvature) for `reach`, then goes on straight - so it follows a curve into the strips left
+    out at a skewed end."""
+
+    def __init__(self, s, a, slope, curvature=None, reach=0.0):
+        self.s, self.av, self.sl = list(s), list(a), list(slope)
+        self.cv = list(curvature) if curvature else [0.0] * len(self.s)
+        self.reach = reach
+        self.cum = [0.0]
+        for i in range(1, len(self.s)):
+            ds = self.s[i] - self.s[i - 1]
+            k0 = math.sqrt(1 + self.sl[i - 1] ** 2)
+            k1 = math.sqrt(1 + self.sl[i] ** 2)
+            self.cum.append(self.cum[-1] + ds * (k0 + k1) / 2.0)
+
+    def _seg(self, x):
+        s = self.s
+        if x <= s[0]:
+            return -1
+        if x >= s[-1]:
+            return len(s) - 1
+        lo, hi = 0, len(s) - 1
+        while hi - lo > 1:
+            mid = (lo + hi) // 2
+            if s[mid] <= x:
+                lo = mid
+            else:
+                hi = mid
+        return lo
+
+    def _beyond(self, x, end):
+        """(value, slope) past the first (end=0) or last (end=-1) grid point."""
+        u = x - self.s[end]
+        uq = max(-self.reach, min(self.reach, u))
+        s0, c0 = self.sl[end], self.cv[end]
+        return self.av[end] + s0 * uq + 0.5 * c0 * uq * uq + (s0 + c0 * uq) * (u - uq), s0 + c0 * uq
+
+    def _beyond_length(self, x, end):
+        """Length along the axis from the end grid point to x (negative before it); Simpson's rule."""
+        x0 = self.s[end]
+        n = 32
+        h = (x - x0) / n
+        tot = 0.0
+        for k in range(n + 1):
+            w = 1 if k in (0, n) else (4 if k % 2 else 2)
+            tot += w * math.sqrt(1 + self._beyond(x0 + k * h, end)[1] ** 2)
+        return tot * h / 3.0
+
+    def a(self, x):
+        i = self._seg(x)
+        if i < 0:
+            return self._beyond(x, 0)[0]
+        if i >= len(self.s) - 1:
+            return self._beyond(x, -1)[0]
+        w = (x - self.s[i]) / (self.s[i + 1] - self.s[i])
+        return self.av[i] + w * (self.av[i + 1] - self.av[i])
+
+    def slope(self, x):
+        i = self._seg(x)
+        if i < 0:
+            return self._beyond(x, 0)[1]
+        if i >= len(self.s) - 1:
+            return self._beyond(x, -1)[1]
+        w = (x - self.s[i]) / (self.s[i + 1] - self.s[i])
+        return self.sl[i] + w * (self.sl[i + 1] - self.sl[i])
+
+    def length(self, x):
+        """Length along the axis from the first grid point (negative before it)."""
+        i = self._seg(x)
+        if i < 0:
+            return self._beyond_length(x, 0)
+        if i >= len(self.s) - 1:
+            return self.cum[-1] + self._beyond_length(x, -1)
+        k0 = math.sqrt(1 + self.sl[i] ** 2)
+        k1 = math.sqrt(1 + self.slope(x) ** 2)
+        return self.cum[i] + (x - self.s[i]) * (k0 + k1) / 2.0
+
+    def s_at(self, length, lo, hi):
+        """The s where the length along the axis is `length` (searched between lo and hi)."""
+        f = lambda x: self.length(x) - length
+        r = crossing(f, lo, hi)
+        return r if r is not None else (lo if f(lo) > 0 else hi)
+
+    def turn_degrees(self):
+        return math.degrees(math.atan(self.sl[-1]) - math.atan(self.sl[0]))
+
+
+def centre_line(samples, lo, hi, step, half, min_fraction=0.99):
+    """The middle between the left and right edges, along the bridge.
+
+    samples: (s, a) plan points of the elements (s along a rough direction, a across it).
+    Every `step` the left and right extremes give a centre point; strips narrower than min_fraction
+    of the width around them (+-half) are left out - at the ends a skewed end face cuts across them,
+    and their middle is not the axis. A bridge that gets wider or narrower keeps its strips.
+    The centre points are smoothed with a local quadratic fit over +-half, which follows a curve
+    without bias. Returns (CentreLine, usual width)."""
+    nb = max(1, int(math.ceil((hi - lo) / step)))
+    amin = [float("inf")] * nb
+    amax = [float("-inf")] * nb
+    for s, a in samples:
+        k = min(nb - 1, max(0, int((s - lo) / step)))
+        if a < amin[k]:
+            amin[k] = a
+        if a > amax[k]:
+            amax[k] = a
+    strips = [(lo + (k + 0.5) * step, (amin[k] + amax[k]) / 2.0, amax[k] - amin[k], k)
+              for k in range(nb) if amin[k] <= amax[k]]
+    if not strips:
+        raise ValueError("no points")
+    widths = sorted(st[2] for st in strips)
+    width = widths[len(widths) // 2]
+
+    def local_width(x):
+        near = sorted(w for s, _, w, _ in strips if abs(s - x) <= half)
+        return near[len(near) // 2]
+
+    full = set(k for s, _, w, k in strips if w >= min_fraction * local_width(s))
+    # a strip next to a cut one may itself be cut a little, which moves its middle: leave it out too
+    good = [(s, c) for s, c, _, k in strips if k in full and k - 1 in full and k + 1 in full]
+    if len(good) < 2:
+        mid = sum(c for _, c in good or [(0, strips[0][1])]) / max(1, len(good))
+        return CentreLine([lo, hi], [mid, mid], [0.0, 0.0]), width
+    xs = [g[0] for g in good]
+    ys = [g[1] for g in good]
+    grid, vals, slopes, curvs = [], [], [], []
+    for x in xs:
+        fit = _local_fit(xs, ys, x, half)
+        if fit is None:
+            continue
+        grid.append(x)
+        vals.append(fit[0])
+        slopes.append(fit[1])
+        curvs.append(fit[2])
+    if len(grid) < 2:
+        return CentreLine([lo, hi], [ys[0], ys[0]], [0.0, 0.0]), width
+    return CentreLine(grid, vals, slopes, curvs, reach=2 * half), width
+
+
+def crossing(f, lo, hi, steps=200, tol=1e-10):
+    """A root of f between lo and hi: the first sign change found by stepping, then bisection.
+    None when f keeps its sign."""
+    prev_x, prev = lo, f(lo)
+    if prev == 0:
+        return lo
+    for i in range(1, steps + 1):
+        x = lo + (hi - lo) * i / float(steps)
+        v = f(x)
+        if v == 0:
+            return x
+        if (v > 0) != (prev > 0):
+            a, b, fa = prev_x, x, prev
+            for _ in range(200):
+                m = (a + b) / 2.0
+                fm = f(m)
+                if (fm > 0) == (fa > 0):
+                    a, fa = m, fm
+                else:
+                    b = m
+                if b - a < tol:
+                    break
+            return (a + b) / 2.0
+        prev_x, prev = x, v
+    return None
+
+
 def stations(length, every=None, count=None, inset=0.001, min_gap=0.01):
     """Distances from the start where the sections are cut, in the same unit as length.
 
