@@ -29,6 +29,11 @@ export const ICONS = {
   // a bookmark: saved views
   bookmark: svg('<path d="M7 3.5h10a1 1 0 0 1 1 1V20.5l-6-4-6 4V4.5a1 1 0 0 1 1-1z"/>'),
   eye: svg('<path d="M3 12s3.5-6 9-6 9 6 9 6-3.5 6-9 6-9-6-9-6z"/><circle cx="12" cy="12" r="2.6"/>'),
+  // two sheets, one behind the other: the files in the scene
+  files: svg('<path d="M8 7V4.5A1.5 1.5 0 0 1 9.5 3H15l4 4v9.5a1.5 1.5 0 0 1-1.5 1.5H16"/><path d="M4.5 7H10l4 4v8.5a1.5 1.5 0 0 1-1.5 1.5h-8A1.5 1.5 0 0 1 3 19.5v-11A1.5 1.5 0 0 1 4.5 7z"/>'),
+  add: svg('<path d="M12 5v14M5 12h14"/>'),
+  // four arrows: move
+  move: svg('<path d="M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/>'),
 };
 
 /** Puts the icon named by data-icon in front of each element's content (once). */

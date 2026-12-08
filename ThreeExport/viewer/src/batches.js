@@ -86,6 +86,7 @@ export class Batches {
       const ids = new Map();
       for (const geo of geos) ids.set(geo, batch.addGeometry(this._batchable(geo)));
       batch.userData.geometryIds = ids;
+      batch.userData.live = chunk.length;   // instances still in it: a file taken out empties its batches
       for (const m of chunk) {
         const id = batch.addInstance(ids.get(m.geometry));
         batch.setMatrixAt(id, m.matrixWorld);
@@ -151,6 +152,28 @@ export class Batches {
       s.batch.setColorAt(s.id, _color);
     }
     this._apply(m, s);
+  }
+
+  /** Takes meshes out (a file removed from the scene); batches left empty are dropped. */
+  remove(meshes) {
+    const gone = new Set(meshes);
+    const drop = (slots, m) => {
+      const s = slots?.get(m);
+      if (!s) return;
+      s.batch.deleteInstance(s.id);
+      s.batch.userData.live--;
+      slots.delete(m);
+    };
+    for (const m of meshes) { drop(this.slots, m); drop(this.ghostSlots, m); }
+    this.meshes = this.meshes.filter((m) => !gone.has(m));
+    this.lods = this.lods.filter((l) => !gone.has(l.m));
+    this.batches = this.batches.filter((b) => {
+      if (b.userData.live > 0) return true;
+      this.scene.remove(b);
+      b.dispose();
+      return false;
+    });
+    for (const g of new Set(meshes.map((m) => m.geometry))) this.cache.delete(g);
   }
 
   /** The mesh moved (explode): copy its world matrix. */

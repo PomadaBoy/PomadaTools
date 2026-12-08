@@ -16,14 +16,14 @@ import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex,
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts } from './cuts.js';
 import { Measure } from './measure.js';
-import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, faceEdgeDirection, bestTurn } from './geom.js';
+import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, toShared, faceEdgeDirection, bestTurn } from './geom.js';
 import { buildQto, cellText, toCsv, toSheet, compileFormula, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64 } from './page.js';
-import { placement, placedBy, sceneFrame, newKey } from './models.js';
+import { placement, placedBy, hasSurvey, sceneFrame, newKey } from './models.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -146,6 +146,14 @@ async function download(src) {
 //                                           artifact hosts don't serve .glb)
 //   data-src                                plain .glb beside the page
 //   text content                            offline file, base64 .glb
+/** A model's .glb from its base64 text, gzipped when gz. */
+async function unpackModel(text, gz) {
+  const bytes = fromBase64(text.trim());
+  if (!gz) return bytes.buffer;
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+  return new Response(stream).arrayBuffer();
+}
+
 async function modelBuffer(tag) {
   const { src, encoding } = tag.dataset;
   if (encoding === 'gzip-base64') {
@@ -236,6 +244,7 @@ async function loadModel(buf, meta = {}) {
       o.userData.typeParams = t.params ?? {};
       o.userData.typeParamNumbers = t.numbers ?? {};
     }
+    o.userData.file = rec.name;   // the File facet and field
     const e = {
       i: elements.length, obj: o, d: o.userData, text: searchText(o.userData), meshes: [], model: rec,
       // precise: a turned family instance's own box, turned, would be larger than the element
@@ -433,10 +442,10 @@ function whenIdle(items, work, done) {
   };
   idleLater(step);
 }
-function buildBoundsTrees(done) {
+function buildBoundsTrees(done, list = elements) {
   if (window.__rteNoBvh) { done?.(); return; }   // tests compare hits with and without the index
   const geos = new Set();
-  for (const e of elements) for (const m of e.meshes) if (m.geometry.index && m.geometry.index.count >= 96) geos.add(m.geometry);
+  for (const e of list) for (const m of e.meshes) if (m.geometry.index && m.geometry.index.count >= 96 && !m.geometry.boundsTree) geos.add(m.geometry);
   const queue = [...geos].sort((a, b) => b.index.count - a.index.count);   // the slowest to search first
   bvh.pending = queue.length;
   whenIdle(queue, (g, left) => {
@@ -449,11 +458,12 @@ function buildBoundsTrees(done) {
 // Lighter versions of the heaviest geometries, for drawing far away or while moving (lod.js);
 // made while the browser is idle, after the spatial index.
 const lod = { pending: 0, geometries: 0, done: false };
-async function buildLods() {
+async function buildLods(list = elements) {
+  lod.done = false;
   if (window.__rteNoLod || !(await lodReady())) { lod.done = true; return; }
   // what a geometry costs to draw: its triangles times the elements that share it
   const drawn = new Map();
-  for (const e of elements) for (const m of e.meshes) {
+  for (const e of list) for (const m of e.meshes) {
     if (m.geometry.index) drawn.set(m.geometry, (drawn.get(m.geometry) ?? 0) + m.geometry.index.count / 3);
   }
   const queue = [...drawn].filter(([g, n]) => n >= LOD_MIN_TRIANGLES && g.index.count >= 3 * 32)
@@ -596,7 +606,11 @@ function hover() {
   hoverAt = null;
   const onHandle = cuts.count > 0 && !!cuts.handleAt(rayFrom(ev));
   viewport.classList.toggle('on-handle', onHandle);
-  if (measureMode()) {
+  if (moving) {
+    const s = onHandle ? null : surfaceAt(ev);
+    measure?.preview(s?.anchor ?? null, s?.snapped, moving.first);
+    invalidate();
+  } else if (measureMode()) {
     const s = onHandle ? null : surfaceAt(ev);
     measure.preview(s?.anchor ?? null, s?.snapped, mState.first);
     invalidate();
@@ -616,7 +630,8 @@ renderer.domElement.addEventListener('pointerup', (ev) => {
   if (!down || !model || ev.button !== 0) return;
   const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
   if (moved < 6 && performance.now() - down.t < 600) {
-    if (measureMode()) measureClick(ev);
+    if (moving) pickMoveClick(ev);
+    else if (measureMode()) measureClick(ev);
     else {
       const hit = elementAt(ev);
       // a finger tap is followed by a click at the same spot: it must not land on the panel or
@@ -652,6 +667,7 @@ window.addEventListener('keydown', (ev) => {
   if (k === 'Escape') {
     if (!cpick.hidden) closeColourPicker(true);
     else if (!pickMenu.hidden) closePickMenu(true);
+    else if (moving) endPickMove();
     else if (measureMode()) escapeMeasuring();
     else { clearMarks(); select(null); }
   }
@@ -700,6 +716,7 @@ function showPanel(obj) {
     ['Level', 'Level', d.level], ['Mark', 'Mark', d.mark], ['Comments', 'Comments', d.comments],
     ['Volume', 'Volume (m³)', d.volume_m3 ? `${d.volume_m3.toLocaleString(undefined, { maximumFractionDigits: 3 })} m³` : null, d.volume_m3],
     ['Linked model', 'Link', d.link],
+    ['File', 'File', models.length > 1 ? d.file : null],
   ].filter(([, , v]) => v != null && v !== '');
   const nInst = Object.keys(d.params ?? {}).length, nType = Object.keys(d.typeParams ?? {}).length;
   panel.innerHTML = `
@@ -942,7 +959,7 @@ function applyVisibility() {
   const active = filterActive(filter);
   for (const e of elements) {
     let shown = true, ghost = false;
-    if (manual.hidden.has(e.i) || (active && resultMode === 'hide' && e.match)) shown = false;
+    if (e.model.hidden || manual.hidden.has(e.i) || (active && resultMode === 'hide' && e.match)) shown = false;
     else if ((active && resultMode === 'isolate' && !e.match) || isolatedAway(e) || manual.off.has(e.i)) {
       if (ghostRest) ghost = true; else shown = false;
     } else if (ghostRest && colourless(e)) ghost = true;
@@ -1208,6 +1225,7 @@ function buildFacets() {
   const host = $('#f-facets');
   host.innerHTML = '';
   for (const f of FACETS) {
+    if (f.key === 'file' && models.length < 2) continue;
     const counts = new Map();
     for (const e of elements) for (const v of new Set(facetValues(e.d, f))) counts.set(v, (counts.get(v) ?? 0) + 1);
     const values = [...counts.keys()].sort((a, b) =>
@@ -1266,21 +1284,31 @@ function renderRules() {
   $('#f-combine-wrap').hidden = filter.rules.length < 2;
 }
 
-function setupFilter() {
+/** Parameter names, the results list and the facets, from every element of every file. */
+function refreshFilterData() {
   // parameter names for the rule autocomplete: every instance and type parameter, plus fields
   const names = new Set(Object.keys(FIELDS));
+  if (models.length < 2) names.delete('File');
   for (const e of elements) {
     for (const k of Object.keys(e.d.params ?? {})) names.add(k);
     for (const k of Object.keys(e.d.typeParams ?? {})) names.add(k);
   }
   const sorted = [...names].sort((a, b) => a.localeCompare(b));
+  canonicalName.clear();
   for (const n of sorted) if (!canonicalName.has(n.toLocaleLowerCase())) canonicalName.set(n.toLocaleLowerCase(), n);
   $('#f-names').innerHTML = sorted.map((n) => `<option value="${esc(n)}"></option>`).join('');
 
   listOrder = [...elements].sort((a, b) =>
     String(a.d.category).localeCompare(String(b.d.category)) ||
-    String(a.d.type ?? '').localeCompare(String(b.d.type ?? ''), undefined, { numeric: true }) || a.d.id - b.d.id);
+    String(a.d.type ?? '').localeCompare(String(b.d.type ?? ''), undefined, { numeric: true }) ||
+    (typeof a.d.id === 'number' && typeof b.d.id === 'number' ? a.d.id - b.d.id : String(a.d.id).localeCompare(String(b.d.id))));
   buildFacets();
+  for (const det of document.querySelectorAll('#f-facets details')) det.sync();
+  $('#c-quick [data-field="File"]').hidden = models.length < 2;
+}
+
+function setupFilter() {
+  refreshFilterData();
   renderRules();
 
   const search = $('#f-search');
@@ -2465,6 +2493,7 @@ function captureState() {
     },
     measures: measure ? measure.items.map(measureOut) : [],
     selected: selected ? byObject.get(selected).i : null,
+    ...(models.length > 1 ? { files: { hidden: models.filter((r) => r.hidden).map((r) => r.key) } } : {}),
     qto: { open: !qtoEl.hidden, spec: JSON.parse(JSON.stringify(qto.spec)), scope: qto.scope },
   };
 }
@@ -2566,6 +2595,11 @@ function applyState(s, { animate = true } = {}) {
     }
   } else if (s.camera === null) {
     fit(model, animate);
+  }
+  if (Array.isArray(s.files?.hidden)) {
+    for (const r of models) r.hidden = s.files.hidden.includes(r.key);
+    applyVisibility();
+    renderFiles();
   }
   const e = Number.isInteger(s.selected) ? elements[s.selected] : null;
   if (e && e.shown && !e.ghost) select(e.obj);
@@ -2705,7 +2739,292 @@ function setupViews() {
   if (views.list.length) togglePanel($('#tb-views'), $('#views'), true);
 }
 
+// ---------- files: add, show / hide, move, remove ----------
+// Files come in as our exports (.glb, or the .html with the model inside) and, with the IFC
+// engine, as .ifc. Each is placed by survey coordinates when it and the scene have them
+// (models.js); one that is off can be moved by typed metres or by picking the same point on
+// it and on another file.
+const filesNote = $('#fl-note');
+let moveOpen = null;     // the file whose move row is open
+let moving = null;       // picking two points to move a file: { rec, first: anchor | null }
+
+const fileOf = (key) => models.find((r) => r.key === key);
+const fmtMove = (v) => v.map((x) => (x >= 0 ? '+' : '−') + metres(Math.abs(x))).join(' / ');
+const isMoved = (r) => r.move.some((v) => v !== 0);
+
+function renderFiles() {
+  const many = models.length > 1;
+  const badge = $('#tb-files-n');
+  badge.hidden = !many;
+  badge.textContent = String(models.length);
+  $('#fl-list').innerHTML = models.map((r) => {
+    const own = r.info === docInfo;
+    const mismatch = r.placedBy === 'own' && (hasSurvey(docInfo) || hasSurvey(r.info));
+    const how = own && !isMoved(r) ? (hasSurvey(r.info) ? 'sets the scene: survey coordinates' : 'sets the scene: its own coordinates')
+      : r.placedBy === 'survey' ? 'placed by survey coordinates'
+        : mismatch ? 'no survey coordinates on both: check it lines up' : 'placed by its own coordinates';
+    const moved = isMoved(r) ? ` · moved ${fmtMove(r.move)} m` : '';
+    const axes = r.placedBy === 'survey' ? ['East', 'North', 'Height'] : ['X', 'Y', 'Z'];
+    const row = moveOpen === r.key ? `<div class="fl-move">${axes.map((a, k) =>
+      `<label>${a} (m)<input class="field" type="number" step="0.001" data-axis="${k}" value="${r.move[k]}"></label>`).join('')}
+      <div class="ctl-row">
+        <button type="button" class="ghost" data-a="apply">Move</button>
+        <button type="button" class="ghost" data-a="pick" title="Click a point on this file, then the same point on another file">Pick two points</button>
+        <button type="button" class="ghost" data-a="reset"${isMoved(r) ? '' : ' disabled'}>Reset</button>
+      </div></div>` : '';
+    return `<li data-key="${esc(r.key)}"${r.hidden ? ' class="off"' : ''}><div class="fl-row">` +
+      `<div class="fl-text"><span class="fl-name" title="${esc(r.name)}">${esc(r.name)}</span>` +
+      `<span class="fl-sum${mismatch ? ' warn' : ''}">${r.count} elements · ${how}${moved}</span></div>` +
+      `<button type="button" class="icon" data-a="eye" aria-pressed="${!r.hidden}" title="${r.hidden ? 'Show' : 'Hide'} this file">${r.hidden ? ICONS.hide : ICONS.eye}</button>` +
+      `<button type="button" class="icon" data-a="zoom" title="Zoom to this file">${ICONS.zoom}</button>` +
+      `<button type="button" class="icon" data-a="move" aria-expanded="${moveOpen === r.key}" title="Move this file">${ICONS.move}</button>` +
+      (many ? `<button type="button" class="icon" data-a="remove" title="Take this file out of the scene" aria-label="Remove ${esc(r.name)}">×</button>` : '') +
+      `</div>${row}</li>`;
+  }).join('');
+}
+
+/** The scene's survey (or own Z-up) coordinates of a viewer point: where a move is measured. */
+function moveFrame(p, rec) {
+  const r = toRevit(p, docInfo.revitOffsetMetres ?? [0, 0, 0]);
+  return rec.placedBy === 'survey' ? toShared(r, docInfo.sharedCoordinates) : r;
+}
+
+/** Moves a file to `move` (metres, from where its coordinates put it); its elements and measurements go with it. */
+function setMove(rec, move) {
+  const before = new THREE.Vector3().setFromMatrixPosition(rec.root.matrix);
+  rec.move = move.map((v) => Number(v) || 0);
+  placeModel(rec);
+  rec.root.updateMatrixWorld(true);
+  // only the position changes: the placement turns the file the same way as before
+  const delta = new THREE.Vector3().setFromMatrixPosition(rec.root.matrix).sub(before);
+  const end = rec.first + rec.count;
+  for (let i = rec.first; i < end; i++) {
+    const e = elements[i];
+    e.box0.translate(delta);
+    e.center0.add(delta);
+    place(e);
+  }
+  if (measure?.items.length) {
+    const kept = measure.items.map(measureOut);
+    for (const m of kept) {
+      for (const a of m.anchors) if (a.i >= rec.first && a.i < end) a.p = new THREE.Vector3().fromArray(a.p).add(delta).toArray();
+    }
+    measure.clear();
+    for (const m of kept) measureIn(m);
+    renderMeasures();
+  }
+  if (explode.f > 0) updateExplode(false);
+  views.dirty = true;
+  sceneChanged();
+  renderFiles();
+  renderViews();
+  invalidate(2);
+}
+
+function startPickMove(rec) {
+  if (measureMode()) togglePanel($('#tb-measure'), $('#measure'), false);
+  moving = { rec, first: null };
+  viewport.classList.add('picking');
+  filesNote.textContent = `Click a point on “${rec.name}”, then the same point on another file. Esc cancels.`;
+}
+
+function endPickMove(text = '') {
+  if (!moving) return;
+  moving = null;
+  viewport.classList.remove('picking');
+  measure?.preview(null);
+  filesNote.textContent = text;
+  invalidate();
+}
+
+function pickMoveClick(ev) {
+  const s = surfaceAt(ev);
+  if (!s) return;
+  const { rec } = moving;
+  if (!moving.first) {
+    if (s.e.model !== rec) { filesNote.textContent = `That is “${s.e.model.name}”: click a point on “${rec.name}” first.`; return; }
+    moving.first = s.anchor;
+    filesNote.textContent = `Now click the same point on another file. Esc cancels.`;
+    return;
+  }
+  if (s.e.model === rec) { filesNote.textContent = `That is on “${rec.name}” too: click the point on another file.`; return; }
+  const from = moveFrame(moving.first.local, rec), to = moveFrame(s.anchor.local, rec);
+  const delta = to.map((v, k) => v - from[k]);
+  setMove(rec, rec.move.map((v, k) => v + delta[k]));
+  endPickMove(`Moved “${rec.name}” by ${fmtMove(delta)} m.`);
+}
+
+/** The state with element indexes as they are once elements first … first + count - 1 are gone. */
+function withoutRange(s, first, count) {
+  if (!s || typeof s !== 'object') return s;
+  const map = (i) => (i < first ? i : i < first + count ? -1 : i - count);
+  const out = JSON.parse(JSON.stringify(s));
+  const list = (a) => (Array.isArray(a) ? a.map(map).filter((i) => i >= 0) : a);
+  out.hidden = list(out.hidden);
+  out.off = list(out.off);
+  if (Array.isArray(out.isolated)) {
+    const kept = list(out.isolated);
+    out.isolated = kept.length || !s.isolated.length ? kept : null;   // only the file's elements were isolated
+  }
+  if (Number.isInteger(out.selected)) out.selected = map(out.selected) >= 0 ? map(out.selected) : null;
+  if (Array.isArray(out.measures)) {
+    out.measures = out.measures
+      .filter((m) => (m.anchors ?? []).every((a) => !Number.isInteger(a.i) || a.i < 0 || map(a.i) >= 0))
+      .map((m) => ({ ...m, anchors: m.anchors.map((a) => ({ ...a, i: Number.isInteger(a.i) && a.i >= 0 ? map(a.i) : -1 })) }));
+  }
+  return out;
+}
+
+/** Takes a file out of the scene. Views keep what they can; the scene keeps its frame. */
+function removeModel(rec) {
+  if (models.length < 2) return;
+  endPickMove();
+  select(null);
+  clearMarks();
+  const { first, count } = rec;
+  const state = withoutRange(captureState(), first, count);
+  for (const v of views.list) v.state = withoutRange(v.state, first, count);
+  const gone = elements.splice(first, count);
+  for (const e of gone) byObject.delete(e.obj);
+  elements.forEach((e, i) => { e.i = i; });
+  batches.remove(gone.flatMap((e) => e.meshes));
+  model.remove(rec.root);
+  models.splice(models.indexOf(rec), 1);
+  let at = 0;
+  for (const r of models) { r.first = at; at += r.count; }
+  if (moveOpen === rec.key) moveOpen = null;
+  manual.hidden.clear();
+  manual.off.clear();
+  manual.isolated = null;
+  measure?.clear();
+  sceneChanged();
+  refreshFilterData();
+  applyState(state, { animate: false });
+  manual.undo.length = 0;   // the steps back hold the old indexes
+  views.dirty = true;
+  renderFiles();
+  renderViews();
+  filesNote.textContent = `Took “${rec.name}” out of the scene.`;
+}
+
+/** Models of an export or saved page (.html): its model elements, gzip + base64 or plain base64. */
+async function pageModels(text, base) {
+  const block = text.match(/<script id="pb-models" type="application\/json">([^<]*)<\/script>/);
+  let listed = [];
+  try { listed = block ? JSON.parse(block[1]).models ?? [] : []; } catch { listed = []; }
+  const out = [];
+  const re = /<script\b([^>]*)>([A-Za-z0-9+/=\s]{16,})<\/script>/g;
+  let m, n = 0;
+  while ((m = re.exec(text))) {
+    const attrs = m[1];
+    if (!/\bid="model-glb"|\bdata-model\b/.test(attrs) || /\bdata-src=/.test(attrs)) continue;
+    const meta = listed[n] ?? {};
+    const buf = await unpackModel(m[2], /data-encoding="gzip-base64"/.test(attrs));
+    out.push([buf, { name: meta.name ?? (n ? `${base} (${n + 1})` : base), move: meta.move }]);
+    n++;
+  }
+  if (!out.length) throw new Error('no model in this page');
+  return out;
+}
+
+/** Opens one file: the files it adds to the scene. */
+async function openFile(file) {
+  const ext = (file.name.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase();
+  const base = file.name.replace(/\.[^.]+$/, '');
+  if (ext === 'glb') return [await loadModel(await file.arrayBuffer(), { name: base })];
+  if (ext === 'html' || ext === 'htm') {
+    const recs = [];
+    for (const [buf, meta] of await pageModels(await file.text(), base)) recs.push(await loadModel(buf, meta));
+    return recs;
+  }
+  if (ext === 'ifc') throw new Error('IFC files can not be opened by this version yet');
+  throw new Error('not a file the viewer opens (.ifc, .glb or .html)');
+}
+
+/** Adds files to the scene, one after another; then everything follows the new elements. */
+async function addFiles(files) {
+  const list = [...files];
+  if (!list.length) return;
+  endPickMove();
+  const added = [], problems = [];
+  for (const f of list) {
+    filesNote.textContent = `Opening ${f.name}…`;
+    try { added.push(...await openFile(f)); } catch (err) {
+      console.warn(err);
+      problems.push(`${f.name}: ${err?.message ?? err}`);
+    }
+  }
+  if (added.length) {
+    model.updateMatrixWorld(true);
+    sceneChanged();
+    refreshFilterData();
+    applyFilter();
+    if (colour.field.trim()) applyColour();
+    if (explode.f > 0) updateExplode(false);
+    views.dirty = true;
+    renderViews();
+    fit(model);
+    // the spatial index and lighter versions for the new files' meshes, while the browser is idle
+    const fresh = added.flatMap((r) => elements.slice(r.first, r.first + r.count));
+    buildBoundsTrees(() => buildLods(fresh), fresh);
+  }
+  renderFiles();
+  const ok = added.length ? `Added ${added.map((r) => `“${r.name}”`).join(', ')}.` : '';
+  filesNote.textContent = [ok, ...problems.map((p) => `Could not open ${p}.`)].filter(Boolean).join(' ');
+}
+
+function setupFiles() {
+  const input = $('#fl-input');
+  $('#fl-add').addEventListener('click', () => input.click());
+  input.addEventListener('change', () => { addFiles(input.files).finally(() => { input.value = ''; }); });
+  $('#fl-close').addEventListener('click', () => togglePanel($('#tb-files'), $('#files'), false));
+  $('#fl-list').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-a]');
+    const rec = b && fileOf(b.closest('li[data-key]')?.dataset.key);
+    if (!rec) return;
+    const a = b.dataset.a;
+    if (a === 'eye') {
+      rec.hidden = !rec.hidden;
+      applyVisibility();
+      renderFiles();
+    } else if (a === 'zoom') {
+      const box = new THREE.Box3();
+      for (let i = rec.first; i < rec.first + rec.count; i++) box.union(elements[i].box0.clone().translate(elements[i].offset));
+      if (!box.isEmpty()) fit(box);
+    } else if (a === 'move') {
+      moveOpen = moveOpen === rec.key ? null : rec.key;
+      renderFiles();
+    } else if (a === 'apply') {
+      const v = [...b.closest('.fl-move').querySelectorAll('input[data-axis]')].map((x) => Number(x.value) || 0);
+      setMove(rec, v);
+    } else if (a === 'reset') {
+      setMove(rec, [0, 0, 0]);
+    } else if (a === 'pick') {
+      startPickMove(rec);
+    } else if (a === 'remove') {
+      removeModel(rec);
+    }
+  });
+  // drop files anywhere on the page
+  const drop = $('#drop');
+  let depth = 0;
+  const hasFiles = (ev) => [...(ev.dataTransfer?.types ?? [])].includes('Files');
+  window.addEventListener('dragenter', (ev) => { if (!hasFiles(ev)) return; ev.preventDefault(); depth++; drop.hidden = false; });
+  window.addEventListener('dragover', (ev) => { if (!hasFiles(ev)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('dragleave', (ev) => { if (!hasFiles(ev)) return; depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
+  window.addEventListener('drop', (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    depth = 0;
+    drop.hidden = true;
+    togglePanel($('#tb-files'), $('#files'), true);
+    addFiles(ev.dataTransfer.files);
+  });
+  renderFiles();
+}
+
 function setupTools() {
+  setupFiles();
   setupExplode();
   setupFilter();
   setupColour();

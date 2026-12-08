@@ -231,3 +231,144 @@ test('two files: Save file writes both, with the files\' block; the copy opens w
   assert.deepEqual(second.errors(), []);
   await second.page.close();
 });
+
+// ---------- adding, moving and removing files ----------
+/** synthetic.html with its model replaced: an export of another model. */
+function exportPage(name, model) {
+  const html = fs.readFileSync(synthetic, 'utf8');
+  const tag = '<script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64">';
+  const a = html.indexOf(tag) + tag.length, b = html.indexOf('</script>', a);
+  const file = path.join(out, name);
+  fs.writeFileSync(file, html.slice(0, a) + zlib.gzipSync(model).toString('base64') + html.slice(b));
+  return file;
+}
+const fileRow = (key) => `#fl-list li[data-key="${key}"]`;
+const roofOf = (all, key) => all.filter((e) => e.model === key && e.category === 'Roofs')
+  .sort((p, q) => q.box[1][2] - p.box[1][2] || q.box[0][0] - p.box[0][0])[0];
+
+/** Clicks a few pixels inside the top corner (hi x, hi y, hi z) of an element, towards its top centre. */
+async function clickCorner(page, e) {
+  const corner = [e.box[1][0], e.box[1][1], e.box[1][2]], mid = [(e.box[0][0] + e.box[1][0]) / 2, e.box[1][1], (e.box[0][2] + e.box[1][2]) / 2];
+  const [c, m] = await Promise.all([corner, mid].map((p) => page.evaluate((q) => window.viewer.project(q), p)));
+  const d = Math.hypot(m[0] - c[0], m[1] - c[1]);
+  const at = [c[0] + ((m[0] - c[0]) / d) * 5, c[1] + ((m[1] - c[1]) / d) * 5];
+  await page.mouse.move(at[0], at[1] + 1);
+  await page.mouse.move(...at);
+  await page.mouse.click(...at);
+}
+
+test('Add file: an export\'s .glb and .html join the scene; File facet, hide a file, move it by numbers and by two points', async () => {
+  const { page, errors } = await open(synthetic);
+  assert.ok(await page.isHidden('#tb-files-n'), 'one file: no count');
+  assert.equal(await page.locator('#f-facets details[data-facet="file"]').count(), 0, 'one file: no File facet');
+  const east = path.join(out, 'east.glb');
+  fs.writeFileSync(east, glbWith((x) => { x.sharedCoordinates.origin[0] += 10; }));
+  const west = exportPage('west-export.html', glbWith((x) => { x.sharedCoordinates.origin[0] -= 20; }));
+  await page.click('#tb-files');
+  await page.setInputFiles('#fl-input', [east, west]);
+  await page.waitForFunction(() => window.viewer.models().length === 3);
+  await page.waitForFunction(() => /^Added/.test(document.querySelector('#fl-note').textContent));
+  const models = await page.evaluate(() => window.viewer.models());
+  assert.deepEqual(models.map((m) => [m.key, m.name, m.placedBy, m.count]),
+    [['m1', 'Sintetički model', 'survey', 305], ['m2', 'east', 'survey', 305], ['m3', 'west-export', 'survey', 305]]);
+  let all = await els(page);
+  close(all[305 + 9].box[0], [all[9].box[0][0] + 10, all[9].box[0][1], all[9].box[0][2]], 1e-6, 'east copy');
+  close(all[610 + 9].box[0], [all[9].box[0][0] - 20, all[9].box[0][1], all[9].box[0][2]], 1e-6, 'west copy');
+  assert.equal(await page.textContent('#tb-files-n'), '3');
+
+  // the File facet: leave the east copy out
+  await page.click('#tb-filter');
+  const facet = page.locator('#f-facets details[data-facet="file"]');
+  await facet.locator('summary').click();
+  assert.equal(await facet.locator('input').count(), 3);
+  await facet.locator('input[value="east"]').uncheck();
+  all = await els(page);
+  assert.equal(all.filter((e) => e.match).length, 610);
+  assert.ok(all.filter((e) => e.model === 'm2').every((e) => !e.match));
+  await facet.locator('input[value="east"]').check();
+  await page.click('#f-close');
+
+  // hide a file and show it again
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  all = await els(page);
+  assert.ok(all.filter((e) => e.model === 'm2').every((e) => !e.shown) && all.filter((e) => e.model !== 'm2').every((e) => e.shown));
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  assert.ok((await els(page)).every((e) => e.shown));
+
+  // move the west copy back by numbers: 20 m east
+  await page.click(`${fileRow('m3')} [data-a="move"]`);
+  const inputs = page.locator(`${fileRow('m3')} .fl-move input`);
+  await inputs.nth(0).fill('20');
+  await page.click(`${fileRow('m3')} [data-a="apply"]`);
+  all = await els(page);
+  for (const i of [0, 9, 200]) close(all[610 + i].box[0], all[i].box[0], 1e-6, `west copy moved onto the first, element ${i}`);
+  assert.match(await page.textContent(`${fileRow('m3')} .fl-sum`), /moved \+20\.000 \/ \+0\.000 \/ \+0\.000 m/);
+
+  // move the east copy by two points: a roof corner on it, then the same corner on the first file
+  await page.click(`${fileRow('m2')} [data-a="move"]`);
+  await page.click(`${fileRow('m2')} [data-a="pick"]`);
+  for (const k of ['m1', 'm3']) await page.click(`${fileRow(k)} [data-a="eye"]`);   // only the east copy can be hit
+  await clickCorner(page, roofOf(all, 'm2'));
+  await page.waitForFunction(() => /same point on another file/.test(document.querySelector('#fl-note').textContent));
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  await page.click(`${fileRow('m1')} [data-a="eye"]`);
+  await clickCorner(page, roofOf(all, 'm1'));
+  await page.waitForFunction(() => /^Moved/.test(document.querySelector('#fl-note').textContent));
+  const moved = (await page.evaluate(() => window.viewer.models()))[1].move;
+  close(moved, [-10, 0, 0], 1e-6, 'two points: back onto the first file');
+  all = await els(page);
+  for (const i of [0, 9, 200]) close(all[305 + i].box[0], all[i].box[0], 1e-6, `east copy moved onto the first, element ${i}`);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Remove a file: the others stay where they are, hidden elements and views follow; the first file can go too', async () => {
+  const east = glbWith((x) => { x.sharedCoordinates.origin[0] += 10; });
+  const { page, errors } = await open(twoModelPage('two-models-remove.html', east, meta));
+  // a third file through a drop on the page
+  const west = glbWith((x) => { x.sharedCoordinates.origin[0] -= 20; });
+  await page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'west.glb'));
+    window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, cancelable: true }));
+  }, west.toString('base64'));
+  await page.waitForFunction(() => window.viewer.models().length === 3);
+  assert.ok(await page.isHidden('#drop'));
+  const before = await els(page);
+  // hide an element of the third file (with the others hidden, a click can only hit it)
+  await page.click(`${fileRow('m1')} [data-a="eye"]`);
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  const roof = roofOf(before, 'm3');
+  const at = await page.evaluate((p) => window.viewer.project(p), centre(roof.box));
+  await page.mouse.click(...at);
+  await page.click('#pk-hide');
+  await page.click(`${fileRow('m1')} [data-a="eye"]`);
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  const hidden = (await els(page)).filter((e) => !e.shown);
+  assert.deepEqual(hidden.map((e) => e.model), ['m3']);
+  await page.click('#tb-views');
+  await page.fill('#v-name', 'With the west copy');
+  await page.press('#v-name', 'Enter');
+
+  // the first file goes: the scene keeps its frame, the others do not move
+  await page.click(`${fileRow('m1')} [data-a="remove"]`);
+  const models = await page.evaluate(() => window.viewer.models());
+  assert.deepEqual(models.map((m) => [m.key, m.first, m.count]), [['m2', 0, 305], ['m3', 305, 305]]);
+  const after = await els(page);
+  assert.equal(after.length, 610);
+  for (const i of [0, 9, 304]) close(after[i].box[0], before[305 + i].box[0], 1e-9, `east copy stays, element ${i}`);
+  assert.deepEqual(after.filter((e) => !e.shown).map((e) => [e.model, e.id]), hidden.map((e) => [e.model, e.id]));
+  // the view still hides the same element
+  await page.click('#v-home');
+  assert.ok((await els(page)).every((e) => e.shown));
+  await page.click('#v-list [data-a="go"]');
+  assert.deepEqual((await els(page)).filter((e) => !e.shown).map((e) => [e.model, e.id]), hidden.map((e) => [e.model, e.id]));
+  assert.equal(await page.locator(`${fileRow('m2')} [data-a="remove"]`).count(), 1);
+  await page.click(`${fileRow('m2')} [data-a="remove"]`);
+  assert.equal(await page.locator('#fl-list [data-a="remove"]').count(), 0, 'the last file stays');
+  assert.equal((await els(page)).length, 305);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

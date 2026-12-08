@@ -28,6 +28,8 @@ export const FACETS = [
   { key: 'type', label: 'Type', values: (d) => [d.type] },
   { key: 'level', label: 'Level', values: (d) => [d.level] },
   { key: 'material', label: 'Material', values: (d) => (d.materials?.length ? d.materials : [null]) },
+  // which file of the scene (the viewer shows this facet only with more than one file)
+  { key: 'file', label: 'File', values: (d) => [d.file] },
 ];
 
 export function facetValues(d, facet) {
@@ -47,6 +49,7 @@ export const FIELDS = {
   'Volume (m³)': (d) => d.volume_m3,
   Link: (d) => d.link,
   'Unique ID': (d) => d.uniqueId,
+  File: (d) => d.file,
 };
 
 /**

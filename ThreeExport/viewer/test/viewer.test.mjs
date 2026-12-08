@@ -1680,7 +1680,7 @@ test('toolbar buttons have icons; phones show the icons only, on one row', async
   const { page, errors } = await open();
   const tools = page.locator('#tools .tool');
   const n = await tools.count();
-  assert.equal(n, 7);
+  assert.equal(n, 8);
   for (let i = 0; i < n; i++) assert.equal(await tools.nth(i).locator('svg').count(), 1, `tool ${i} has an icon`);
   assert.ok(await page.isVisible('#tb-filter .tl'), 'wide screens: labels shown');
   for (const id of ['#fit', '#vis-undo', '#vis-all', '#q-xlsx', '#q-csv']) assert.equal(await page.locator(`${id} svg`).count(), 1, `${id} has an icon`);
@@ -1693,7 +1693,7 @@ test('toolbar buttons have icons; phones show the icons only, on one row', async
   const label = await phone.locator('#tb-filter .tl').boundingBox();
   assert.ok(label.width <= 1, 'phones: the label is only for screen readers');
   // the names stay
-  for (const name of ['Explode', 'Filter', 'Colour', 'Measure', 'Quantities', 'Views']) {
+  for (const name of ['Files', 'Explode', 'Filter', 'Colour', 'Measure', 'Quantities', 'Views']) {
     assert.equal(await phone.getByRole('button', { name, exact: true }).count(), 1, `button named ${name}`);
   }
   await phone.close();

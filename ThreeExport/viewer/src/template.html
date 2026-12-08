@@ -204,7 +204,7 @@
   .tool svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   /* phones: icons only; the names stay for screen readers and as tooltips */
   @media (max-width: 640px) {
-    .tool { position: relative; padding: 8px 10px; }
+    .tool { position: relative; padding: 8px 9px; }
     .tool svg { width: 19px; height: 19px; }
     .tool .tl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   }
@@ -419,6 +419,27 @@
   #v-list .v-sum { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #v-list button.icon { font-size: 18px; }
   #v-list:empty { display: none; }
+  /* Files */
+  #files { flex: none; }
+  #fl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+  #fl-list li { display: grid; gap: 4px; border-radius: 8px; padding: 4px 2px 4px 6px; }
+  #fl-list li.off .fl-name { color: var(--muted); text-decoration: line-through; }
+  #fl-list .fl-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
+  #fl-list .fl-text { flex: 1; min-width: 0; display: grid; gap: 1px; }
+  #fl-list .fl-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fl-list .fl-sum { font-size: 11.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #fl-list .fl-sum.warn { color: var(--warn, #b3541e); }
+  #fl-list button.icon { font-size: 18px; }
+  #fl-list button.icon svg { width: 17px; height: 17px; }
+  #fl-list .fl-move { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 2px 4px 4px 0; }
+  #fl-list .fl-move label { display: grid; gap: 2px; font-size: 11.5px; color: var(--muted); }
+  #fl-list .fl-move .field { font: 12px var(--font-mono); }
+  #fl-list .fl-move .ctl-row { grid-column: 1 / -1; flex-wrap: wrap; }
+  #drop {
+    position: fixed; inset: 10px; z-index: 50; display: grid; place-items: center; pointer-events: none;
+    border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
+    font: 600 18px var(--font-display); color: var(--ink);
+  }
   #cuts { flex: none; }
   #cuts .f-head .badge { margin-left: -2px; }
   #cut-list { list-style: none; margin: 0; padding: 6px 10px 8px 14px; display: grid; gap: 6px; font-size: 12.5px; }
@@ -444,7 +465,7 @@
   #m-list .mt b { font-variant-numeric: tabular-nums; }
   #m-list .mt span { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
   #m-list button.icon { font-size: 18px; }
-  #viewport.measuring canvas { cursor: crosshair; }
+  #viewport.measuring canvas, #viewport.picking canvas { cursor: crosshair; }
   #viewport.on-handle canvas { cursor: grab; }
   #viewport.dragging canvas { cursor: grabbing; }
 
@@ -568,6 +589,7 @@
 </div>
 <div id="side" hidden>
   <div id="tools" class="card">
+    <button id="tb-files" class="tool" type="button" aria-expanded="false" aria-controls="files" data-icon="files" title="Files: add IFC files and our exports, show, hide, move or remove them"><span class="tl">Files</span><span id="tb-files-n" class="badge" hidden></span></button>
     <button id="tb-explode" class="tool" type="button" aria-expanded="false" aria-controls="explode" data-icon="explode" title="Explode: move the elements apart"><span class="tl">Explode</span></button>
     <button id="tb-filter" class="tool" type="button" aria-expanded="false" aria-controls="filter" data-icon="filter" title="Filter: find and show elements by their properties"><span class="tl">Filter</span><span id="tb-filter-n" class="badge" hidden></span></button>
     <button id="tb-colour" class="tool" type="button" aria-expanded="false" aria-controls="colour" data-icon="colour" title="Colour by a parameter"><span class="tl">Colour</span><span id="tb-colour-dot" class="cdot" hidden></span></button>
@@ -582,6 +604,19 @@
     <button id="vis-undo" class="ghost" type="button" data-icon="undo" title="Undo the last hide or isolate (Ctrl+Z)">Undo</button>
     <button id="vis-all" class="ghost" type="button" data-icon="eye" title="Show all hidden elements (HR)">Show all</button>
   </div>
+  <section id="files" class="card" aria-label="Files" hidden>
+    <header class="f-head">
+      <h2>Files</h2>
+      <span style="margin-right: auto"></span>
+      <button id="fl-add" class="ghost" type="button" data-icon="add" title="Add IFC files or our exports (.ifc, .glb, .html). You can also drop files on the page">Add file</button>
+      <button id="fl-close" class="icon" type="button" title="Close" aria-label="Close files">×</button>
+    </header>
+    <div class="f-body">
+      <ul id="fl-list" aria-label="Files in the scene"></ul>
+      <p id="fl-note" class="note" role="status"></p>
+    </div>
+    <input id="fl-input" type="file" multiple accept=".ifc,.glb,.html,.htm" hidden>
+  </section>
   <section id="cuts" class="card" aria-label="Cuts" hidden>
     <header class="f-head">
       <h2>Cuts</h2>
@@ -665,6 +700,7 @@
         <button type="button" data-field="Type" aria-pressed="false">Type</button>
         <button type="button" data-field="Level" aria-pressed="false">Level</button>
         <button type="button" data-field="Material" aria-pressed="false">Material</button>
+        <button type="button" data-field="File" aria-pressed="false" hidden>File</button>
       </div>
       <div id="c-kind" class="seg" role="group" aria-label="Colours for">
         <button type="button" data-kind="values" aria-pressed="true">Each value</button>
@@ -764,6 +800,7 @@
   </div>
   <div class="cp-info" aria-live="polite"><span id="cp-sw" class="sw"></span><b id="cp-name"></b><code id="cp-code"></code></div>
 </div>
+<div id="drop" hidden>Drop files to add them to the scene</div>
 <div id="status" class="card" role="status">
   <span id="status-text">Loading model…</span>
   <div class="bar"><i id="status-bar"></i></div>
