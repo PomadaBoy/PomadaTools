@@ -50,6 +50,8 @@ export const FIELDS = {
   Link: (d) => d.link,
   'Unique ID': (d) => d.uniqueId,
   File: (d) => d.file,
+  // IFC: where Volume came from, the IFC's own quantity or computed from the shape
+  'Volume source': (d) => d.volumeSource,
 };
 
 /**

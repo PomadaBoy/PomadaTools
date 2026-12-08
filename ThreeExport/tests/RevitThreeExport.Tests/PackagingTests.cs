@@ -108,8 +108,12 @@ namespace RevitThreeExport.Tests
             Assert.Contains("data-encoding=\"gzip-base64\">__MODEL_BASE64__</script>", t);
             Assert.Contains("Three.js Authors", t);
             Assert.Contains("SPDX-License-Identifier: MIT", t);
-            // only the model tag and the app script may open/close script elements
-            Assert.Equal(2, Count(t, "</script"));
+            // the IFC engine (web-ifc, MPL-2.0) rides along, gzipped, so an export can add IFC offline
+            Assert.Contains("<script id=\"ifc-engine-js\"", t);
+            Assert.Contains("<script id=\"ifc-engine-wasm\"", t);
+            Assert.Contains("MPL-2.0", t);
+            // only the model tag, the two engine tags and the app script may open/close script elements
+            Assert.Equal(4, Count(t, "</script"));
         }
 
         private static int Count(string s, string what)

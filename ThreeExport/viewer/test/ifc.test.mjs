@@ -1,0 +1,268 @@
+// IFC import: the converter (src/ifc/convert.js) with web-ifc in Node on a sample with known
+// answers (test/ifc-sample.mjs), the units, and the whole path in the page: an export opened
+// from file:// with no network adds an IFC file through its own engine.
+//   dotnet test ../tests/RevitThreeExport.Tests && node --test test/ifc.test.mjs
+// With PB_IFC_DIR set to a folder of real IFC files, each is converted too (nothing is kept).
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+import * as WebIFC from 'web-ifc';
+import { convertIfc, signedVolume6, det3, surveyOf } from '../src/ifc/convert.js';
+import { readValue, unitFactor, unitFactors, numberOf } from '../src/ifc/units.js';
+import { writeGlb, toLinear } from '../src/ifc/glbwrite.js';
+import { sampleIfc, SAMPLE } from './ifc-sample.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const out = path.join(here, '..', '..', 'tests', 'out');
+const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+
+let api;
+before(async () => {
+  api = new WebIFC.IfcAPI();
+  await api.Init();
+  api.SetLogLevel?.(6);
+});
+
+function convertText(text, name = 'sample') {
+  return convertBytes(Buffer.from(text, 'latin1'), name);
+}
+function convertBytes(bytes, name) {
+  const read = (o, n) => new Uint8Array(bytes.buffer, bytes.byteOffset + o, Math.max(0, Math.min(n, bytes.length - o)));
+  return convertIfc(api, WebIFC, { read, name });
+}
+const gltfOf = (glb) => JSON.parse(new TextDecoder().decode(glb.subarray(20, 20 + new DataView(glb.buffer, glb.byteOffset).getUint32(12, true))));
+const elementsOf = (gltf) => gltf.nodes.filter((n) => n.extras?.id && n.extras?.category);
+const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
+
+// ---------- units and values ----------
+test('IFC units: prefixes, squares and cubes, grams, conversion-based units', () => {
+  const lines = {
+    1: { UnitType: { value: 'LENGTHUNIT' }, Prefix: { value: 'MILLI' }, Name: { value: 'METRE' } },
+    2: { UnitType: { value: 'AREAUNIT' }, Prefix: { value: 'MILLI' }, Name: { value: 'SQUARE_METRE' } },
+    3: { UnitType: { value: 'VOLUMEUNIT' }, Prefix: { value: 'CENTI' }, Name: { value: 'CUBIC_METRE' } },
+    4: { UnitType: { value: 'MASSUNIT' }, Prefix: null, Name: { value: 'GRAM' } },
+    5: { UnitType: { value: 'PLANEANGLEUNIT' }, Name: { value: 'DEGREE' }, ConversionFactor: { value: 6 } },
+    6: { ValueComponent: { _representationValue: Math.PI / 180, type: 4 }, UnitComponent: { value: 7 } },
+    7: { UnitType: { value: 'PLANEANGLEUNIT' }, Prefix: null, Name: { value: 'RADIAN' } },
+  };
+  const line = (id) => lines[id];
+  const f = unitFactors([1, 2, 3, 4, 5].map(line), line);
+  assert.ok(near(f.LENGTHUNIT, 1e-3) && near(f.AREAUNIT, 1e-6) && near(f.VOLUMEUNIT, 1e-6) && near(f.MASSUNIT, 1e-3));
+  assert.ok(near(f.PLANEANGLEUNIT, Math.PI / 180, 1e-15));
+  assert.equal(unitFactor(null, line), 1);
+  // values: measures in SI with their symbol, booleans, labels, lists
+  assert.deepEqual(readValue({ type: 4, _representationValue: 250, name: 'IFCLENGTHMEASURE' }, f), { text: '0.25 m', number: 0.25 });
+  const angle = readValue({ type: 4, _representationValue: 90, name: 'IFCPLANEANGLEMEASURE' }, f);
+  assert.equal(angle.text, '90 °');
+  assert.ok(near(angle.number, 90, 1e-9));
+  assert.deepEqual(readValue({ type: 3, value: 'T', name: 'IFCBOOLEAN' }, f), { text: 'Yes', number: undefined });
+  assert.deepEqual(readValue({ type: 3, value: 'F', name: 'IFCBOOLEAN' }, f), { text: 'No', number: undefined });
+  assert.deepEqual(readValue({ type: 1, value: '458144', name: 'IFCIDENTIFIER' }, f), { text: '458144', number: undefined });
+  assert.deepEqual(readValue({ type: 2, value: 4, name: 'IFCINTEGER' }, f), { text: '4', number: 4 });
+  assert.equal(readValue([{ type: 1, value: 'A', name: 'IFCLABEL' }, { type: 1, value: 'B', name: 'IFCLABEL' }], f).text, 'A, B');
+  // a quantity's unit kind comes from its class, whatever its value says
+  assert.deepEqual(readValue({ type: 4, _representationValue: 4000, name: 'IFCLENGTHMEASURE' }, f, 'LENGTHUNIT'), { text: '4 m', number: 4 });
+  assert.ok(Number.isNaN(numberOf(null)));
+});
+
+test('IFC geometry helpers: volume of a closed mesh, mirrored or not', () => {
+  // a unit cube, outward faces
+  const p = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]);
+  const ix = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]);
+  assert.ok(near(signedVolume6(p, ix) / 6, 1));
+  assert.equal(det3([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), 1);
+  assert.equal(det3([-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1]), -1);
+  assert.ok(near(toLinear(255), 1) && near(toLinear(0), 0));
+});
+
+test('IFC survey: map conversion turned and in another unit; a Revit export on shared coordinates; none', () => {
+  const lines = { 9: { Name: { value: 'EPSG:31277' }, MapUnit: { value: 10 } }, 10: { UnitType: { value: 'LENGTHUNIT' }, Prefix: { value: 'KILO' }, Name: { value: 'METRE' } } };
+  const line = (id) => lines[id];
+  const text = (v) => (v && typeof v === 'object' ? v.value : v) ?? null;
+  const map = {
+    Eastings: { _representationValue: 7412.5, type: 4 }, Northings: { _representationValue: 4900.25, type: 4 }, OrthogonalHeight: { _representationValue: 0.1, type: 4 },
+    XAxisAbscissa: { _representationValue: 0, type: 4 }, XAxisOrdinate: { _representationValue: 2, type: 4 }, Scale: null, TargetCRS: { value: 9, type: 5 },
+  };
+  const s = surveyOf(map, line, text, { LENGTHUNIT: 1e-3 });
+  assert.deepEqual(s.origin, [7412500, 4900250, 100]);
+  assert.ok(near(s.basisX[0], 0) && near(s.basisX[1], 1) && near(s.basisY[0], -1) && near(s.basisY[1], 0));
+  assert.equal(s.location, 'EPSG:31277');
+  assert.equal(surveyOf(null, line, text, {}, ['CoordinateReference [CoordinateBase: Shared Coordinates, ProjectSite: Internal]']).from, 'Revit IFC export');
+  assert.equal(surveyOf(null, line, text, {}, ['CoordinateReference [CoordinateBase: Project Base Point, ProjectSite: EMO]']), null);
+});
+
+test('IFC writer: a .glb the layout of the Revit exporter\'s, shared geometry written once', () => {
+  const g = { positions: new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]), normals: new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), indices: new Uint32Array([0, 1, 2]) };
+  const m = (x) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1];
+  const { glb } = writeGlb({
+    name: 'w', rootExtras: { source: 'IFC' }, geometries: [g], materials: [{ name: 'Steel', rgb: [255, 0, 0], alpha: 1 }],
+    elements: [
+      { name: 'a', category: 'IfcBeam', extras: { id: 1, category: 'IfcBeam' }, parts: [{ geometry: 0, material: 0, matrix: m(0) }] },
+      { name: 'b', category: 'IfcBeam', extras: { id: 2, category: 'IfcBeam' }, parts: [{ geometry: 0, material: 0, matrix: m(5) }, { geometry: 0, material: 0, matrix: m(9) }] },
+    ],
+  });
+  const gl = gltfOf(glb);
+  assert.equal(gl.meshes.length, 1);
+  assert.equal(gl.accessors.length, 3);
+  assert.equal(gl.nodes[0].extras.source, 'IFC');
+  assert.deepEqual(gl.nodes[1], { name: 'IfcBeam', children: [2, 5], extras: { kind: 'category' } });
+  assert.equal(gl.nodes[2].mesh, 0);
+  assert.equal(gl.nodes[2].matrix, undefined, 'identity: no matrix');
+  assert.deepEqual(gl.nodes[5].children.map((c) => gl.nodes[c].matrix[12]), [5, 9]);
+  assert.equal(gl.accessors[2].componentType, 5123, 'few vertices: 16-bit indices');
+  assert.equal(glb.length % 4, 0);
+});
+
+// ---------- the converter on the sample ----------
+test('IFC convert: classes, types, levels, materials, property sets in SI, IFC and computed volumes, one mesh for two beams', () => {
+  const { glb, stats } = convertText(sampleIfc());
+  assert.equal(stats.products, 4);
+  assert.equal(stats.schema, 'IFC4');
+  const gl = gltfOf(glb);
+  const els = Object.fromEntries(elementsOf(gl).map((n) => [n.extras.name, n]));
+  assert.deepEqual(Object.keys(els).sort(), ['Beam 1', 'Beam 2', 'Column C1', 'Wall A']);
+  const wall = els['Wall A'].extras;
+  assert.equal(wall.category, 'IfcWall');
+  assert.equal(wall.type, 'Basic Wall:Concrete 200');
+  assert.equal(wall.level, 'Level 1');
+  assert.deepEqual(wall.materials, ['Concrete C30/37']);
+  assert.equal(wall.uniqueId, '0PBV000000000000000057');
+  assert.equal(wall.params['Pset_WallCommon.IsExternal'], 'Yes');
+  assert.equal(wall.params['Pset_WallCommon.FireRating'], 'EI 60');
+  assert.equal(wall.params['Qto_WallBaseQuantities.Length'], '4 m', 'millimetres to metres');
+  assert.equal(wall.paramNumbers['Qto_WallBaseQuantities.Length'], SAMPLE.wall.length);
+  assert.equal(wall.volume_m3, SAMPLE.wall.netVolume);
+  assert.equal(wall.volumeSource, 'IFC');
+  assert.equal(wall.params['IFC.Tag'], '1001');
+  const types = gl.nodes[0].extras.types;
+  assert.deepEqual(types[wall.typeRef].params, { 'Pset_WallTypeCommon.Reference': 'C200' });
+  const col = els['Column C1'].extras;
+  assert.equal(col.params['Pset_Custom.Offset'], '0.25 m');
+  assert.equal(col.paramNumbers['Pset_Custom.Offset'], SAMPLE.column.offset);
+  assert.equal(col.paramNumbers['Pset_Custom.Count'], 4);
+  assert.ok(near(col.volume_m3, 0.48, 1e-6) && col.volumeSource === 'computed');
+  for (const b of ['Beam 1', 'Beam 2']) {
+    assert.ok(near(els[b].extras.volume_m3, SAMPLE.beam.volume, 1e-6), `${b}: ${els[b].extras.volume_m3}`);
+    assert.equal(els[b].extras.volumeSource, 'computed');
+    assert.deepEqual(els[b].extras.materials, ['Steel S355']);
+  }
+  assert.equal(els['Beam 1'].mesh, els['Beam 2'].mesh, 'a mapped item: one mesh, two placements');
+  assert.notDeepEqual(els['Beam 1'].matrix, els['Beam 2'].matrix);
+  assert.equal(gl.meshes.length, 3);
+  // the spatial structure: project > site > building > storey with the four elements
+  const sp = gl.nodes[0].extras.spatial;
+  assert.equal(sp.roots.length, 1);
+  const [cls, name] = sp.nodes[sp.roots[0]];
+  assert.deepEqual([cls, name], ['IfcProject', 'Sample project']);
+  const storey = Object.values(sp.nodes).find((n) => n[0] === 'IfcBuildingStorey');
+  assert.equal(storey[1], 'Level 1');
+  assert.equal(storey[3].length, 4);
+  // where it is: survey coordinates from the map conversion
+  const root = gl.nodes[0].extras;
+  assert.equal(root.sharedCoordinates.from, 'IfcMapConversion');
+  assert.deepEqual(root.sharedCoordinates.origin, SAMPLE.survey.origin);
+});
+
+test('IFC convert: no map conversion, no survey coordinates; IFC2X3 files open too', () => {
+  const { glb, stats } = convertText(sampleIfc({ mapConversion: false }));
+  assert.equal(gltfOf(glb).nodes[0].extras.sharedCoordinates, undefined);
+  assert.equal(stats.products, 4);
+  assert.equal(convertText(sampleIfc({ schema: 'IFC2X3', mapConversion: false })).stats.schema, 'IFC2X3');
+});
+
+test('IFC convert: real files from PB_IFC_DIR (skipped without it)', { skip: !process.env.PB_IFC_DIR }, () => {
+  for (const f of fs.readdirSync(process.env.PB_IFC_DIR).filter((n) => /\.ifc$/i.test(n))) {
+    const file = path.join(process.env.PB_IFC_DIR, f);
+    if (fs.statSync(file).size > 50 * 1048576) continue;   // the big ones take minutes
+    const { glb, stats } = convertBytes(fs.readFileSync(file), f);
+    const els = elementsOf(gltfOf(glb));
+    assert.ok(els.length > 0 && els.length === stats.products, f);
+    assert.ok(els.every((n) => n.extras.uniqueId && n.extras.category.startsWith('Ifc')), f);
+    console.log(`${f}: ${stats.products} elements, ${stats.triangles} triangles, survey: ${stats.survey}`);
+  }
+});
+
+// ---------- in the page ----------
+let browser;
+before(async () => { browser = await chromium.launch({ args }); });
+after(async () => { await browser?.close(); });
+
+async function open(viewport = { width: 1280, height: 800 }) {
+  const page = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  let network = 0;
+  await page.route(/^https?:/, (route) => { if (!/fonts\.(googleapis|gstatic)/.test(route.request().url())) network++; route.abort(); });
+  await page.goto(pathToFileURL(path.join(out, 'synthetic.html')).href);
+  assert.equal(await page.evaluate(() => window.viewer.ready), true);
+  await page.waitForSelector('#status', { state: 'hidden' });
+  return { page, errors: () => errors.filter((e) => !/fonts\.googleapis|ERR_FAILED|net::/.test(e)), network: () => network };
+}
+
+test('IFC in the page: an export opened from file:// with no network adds an IFC by survey coordinates; the inspect panel shows its sets', async () => {
+  const ifcFile = path.join(out, 'sample.ifc');
+  fs.writeFileSync(ifcFile, sampleIfc());
+  const { page, errors, network } = await open();
+  await page.click('#tb-files');
+  await page.setInputFiles('#fl-input', ifcFile);
+  await page.waitForFunction(() => window.viewer.models().length === 2, null, { timeout: 60000 });
+  const models = await page.evaluate(() => window.viewer.models());
+  assert.deepEqual([models[1].name, models[1].source, models[1].placedBy, models[1].count], ['sample', 'IFC', 'survey', 4]);
+  const all = await page.evaluate(() => window.viewer.elements());
+  const ifc = all.filter((e) => e.model === 'm2');
+  assert.deepEqual(ifc.map((e) => e.category).sort(), ['IfcBeam', 'IfcBeam', 'IfcColumn', 'IfcWall']);
+
+  // the wall where its survey coordinates put it in the export's frame
+  const glb = fs.readFileSync(path.join(out, 'synthetic.glb'));
+  const gl = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8'));
+  const { revitOffsetMetres: o, sharedCoordinates: sc } = gl.nodes[gl.scenes[0].nodes[0]].extras;
+  assert.deepEqual([sc.basisX, sc.basisY], [[1, 0, 0], [0, 1, 0]], 'the sums below take the map of the export as not turned');
+  const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const x of [0, 4]) for (const y of [0, 0.2]) for (const z of [0, 3]) {
+    const survey = [6612000 + c * x - s * y, 4707990 + s * x + c * y, 107 + z];
+    const r = survey.map((v, k) => v - sc.origin[k]);   // the export's map: identity basis
+    const p = [r[0] - o[0], r[2] - o[2], -(r[1] - o[1])];
+    p.forEach((v, k) => { lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); });
+  }
+  const wall = ifc.find((e) => e.category === 'IfcWall');
+  wall.box[0].forEach((v, k) => assert.ok(Math.abs(v - lo[k]) < 1e-4, `wall min ${k}: ${v} vs ${lo[k]}`));
+  wall.box[1].forEach((v, k) => assert.ok(Math.abs(v - hi[k]) < 1e-4, `wall max ${k}: ${v} vs ${hi[k]}`));
+
+  // click a beam with the export hidden: GlobalId, its volume (computed) and the IFC sets
+  await page.click('#fl-list li[data-key="m1"] [data-a="eye"]');
+  const beam = ifc.find((e) => e.category === 'IfcBeam');
+  const mid = beam.box[0].map((v, k) => (v + beam.box[1][k]) / 2);
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [beam.box[0], beam.box[1]]);
+  await page.mouse.click(...await page.evaluate((p) => window.viewer.project(p), mid));
+  await page.waitForSelector('#panel:not([hidden])');
+  const panel = await page.textContent('#panel');
+  assert.match(panel, /GlobalId\s*0PBV0000000000000001(06|10)/);
+  assert.match(panel, /0\.9 m³ \(computed\)/);
+  assert.match(panel, /IfcBeam/);
+  assert.match(panel, /Steel S355/);
+  assert.equal(network(), 0, 'no network');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('IFC in the page: a phone asks before opening a big IFC', async () => {
+  const { page, errors } = await open({ width: 390, height: 844 });
+  const messages = [];
+  page.on('dialog', (d) => { messages.push(d.message()); d.dismiss(); });
+  await page.evaluate(() => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([new Uint8Array(101 * 1048576)], 'big.ifc'));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, cancelable: true }));
+  });
+  await page.waitForFunction(() => document.querySelector('#fl-note').textContent === '');
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /big\.ifc is 101 MB\. A phone may run out of memory/);
+  assert.equal((await page.evaluate(() => window.viewer.models())).length, 1, 'declined: nothing added');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

@@ -1151,7 +1151,8 @@ test('Views: Save file writes a page that opens as it was left, with its views; 
   // one model, one views block; the model is the same .glb
   const text = fs.readFileSync(saved, 'utf8');
   // (the page's own code has these tags' text too: count the ones with data after them)
-  assert.equal(text.match(/data-encoding="gzip-base64">H4sI/g).length, 1);
+  assert.equal(text.match(/<script (id="model-glb"|data-model)[^>]*>H4sI/g).length, 1);
+  assert.equal(text.match(/<script id="ifc-engine-(js|wasm)"[^>]*>H4sI/g).length, 2, 'the IFC engine, once');
   assert.equal(text.match(/<script id="rte-views" type="application\/json">{/g).length, 1);
   assert.ok(text.startsWith('<!doctype html>'));
 

@@ -24,6 +24,7 @@ import { Batches } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64 } from './page.js';
 import { placement, placedBy, hasSurvey, sceneFrame, newKey } from './models.js';
+import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -307,7 +308,10 @@ function fillHeader(info, size) {
   const counts = {};
   for (const e of elements) counts[e.d.category] = (counts[e.d.category] ?? 0) + 1;
   const m = (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
-  const what = many ? `${models.length} files` : `Revit view "${info.view ?? '?'}" · exported ${info.exportedAt ?? '?'}`;
+  const ifc = /^ifc$/i.test(models[0]?.info.source ?? '');
+  const what = many ? `${models.length} files`
+    : ifc ? `${models[0].info.schema ?? 'IFC'}${models[0].info.application ? ` from ${models[0].info.application}` : ''}`
+      : `Revit view "${info.view ?? '?'}" · exported ${info.exportedAt ?? '?'}`;
   $('#doc-meta').textContent = `${what} · ${m(size.x)} × ${m(size.z)} m in plan, ${m(size.y)} m high`;
   $('#doc-cats').textContent = `${elements.length} elements: ` + Object.entries(counts)
     .sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${n}`).join(' · ');
@@ -709,16 +713,42 @@ function table(obj) {
   return Object.keys(obj ?? {}).sort((a, b) => a.localeCompare(b)).map((k) => propRow(k, k, obj[k])).join('');
 }
 
+/** IFC parameters ("Pset_WallCommon.IsExternal") in one fold per property set. */
+function setFolds(params, label = '') {
+  const groups = new Map();
+  for (const k of Object.keys(params ?? {})) {
+    const dot = k.indexOf('.');
+    const g = dot > 0 ? k.slice(0, dot) : 'Other';
+    if (!groups.has(g)) groups.set(g, []);
+    groups.get(g).push(k);
+  }
+  return [...groups].sort(([a], [b]) => (b === 'IFC') - (a === 'IFC') || a.localeCompare(b)).map(([g, keys]) =>
+    `<details><summary>${esc(label)}${esc(g)} <span>${keys.length}</span></summary><table>${keys.sort((a, b) => a.localeCompare(b))
+      .map((k) => propRow(k.slice(g.length + 1) || k, k, params[k])).join('')}</table></details>`).join('');
+}
+
+const volumeText = (d) => (d.volume_m3 ? `${d.volume_m3.toLocaleString(undefined, { maximumFractionDigits: 3 })} m³${d.volumeSource === 'computed' ? ' (computed)' : ''}` : null);
+
 function showPanel(obj) {
   const d = obj.userData;
-  const rows = [
+  const ifc = /^ifc$/i.test(byObject.get(obj)?.model.source ?? '');
+  const rows = (ifc ? [
+    ['IFC class', 'Category', d.category], ['Name', 'IFC.Name', d.name], ['Type', 'Type', d.type], ['Level', 'Level', d.level],
+    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3],
+    ['File', 'File', models.length > 1 ? d.file : null],
+  ] : [
     ['Category', 'Category', d.category], ['Family', 'Family', d.family], ['Type', 'Type', d.type],
     ['Level', 'Level', d.level], ['Mark', 'Mark', d.mark], ['Comments', 'Comments', d.comments],
-    ['Volume', 'Volume (m³)', d.volume_m3 ? `${d.volume_m3.toLocaleString(undefined, { maximumFractionDigits: 3 })} m³` : null, d.volume_m3],
+    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3],
     ['Linked model', 'Link', d.link],
     ['File', 'File', models.length > 1 ? d.file : null],
-  ].filter(([, , v]) => v != null && v !== '');
+  ]).filter(([, , v]) => v != null && v !== '');
   const nInst = Object.keys(d.params ?? {}).length, nType = Object.keys(d.typeParams ?? {}).length;
+  // an IFC element is known by its GlobalId; a Revit one by its element ID
+  const [idLabel, idValue] = ifc ? ['GlobalId', d.uniqueId] : ['Element ID', d.id];
+  const materials = ifc
+    ? (d.materials ?? []).map((m) => `<li data-f="Material" data-v="${esc(m)}"><span class="val">${esc(m)}</span>${ACTS}</li>`).join('')
+    : swatches(obj);
   panel.innerHTML = `
     <header class="p-head">
       <div class="p-grip" aria-hidden="true"></div>
@@ -726,19 +756,19 @@ function showPanel(obj) {
       <button class="icon p-close" id="close" type="button" title="Close (Esc)" aria-label="Close">×</button>
     </header>
     <div class="p-body">
-    <h2>${esc(d.type || d.family || 'Element')}</h2>
+    <h2>${esc((ifc ? d.name || d.type : d.type || d.family) || 'Element')}</h2>
     <div class="idrow">
-      <span>Element ID</span><code>${esc(d.id)}</code>
+      <span>${idLabel}</span><code>${esc(idValue)}</code>
       <button id="copy" class="ghost" type="button">${ICONS.copy}<span>Copy</span></button>
       <button id="zoom" class="ghost" type="button">${ICONS.zoom}<span>Zoom to</span></button>
     </div>
     ${SHEET_ACTIONS}
     <table class="key">${rows.map((r) => propRow(...r)).join('')}</table>
-    <h3>Materials</h3>
-    <ul class="mats">${swatches(obj)}</ul>
+    ${materials ? `<h3>Materials</h3><ul class="mats">${materials}</ul>` : ''}
+    ${ifc ? setFolds(d.params) + setFolds(d.typeParams, 'Type: ') : `
     <details><summary>Instance parameters <span>${nInst}</span></summary><table>${table(d.params)}</table></details>
-    <details><summary>Type parameters <span>${nType}</span></summary><table>${table(d.typeParams)}</table></details>
-    <p class="uid">${esc(d.uniqueId)}</p>
+    <details><summary>Type parameters <span>${nType}</span></summary><table>${table(d.typeParams)}</table></details>`}
+    <p class="uid">${esc(ifc ? `${d.category} #${d.id}` : d.uniqueId)}</p>
     </div>`;
   panel.hidden = false;
   sheetOpened();
@@ -746,7 +776,7 @@ function showPanel(obj) {
   $('#zoom').onclick = () => fit(obj);
   $('#copy').onclick = async (ev) => {
     const label = ev.currentTarget.querySelector('span');
-    if (await copyText(String(d.id))) label.textContent = 'Copied';
+    if (await copyText(String(idValue))) label.textContent = 'Copied';
     else {
       const range = document.createRange();
       range.selectNodeContents(panel.querySelector('.idrow code'));
@@ -1289,6 +1319,7 @@ function refreshFilterData() {
   // parameter names for the rule autocomplete: every instance and type parameter, plus fields
   const names = new Set(Object.keys(FIELDS));
   if (models.length < 2) names.delete('File');
+  if (!elements.some((e) => e.d.volumeSource)) names.delete('Volume source');
   for (const e of elements) {
     for (const k of Object.keys(e.d.params ?? {})) names.add(k);
     for (const k of Object.keys(e.d.typeParams ?? {})) names.add(k);
@@ -1354,12 +1385,13 @@ function setupFilter() {
   $('#f-copy').addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
     const chosen = elements.filter((e) => e.match);
-    // elements of linked models have IDs of the link document: Revit's Select by ID can't use them
-    const ids = chosen.filter((e) => !e.d.link).map((e) => e.d.id);
+    // elements of linked models have IDs of the link document, IFC ones have none of Revit's:
+    // Revit's Select by ID can't use them
+    const ids = chosen.filter((e) => !e.d.link && !/^ifc$/i.test(e.model.source)).map((e) => e.d.id);
     const skipped = chosen.length - ids.length;
     const ok = ids.length > 0 && await copyText(ids.join(','));
     btn.textContent = !ids.length ? 'No IDs to copy' : ok ? `Copied ${ids.length} IDs` : 'Copy failed';
-    btn.title = skipped ? `${skipped} elements from linked models were left out` : btn.title;
+    btn.title = skipped ? `${skipped} elements from linked models or IFC files were left out` : btn.title;
     setTimeout(() => { btn.textContent = 'Copy filtered IDs'; }, 1800);
   });
   applyFilter();
@@ -2937,9 +2969,19 @@ async function openFile(file) {
     for (const [buf, meta] of await pageModels(await file.text(), base)) recs.push(await loadModel(buf, meta));
     return recs;
   }
-  if (ext === 'ifc') throw new Error('IFC files can not be opened by this version yet');
+  if (ext === 'ifc') {
+    if (!hasIfcEngine()) throw new Error('this page has no IFC engine (an export made before it): open the IFC in PB Viewer');
+    // a phone's browser gives a page far less memory than a PC's
+    if (isPhone() && file.size > PHONE_IFC_BYTES &&
+      !window.confirm(`${file.name} is ${Math.round(file.size / 1048576)} MB. A phone may run out of memory on an IFC this big. ` +
+        'Better: open it on a PC and Save file there; that file opens here quickly. Try anyway?')) return [];
+    const { glb } = await ifcToGlb(file, base, (t) => { filesNote.textContent = `${file.name}: ${t}`; });
+    filesNote.textContent = `${file.name}: preparing the model…`;
+    return [await loadModel(glb, { name: base })];
+  }
   throw new Error('not a file the viewer opens (.ifc, .glb or .html)');
 }
+const PHONE_IFC_BYTES = 100 * 1048576;
 
 /** Adds files to the scene, one after another; then everything follows the new elements. */
 async function addFiles(files) {
