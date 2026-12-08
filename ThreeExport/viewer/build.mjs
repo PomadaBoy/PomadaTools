@@ -24,7 +24,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const outFile = path.resolve(process.argv[2] ??
   path.join(here, '..', 'src', 'RevitThreeExport', 'Resources', 'viewer.html'));
 
-const template = fs.readFileSync(path.join(here, 'src', 'template.html'), 'utf8');
+// line ends as LF whatever the checkout has, so a build is the same bytes on any machine
+const template = fs.readFileSync(path.join(here, 'src', 'template.html'), 'utf8').replace(/\r\n/g, '\n');
 // bundled libraries whose sources carry no licence comment: their MIT notice goes at the end
 const NOTICES = ['three-mesh-bvh', 'meshoptimizer'];
 const notices = NOTICES.map((pkg) => {
