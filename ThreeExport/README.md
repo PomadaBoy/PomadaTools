@@ -136,6 +136,19 @@ quantity (NetVolume, else GrossVolume); without one it is computed from the shap
 "(computed)", and the **Volume source** field tells which. Geometry the IFC uses again (a mapped
 item) is stored once. Colours come from the IFC's surface styles.
 
+**Alignments (IFC 4.3).** An `IfcAlignment` is drawn as its axis over the model, with a tick and
+the station (`3+800`) every 5 to 5,000 m, chosen by its length so it gets some ten to forty marks;
+the start shows the alignment's name and both ends their exact stations. Labels that would
+cover another are left out until you zoom in. The axis is worked out from the alignment's design
+parameters, not from web-ifc's drawing of it: lines, circular arcs and transition curves
+(clothoid, Bloss, cosine, sine, Helmert; others as a clothoid) in plan, each from its own start
+point and direction, and constant gradients, parabolic and circular arcs in height. On
+buildingSMART's IFC 4.3 samples each segment ends within 10⁻⁸ m of where the next one says it
+starts. The station at the start comes from a station referent (`IfcReferent` with
+`Pset_Stationing.Station`), less how far along it is; else 0+000. In the **Tree** each alignment
+is a row under its file, with its first and last station: untick it to hide it, click it to zoom
+to it. Saved views keep it hidden.
+
 A 600 MB IFC (40,000 elements, 4.9 M triangles) took about 16 s on a PC, peaking at about
 1.4 GB of browser memory; phones have far less, so a phone asks first before opening an IFC over
 100 MB. Better: open it on a PC and **Save file**: the saved page holds the converted model, opens
@@ -196,6 +209,12 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   geometry, IFC and computed volumes); in the page: adding the IFC from `file://` with every
   network request blocked, where it lands, the inspect panel, the phone's question, and Save
   file keeping it. `PB_IFC_DIR=<folder>` also converts the IFC files in a folder (read only).
+- `viewer/test/alignment.test.mjs`: alignment geometry against buildingSMART's IFC 4.3 sample
+  values (each segment ends where the next starts), heights on gradients and arcs, stations and
+  their marks; the converter on an alignment in millimetres and degrees at state-grid
+  coordinates with a station referent (`ifc-sample.mjs`, an independent integration for the
+  clothoid); in the page: the axis, its labels not overlapping, its tree row, Save file keeping
+  it hidden, and a light grid with files thousands of kilometres apart.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file), and the Tree tab (ticks, Undo, a file's tick,
   Isolate, picking in the model and in the tree, arrow keys).
@@ -253,7 +272,10 @@ element made of several placed geometries has one child node per part). The root
 recentred model goes back to the file's own coordinates), `sharedCoordinates` when the file has
 them (`from`: `IfcMapConversion` or `Revit IFC export`), `types` (`{ name, class, params,
 numbers }` per type object) and `spatial`: `{ roots, nodes: { id: [class, name, childIds,
-elementIds] } }`, the spatial structure and assemblies by IFC id, for the tree. An element's
+elementIds] } }`, the spatial structure and assemblies by IFC id, for the tree, and
+`alignments`: `[{ id, name, station, length, points, along }]`, each axis as a polyline in the
+model's glTF frame (`points`, x y z flat, 0.1 mm) with each point's distance along the
+horizontal (`along`) and the station at the start. An element's
 `extras`: `id` (its IFC line number), `uniqueId` (GlobalId), `category` (IFC class), `name`,
 `type`, `level` (its storey or other spatial container), `materials`, `typeRef`, `params`
 (`"IFC.Name"`, `"IFC.Tag"` …, and `"Pset.Property"` for every property and quantity, as text in

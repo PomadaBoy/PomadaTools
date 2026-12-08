@@ -17,6 +17,120 @@ export const SAMPLE = {
   column: { size: [0.4, 0.4, 3], offset: 0.25 },
 };
 
+// ---------- an IFC 4.3 alignment and nothing else ----------
+// Millimetres and degrees; the axis starts at E 7,412,500 N 4,900,250 (state-grid size); the
+// alignment is placed 1 m up. Horizontal: a line 100 m at 30°, an arc R 200 m to the left 50 m,
+// a clothoid 40 m from R 200 m left to straight. Vertical: 2 % for 80 m from 50 m high, a
+// parabola 60 m to -1 %, then -1 % to the end at 190 m. A station referent 20 m along says
+// 1+020, so the start is 1+000.
+const deg = Math.PI / 180;
+const ALIGN = { x: 7412500, y: 4900250, dir: 30 * deg, line: 100, arcR: 200, arc: 50, spiral: 40 };
+const arcStart = [ALIGN.x + ALIGN.line * Math.cos(ALIGN.dir), ALIGN.y + ALIGN.line * Math.sin(ALIGN.dir)];
+const arcEndDir = ALIGN.dir + ALIGN.arc / ALIGN.arcR;
+const arcEnd = [
+  arcStart[0] + ALIGN.arcR * (Math.sin(arcEndDir) - Math.sin(ALIGN.dir)),
+  arcStart[1] - ALIGN.arcR * (Math.cos(arcEndDir) - Math.cos(ALIGN.dir)),
+];
+// the clothoid's end by the trapezoid rule on 0.1 mm steps: not the viewer's own way of doing it
+const spiralEnd = (() => {
+  let x = arcEnd[0], y = arcEnd[1];
+  const n = 400000, h = ALIGN.spiral / n, k0 = 1 / ALIGN.arcR;
+  const head = (s) => arcEndDir + k0 * s - (k0 * s * s) / (2 * ALIGN.spiral);
+  for (let i = 0; i < n; i++) {
+    const a = head(i * h), b = head((i + 1) * h);
+    x += (h / 2) * (Math.cos(a) + Math.cos(b));
+    y += (h / 2) * (Math.sin(a) + Math.sin(b));
+  }
+  return [x, y];
+})();
+
+export const SAMPLE_ALIGNMENT = {
+  name: 'Road axis', station: 1000, length: 190,
+  // world coordinates (metres, Z up) at some distances along; heights with the 1 m placement
+  at: [
+    { s: 0, p: [ALIGN.x, ALIGN.y, 51] },
+    { s: 100, p: [...arcStart, 51 + 1.6 + 0.02 * 20 - (0.03 * 20 * 20) / 120] },
+    { s: 150, p: [...arcEnd, 51 + 1.6 + 1.2 - 0.9 - 0.01 * 10] },
+    { s: 190, p: [...spiralEnd, 51 + 1.6 + 1.2 - 0.9 - 0.01 * 50] },
+  ],
+};
+
+export function sampleAlignmentIfc() {
+  const mm = (v) => (v * 1000).toFixed(6);
+  const L = [];
+  const add = (n, text) => L.push(`#${n}=${text};`);
+  const g = (n) => `'0PBA${String(n).padStart(18, '0')}'`;
+  add(1, "IFCPERSON($,'Tester',$,$,$,$,$,$)");
+  add(2, "IFCORGANIZATION($,'PB',$,$,$)");
+  add(3, 'IFCPERSONANDORGANIZATION(#1,#2,$)');
+  add(4, "IFCAPPLICATION(#2,'1.0','PB Viewer tests','PBT')");
+  add(5, 'IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,0)');
+  add(10, 'IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)');
+  add(11, 'IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)');
+  add(12, 'IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0)');
+  add(13, 'IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),#11)');
+  add(14, "IFCCONVERSIONBASEDUNIT(#12,.PLANEANGLEUNIT.,'DEGREE',#13)");
+  add(15, 'IFCUNITASSIGNMENT((#10,#14))');
+  add(20, 'IFCCARTESIANPOINT((0.,0.,0.))');
+  add(21, 'IFCDIRECTION((0.,0.,1.))');
+  add(22, 'IFCDIRECTION((1.,0.,0.))');
+  add(23, 'IFCAXIS2PLACEMENT3D(#20,#21,#22)');
+  add(24, "IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#23,$)");
+  add(30, `IFCPROJECT(${g(30)},#5,'Alignment sample',$,$,$,$,(#24),#15)`);
+  add(31, 'IFCCARTESIANPOINT((0.,0.,1000.))');
+  add(32, 'IFCAXIS2PLACEMENT3D(#31,#21,#22)');
+  add(33, 'IFCLOCALPLACEMENT($,#32)');
+  add(40, `IFCALIGNMENT(${g(40)},#5,'${SAMPLE_ALIGNMENT.name}',$,$,#33,$,$)`);
+  add(41, `IFCRELAGGREGATES(${g(41)},#5,$,$,#30,(#40))`);
+  // horizontal
+  add(50, `IFCALIGNMENTHORIZONTAL(${g(50)},#5,$,$,$,$,$)`);
+  const hseg = (n, p, dirDeg, r0, r1, len, type) => {
+    add(n, `IFCCARTESIANPOINT((${mm(p[0])},${mm(p[1])}))`);
+    add(n + 1, `IFCALIGNMENTHORIZONTALSEGMENT($,$,#${n},${dirDeg.toFixed(12)},${mm(r0)},${mm(r1)},${mm(len)},$,.${type}.)`);
+    add(n + 2, `IFCALIGNMENTSEGMENT(${g(n + 2)},#5,$,$,$,$,$,#${n + 1})`);
+    return n + 2;
+  };
+  const h = [
+    hseg(51, [ALIGN.x, ALIGN.y], 30, 0, 0, ALIGN.line, 'LINE'),
+    hseg(54, arcStart, 30, ALIGN.arcR, ALIGN.arcR, ALIGN.arc, 'CIRCULARARC'),
+    hseg(57, arcEnd, arcEndDir / deg, ALIGN.arcR, 0, ALIGN.spiral, 'CLOTHOID'),
+    hseg(60, spiralEnd, arcEndDir / deg + (ALIGN.spiral / ALIGN.arcR / 2) / deg, 0, 0, 0, 'LINE'),
+  ];
+  add(63, `IFCRELNESTS(${g(63)},#5,$,$,#50,(${h.map((n) => `#${n}`).join(',')}))`);
+  // vertical
+  add(70, `IFCALIGNMENTVERTICAL(${g(70)},#5,$,$,$,$,$)`);
+  const vseg = (n, start, len, height, g0, g1, type) => {
+    add(n, `IFCALIGNMENTVERTICALSEGMENT($,$,${mm(start)},${mm(len)},${mm(height)},${g0},${g1},$,.${type}.)`);
+    add(n + 1, `IFCALIGNMENTSEGMENT(${g(n + 1)},#5,$,$,$,$,$,#${n})`);
+    return n + 1;
+  };
+  const v = [
+    vseg(71, 0, 80, 50, 0.02, 0.02, 'CONSTANTGRADIENT'),
+    vseg(73, 80, 60, 51.6, 0.02, -0.01, 'PARABOLICARC'),
+    vseg(75, 140, 50, 51.9, -0.01, -0.01, 'CONSTANTGRADIENT'),
+    vseg(77, 190, 0, 51.4, -0.01, -0.01, 'CONSTANTGRADIENT'),
+  ];
+  add(79, `IFCRELNESTS(${g(79)},#5,$,$,#70,(${v.map((n) => `#${n}`).join(',')}))`);
+  // a station referent 20 m along: 1+020
+  add(80, 'IFCPOLYLINE((#81,#82))');
+  add(81, 'IFCCARTESIANPOINT((0.,0.))');
+  add(82, 'IFCCARTESIANPOINT((1000.,0.))');
+  add(83, 'IFCPOINTBYDISTANCEEXPRESSION(IFCLENGTHMEASURE(20000.),$,$,$,#80)');
+  add(84, 'IFCAXIS2PLACEMENTLINEAR(#83,$,$)');
+  add(85, 'IFCLINEARPLACEMENT(#33,#84,$)');
+  add(86, `IFCREFERENT(${g(86)},#5,'Km 1+020',$,$,#85,$,.STATION.)`);
+  add(87, "IFCPROPERTYSINGLEVALUE('Station',$,IFCLENGTHMEASURE(1020000.),$)");
+  add(88, `IFCPROPERTYSET(${g(88)},#5,'Pset_Stationing',$,(#87))`);
+  add(89, `IFCRELDEFINESBYPROPERTIES(${g(89)},#5,$,$,(#86),#88)`);
+  add(90, `IFCRELNESTS(${g(90)},#5,$,$,#40,(#50,#70,#86))`);
+  return [
+    'ISO-10303-21;', 'HEADER;',
+    "FILE_DESCRIPTION(('ViewDefinition [Alignment-basedView]'),'2;1');",
+    "FILE_NAME('alignment.ifc','2026-12-08T12:00:00',(''),(''),'PB Viewer tests','PB Viewer tests','');",
+    "FILE_SCHEMA(('IFC4X3_ADD2'));", 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;', '',
+  ].join('\n');
+}
+
 export function sampleIfc({ schema = 'IFC4', mapConversion = true } = {}) {
   const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
   const L = [];

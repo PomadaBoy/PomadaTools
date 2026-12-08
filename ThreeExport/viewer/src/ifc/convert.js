@@ -15,6 +15,7 @@
 // file knows its survey coordinates (IfcMapConversion, or a Revit export on shared coordinates).
 import { unitFactors, unitFactor, readValue, numberOf, QUANTITIES } from './units.js';
 import { writeGlb } from './glbwrite.js';
+import { alignmentAxis } from './alignment.js';
 
 const clamp01 = (x) => Math.min(1, Math.max(0, Number(x) || 0));
 const hex = (rgb) => rgb.map((c) => c.toString(16).padStart(2, '0')).join('');
@@ -172,12 +173,13 @@ function convertOpen(api, W, id, name, onProgress) {
     }
   };
 
-  const setsOf = new Map();               // element -> property set ids
+  const setsOf = new Map();               // element (or alignment referent) -> property set ids
+  const referents = new Set(idsOf(W.IFCREFERENT));
   for (const rid of idsOf(W.IFCRELDEFINESBYPROPERTIES)) {
     const rel = line(rid);
     const defs = refs(rel?.RelatingPropertyDefinition);
     for (const oid of refs(rel?.RelatedObjects)) {
-      if (!elements.has(oid)) continue;
+      if (!elements.has(oid) && !referents.has(oid)) continue;
       const list = setsOf.get(oid) ?? [];
       list.push(...defs);
       setsOf.set(oid, list);
@@ -329,8 +331,17 @@ function convertOpen(api, W, id, name, onProgress) {
     });
   }
 
+  // ---- IFC 4.3 alignments: the axis, in the file's world coordinates (metres, Z up) ----
+  onProgress('Reading the alignments…');
+  const axes = readAlignments({ line, idsOf, ref, refs, text, classOf, readSet, setsOf, factors, W });
+
   // ---- where it is: web-ifc moved it near the origin (COORDINATE_TO_ORIGIN); this puts it back ----
   const coord = Array.from(api.GetCoordinationMatrix(id));
+  // a file with alignments and nothing else: no mesh told web-ifc where to move it, so we do
+  if (!out.length && axes.length && coord.slice(12, 15).every((v) => v === 0)) {
+    const [x, y, z] = axes[0].world.slice(0, 3);
+    coord[12] = -Math.round(x); coord[13] = -Math.round(z); coord[14] = Math.round(y);
+  }
   // glTF (x, y, z) -> world (x - tx, -(z - tz), y - ty): as the Revit exporter's offset (geom.js toRevit)
   const revitOffsetMetres = [-coord[12], coord[14], -coord[13]];
   const rootExtras = {
@@ -341,12 +352,134 @@ function convertOpen(api, W, id, name, onProgress) {
   if (survey) rootExtras.sharedCoordinates = survey;
   rootExtras.types = types;
   rootExtras.spatial = spatial;
+  if (axes.length) {
+    // in the model's glTF frame, as the meshes: world (X, Y, Z) -> web-ifc's Y up (X, Z, -Y), then moved
+    const r4 = (v) => Math.round(v * 1e4) / 1e4;
+    rootExtras.alignments = axes.map(({ world, ...a }) => {
+      const points = new Array(world.length);
+      for (let i = 0; i < world.length; i += 3) {
+        const X = world[i], Y = world[i + 1], Z = world[i + 2];
+        points[i] = r4(coord[0] * X + coord[4] * Z - coord[8] * Y + coord[12]);
+        points[i + 1] = r4(coord[1] * X + coord[5] * Z - coord[9] * Y + coord[13]);
+        points[i + 2] = r4(coord[2] * X + coord[6] * Z - coord[10] * Y + coord[14]);
+      }
+      return { ...a, points, along: a.along.map(r4) };
+    });
+  }
 
   const { glb, stats } = writeGlb({ name, rootExtras, elements: out, geometries, materials });
   return {
     glb,
-    stats: { ...stats, schema, application, products: out.length, geometries: geometries.length, placed, computedVolumes: computed, survey: survey?.from ?? null },
+    stats: {
+      ...stats, schema, application, products: out.length, geometries: geometries.length, placed, computedVolumes: computed,
+      survey: survey?.from ?? null, alignments: axes.length,
+    },
   };
+}
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+const mul = (a, b) => {   // column-major 4×4
+  const o = new Array(16);
+  for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) o[c * 4 + r] = a[r] * b[c * 4] + a[4 + r] * b[c * 4 + 1] + a[8 + r] * b[c * 4 + 2] + a[12 + r] * b[c * 4 + 3];
+  return o;
+};
+const unit = (v) => { const l = Math.hypot(...v); return l > 1e-12 ? v.map((x) => x / l) : null; };
+
+/**
+ * IFC 4.3 alignments (IfcAlignment): the axis from the design parameters of its horizontal and
+ * vertical layouts, in the file's world coordinates (metres, Z up), with distances along and the
+ * station at the start (from a nested IfcReferent's Pset_Stationing.Station, else 0).
+ * Returns [{ id, name, station, length, world: flat [X, Y, Z ...], along }].
+ */
+export function readAlignments({ line, idsOf, ref, refs, text, classOf, readSet, setsOf, factors, W }) {
+  if (W.IFCALIGNMENT == null) return [];
+  const L = factors.LENGTHUNIT ?? 1, A = factors.PLANEANGLEUNIT ?? 1;
+  // what an object nests (in order) or aggregates
+  const under = new Map();
+  for (const type of [W.IFCRELNESTS, W.IFCRELAGGREGATES]) {
+    for (const rid of idsOf(type)) {
+      const rel = line(rid);
+      const p = ref(rel?.RelatingObject);
+      if (p != null) under.set(p, [...(under.get(p) ?? []), ...refs(rel.RelatedObjects)]);
+    }
+  }
+  const coords = (pid) => (line(pid)?.Coordinates ?? []).map(numberOf);
+  const direction = (pid) => {
+    const v = (line(pid)?.DirectionRatios ?? []).map(numberOf);
+    return v.length ? unit([v[0], v[1], v[2] ?? 0]) : null;
+  };
+  const axisPlacement = (a) => {
+    const loc = coords(ref(a?.Location)).map((v) => v * L);
+    const z = direction(ref(a?.Axis)) ?? [0, 0, 1];
+    let x = direction(ref(a?.RefDirection)) ?? [1, 0, 0];
+    const dot = x[0] * z[0] + x[1] * z[1] + x[2] * z[2];
+    x = unit(x.map((v, k) => v - dot * z[k])) ?? (Math.abs(z[0]) < 0.9 ? unit([1 - z[0] * z[0], -z[0] * z[1], -z[0] * z[2]]) : [0, 1, 0]);
+    const y = [z[1] * x[2] - z[2] * x[1], z[2] * x[0] - z[0] * x[2], z[0] * x[1] - z[1] * x[0]];
+    return [...x, 0, ...y, 0, ...z, 0, loc[0] || 0, loc[1] || 0, loc[2] || 0, 1];
+  };
+  // an IfcLocalPlacement chain; a linear or grid placement counts as at the origin
+  const placement = (pid, depth = 0) => {
+    const p = line(pid);
+    if (!p || depth > 64 || classOf(p) !== 'IfcLocalPlacement') return IDENTITY;
+    const parent = p.PlacementRelTo ? placement(ref(p.PlacementRelTo), depth + 1) : IDENTITY;
+    return mul(parent, axisPlacement(line(ref(p.RelativePlacement))));
+  };
+  const stationOf = (rid) => {
+    for (const pid of setsOf.get(rid) ?? []) {
+      const set = readSet(pid);
+      if (set.name !== 'Pset_Stationing') continue;
+      const v = set.values.find(([k]) => k === 'Station');
+      if (v && Number.isFinite(v[2])) return v[2];
+    }
+    return NaN;
+  };
+  const n = (v) => numberOf(v);
+  const out = [];
+  for (const aid of idsOf(W.IFCALIGNMENT)) {
+    const al = line(aid);
+    const kids = (under.get(aid) ?? []).map((k) => [k, line(k)]);
+    const segments = (cls) => kids.filter(([, l]) => classOf(l) === cls)
+      .flatMap(([k]) => (under.get(k) ?? []).map((s) => line(ref(line(s)?.DesignParameters))).filter(Boolean));
+    const horizontal = [];
+    let start = 0;
+    for (const p of segments('IfcAlignmentHorizontal')) {
+      const c = coords(ref(p.StartPoint));
+      const length = n(p.SegmentLength) * L;
+      if (!Number.isFinite(length)) continue;
+      horizontal.push({
+        x: (c[0] || 0) * L, y: (c[1] || 0) * L, dir: (n(p.StartDirection) || 0) * A,
+        r0: (n(p.StartRadiusOfCurvature) || 0) * L, r1: (n(p.EndRadiusOfCurvature) || 0) * L, length, type: text(p.PredefinedType), start,
+      });
+      start += length;
+    }
+    if (!horizontal.length || !(start > 0)) continue;
+    const vertical = segments('IfcAlignmentVertical').map((p) => ({
+      start: n(p.StartDistAlong) * L, length: n(p.HorizontalLength) * L, height: n(p.StartHeight) * L,
+      g0: n(p.StartGradient) || 0, g1: n(p.EndGradient) || 0, type: text(p.PredefinedType),
+    })).filter((v) => Number.isFinite(v.start) && Number.isFinite(v.height) && Number.isFinite(v.length)).sort((a, b) => a.start - b.start);
+    const { points, along } = alignmentAxis(horizontal, vertical);
+    if (points.length < 2) continue;
+    // the station at the start: a referent's station, less how far along it is
+    let station = 0, nearest = Infinity;
+    for (const [rid, r] of kids) {
+      if (classOf(r) !== 'IfcReferent') continue;
+      const st = stationOf(rid);
+      if (!Number.isFinite(st)) continue;
+      const lp = line(ref(r.ObjectPlacement));
+      const loc = line(ref(line(ref(lp?.RelativePlacement))?.Location));
+      const d = Number.isFinite(n(loc?.DistanceAlong)) ? n(loc.DistanceAlong) * L : 0;
+      if (Math.abs(d) < nearest) { nearest = Math.abs(d); station = st - d; }
+    }
+    const m = placement(ref(al.ObjectPlacement));
+    const world = new Array(points.length * 3);
+    points.forEach(([x, y, z], i) => {
+      world[3 * i] = m[0] * x + m[4] * y + m[8] * z + m[12];
+      world[3 * i + 1] = m[1] * x + m[5] * y + m[9] * z + m[13];
+      world[3 * i + 2] = m[2] * x + m[6] * y + m[10] * z + m[14];
+    });
+    out.push({ id: aid, name: text(al.Name) ?? `Alignment #${aid}`, station, length: start, world, along });
+  }
+  return out;
 }
 
 /**

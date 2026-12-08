@@ -5,9 +5,12 @@
 //   our exports   level (lowest first), then category
 // Pure: built from the viewer's element records ({ d, model, box0 }) and the files' records.
 //
-// node: { key, kind: 'file' | 'space' | 'group' | 'element', label, sub, kids: node[], els: element[], e?, rec }
+// node: { key, kind: 'file' | 'space' | 'group' | 'element' | 'axis', label, sub, kids: node[], els: element[], e?, rec }
+//   an IFC 4.3 alignment is an 'axis' row under its file (axis: its key in axes.js), with no elements
 //   key   stable while the file is in the scene (expanded branches survive a rebuild)
 //   els   every element under it, itself included
+
+import { stationText } from './ifc/alignment.js';
 
 const byText = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 const byLabel = (a, b) => byText(a.label, b.label) || byText(a.e?.d.id ?? '', b.e?.d.id ?? '');
@@ -35,8 +38,12 @@ function elementNode(rec, e, ifc) {
 
 function fileNode(rec, list) {
   const ifc = !!rec.info?.spatial?.nodes;
+  const axes = (rec.info?.alignments ?? []).filter((a) => a.points?.length >= 6).map((a, i) => ({
+    key: `x:${rec.key}:${a.id ?? i}`, kind: 'axis', axis: `${rec.key}:${a.id ?? i}`, label: String(a.name ?? 'Alignment'),
+    sub: `${stationText(a.station ?? 0)} – ${stationText((a.station ?? 0) + (a.length ?? 0))}`, kids: [], els: [], rec,
+  }));
   const kids = ifc ? ifcKids(rec, list) : exportKids(rec, list);
-  return group(`f:${rec.key}`, 'file', rec.name, null, kids, rec);
+  return group(`f:${rec.key}`, 'file', rec.name, null, [...axes, ...kids], rec);
 }
 
 /** Our exports: level, then category. Levels lowest first: by the middle of their elements' bottoms. */

@@ -26,6 +26,7 @@ import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64 }
 import { placement, placedBy, hasSurvey, sceneFrame, newKey } from './models.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
+import { Axes } from './axes.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -68,6 +69,7 @@ const overlay = new THREE.Scene();
 const noPlanes = [];
 const marks = $('#marks');
 let measure = null;      // set up after loading (needs the model's Revit offset)
+const axes = new Axes(overlay, marks);   // IFC 4.3 alignment axes, with stations
 const cuts = new Cuts(overlay, () => renderCuts());
 
 function resize() {
@@ -76,6 +78,7 @@ function resize() {
   camera.aspect = w / h;
   camera.updateProjectionMatrix();
   measure?.setSize(w, h);
+  axes.setSize(w, h);
   invalidate(2);
 }
 new ResizeObserver(resize).observe(viewport);
@@ -208,6 +211,7 @@ function placeModel(rec) {
   rec.placedBy = placedBy(docInfo, rec.info);
   const lin = new THREE.Matrix3().setFromMatrix4(m);
   rec.inverse = lin.equals(new THREE.Matrix3()) ? null : lin.invert();
+  axes.follow(rec);
 }
 
 /**
@@ -265,6 +269,7 @@ async function loadModel(buf, meta = {}) {
   batches ??= new Batches(scene, ghostMaterial);
   batches.build(meshes);
   models.push(rec);
+  axes.add(rec);
   return rec;
 }
 
@@ -272,13 +277,15 @@ async function loadModel(buf, meta = {}) {
 function sceneChanged() {
   const box = new THREE.Box3();
   for (const e of elements) box.union(e.box0);
+  box.union(axes.box());
   if (box.isEmpty()) box.setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   modelRadius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 0.5);
   fillHeader(docInfo, size);
 
   const span = Math.max(size.x, size.z);
-  const step = span > 200 ? 50 : 10;
+  // at most about 200 cells: files kilometres apart would otherwise make a grid of millions of lines
+  const step = span > 200 ? [50, 100, 500, 1000, 5000, 1e4, 5e4, 1e5, 5e5].find((s) => (span * 1.4) / s <= 200) ?? 1e6 : 10;
   const cells = Math.ceil((span * 1.4) / step);
   gridSpec = { size: cells * step, cells, y: box.min.y - 0.01 };
   applyTheme();
@@ -344,6 +351,7 @@ function boundsOf(obj) {
   if (obj !== model) return byObject.has(obj) ? byObject.get(obj).box0.clone().translate(byObject.get(obj).offset) : new THREE.Box3().setFromObject(obj, true);
   const b = new THREE.Box3();
   for (const e of elements) if (e.shown && !e.ghost) b.union(e.box0.clone().translate(e.offset));
+  b.union(axes.box());
   if (b.isEmpty()) b.setFromObject(model);
   // with a section box, what is left of the model is inside it
   if (cuts.box) {
@@ -1007,6 +1015,7 @@ function applyVisibility() {
     const s = byObject.get(selected);
     if (!s.shown || s.ghost) select(null);
   }
+  axes.update();
   renderList();
   renderVisibility();
   renderTree();
@@ -2530,6 +2539,7 @@ function captureState() {
     measures: measure ? measure.items.map(measureOut) : [],
     selected: selected ? byObject.get(selected).i : null,
     ...(models.length > 1 ? { files: { hidden: models.filter((r) => r.hidden).map((r) => r.key) } } : {}),
+    ...(axes.items.some((a) => !a.on) ? { axes: { off: axes.items.filter((a) => !a.on).map((a) => a.key) } } : {}),
     qto: { open: !qtoEl.hidden, spec: JSON.parse(JSON.stringify(qto.spec)), scope: qto.scope },
   };
 }
@@ -2637,6 +2647,10 @@ function applyState(s, { animate = true } = {}) {
     applyVisibility();
     renderFiles();
   }
+  const axesOff = Array.isArray(s.axes?.off) ? s.axes.off : [];
+  for (const a of axes.items) a.on = !axesOff.includes(a.key);
+  axes.update();
+  renderTree();
   const e = Number.isInteger(s.selected) ? elements[s.selected] : null;
   if (e && e.shown && !e.ghost) select(e.obj);
   invalidate(2);
@@ -2925,6 +2939,7 @@ function removeModel(rec) {
   elements.forEach((e, i) => { e.i = i; });
   batches.remove(gone.flatMap((e) => e.meshes));
   model.remove(rec.root);
+  axes.remove(rec);
   models.splice(models.indexOf(rec), 1);
   let at = 0;
   for (const r of models) { r.first = at; at += r.count; }
@@ -3064,6 +3079,7 @@ function treeState(n) {
 }
 
 function treeRow(n, level) {
+  if (n.kind === 'axis') return axisRow(n, level);
   const { state, dim } = treeState(n);
   const open = treeOpen.has(n.key);
   const fileOff = n.kind !== 'file' && n.rec.hidden;
@@ -3081,6 +3097,25 @@ function treeRow(n, level) {
     (n.kind !== 'element' ? `<span class="t-c">${n.els.length}</span>` : '') +
     `<button type="button" class="icon t-act" data-a="isolate" title="Isolate ${what}" aria-label="Isolate ${label}">${ICONS.isolate}</button>` +
     `<button type="button" class="icon t-act" data-a="zoom" title="Zoom to ${what}" aria-label="Zoom to ${label}">${ICONS.zoom}</button></li>`;
+}
+
+/** An alignment's row: its tick shows or hides the axis and its stations. */
+function axisRow(n, level) {
+  const a = axes.get(n.axis);
+  const fileOff = n.rec.hidden;
+  const label = esc(n.label);
+  return `<li data-k="${esc(n.key)}" class="t-axis${!a?.on || fileOff ? ' off' : ''}" style="--lv:${level}"><span class="t-tw"></span>` +
+    `<input type="checkbox" data-a="vis"${a?.on ? ' checked' : ''}${fileOff ? ' disabled' : ''} title="Show or hide this alignment" aria-label="Show ${label}">` +
+    `<button type="button" class="t-name" data-a="pick" title="${esc(`${n.label} · alignment ${n.sub}`)}"><span class="t-l">${label}</span>` +
+    `<span class="t-s">${esc(n.sub)}</span></button>` +
+    `<button type="button" class="icon t-act" data-a="zoom" title="Zoom to this alignment" aria-label="Zoom to ${label}">${ICONS.zoom}</button></li>`;
+}
+
+function zoomToAxis(n) {
+  const a = axes.get(n.axis);
+  if (!a) return;
+  const box = new THREE.Box3().expandByObject(a.group);
+  if (!box.isEmpty()) fit(box);
 }
 
 function renderTree() {
@@ -3137,6 +3172,7 @@ function setupTree() {
     const n = b && nodeOf(b);
     if (!n) return;
     const a = b.dataset.a;
+    if (n.kind === 'axis') { if (a === 'pick' || a === 'zoom') zoomToAxis(n); return; }
     if (a === 'open') toggleBranch(n);
     else if (a === 'pick') {
       // an element: inspect it (when it shows); a branch: open or close it
@@ -3151,13 +3187,18 @@ function setupTree() {
   });
   treeEl.addEventListener('dblclick', (ev) => {
     const n = ev.target.closest('.t-name') && nodeOf(ev.target);
-    if (n) zoomToElements(n.els);
+    if (n && n.kind !== 'axis') zoomToElements(n.els);
   });
   treeEl.addEventListener('change', (ev) => {
     const cb = ev.target.closest('input[data-a="vis"]');
     const n = cb && nodeOf(cb);
     if (!n) return;
-    if (n.kind === 'file') {
+    if (n.kind === 'axis') {
+      const a = axes.get(n.axis);
+      if (a) a.on = cb.checked;
+      views.dirty = true;
+      applyVisibility();
+    } else if (n.kind === 'file') {
       n.rec.hidden = !cb.checked;
       applyVisibility();
       renderFiles();
@@ -3330,6 +3371,7 @@ renderer.setAnimationLoop((t) => {
     if (moved) measure.refresh();
     measure.place(camera, viewport.clientWidth, viewport.clientHeight);
   }
+  if (axes.items.length) axes.place(camera, viewport.clientWidth, viewport.clientHeight);
   moved = false;
   cuts.scaleHandles(camera, viewport.clientHeight);
   // the model with the cuts; then the grid, cut handles and measurements, uncut, on top
@@ -3354,7 +3396,7 @@ window.viewer = {
   stats: () => ({
     frames: framesDrawn, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
     pixelRatio: renderer.getPixelRatio(), geometries: renderer.info.memory.geometries,
-    bvh: { ...bvh }, lod: { ...lod }, batches: batches?.info ?? null,
+    bvh: { ...bvh }, lod: { ...lod }, batches: batches?.info ?? null, gridCells: gridSpec?.cells ?? 0,
   }),
   /** Where element i is drawn now, from its meshes as placed (explode, the file's placement): [min, max]. */
   drawnBox(i) {
@@ -3368,6 +3410,8 @@ window.viewer = {
     key: r.key, name: r.name, source: r.source, placedBy: r.placedBy, move: [...r.move],
     first: r.first, count: r.count, matrix: r.root.matrix.toArray(),
   })),
+  /** The alignment axes: name, stations, the labels and how many show. */
+  axes: () => axes.list(),
   /** The model tree, depth first: key, label, kind, level, element count, open. */
   tree: () => {
     const out = [];
