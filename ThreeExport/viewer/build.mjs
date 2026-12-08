@@ -9,7 +9,12 @@
 //   __MODEL_BASE64__  gzipped .glb as base64, inside <script id="model-glb">
 // The IFC engine (src/ifc/worker.js bundled with web-ifc, and web-ifc's wasm) goes in too,
 // gzip + base64 in two elements, so every page can open IFC files with no internet.
+//
+// It also builds PB Viewer, the same page with no model, as a web app: dist/pb-viewer/
+// (index.html, its manifest, an offline service worker, icons from app/, licence notices),
+// what the pb-viewer repository publishes.
 import fs from 'node:fs';
+import crypto from 'node:crypto';
 import zlib from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -71,6 +76,46 @@ for (const pkg of NOTICES) if (!js.includes(`/*! ${pkg} `)) throw new Error(`${p
 
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
 fs.writeFileSync(outFile, html);
+
+// ---------- PB Viewer: the page with no model, as a web app ----------
+const appDir = path.join(here, 'dist', 'pb-viewer');
+const appHead = [
+  '<link data-app rel="manifest" href="manifest.webmanifest">',
+  '<link data-app rel="icon" href="icon.svg" type="image/svg+xml">',
+  '<link data-app rel="apple-touch-icon" href="icon-180.png">',
+  '<meta name="theme-color" content="#1f6feb">',
+  '<meta name="description" content="IFC files and Revit exports in one 3D scene, in the browser, offline.">',
+  // the offline worker, on the hosted app only (a saved copy is a file: it needs none)
+  "<script data-app>if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js');</script>",
+].join('\n');
+const appHtml = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n' + appHead + '\n</head>\n<body>\n' +
+  template.replace('__MODEL_TAG__', () => '<!--pb-models-here-->').replace('__IFC_ENGINE__', () => engineTags)
+    .replace('__APP_TAGS__', () => `<script>${js}</script>`).replaceAll('__TITLE__', 'PB Viewer') +
+  '\n</body>\n</html>\n';
+if (appHtml.includes('__MODEL_BASE64__') || !appHtml.includes('<!--pb-models-here-->')) throw new Error('the app page has a model placeholder');
+fs.rmSync(appDir, { recursive: true, force: true });
+fs.mkdirSync(appDir, { recursive: true });
+fs.writeFileSync(path.join(appDir, 'index.html'), appHtml);
+const version = crypto.createHash('sha256').update(appHtml).digest('hex').slice(0, 12);
+for (const f of fs.readdirSync(path.join(here, 'app'))) {
+  const from = path.join(here, 'app', f);
+  if (f === 'sw.js') fs.writeFileSync(path.join(appDir, f), fs.readFileSync(from, 'utf8').replace('__VERSION__', version));
+  else fs.copyFileSync(from, path.join(appDir, f));
+}
+// the licences of what the page carries
+const licence = (pkg, note = '') => {
+  const dir = path.join(here, 'node_modules', pkg);
+  const { version: v, license } = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  const file = ['LICENSE', 'LICENSE.md', 'LICENSE.txt'].map((n) => path.join(dir, n)).find((p) => fs.existsSync(p));
+  return `${'='.repeat(72)}\n${pkg} ${v} (${license})${note}\n${'='.repeat(72)}\n\n${fs.readFileSync(file, 'utf8').trim()}\n`;
+};
+fs.writeFileSync(path.join(appDir, 'THIRD-PARTY-NOTICES.txt'), [
+  'PB Viewer carries these libraries inside index.html.\n',
+  licence('three'), licence('three-mesh-bvh'), licence('meshoptimizer'),
+  licence('web-ifc', `\nUsed unchanged. Source code: https://github.com/ThatOpen/engine_web-ifc (npm: web-ifc@${ifcVersion}).`),
+].join('\n'));
 const three = JSON.parse(fs.readFileSync(path.join(here, 'node_modules', 'three', 'package.json'), 'utf8')).version;
 console.log(`${path.relative(process.cwd(), outFile)}: ${(html.length / 1024).toFixed(0)} KB ` +
   `(IFC engine ${(engineTags.length / 1024).toFixed(0)} KB), three ${three}, web-ifc ${ifcVersion}`);
+console.log(`${path.relative(process.cwd(), appDir)}: ${fs.readdirSync(appDir).join(', ')} (version ${version})`);

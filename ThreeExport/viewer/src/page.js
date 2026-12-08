@@ -73,10 +73,32 @@ export const savedModels = takeBlock('pb-models');
 export const modelTags = () => (typeof document === 'undefined' ? []
   : [...document.querySelectorAll('script#model-glb, script[data-model]')]);
 
-/** The page as loaded, without its blocks and models, with MARK in place of the models; null if it has none. */
+/** In PB Viewer's own page (no model yet), where the models of a saved copy go. */
+export const EMPTY_MARK = 'pb-models-here';
+
+/** The page's EMPTY_MARK comment, or null. */
+function emptyMark() {
+  if (typeof document === 'undefined') return null;
+  const walk = document.createTreeWalker(document.body ?? document.documentElement, NodeFilter.SHOW_COMMENT);
+  for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.data.trim() === EMPTY_MARK) return n;
+  return null;
+}
+
+/**
+ * The page as loaded, without its blocks and models, with MARK in place of the models (in
+ * PB Viewer's own page: in place of its EMPTY_MARK); null if it has neither.
+ */
 export const pageSource = (() => {
   const tags = modelTags();
-  if (!tags.length) return null;
+  if (!tags.length) {
+    const empty = emptyMark();
+    if (!empty) return null;
+    const mark = document.createComment(MARK.slice(4, -3));
+    empty.replaceWith(mark);
+    const html = `<!doctype html>\n${document.documentElement.outerHTML}`;
+    mark.replaceWith(empty);
+    return html;
+  }
   const mark = document.createComment(MARK.slice(4, -3));
   const places = tags.map((t) => [t, t.parentNode, t.nextSibling]);
   tags[0].replaceWith(mark);
@@ -87,6 +109,18 @@ export const pageSource = (() => {
   mark.replaceWith(tags[0]);
   return html;
 })();
+
+/**
+ * PB Viewer's page as one file to keep: no model, no saved views, and without what only the
+ * hosted app needs (elements marked data-app: its manifest, its offline worker). null when
+ * this page is not PB Viewer's own.
+ */
+export function offlinePage(source = pageSource) {
+  if (!source || modelTags().length) return null;
+  return source.replace(MARK, `<!--${EMPTY_MARK}-->`)
+    .replace(/<link\b[^>]*\bdata-app\b[^>]*>\n?/g, '')
+    .replace(/<script\b[^>]*\bdata-app\b[^>]*>[\s\S]*?<\/script>\n?/g, '');
+}
 
 /** gzip + base64 of bytes, with the browser's own code (fast for tens of MB). */
 export async function gzipBase64(bytes) {

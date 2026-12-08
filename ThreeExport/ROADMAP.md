@@ -1,0 +1,68 @@
+# PB Viewer: roadmap
+
+The viewer of Export 3D HTML and PB Viewer are one page (see [README](README.md)). The first
+version, December 2026, opens IFC files and our exports together:
+
+- several files in one scene, placed by survey coordinates, moved by hand when needed
+- IFC2x3, IFC4 and IFC4.3 in the page itself, offline, with property sets, quantities and
+  computed volumes
+- the model tree (IFC spatial structure; level and category for exports)
+- IFC 4.3 alignment axes with stations
+- Save file with everything in it; PB Viewer as a web app with an offline copy
+
+Decided to come after IFC, in this order unless something more urgent turns up:
+
+## 1. Clash check
+
+- Between two files (structure against architecture, a bridge against the terrain or a road),
+  and inside one file.
+- Hard clashes (solids that overlap by more than a tolerance) and clearance clashes (closer
+  than a distance). The spatial index the viewer already builds for picking finds the
+  candidate pairs; exact triangle tests decide.
+- A list of clashes grouped by element pair or by element, each zooming to and isolating the
+  two elements; status (new, active, resolved) kept in Save file.
+
+## 2. BCF issues
+
+- Issues on the model: a title, a description, a status, comments, and a viewpoint (camera,
+  selected, hidden and coloured elements, cuts) that opens the view again.
+- Import and export of BCF 2.1 and 3.0 (.bcfzip), so issues go to and from Revit, Solibri,
+  BIMcollab and others. Elements are named by IFC GlobalId; our exports have Revit's UniqueId,
+  which the IFC exporter turns into the same GlobalId.
+- A clash (1.) can become an issue.
+
+## 3. Parameters of our own
+
+- Add parameters to elements, one by one or to a selection or a filter result: text, number,
+  yes/no, a list of values.
+- They work like any other: Filter, Colour by, Quantities, the inspect panel; kept in Save
+  file, and exported with the issues where it fits.
+- Needs elements named by stable keys (GlobalId, UniqueId) in saved views and saved data,
+  instead of the element indexes the views keep now. Old files keep opening.
+
+## 4. Cutting elements into zones (like Revit Parts)
+
+- Zones drawn as boxes or between planes (a pour sequence, a segment of a deck, a level band),
+  cutting the elements they cross into parts.
+- Each part with its own volume and area, a zone parameter, and its share of the element's
+  parameters, for quantities by zone.
+- The cut is exact (the closed solids are split, not just hidden), so volumes add up to the
+  element's.
+
+## 5. Converter .exe, only if needed
+
+The browser opened a 600 MB IFC (40,000 elements) in about 16 s with 1.4 GB of memory, so a
+separate converter is not needed now. If a file is too big for the browser, a portable
+`PBConvert.exe file.ifc` (the same converter on Node, reading the file in pieces) would write
+the saved page directly.
+
+## Smaller things noted on the way
+
+- Smaller saved files for phones without changing the geometry (positions stored as integers
+  in their element's frame, normals rebuilt from flat faces), so a big converted IFC opens on a
+  phone.
+- A station interval to choose for alignment axes (now chosen from the length), and the
+  station of any point picked on the axis.
+- Older IFC4x1 / IFC4x2 alignments (`IfcAlignment2DHorizontal` …), if such files turn up.
+- Opening .ifc files from Explorer with PB Viewer (a file handler of the installed app):
+  decided against for now.

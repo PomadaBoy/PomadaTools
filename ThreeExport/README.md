@@ -154,6 +154,16 @@ A 600 MB IFC (40,000 elements, 4.9 M triangles) took about 16 s on a PC, peaking
 100 MB. Better: open it on a PC and **Save file**: the saved page holds the converted model, opens
 quickly anywhere, and needs no IFC.
 
+### PB Viewer, the app
+
+**https://pomadaboy.github.io/pb-viewer** is the same page with no model: it starts with
+**Open files** (or drop files on it). Nothing is uploaded; the files are read on the device.
+After the first visit it opens with no internet, and the browser can install it as an app.
+**Download offline copy** on its start screen saves it as one .html file that does the same
+from a disk, a USB stick or an email. **Save file** on a page that started empty writes a page
+with its files in it, which opens straight into the scene. What comes next:
+[ROADMAP.md](ROADMAP.md).
+
 ## Build
 
 Needs Node.js and the .NET SDK (8 or newer). From this folder:
@@ -162,6 +172,13 @@ Needs Node.js and the .NET SDK (8 or newer). From this folder:
 .\build.ps1          # viewer template + both DLLs, copied to the button's bin\
 .\build.ps1 -Test    # also all tests
 ```
+
+`viewer/build.mjs` also writes PB Viewer to `viewer/dist/pb-viewer/` (not kept in this
+repository): `index.html` (the page with `<!--pb-models-here-->` where a saved copy's models
+go, plus a manifest link and the offline worker, marked `data-app` so the offline copy can
+leave them out), `manifest.webmanifest`, `sw.js` (its cache named after the page's hash, so a
+new build replaces the old one), the icons from `viewer/app/`, and `THIRD-PARTY-NOTICES.txt`.
+A release copies that folder into the `pb-viewer` repository, whose GitHub Pages serve it.
 
 The button loads the DLL from its bytes (`Assembly.Load(File.ReadAllBytes(...))`), so it
 is never locked and can be rebuilt while Revit is open. The next click uses the new DLL.
@@ -215,6 +232,10 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   coordinates with a station referent (`ifc-sample.mjs`, an independent integration for the
   clothoid); in the page: the axis, its labels not overlapping, its tree row, Save file keeping
   it hidden, and a light grid with files thousands of kilometres apart.
+- `viewer/test/app.test.mjs`: PB Viewer's page (no model, its manifest, icons, worker and
+  notices), the start screen served over http with its offline copy, and that copy from a file
+  with no network: a file it cannot open, an IFC dropped to start, Add file, Save file and the
+  saved page reopening with both files.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file), and the Tree tab (ticks, Undo, a file's tick,
   Isolate, picking in the model and in the tree, arrow keys).

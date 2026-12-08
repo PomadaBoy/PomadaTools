@@ -113,6 +113,22 @@
   #status .bar { height: 4px; border-radius: 2px; background: var(--well); overflow: hidden; }
   #status .bar i { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s; }
   #status.error { color: #c4361f; }
+  /* a page with no model yet (PB Viewer): open files to start */
+  #start {
+    top: 50%; left: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100vw - 2 * var(--gap)));
+    padding: 22px 24px 18px; display: grid; gap: 10px; justify-items: start; font-size: 14px; line-height: 1.5;
+  }
+  #start h1 { margin: 0; font: 600 24px var(--font-display); }
+  #start p { margin: 0; }
+  #start .note:empty { display: none; }
+  #start .note.error { color: #c4361f; }
+  body.empty #head, body.empty #side, body.empty #hint { display: none; }
+  button.primary {
+    border: 0; background: var(--accent); color: #fff; border-radius: 8px; padding: 9px 16px; font-weight: 600; font-size: 14px;
+    display: inline-flex; align-items: center; gap: 8px;
+  }
+  button.primary svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; }
+  button.primary:hover { filter: brightness(1.08); }
 
   #panel {
     top: calc(var(--gap) + env(safe-area-inset-top, 0px));
@@ -845,6 +861,17 @@
   <div class="cp-info" aria-live="polite"><span id="cp-sw" class="sw"></span><b id="cp-name"></b><code id="cp-code"></code></div>
 </div>
 <div id="drop" hidden>Drop files to add them to the scene</div>
+<section id="start" class="card" aria-labelledby="start-title" hidden>
+  <h1 id="start-title">PB Viewer</h1>
+  <p>IFC files and our Revit exports in one 3D scene: several at once, each where its coordinates put it.
+    The files stay on this device; nothing is uploaded.</p>
+  <button id="start-open" class="primary" type="button" data-icon="add">Open files</button>
+  <p class="note">or drop them anywhere on this page · .ifc, .html, .glb</p>
+  <p id="start-note" class="note" role="status"></p>
+  <p id="start-offline" class="note" hidden><button id="start-download" class="link" type="button">Download offline copy</button>:
+    one file that does all of this with no internet, from a USB stick or an email too.</p>
+  <input id="start-input" type="file" multiple accept=".ifc,.glb,.html,.htm" hidden>
+</section>
 <div id="status" class="card" role="status">
   <span id="status-text">Loading model…</span>
   <div class="bar"><i id="status-bar"></i></div>

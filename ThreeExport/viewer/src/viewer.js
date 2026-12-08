@@ -22,7 +22,7 @@ import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
-import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64 } from './page.js';
+import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64, offlinePage } from './page.js';
 import { placement, placedBy, hasSurvey, sceneFrame, newKey } from './models.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
@@ -293,7 +293,9 @@ function sceneChanged() {
 
 async function init() {
   const tags = modelTags();
-  if (!tags.length) throw new Error('this page has no model');
+  setupDrop();
+  let problems = [];
+  if (!tags.length) problems = await startScreen();
   const listed = Array.isArray(savedModels?.models) ? savedModels.models : [];
   for (const [n, tag] of tags.entries()) {
     const buf = await modelBuffer(tag);
@@ -306,7 +308,82 @@ async function init() {
   setupTools();
   setupViews();
   statusEl.hidden = true;
+  started = true;
+  if (problems.length) {
+    togglePanel($('#tb-files'), $('#files'), true);
+    filesNote.textContent = problems.map((p) => `Could not open ${p}.`).join(' ');
+  }
   buildBoundsTrees(buildLods);
+}
+
+// ---------- PB Viewer's own page: no model yet ----------
+let dropTo = null;   // while the start screen shows: where dropped files go
+let started = false; // the scene and its tools are set up
+
+/**
+ * Open files to start: picked or dropped, they become the scene's first files. Resolves once
+ * one has loaded, with what could not be opened. On the hosted app, the page can also be
+ * downloaded as one file that works with no internet.
+ */
+function startScreen() {
+  statusEl.hidden = true;
+  document.body.classList.add('empty');
+  const start = $('#start'), note = $('#start-note'), input = $('#start-input');
+  start.hidden = false;
+  $('#start-offline').hidden = !/^https?:$/.test(location.protocol) || !offlinePage();
+  $('#start-download').addEventListener('click', () => saveFile(new Blob([offlinePage()], { type: 'text/html' }), 'PB Viewer.html'));
+  $('#start-open').addEventListener('click', () => input.click());
+  return new Promise((resolve) => {
+    let busy = false;
+    const open = async (files) => {
+      const list = [...files];
+      if (!list.length || busy) return;
+      busy = true;
+      note.classList.remove('error');
+      const problems = [];
+      for (const f of list) {
+        note.textContent = `Opening ${f.name}…`;
+        try { await openFile(f, (t) => { note.textContent = t; }); } catch (err) {
+          console.warn(err);
+          problems.push(`${f.name}: ${err?.message ?? err}`);
+        }
+      }
+      busy = false;
+      if (!models.length) {
+        note.textContent = problems.map((p) => `Could not open ${p}.`).join(' ');
+        note.classList.toggle('error', problems.length > 0);
+        return;
+      }
+      start.hidden = true;
+      document.body.classList.remove('empty');
+      dropTo = null;
+      statusEl.hidden = false;
+      statusText.textContent = 'Preparing model…';
+      resolve(problems);
+    };
+    input.addEventListener('change', () => { open(input.files).finally(() => { input.value = ''; }); });
+    dropTo = open;
+  });
+}
+
+/** Files dropped anywhere on the page: the start screen's, else added to the scene. */
+function setupDrop() {
+  const drop = $('#drop');
+  let depth = 0;
+  const hasFiles = (ev) => [...(ev.dataTransfer?.types ?? [])].includes('Files');
+  window.addEventListener('dragenter', (ev) => { if (!hasFiles(ev)) return; ev.preventDefault(); depth++; drop.hidden = false; });
+  window.addEventListener('dragover', (ev) => { if (!hasFiles(ev)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; });
+  window.addEventListener('dragleave', (ev) => { if (!hasFiles(ev)) return; depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
+  window.addEventListener('drop', (ev) => {
+    if (!hasFiles(ev)) return;
+    ev.preventDefault();
+    depth = 0;
+    drop.hidden = true;
+    if (dropTo) { dropTo(ev.dataTransfer.files); return; }
+    if (!started) return;   // still loading the page's own models
+    togglePanel($('#tb-files'), $('#files'), true);
+    addFiles(ev.dataTransfer.files);
+  });
 }
 
 function fillHeader(info, size) {
@@ -2980,7 +3057,7 @@ async function pageModels(text, base) {
 }
 
 /** Opens one file: the files it adds to the scene. */
-async function openFile(file) {
+async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
   const ext = (file.name.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase();
   const base = file.name.replace(/\.[^.]+$/, '');
   if (ext === 'glb') return [await loadModel(await file.arrayBuffer(), { name: base })];
@@ -2995,8 +3072,8 @@ async function openFile(file) {
     if (isPhone() && file.size > PHONE_IFC_BYTES &&
       !window.confirm(`${file.name} is ${Math.round(file.size / 1048576)} MB. A phone may run out of memory on an IFC this big. ` +
         'Better: open it on a PC and Save file there; that file opens here quickly. Try anyway?')) return [];
-    const { glb } = await ifcToGlb(file, base, (t) => { filesNote.textContent = `${file.name}: ${t}`; });
-    filesNote.textContent = `${file.name}: preparing the model…`;
+    const { glb } = await ifcToGlb(file, base, (t) => say(`${file.name}: ${t}`));
+    say(`${file.name}: preparing the model…`);
     return [await loadModel(glb, { name: base })];
   }
   throw new Error('not a file the viewer opens (.ifc, .glb or .html)');
@@ -3256,21 +3333,6 @@ function setupFiles() {
     } else if (a === 'remove') {
       removeModel(rec);
     }
-  });
-  // drop files anywhere on the page
-  const drop = $('#drop');
-  let depth = 0;
-  const hasFiles = (ev) => [...(ev.dataTransfer?.types ?? [])].includes('Files');
-  window.addEventListener('dragenter', (ev) => { if (!hasFiles(ev)) return; ev.preventDefault(); depth++; drop.hidden = false; });
-  window.addEventListener('dragover', (ev) => { if (!hasFiles(ev)) return; ev.preventDefault(); ev.dataTransfer.dropEffect = 'copy'; });
-  window.addEventListener('dragleave', (ev) => { if (!hasFiles(ev)) return; depth = Math.max(0, depth - 1); if (!depth) drop.hidden = true; });
-  window.addEventListener('drop', (ev) => {
-    if (!hasFiles(ev)) return;
-    ev.preventDefault();
-    depth = 0;
-    drop.hidden = true;
-    togglePanel($('#tb-files'), $('#files'), true);
-    addFiles(ev.dataTransfer.files);
   });
   renderFiles();
 }
