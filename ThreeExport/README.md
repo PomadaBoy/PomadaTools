@@ -7,7 +7,9 @@ explode the model and filter it by properties.
 
 - Button: **PBTools → WIP → Export 3D HTML** (pyRevit, IronPython)
 - Core: `src/RevitThreeExport` (C#, one DLL for Revit 2021–2024 on .NET 4.8, one for 2025+ on .NET 8)
-- Viewer: `viewer/` (three.js 0.187.0, bundled into the DLL)
+- Viewer: `viewer/` (three.js 0.187.0, bundled into the DLL), also **PB Viewer** on its own:
+  the same page with **Add file** opens IFC files and other exports next to each other in one
+  scene (see [Several files and IFC](#several-files-and-ifc))
 
 ## Use
 
@@ -29,6 +31,8 @@ Colours come from the materials, not from view overrides.
 
 | | |
 |---|---|
+| **Files** | **Add file** (or drop files on the page): IFC files (.ifc), our exports (.html) and their .glb, one scene with all of them. Each file: show / hide, zoom to, **move** (typed metres, or **Pick two points**: a point on this file, then the same point on another), remove |
+| **Tree** (in Files) | each file down to its elements: an IFC by its spatial structure (project, site, building, storey) then IFC class; an export by level (lowest first) then category. Ticks hide by hand (**Undo**, **Show all**); each row can **Isolate** or **Zoom to**; clicking an element in the model opens its branch; arrow keys move, open and close |
 | Click / tap | inspect an element: parameters, materials, **Copy** ID, **Zoom to**. On phones the details come up from the bottom: close them with ×, a swipe down on their top edge, or the phone's Back button |
 | ⌄ next to the title | folds the model information away (folded at first on phones) |
 | Drag / right-drag / scroll | orbit / pan / zoom; double-click or **Fit model** fits the view |
@@ -107,6 +111,36 @@ with about as many elements in each, light for small numbers and dark for large,
 very large element doesn't put everything else in the first step. Codes such as BOQ
 positions "5.1.3" count as text. The palette follows the light or dark theme.
 
+### Several files and IFC
+
+Every page (an export, a saved page, PB Viewer) can add files to its scene. Filter, Colour,
+Quantities, Explode, cuts, Measure and Views work across all of them; the Filter gets a **File**
+facet and Colour a **File** button. Each file keeps its own category names: Revit categories
+for our exports, IFC classes (IfcBeam, IfcWall …) for IFC.
+
+**Where a file goes.** The first file sets the scene. Another goes by survey coordinates when it
+and the scene both have them (an export's shared coordinates; an IFC's `IfcMapConversion`, or a
+Revit IFC export made on shared coordinates), else by its own coordinates; Files says which, and
+warns when only one side has survey coordinates. A file that is off can be moved by typed
+metres (East / North / Height when placed by survey) or by picking the same point on it and on
+another file; the move is kept in saved views and Save file. Measure reads in the first file's
+coordinates.
+
+**IFC.** IFC2x3, IFC4 and IFC4.3 files open in the page itself, with no internet: the IFC engine
+(web-ifc 0.0.81, MPL-2.0, about 1.4 MB packed) rides in every page and converts the file in the
+background into the same kind of model as an export. Each element gets its IFC class as
+category, its type, storey, materials, GlobalId (shown and copied as its ID) and every property
+and quantity set, as `Pset_WallCommon.IsExternal`; values in millimetres, square or cubic units
+are converted to metres, m² and m³ (and plane angles to degrees). **Volume** is the IFC's own
+quantity (NetVolume, else GrossVolume); without one it is computed from the shape and shown as
+"(computed)", and the **Volume source** field tells which. Geometry the IFC uses again (a mapped
+item) is stored once. Colours come from the IFC's surface styles.
+
+A 600 MB IFC (40,000 elements, 4.9 M triangles) took about 16 s on a PC, peaking at about
+1.4 GB of browser memory; phones have far less, so a phone asks first before opening an IFC over
+100 MB. Better: open it on a PC and **Save file**: the saved page holds the converted model, opens
+quickly anywhere, and needs no IFC.
+
 ## Build
 
 Needs Node.js and the .NET SDK (8 or newer). From this folder:
@@ -152,6 +186,19 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   opens as it was left with its views, saving that copy again keeps them, the .glb inside is
   byte for byte the same), the batches following selection / hide / ghost, the same hits with and without
   the spatial index and the lighter versions, and measuring 1234.5 mm and 16 mm 20 km out.
+- `viewer/test/models.test.mjs`: placing files by survey or their own coordinates (millions of
+  metres out and turned, to well under a micrometre), two files in one page (filter, colour,
+  explode, Save file and reopen, each file's .glb), Add file (.glb, .html, a drop), the File
+  facet, hide, typed and two-point moves, removing a file with its saved views kept right.
+- `viewer/test/ifc.test.mjs`: IFC units and values, survey coordinates, the .glb writer, and
+  the converter on a sample IFC with known answers (`ifc-sample.mjs`: millimetre units, a map
+  conversion turned 30°, property and quantity sets, a type, materials, two beams sharing one
+  geometry, IFC and computed volumes); in the page: adding the IFC from `file://` with every
+  network request blocked, where it lands, the inspect panel, the phone's question, and Save
+  file keeping it. `PB_IFC_DIR=<folder>` also converts the IFC files in a folder (read only).
+- `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
+  elements outside the structure, a looping file), and the Tree tab (ticks, Undo, a file's tick,
+  Isolate, picking in the model and in the tree, arrow keys).
 
 ## File format
 
@@ -187,6 +234,37 @@ with `o = revitOffsetMetres` (not rounded). When the project has
 shared coordinates, the root `extras` also hold `sharedCoordinates` (`location`, `origin`,
 `basisX`, `basisY`, `basisZ`): `shared = origin + revit_m.x·basisX + revit_m.y·basisY + revit_m.z·basisZ`.
 
+**Several files.** A page can hold more than one model. The first stays in
+`<script id="model-glb">`; the others follow it as `<script data-model data-key="m2">` (same
+packing). Every model tag has a `data-key` once the page holds more than one, and a block in
+front of them says what they are:
+`<script id="pb-models" type="application/json">{ version: 1, scene, models: [{ key, name, move }] }`.
+`scene` is the frame the scene is in (`document, view, exportedAt, source, revitOffsetMetres,
+sharedCoordinates` of the first file at the time), so a saved page keeps its coordinates even
+after its first file was taken out; `move` is a file's manual move in metres, in the scene's
+survey coordinates when the file is placed by them, else in the scene's Revit axes. A plain export (one
+file, not moved) has no block. In saved views and `start`, elements are counted across the
+files in their order (the second file's first element follows the first file's last), and
+`files: { hidden: [keys] }` lists the files hidden with their eye.
+
+**IFC models** use the same layout: a root node, one node per IFC class, one per element (an
+element made of several placed geometries has one child node per part). The root `extras` hold
+`source: "IFC"`, `schema`, `application`, `document`, `revitOffsetMetres` (where web-ifc's
+recentred model goes back to the file's own coordinates), `sharedCoordinates` when the file has
+them (`from`: `IfcMapConversion` or `Revit IFC export`), `types` (`{ name, class, params,
+numbers }` per type object) and `spatial`: `{ roots, nodes: { id: [class, name, childIds,
+elementIds] } }`, the spatial structure and assemblies by IFC id, for the tree. An element's
+`extras`: `id` (its IFC line number), `uniqueId` (GlobalId), `category` (IFC class), `name`,
+`type`, `level` (its storey or other spatial container), `materials`, `typeRef`, `params`
+(`"IFC.Name"`, `"IFC.Tag"` …, and `"Pset.Property"` for every property and quantity, as text in
+SI units), `paramNumbers` (the same keys, numbers in SI), `volume_m3` and `volumeSource`
+(`IFC` or `computed`).
+
+**The IFC engine** is in every page, in front of the viewer's code: an HTML comment with its
+licence (MPL-2.0) and where its source is, then `<script id="ifc-engine-js">` (the worker:
+web-ifc and the converter, `viewer/src/ifc/`) and `<script id="ifc-engine-wasm">`, both
+gzip + base64. They are only unpacked when an IFC is added.
+
 ## Checklist in Revit
 
 - [x] Revit 2025, "Test model 3js", view "Export": 185 elements (Roofs 54, Generic Models 44,
@@ -213,6 +291,11 @@ shared coordinates, the root `extras` also hold `sharedCoordinates` (`location`,
   triangles, with a link that selects each in Revit.
 - The volume comes from the element's solids, or else the Revit volume parameter.
 - Cut faces are open, not filled: you look into the cut elements.
+- IFC: the geometry is web-ifc's reading of the file. Elements it cannot make a shape for
+  (some complex booleans, unusual curve types) are left out, and an IFC without
+  `IfcMapConversion` that was not exported on shared coordinates may need moving by hand.
+- An IFC is held in the browser's memory while it converts: above about 1 GB a PC browser may
+  give up. A phone may give up far sooner: open it on a PC and Save file instead.
 - No 2D section drawing (Dalux's "2D cut").
 - The spatial index and the lighter versions are made in the first seconds after the model
   shows; until then clicks on very heavy models are slower and the full geometry is drawn.

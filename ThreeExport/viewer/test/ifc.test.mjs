@@ -190,14 +190,15 @@ let browser;
 before(async () => { browser = await chromium.launch({ args }); });
 after(async () => { await browser?.close(); });
 
-async function open(viewport = { width: 1280, height: 800 }) {
-  const page = await browser.newPage({ viewport, reducedMotion: 'reduce' });
+async function open(viewport = { width: 1280, height: 800 }, file = path.join(out, 'synthetic.html')) {
+  const page = await browser.newPage({ viewport, reducedMotion: 'reduce', acceptDownloads: true });
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => { window.showSaveFilePicker = undefined; });   // Save file downloads
   let network = 0;
   await page.route(/^https?:/, (route) => { if (!/fonts\.(googleapis|gstatic)/.test(route.request().url())) network++; route.abort(); });
-  await page.goto(pathToFileURL(path.join(out, 'synthetic.html')).href);
+  await page.goto(pathToFileURL(file).href);
   assert.equal(await page.evaluate(() => window.viewer.ready), true);
   await page.waitForSelector('#status', { state: 'hidden' });
   return { page, errors: () => errors.filter((e) => !/fonts\.googleapis|ERR_FAILED|net::/.test(e)), network: () => network };
@@ -265,4 +266,47 @@ test('IFC in the page: a phone asks before opening a big IFC', async () => {
   assert.equal((await page.evaluate(() => window.viewer.models())).length, 1, 'declined: nothing added');
   assert.deepEqual(errors(), []);
   await page.close();
+});
+
+test('IFC in the page: Save file keeps the IFC (no IFC needed to open the copy), its move, its structure and a hidden file', async () => {
+  const ifcFile = path.join(out, 'sample.ifc');
+  fs.writeFileSync(ifcFile, sampleIfc());
+  const first = await open();
+  await first.page.click('#tb-files');
+  await first.page.setInputFiles('#fl-input', ifcFile);
+  await first.page.waitForFunction(() => window.viewer.models().length === 2, null, { timeout: 60000 });
+  // move it 1.5 m east, hide the export
+  await first.page.click('#fl-list li[data-key="m2"] [data-a="move"]');
+  await first.page.locator('#fl-list li[data-key="m2"] .fl-move input').nth(0).fill('1.5');
+  await first.page.click('#fl-list li[data-key="m2"] [data-a="apply"]');
+  await first.page.click('#fl-list li[data-key="m1"] [data-a="eye"]');
+  const before = (await first.page.evaluate(() => window.viewer.elements())).filter((e) => e.model === 'm2');
+  await first.page.click('#tb-views');
+  const [dl] = await Promise.all([first.page.waitForEvent('download'), first.page.click('#v-file')]);
+  const saved = path.join(out, 'ifc-saved.html');
+  await dl.saveAs(saved);
+  await first.page.waitForFunction(() => /^Saved at/.test(document.querySelector('#v-note').textContent));
+  assert.deepEqual(first.errors(), []);
+  await first.page.close();
+
+  const text = fs.readFileSync(saved, 'utf8');
+  assert.equal(text.match(/<script (id="model-glb"|data-model)[^>]*>H4sI/g).length, 2, 'the export and the converted IFC');
+  assert.equal(text.match(/<script id="ifc-engine-(js|wasm)"[^>]*>H4sI/g).length, 2, 'the IFC engine, once');
+  const second = await open(undefined, saved);
+  const models = await second.page.evaluate(() => window.viewer.models());
+  assert.deepEqual(models.map((m) => [m.key, m.name, m.source, m.placedBy, m.count, m.move]),
+    [['m1', 'Sintetički model', 'Revit', 'survey', 305, [0, 0, 0]], ['m2', 'sample', 'IFC', 'survey', 4, [1.5, 0, 0]]]);
+  const after = await second.page.evaluate(() => window.viewer.elements());
+  assert.ok(after.filter((e) => e.model === 'm1').every((e) => !e.shown), 'the export is still hidden');
+  after.filter((e) => e.model === 'm2').forEach((e, i) => {
+    assert.equal(e.id, before[i].id);
+    e.box.flat().forEach((v, k) => assert.ok(Math.abs(v - before[i].box.flat()[k]) < 1e-9, `IFC element ${e.id} in the same place`));
+  });
+  // its structure came with it
+  await second.page.click('#tb-files');
+  await second.page.click('#fl-tab-tree');
+  assert.deepEqual((await second.page.evaluate(() => window.viewer.tree())).filter((n) => n.key.startsWith('s:m2:3')).map((n) => n.label),
+    ['Sample project', 'Site', 'Building', 'Level 1', 'IfcBeam', 'IfcColumn', 'IfcWall']);
+  assert.deepEqual(second.errors(), []);
+  await second.page.close();
 });
