@@ -420,7 +420,36 @@
   #v-list button.icon { font-size: 18px; }
   #v-list:empty { display: none; }
   /* Files */
-  #files { flex: none; }
+  #files { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
+  #fl-tabs { flex: none; }
+  #fl-tabs button { padding: 4px 14px; font-size: 13px; }
+  #fl-list button.icon svg, #tree .t-act svg, #tree .t-tw svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #fl-note:empty { display: none; }
+  /* the model tree: one row per branch or element, indented by its level */
+  #tree { list-style: none; margin: 0 -6px; padding: 0; display: grid; }
+  #tree li { display: flex; align-items: center; gap: 2px; min-width: 0; border-radius: 6px; padding: 0 2px 0 calc(var(--lv, 0) * 14px); }
+  #tree li:hover { background: var(--well); }
+  #tree li[aria-current="true"] { background: var(--accent-soft); }
+  #tree .t-tw { flex: none; width: 20px; height: 26px; border: 0; background: none; padding: 0; display: grid; place-items: center; color: var(--muted); }
+  #tree .t-tw svg { width: 13px; height: 13px; stroke-width: 2.2; transform: rotate(-90deg); transition: transform .12s; }
+  #tree .t-tw[aria-expanded="true"] svg { transform: none; }
+  #tree input { accent-color: var(--accent); margin: 0 2px 0 0; flex: none; }
+  #tree .t-name {
+    flex: 1; min-width: 0; border: 0; background: none; color: inherit; padding: 4px 2px; text-align: left;
+    display: flex; gap: 6px; align-items: baseline; font-size: 12.5px;
+  }
+  #tree .t-l { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #tree .t-s { color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 0 1000 auto; min-width: 2em; }
+  #tree .t-file > .t-name { font-weight: 600; }
+  #tree .t-c { flex: none; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; padding: 0 2px; }
+  #tree .t-act { flex: none; font-size: 16px; padding: 2px 3px; }
+  #tree .t-act svg { width: 15px; height: 15px; display: block; }
+  #tree li.off .t-l { color: var(--muted); text-decoration: line-through; }
+  #tree li.dim .t-l { color: var(--muted); }
+  #tree .t-more { color: var(--muted); font-size: 12px; padding: 4px 2px 4px calc(var(--lv, 0) * 14px + 22px); }
+  #tree .t-more:hover { background: none; }
+  /* with a mouse, a row's Isolate and Zoom show on hover; touch screens always show them */
+  @media (hover: hover) { #tree li:not(:hover):not(:focus-within) .t-act { visibility: hidden; } }
   #fl-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
   #fl-list li { display: grid; gap: 4px; border-radius: 8px; padding: 4px 2px 4px 6px; }
   #fl-list li.off .fl-name { color: var(--muted); text-decoration: line-through; }
@@ -606,13 +635,21 @@
   </div>
   <section id="files" class="card" aria-label="Files" hidden>
     <header class="f-head">
-      <h2>Files</h2>
+      <div id="fl-tabs" class="seg" role="tablist" aria-label="Files or the model tree">
+        <button id="fl-tab-files" type="button" role="tab" data-tab="files" aria-selected="true" aria-controls="fl-pane-files">Files</button>
+        <button id="fl-tab-tree" type="button" role="tab" data-tab="tree" aria-selected="false" aria-controls="fl-pane-tree" title="Model tree: each file's levels or IFC structure, down to the elements">Tree</button>
+      </div>
       <span style="margin-right: auto"></span>
       <button id="fl-add" class="ghost" type="button" data-icon="add" title="Add IFC files or our exports (.ifc, .glb, .html). You can also drop files on the page">Add file</button>
       <button id="fl-close" class="icon" type="button" title="Close" aria-label="Close files">×</button>
     </header>
     <div class="f-body">
-      <ul id="fl-list" aria-label="Files in the scene"></ul>
+      <div id="fl-pane-files" role="tabpanel" aria-labelledby="fl-tab-files">
+        <ul id="fl-list" aria-label="Files in the scene"></ul>
+      </div>
+      <div id="fl-pane-tree" role="tabpanel" aria-labelledby="fl-tab-tree" hidden>
+        <ul id="tree" aria-label="Model tree"></ul>
+      </div>
       <p id="fl-note" class="note" role="status"></p>
     </div>
     <input id="fl-input" type="file" multiple accept=".ifc,.glb,.html,.htm" hidden>

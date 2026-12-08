@@ -25,6 +25,7 @@ import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64 } from './page.js';
 import { placement, placedBy, hasSurvey, sceneFrame, newKey } from './models.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
+import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -570,6 +571,7 @@ function select(obj, point = null, normal = null) {
   }
   document.body.classList.toggle('inspecting', !!obj);
   markListSelection();
+  markTreeSelection();
 }
 
 // Cut handles: grabbed before OrbitControls sees the pointer (capture on the parent)
@@ -1007,6 +1009,7 @@ function applyVisibility() {
   }
   renderList();
   renderVisibility();
+  renderTree();
   syncLegend();
   renderQtoSoon();
   if (explode.f > 0) updateExplode();
@@ -1400,6 +1403,7 @@ function setupFilter() {
 // ---------- tools ----------
 // opening the Measure panel starts measuring; closing it stops
 const PANEL_HOOKS = {
+  files: (open) => { if (open) markTreeSelection(); },
   measure: (open) => (open ? startMeasuring() : stopMeasuring()),
   qto: (open) => qtoOpened(open),
 };
@@ -2931,6 +2935,7 @@ function removeModel(rec) {
   measure?.clear();
   sceneChanged();
   refreshFilterData();
+  rebuildTree();
   applyState(state, { animate: false });
   manual.undo.length = 0;   // the steps back hold the old indexes
   views.dirty = true;
@@ -3000,6 +3005,7 @@ async function addFiles(files) {
     model.updateMatrixWorld(true);
     sceneChanged();
     refreshFilterData();
+    rebuildTree();
     applyFilter();
     if (colour.field.trim()) applyColour();
     if (explode.f > 0) updateExplode(false);
@@ -3015,7 +3021,172 @@ async function addFiles(files) {
   filesNote.textContent = [ok, ...problems.map((p) => `Could not open ${p}.`)].filter(Boolean).join(' ');
 }
 
+/** Frames the given elements where they are drawn now. */
+function zoomToElements(list) {
+  const box = new THREE.Box3();
+  for (const e of list) box.union(e.box0.clone().translate(e.offset));
+  if (!box.isEmpty()) fit(box);
+}
+
+// ---------- model tree: the Files card's second tab ----------
+// Each file, then its IFC spatial structure, or its levels and categories, down to the elements
+// (tree.js). A tick hides by hand like Hide (Undo and Show all work on it); a file's tick is its
+// eye in Files. A branch can be isolated or zoomed to; picking an element in the model opens
+// its branch here.
+const treeEl = $('#tree');
+let tree = [];
+let treeIdx = indexTree([]);
+const treeOpen = new Set();     // keys of the open branches
+const treeFiles = new Set();    // files the tree has seen: a new one opens its first levels
+const TREE_LIMIT = 500;         // rows under one branch; for more, the filter finds them
+const treeShown = () => !$('#files').hidden && !$('#fl-pane-tree').hidden;
+
+function rebuildTree() {
+  tree = buildTree(models, elements);
+  treeIdx = indexTree(tree);
+  for (const set of [treeOpen, treeFiles]) for (const k of [...set]) if (!treeIdx.byKey.has(k)) set.delete(k);
+  for (const f of tree) {
+    if (treeFiles.has(f.key)) continue;
+    treeFiles.add(f.key);
+    for (const k of firstOpen([f])) treeOpen.add(k);
+  }
+  renderTree();
+}
+
+/** A branch's tick: on, off or mixed (by hand or with its file); dim when nothing of it shows (the filter). */
+function treeState(n) {
+  let off = 0, seen = 0;
+  for (const e of n.els) {
+    if (e.model.hidden || handHidden(e)) off++;
+    else if (e.shown && !e.ghost) seen++;
+  }
+  return { state: off === 0 ? 'on' : off === n.els.length ? 'off' : 'mixed', dim: seen === 0 && off < n.els.length };
+}
+
+function treeRow(n, level) {
+  const { state, dim } = treeState(n);
+  const open = treeOpen.has(n.key);
+  const fileOff = n.kind !== 'file' && n.rec.hidden;
+  const what = n.kind === 'element' ? 'this element' : n.kind === 'file' ? 'this file' : 'these elements';
+  const cls = [`t-${n.kind}`, state === 'off' || fileOff ? 'off' : dim ? 'dim' : ''].filter(Boolean).join(' ');
+  const label = esc(n.label);
+  return `<li data-k="${esc(n.key)}" class="${cls}" style="--lv:${level}"${n.e && selected === n.e.obj ? ' aria-current="true"' : ''}>` +
+    (n.kids.length
+      ? `<button type="button" class="t-tw" data-a="open" tabindex="-1" aria-expanded="${open}" aria-label="${open ? 'Close' : 'Open'} ${label}">${ICONS.chevron}</button>`
+      : '<span class="t-tw"></span>') +
+    `<input type="checkbox" data-a="vis"${state !== 'off' ? ' checked' : ''}${state === 'mixed' ? ' data-mixed' : ''}${fileOff ? ' disabled' : ''}` +
+    ` title="Show or hide ${what}" aria-label="Show ${label}">` +
+    `<button type="button" class="t-name" data-a="pick" title="${esc(n.sub ? `${n.label} · ${n.sub}` : n.label)}"><span class="t-l">${label}</span>` +
+    `${n.sub ? `<span class="t-s">${esc(n.sub)}</span>` : ''}</button>` +
+    (n.kind !== 'element' ? `<span class="t-c">${n.els.length}</span>` : '') +
+    `<button type="button" class="icon t-act" data-a="isolate" title="Isolate ${what}" aria-label="Isolate ${label}">${ICONS.isolate}</button>` +
+    `<button type="button" class="icon t-act" data-a="zoom" title="Zoom to ${what}" aria-label="Zoom to ${label}">${ICONS.zoom}</button></li>`;
+}
+
+function renderTree() {
+  if (!treeShown()) return;
+  // the selected element's branch always shows, even past the limit
+  const sel = selected && treeIdx.ofElement.get(byObject.get(selected));
+  const keep = new Set(sel ? [...pathTo(treeIdx, sel), sel.key] : []);
+  const rows = [];
+  const walk = (nodes, level) => {
+    const list = nodes.length > TREE_LIMIT ? [...nodes.slice(0, TREE_LIMIT), ...nodes.slice(TREE_LIMIT).filter((n) => keep.has(n.key))] : nodes;
+    for (const n of list) {
+      rows.push(treeRow(n, level));
+      if (n.kids.length && treeOpen.has(n.key)) walk(n.kids, level + 1);
+    }
+    if (nodes.length > TREE_LIMIT) {
+      rows.push(`<li class="t-more" style="--lv:${level}">…and ${(nodes.length - TREE_LIMIT).toLocaleString('en')} more here. The filter finds them.</li>`);
+    }
+  };
+  walk(tree, 0);
+  // keep the keyboard where it was
+  const active = treeEl.contains(document.activeElement) ? document.activeElement : null;
+  const back = active && [active.closest('li[data-k]')?.dataset.k, active.dataset.a];
+  treeEl.innerHTML = rows.join('');
+  for (const cb of treeEl.querySelectorAll('input[data-mixed]')) cb.indeterminate = true;
+  if (back?.[0]) treeEl.querySelector(`li[data-k="${CSS.escape(back[0])}"] [data-a="${back[1]}"]`)?.focus({ preventScroll: true });
+}
+
+/** The selected element's branch opens and its row comes into view. */
+function markTreeSelection() {
+  if (!treeShown()) return;
+  const n = selected && treeIdx.ofElement.get(byObject.get(selected));
+  if (n) for (const k of pathTo(treeIdx, n)) treeOpen.add(k);
+  renderTree();
+  if (n) treeEl.querySelector(`li[data-k="${CSS.escape(n.key)}"]`)?.scrollIntoView({ block: 'nearest' });
+}
+
+function toggleBranch(n, open = !treeOpen.has(n.key)) {
+  if (open) treeOpen.add(n.key); else treeOpen.delete(n.key);
+  renderTree();
+}
+
+function showFilesTab(tab) {
+  for (const b of document.querySelectorAll('#fl-tabs [data-tab]')) b.setAttribute('aria-selected', String(b.dataset.tab === tab));
+  $('#fl-pane-files').hidden = tab !== 'files';
+  $('#fl-pane-tree').hidden = tab !== 'tree';
+  if (tab === 'tree') markTreeSelection();
+}
+
+function setupTree() {
+  for (const b of document.querySelectorAll('#fl-tabs [data-tab]')) b.addEventListener('click', () => showFilesTab(b.dataset.tab));
+  const nodeOf = (el) => treeIdx.byKey.get(el.closest('li[data-k]')?.dataset.k);
+  treeEl.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-a]');
+    const n = b && nodeOf(b);
+    if (!n) return;
+    const a = b.dataset.a;
+    if (a === 'open') toggleBranch(n);
+    else if (a === 'pick') {
+      // an element: inspect it (when it shows); a branch: open or close it
+      if (!n.e) toggleBranch(n);
+      else if (n.e.shown && !n.e.ghost) select(n.e.obj);
+      else filesNote.textContent = `${n.label} is hidden. Tick it to show it.`;
+    } else if (a === 'isolate') {
+      for (const r of new Set(n.els.map((e) => e.model))) r.hidden = false;
+      isolateElements(n.els);
+      renderFiles();
+    } else if (a === 'zoom') zoomToElements(n.els);
+  });
+  treeEl.addEventListener('dblclick', (ev) => {
+    const n = ev.target.closest('.t-name') && nodeOf(ev.target);
+    if (n) zoomToElements(n.els);
+  });
+  treeEl.addEventListener('change', (ev) => {
+    const cb = ev.target.closest('input[data-a="vis"]');
+    const n = cb && nodeOf(cb);
+    if (!n) return;
+    if (n.kind === 'file') {
+      n.rec.hidden = !cb.checked;
+      applyVisibility();
+      renderFiles();
+    } else if (cb.checked) revealElements(n.els);
+    else hideElements(n.els);
+  });
+  // arrows move between rows; right and left open and close a branch
+  treeEl.addEventListener('keydown', (ev) => {
+    const li = ev.target.closest('.t-name')?.closest('li[data-k]');
+    const n = li && nodeOf(li);
+    if (!n) return;
+    const go = (row) => { ev.preventDefault(); row?.querySelector('.t-name')?.focus(); };
+    if (ev.key === 'ArrowDown') go(li.nextElementSibling);
+    else if (ev.key === 'ArrowUp') go(li.previousElementSibling);
+    else if (ev.key === 'ArrowRight' && n.kids.length) {
+      ev.preventDefault();
+      if (treeOpen.has(n.key)) go(li.nextElementSibling); else toggleBranch(n, true);
+    } else if (ev.key === 'ArrowLeft') {
+      ev.preventDefault();
+      const up = treeIdx.parent.get(n.key);
+      if (n.kids.length && treeOpen.has(n.key)) toggleBranch(n, false);
+      else if (up) go(treeEl.querySelector(`li[data-k="${CSS.escape(up.key)}"]`));
+    }
+  });
+  rebuildTree();
+}
+
 function setupFiles() {
+  setupTree();
   const input = $('#fl-input');
   $('#fl-add').addEventListener('click', () => input.click());
   input.addEventListener('change', () => { addFiles(input.files).finally(() => { input.value = ''; }); });
@@ -3030,9 +3201,7 @@ function setupFiles() {
       applyVisibility();
       renderFiles();
     } else if (a === 'zoom') {
-      const box = new THREE.Box3();
-      for (let i = rec.first; i < rec.first + rec.count; i++) box.union(elements[i].box0.clone().translate(elements[i].offset));
-      if (!box.isEmpty()) fit(box);
+      zoomToElements(elements.slice(rec.first, rec.first + rec.count));
     } else if (a === 'move') {
       moveOpen = moveOpen === rec.key ? null : rec.key;
       renderFiles();
@@ -3199,6 +3368,16 @@ window.viewer = {
     key: r.key, name: r.name, source: r.source, placedBy: r.placedBy, move: [...r.move],
     first: r.first, count: r.count, matrix: r.root.matrix.toArray(),
   })),
+  /** The model tree, depth first: key, label, kind, level, element count, open. */
+  tree: () => {
+    const out = [];
+    const walk = (nodes, level) => nodes.forEach((n) => {
+      out.push({ key: n.key, label: n.label, sub: n.sub, kind: n.kind, level, count: n.els.length, open: treeOpen.has(n.key) });
+      walk(n.kids, level + 1);
+    });
+    walk(tree, 0);
+    return out;
+  },
   elements: () => elements.map((e) => ({
     id: e.d.id, model: e.model.key, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: e.shown, ghost: e.ghost,
     position: e.obj.position.toArray(), original: e.orig.toArray(),
