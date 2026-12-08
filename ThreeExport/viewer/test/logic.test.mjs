@@ -333,6 +333,47 @@ test('range labels keep enough decimals to tell steps apart', () => {
 import { Vector3, Plane } from 'three';
 import { toRevit, axisParam, snapNormal, nearestWithin, keptBy, metres } from '../src/geom.js';
 
+test('preciseBox: the same numbers as three.js setFromObject(precise), for every kind of position data', async () => {
+  const THREE = await import('three');
+  const { preciseBox } = await import('../src/geom.js');
+  const rand = (n, k) => Array.from({ length: n }, (_, i) => Math.sin(i * 12.9898 + k) * 43758.5453 % 1);
+  // a turned, scaled, placed element far from the origin, with parts: floats, interleaved floats, quantized int16 and uint8
+  const root = new THREE.Group();
+  root.position.set(7495011.75, 80.5, -4600102.333);
+  root.rotation.set(0.1, 0.83, -0.05);
+  const el = new THREE.Group();
+  el.position.set(12.5, -3, 4.25);
+  el.rotation.y = 1.234;
+  root.add(el);
+  const floats = new THREE.BufferGeometry();
+  floats.setAttribute('position', new THREE.BufferAttribute(new Float32Array(rand(300, 1).map((v) => v * 40)), 3));
+  el.add(new THREE.Mesh(floats));
+  const inter = new THREE.InterleavedBuffer(new Float32Array(rand(600, 2).map((v) => v * 9)), 6);
+  const ig = new THREE.BufferGeometry();
+  ig.setAttribute('position', new THREE.InterleavedBufferAttribute(inter, 3, 2));
+  const im = new THREE.Mesh(ig);
+  im.position.set(-5, 2, 1);
+  im.scale.set(1, 2, 0.5);
+  el.add(im);
+  const q16 = new THREE.BufferGeometry();
+  q16.setAttribute('position', new THREE.BufferAttribute(new Int16Array(rand(300, 3).map((v) => Math.round(v * 32767))), 3, true));
+  const qm = new THREE.Mesh(q16);
+  qm.scale.setScalar(25.4);
+  el.add(qm);
+  const q8 = new THREE.BufferGeometry();
+  q8.setAttribute('position', new THREE.BufferAttribute(new Uint8Array(rand(300, 4).map((v) => Math.round(Math.abs(v) * 255))), 3, true));
+  el.add(new THREE.Mesh(q8));
+  root.updateMatrixWorld(true);
+  const mine = preciseBox(el, new THREE.Box3()), theirs = new THREE.Box3().setFromObject(el, true);
+  assert.deepEqual([mine.min.toArray(), mine.max.toArray()], [theirs.min.toArray(), theirs.max.toArray()]);
+  // morph targets go the three.js way; an object without geometry has an empty box
+  floats.morphAttributes.position = [new THREE.BufferAttribute(new Float32Array(300).fill(1), 3)];
+  el.children[0].morphTargetInfluences = [0.5];
+  const morphed = preciseBox(el, new THREE.Box3());
+  assert.deepEqual(morphed.min.toArray(), new THREE.Box3().setFromObject(el, true).min.toArray());
+  assert.ok(preciseBox(new THREE.Group(), new THREE.Box3()).isEmpty());
+});
+
 test('toRevit undoes the exporter axes: (x, z, -y) recentred', () => {
   assert.deepEqual(toRevit(new Vector3(1, 2, 3), [100, 200, 10]), [101, 197, 12]);
   assert.deepEqual(toRevit(new Vector3(0, 0, 0)).map((v) => v + 0), [0, 0, 0]);

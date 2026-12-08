@@ -9,7 +9,7 @@ import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { Vector3 } from 'three';
-import { placement, placedBy, newKey, sceneFrame, worldMatrix } from '../src/models.js';
+import { placement, placedBy, newKey, sceneFrame, worldMatrix, turnMatrix, normDeg, alignTwoPoints } from '../src/models.js';
 import { toRevit, toShared } from '../src/geom.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -58,6 +58,47 @@ test('placement: by survey coordinates, turned and millions of metres away, to w
   const inB = toShared(toRevit(new Vector3(...p), b.revitOffsetMetres), b.sharedCoordinates);
   const inA = toShared(toRevit(new Vector3(...apply(moved, p)), a.revitOffsetMetres), a.sharedCoordinates);
   close(inA, [inB[0] + 1, inB[1] - 2, inB[2] + 0.5], 1e-7, 'moved');
+});
+
+/** A file's point x (survey, unmoved) where a turn `deg` about `pivot` and a move put it. */
+const placedAt = (x, { deg, pivot, move }) => {
+  const r = (deg * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r), dx = x[0] - pivot[0], dy = x[1] - pivot[1];
+  return [c * dx - s * dy + pivot[0] + move[0], s * dx + c * dy + pivot[1] + move[1], x[2] + move[2]];
+};
+
+test('rotation: about the vertical through the pivot, millions of metres away, to well under a micrometre', () => {
+  close(apply(turnMatrix(90, [7.4e6, 4.9e6]), [7.4e6 + 10, 4.9e6, 3]), [7.4e6, 4.9e6 + 10, 3], 1e-8, 'east goes north: anticlockwise');
+  close(apply(turnMatrix(0, [5, 5]), [1, 2, 3]), [1, 2, 3], 0, 'no turn');
+  const a = { revitOffsetMetres: [12003.713212966919, 7994.46817111969, 7.25], sharedCoordinates: turned(-17.25, [7496189.194, 4599366.448, 80.5]) };
+  const b = { revitOffsetMetres: [-350.125, 912.5, 0], sharedCoordinates: turned(62.5, [7495011.75, 4600102.333, 79.25]) };
+  const how = { deg: 33.3, pivot: [7495100.5, 4600050.25], move: [1.5, -2, 0.25] };
+  const m = placement(a, b, how.move, how);
+  for (const p of [[0, 0, 0], [12.345, 6.789, -3.21], [-250, 30, 400]]) {
+    const inB = toShared(toRevit(new Vector3(...p), b.revitOffsetMetres), b.sharedCoordinates);
+    const inA = toShared(toRevit(new Vector3(...apply(m, p)), a.revitOffsetMetres), a.sharedCoordinates);
+    close(inA, placedAt(inB, how), 1e-7, 'turned about the pivot, then moved');
+  }
+  // the scene's own file turned is not the identity any more
+  assert.notDeepEqual(placement(a, a, [0, 0, 0], { deg: 5, pivot: [7496000, 4599000] }).toArray(), placement(a, a, [0, 0, 0]).toArray());
+  assert.deepEqual([normDeg(370), normDeg(-190), normDeg(180), normDeg(-180), normDeg(359.99999999999), normDeg('x')], [10, 170, 180, 180, 0, 0]);
+});
+
+test('rotation: two points on a file onto the same two on another give the turn and move exactly', () => {
+  const pivot = [7495000.25, 4600000.75];
+  const now = { deg: 20, pivot, move: [3, -4, 0.5] };
+  const truth = { deg: -47.125, pivot, move: [-12.5, 30.25, -1.5] };
+  const x1 = [7495031.5, 4600012.25, 80.5], x2 = [7495102.75, 4599990.5, 82];   // two points of the file, unmoved
+  const a1 = placedAt(x1, now), a2 = placedAt(x2, now), b1 = placedAt(x1, truth), b2 = placedAt(x2, truth);
+  const got = alignTwoPoints(now, a1, a2, b1, b2);
+  assert.ok(Math.abs(got.deg - truth.deg) < 1e-9, `angle ${got.deg}`);
+  close(got.move, truth.move, 1e-7, 'move');
+  assert.ok(got.miss < 1e-7, `the second points meet: ${got.miss}`);
+  // the first points always meet; a second point picked 5 cm off shows in miss
+  const off = alignTwoPoints(now, a1, a2, b1, [b2[0] + 0.05, b2[1], b2[2]]);
+  close(placedAt(x1, { ...off, pivot }), b1, 1e-7, 'first points meet');
+  assert.ok(off.miss > 0.02 && off.miss < 0.06, `miss ${off.miss}`);
+  // points on top of each other in plan give no direction
+  assert.equal(alignTwoPoints(now, a1, [a1[0] + 0.004, a1[1], a1[2] + 3], b1, b2), null);
 });
 
 test('placement helpers: glTF to Z-up, scene frame, new keys', () => {
@@ -320,6 +361,102 @@ test('Add file: an export\'s .glb and .html join the scene; File facet, hide a f
   for (const i of [0, 9, 200]) close(all[305 + i].box[0], all[i].box[0], 1e-6, `east copy moved onto the first, element ${i}`);
   assert.deepEqual(errors(), []);
   await page.close();
+});
+
+const extrasOf = (buf) => { const j = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)).toString('utf8')); return j.nodes[j.scenes[j.scene ?? 0].nodes[0]].extras; };
+const unionOf = (list) => list.reduce((b, e) => [b[0].map((v, k) => Math.min(v, e.box[0][k])), b[1].map((v, k) => Math.max(v, e.box[1][k]))],
+  [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]);
+
+/** Clicks 5 px from a point towards another (both in the scene), so the click lands on the element and snaps to the point. */
+async function clickTowards(page, point, inner) {
+  const [c, m] = await Promise.all([point, inner].map((p) => page.evaluate((q) => window.viewer.project(q), p)));
+  const d = Math.hypot(m[0] - c[0], m[1] - c[1]);
+  const at = [c[0] + ((m[0] - c[0]) / d) * 5, c[1] + ((m[1] - c[1]) / d) * 5];
+  await page.mouse.move(at[0], at[1] + 1);
+  await page.mouse.move(...at);
+  await page.mouse.click(...at);
+}
+
+test('Rotate: typed degrees turn a file about its centre, anticlockwise; Pick 2 points lays it onto another; Save file keeps it', async () => {
+  // the copy: its survey map turned 30° and moved 25 m east, 8 m north
+  const copy = glbWith((x) => {
+    const sc = x.sharedCoordinates, r = (30 * Math.PI) / 180, c = Math.cos(r), s = Math.sin(r);
+    const turn = (v) => [c * v[0] - s * v[1], s * v[0] + c * v[1], v[2]];
+    x.sharedCoordinates = { ...sc, basisX: turn(sc.basisX), basisY: turn(sc.basisY), origin: [sc.origin[0] + 25, sc.origin[1] + 8, sc.origin[2]] };
+  });
+  const { page, errors } = await open(twoModelPage('two-models-rotate.html', copy, meta));
+  const start = await els(page);
+  const mine = (all) => all.filter((e) => e.model === 'm2');
+
+  // typed: 90° about its centre; a point east of the centre goes north (viewer: x -> -z)
+  await page.click('#tb-files');
+  await page.click(`${fileRow('m2')} [data-a="move"]`);
+  await page.locator(`${fileRow('m2')} .fl-move input[data-rotate]`).fill('90');
+  await page.click(`${fileRow('m2')} [data-a="apply"]`);
+  const quarter = await els(page);
+  const [b0, b1] = [unionOf(mine(start)), unionOf(mine(quarter))];
+  const mid = (b) => b[0].map((v, k) => (v + b[1][k]) / 2);
+  const c0 = mid(b0);
+  close(mid(b1), c0, 1e-6, 'turned about its centre');
+  close(b1[1].map((v, k) => v - b1[0][k]), [b0[1][2] - b0[0][2], b0[1][1] - b0[0][1], b0[1][0] - b0[0][0]], 1e-6, 'plan sizes swap');
+  for (const i of [305, 317, 500]) {
+    const [p, q] = [centre(start[i].box), centre(quarter[i].box)];
+    close([q[0] - c0[0], q[1], q[2] - c0[2]], [p[2] - c0[2], p[1], -(p[0] - c0[0])], 1e-6, `element ${i} anticlockwise`);
+  }
+  assert.match(await page.textContent(`${fileRow('m2')} .fl-sum`), /rotated \+90\.000°/);
+  assert.ok(!/moved/.test(await page.textContent(`${fileRow('m2')} .fl-sum`)), 'not moved');
+  // Reset puts it back
+  await page.click(`${fileRow('m2')} [data-a="reset"]`);
+  const back = await els(page);
+  for (const i of [305, 400, 609]) close(back[i].box[0], start[i].box[0], 1e-6, `reset, element ${i}`);
+
+  // Pick 2 points: two corners on the copy, then the same two on the first file
+  // two corners of the roof, diagonally across its top
+  const roof = roofOf(start, 'm1');
+  const top = [(roof.box[0][0] + roof.box[1][0]) / 2, roof.box[1][1], (roof.box[0][2] + roof.box[1][2]) / 2];
+  const p1 = roof.box[1], in1 = top;
+  const p2 = [roof.box[0][0], roof.box[1][1], roof.box[0][2]], in2 = top;
+  // where the copy has these points: its placement in the first file's scene
+  const onCopy = placement(extrasOf(glb), extrasOf(copy), [0, 0, 0]);
+  await page.click(`${fileRow('m2')} [data-a="pick2"]`);   // (its move row is still open)
+  await page.waitForFunction(() => /Click two points/.test(document.querySelector('#fl-note').textContent));
+  // (the copy is kilometres away: its survey map turns about the survey origin) zoom to each file to pick on it
+  await page.click(`${fileRow('m1')} [data-a="eye"]`);
+  await page.click(`${fileRow('m2')} [data-a="zoom"]`);
+  for (const [p, inner] of [[p1, in1], [p2, in2]]) await clickTowards(page, apply(onCopy, p), apply(onCopy, inner));
+  await page.waitForFunction(() => /first point on another file/.test(document.querySelector('#fl-note').textContent));
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  await page.click(`${fileRow('m1')} [data-a="eye"]`);
+  await page.click(`${fileRow('m1')} [data-a="zoom"]`);
+  await clickTowards(page, p1, in1);
+  await page.waitForFunction(() => /second point on another file/.test(document.querySelector('#fl-note').textContent));
+  await clickTowards(page, p2, in2);
+  await page.waitForFunction(() => /^Moved and rotated/.test(document.querySelector('#fl-note').textContent));
+  assert.match(await page.textContent('#fl-note'), /by −30\.000°\. The second points are 0\.000 m apart\.$/);
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  const laid = await els(page);
+  for (const i of [0, 9, 17, 200, 304]) {
+    close(laid[305 + i].box[0], laid[i].box[0], 1e-5, `laid onto the first file, element ${i}`);
+    close(laid[305 + i].box[1], laid[i].box[1], 1e-5, `laid onto the first file, element ${i}`);
+  }
+  const placed = (await page.evaluate(() => window.viewer.models()))[1];
+  assert.ok(Math.abs(placed.rotate + 30) < 1e-6, `rotate ${placed.rotate}`);
+
+  // Save file keeps the rotation and where it turns about
+  await page.click('#tb-views');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
+  const saved = path.join(out, 'two-models-rotate-saved.html');
+  await dl.saveAs(saved);
+  assert.deepEqual(errors(), []);
+  await page.close();
+  const again = await open(saved);
+  const reopened = (await again.page.evaluate(() => window.viewer.models()))[1];
+  assert.deepEqual([reopened.rotate, reopened.pivot, reopened.move], [placed.rotate, placed.pivot, placed.move]);
+  const same = await els(again.page);
+  for (const i of [305, 400, 609]) close(same[i].box[0], laid[i].box[0], 1e-9, `reopened in the same place, element ${i}`);
+  assert.match(await again.page.textContent(`${fileRow('m2')} .fl-sum`), /moved .* m, rotated −30\.000°/);
+  assert.deepEqual(again.errors(), []);
+  await again.page.close();
 });
 
 test('Remove a file: the others stay where they are, hidden elements and views follow; the first file can go too', async () => {

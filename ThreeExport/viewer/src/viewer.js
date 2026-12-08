@@ -16,14 +16,14 @@ import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex,
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts } from './cuts.js';
 import { Measure } from './measure.js';
-import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, toShared, faceEdgeDirection, bestTurn } from './geom.js';
+import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, toShared, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
 import { buildQto, cellText, toCsv, toSheet, compileFormula, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64, offlinePage, modelsInPage } from './page.js';
-import { placement, placedBy, hasSurvey, sceneFrame, newKey } from './models.js';
+import { placement, placedBy, hasSurvey, sceneFrame, newKey, normDeg, alignTwoPoints } from './models.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
@@ -187,6 +187,8 @@ let modelRadius = 1;     // bounding radius: the largest explode displacement
  *   root        its glTF scene, placed in the scene's frame (matrix = placement)
  *   info        its root extras; bytes: its .glb, for "Download .glb" and Save file
  *   move        manual move in metres (survey or own coordinates, see placedBy)
+ *   rotate      manual rotation in degrees, anticlockwise seen from above, about the vertical
+ *               through pivot ([x, y] in the move's coordinates; null while not rotated)
  *   inverse     placement's 3×3 inverse: explode offsets are in the scene's frame
  */
 const models = [];
@@ -203,9 +205,9 @@ const elements = [];
 const byObject = new Map();
 const baseMaterial = new WeakMap();   // mesh -> its own material (ghost/highlight swap it)
 
-/** Puts a file's root where it belongs in the scene (its placement and manual move). */
+/** Puts a file's root where it belongs in the scene (its placement, manual rotation and move). */
 function placeModel(rec) {
-  const m = placement(docInfo, rec.info, rec.move);
+  const m = placement(docInfo, rec.info, rec.move, { deg: rec.rotate, pivot: rec.pivot });
   rec.root.matrixAutoUpdate = false;
   rec.root.matrix.copy(m);
   rec.placedBy = placedBy(docInfo, rec.info);
@@ -231,10 +233,13 @@ async function loadModel(buf, meta = {}) {
   const taken = models.map((r) => r.key);
   const key = typeof meta.key === 'string' && meta.key && !taken.includes(meta.key) ? meta.key : newKey(taken);
   const move = Array.isArray(meta.move) && meta.move.length === 3 && meta.move.every(Number.isFinite) ? meta.move : [0, 0, 0];
+  // a rotation needs the line it turns about
+  const pivot = Array.isArray(meta.pivot) && meta.pivot.length === 2 && meta.pivot.every(Number.isFinite) ? meta.pivot : null;
+  const rotate = pivot && Number.isFinite(meta.rotate) ? normDeg(meta.rotate) : 0;
   const rec = {
     key, name: String(meta.name || info.document || (models.length ? `Model ${models.length + 1}` : 'Revit model')),
     source: info.source ?? 'revit',
-    root, info, bytes: buf, move, first: elements.length, count: 0,
+    root, info, bytes: buf, move, rotate, pivot: rotate ? pivot : null, first: elements.length, count: 0,
   };
   placeModel(rec);
   model.add(root);
@@ -254,7 +259,7 @@ async function loadModel(buf, meta = {}) {
     const e = {
       i: elements.length, obj: o, d: o.userData, text: searchText(o.userData), meshes: [], model: rec,
       // precise: a turned family instance's own box, turned, would be larger than the element
-      box0: new THREE.Box3().setFromObject(o, true), orig: o.position.clone(),
+      box0: preciseBox(o, new THREE.Box3()), orig: o.position.clone(),
       offset: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(),
       match: true, shown: true, ghost: false,
     };
@@ -2555,9 +2560,12 @@ function downloadGlb() {
  * moved), so such a page is written as the exporter wrote it.
  */
 function modelsMeta() {
-  const plain = models.length === 1 && models[0].info === docInfo && models[0].move.every((v) => v === 0);
+  const plain = models.length === 1 && models[0].info === docInfo && !isMoved(models[0]);
   if (plain) return null;
-  return { version: 1, scene: sceneFrame(docInfo), models: models.map((r) => ({ key: r.key, name: r.name, move: r.move })) };
+  return {
+    version: 1, scene: sceneFrame(docInfo),
+    models: models.map((r) => ({ key: r.key, name: r.name, move: r.move, ...(r.rotate ? { rotate: r.rotate, pivot: r.pivot } : {}) })),
+  };
 }
 
 // ---------- views: saved views, and the file that opens as it was left ----------
@@ -2869,15 +2877,20 @@ function setupViews() {
 // ---------- files: add, show / hide, move, remove ----------
 // Files come in as our exports (.glb, or the .html with the model inside) and, with the IFC
 // engine, as .ifc. Each is placed by survey coordinates when it and the scene have them
-// (models.js); one that is off can be moved by typed metres or by picking the same point on
-// it and on another file.
+// (models.js); one that is off can be moved and rotated by typed numbers, or by picking one
+// point (moves) or two points (moves and rotates) on it and the same ones on another file.
 const filesNote = $('#fl-note');
 let moveOpen = null;     // the file whose move row is open
-let moving = null;       // picking two points to move a file: { rec, first: anchor | null }
+// picking points to place a file: { rec, pairs: 1 | 2, picks: [anchor...], first: the anchor
+// the preview line starts at }; picks are the file's points, then the other file's
+let moving = null;
 
 const fileOf = (key) => models.find((r) => r.key === key);
 const fmtMove = (v) => v.map((x) => (x >= 0 ? '+' : '−') + metres(Math.abs(x))).join(' / ');
-const isMoved = (r) => r.move.some((v) => v !== 0);
+const fmtDeg = (d) => `${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(3)}°`;
+const isMoved = (r) => r.move.some((v) => v !== 0) || !!r.rotate;
+const placedText = (r) => [r.move.some((v) => v !== 0) ? `moved ${fmtMove(r.move)} m` : '', r.rotate ? `rotated ${fmtDeg(r.rotate)}` : '']
+  .filter(Boolean).join(', ');
 
 function renderFiles() {
   const many = models.length > 1;
@@ -2890,18 +2903,20 @@ function renderFiles() {
     const how = own && !isMoved(r) ? (hasSurvey(r.info) ? 'sets the scene: survey coordinates' : 'sets the scene: its own coordinates')
       : r.placedBy === 'survey' ? 'placed by survey coordinates'
         : mismatch ? 'no survey coordinates on both: check it lines up' : 'placed by its own coordinates';
-    const moved = isMoved(r) ? ` · moved ${fmtMove(r.move)} m` : '';
+    const moved = isMoved(r) ? ` · ${placedText(r)}` : '';
     const axes = r.placedBy === 'survey' ? ['East', 'North', 'Height'] : ['X', 'Y', 'Z'];
     const row = moveOpen === r.key ? `<div class="fl-move">${axes.map((a, k) =>
       `<label>${a} (m)<input class="field" type="number" step="0.001" data-axis="${k}" value="${r.move[k]}"></label>`).join('')}
+      <label title="Anticlockwise seen from above, about the file's centre">Rotate (°)<input class="field" type="number" step="0.01" data-rotate value="${r.rotate}"></label>
       <div class="ctl-row">
-        <button type="button" class="ghost" data-a="apply">Move</button>
-        <button type="button" class="ghost" data-a="pick" title="Click a point on this file, then the same point on another file">Pick two points</button>
+        <button type="button" class="ghost" data-a="apply" title="Move and rotate it by the numbers above">Apply</button>
+        <button type="button" class="ghost" data-a="pick" title="Moves it: click a point on this file, then the same point on another file">Pick 1 point</button>
+        <button type="button" class="ghost" data-a="pick2" title="Moves and rotates it: click two points on this file, then the same two points on another file">Pick 2 points</button>
         <button type="button" class="ghost" data-a="reset"${isMoved(r) ? '' : ' disabled'}>Reset</button>
       </div></div>` : '';
     return `<li data-key="${esc(r.key)}"${r.hidden ? ' class="off"' : ''}><div class="fl-row">` +
       `<div class="fl-text"><span class="fl-name" title="${esc(r.name)}">${esc(r.name)}</span>` +
-      `<span class="fl-sum${mismatch ? ' warn' : ''}">${r.count} elements · ${how}${moved}</span></div>` +
+      `<span class="fl-sum${mismatch ? ' warn' : ''}" title="${esc(`${r.count} elements · ${how}${moved}`)}">${r.count} elements · ${how}${moved}</span></div>` +
       `<button type="button" class="icon" data-a="eye" aria-pressed="${!r.hidden}" title="${r.hidden ? 'Show' : 'Hide'} this file">${r.hidden ? ICONS.hide : ICONS.eye}</button>` +
       `<button type="button" class="icon" data-a="zoom" title="Zoom to this file">${ICONS.zoom}</button>` +
       `<button type="button" class="icon" data-a="move" aria-expanded="${moveOpen === r.key}" title="Move this file">${ICONS.move}</button>` +
@@ -2916,25 +2931,55 @@ function moveFrame(p, rec) {
   return rec.placedBy === 'survey' ? toShared(r, docInfo.sharedCoordinates) : r;
 }
 
-/** Moves a file to `move` (metres, from where its coordinates put it); its elements and measurements go with it. */
-function setMove(rec, move) {
-  const before = new THREE.Vector3().setFromMatrixPosition(rec.root.matrix);
+/** The file's plan centre now, in its move's coordinates: [x, y]. */
+function fileCentre(rec) {
+  const box = new THREE.Box3();
+  for (let i = rec.first; i < rec.first + rec.count; i++) box.union(elements[i].box0);
+  const c = moveFrame(box.getCenter(new THREE.Vector3()), rec);
+  return [c[0], c[1]];
+}
+
+/**
+ * Moves a file to `move` (metres, from where its coordinates put it) and rotates it to `deg`
+ * (about the vertical through its pivot, set to its centre when it starts rotating); its
+ * elements and measurements go with it.
+ */
+function setMove(rec, move, deg = rec.rotate, pivot = rec.pivot) {
+  const before = rec.root.matrix.clone();
+  const turn = normDeg(deg);
+  // the file turns about its centre: the pivot is where the centre would be without the move
+  if (turn && !pivot) pivot = fileCentre(rec).map((v, k) => v - rec.move[k]);
+  const turned = turn !== rec.rotate;
   rec.move = move.map((v) => Number(v) || 0);
+  rec.rotate = turn;
+  rec.pivot = turn ? pivot : null;
   placeModel(rec);
   rec.root.updateMatrixWorld(true);
-  // only the position changes: the placement turns the file the same way as before
-  const delta = new THREE.Vector3().setFromMatrixPosition(rec.root.matrix).sub(before);
+  const change = rec.root.matrix.clone().multiply(before.clone().invert());   // in the scene's frame
+  const delta = new THREE.Vector3().setFromMatrixPosition(rec.root.matrix).sub(new THREE.Vector3().setFromMatrixPosition(before));
   const end = rec.first + rec.count;
   for (let i = rec.first; i < end; i++) {
     const e = elements[i];
-    e.box0.translate(delta);
-    e.center0.add(delta);
+    if (turned) {
+      // a box turned is not the box of the element turned: measure it again where it is now
+      e.obj.position.copy(e.orig);
+      preciseBox(e.obj, e.box0);   // (updates the world matrices as it goes)
+      e.box0.getCenter(e.center0);
+    } else {
+      // only the position changes: the placement turns the file the same way as before
+      e.box0.translate(delta);
+      e.center0.add(delta);
+    }
     place(e);
   }
   if (measure?.items.length) {
     const kept = measure.items.map(measureOut);
     for (const m of kept) {
-      for (const a of m.anchors) if (a.i >= rec.first && a.i < end) a.p = new THREE.Vector3().fromArray(a.p).add(delta).toArray();
+      for (const a of m.anchors) {
+        if (a.i < rec.first || a.i >= end) continue;
+        const p = new THREE.Vector3().fromArray(a.p);
+        a.p = (turned ? p.applyMatrix4(change) : p.add(delta)).toArray();
+      }
     }
     measure.clear();
     for (const m of kept) measureIn(m);
@@ -2948,11 +2993,12 @@ function setMove(rec, move) {
   invalidate(2);
 }
 
-function startPickMove(rec) {
+function startPickMove(rec, pairs = 1) {
   if (measureMode()) togglePanel($('#tb-measure'), $('#measure'), false);
-  moving = { rec, first: null };
+  moving = { rec, pairs, picks: [], first: null };
   viewport.classList.add('picking');
-  filesNote.textContent = `Click a point on “${rec.name}”, then the same point on another file. Esc cancels.`;
+  filesNote.textContent = pairs === 1 ? `Click a point on “${rec.name}”, then the same point on another file. Esc cancels.`
+    : `Click two points on “${rec.name}”, far apart, then the same two on another file, in the same order. Esc cancels.`;
 }
 
 function endPickMove(text = '') {
@@ -2967,18 +3013,44 @@ function endPickMove(text = '') {
 function pickMoveClick(ev) {
   const s = surfaceAt(ev);
   if (!s) return;
-  const { rec } = moving;
-  if (!moving.first) {
-    if (s.e.model !== rec) { filesNote.textContent = `That is “${s.e.model.name}”: click a point on “${rec.name}” first.`; return; }
-    moving.first = s.anchor;
-    filesNote.textContent = `Now click the same point on another file. Esc cancels.`;
+  const { rec, pairs, picks } = moving;
+  const own = picks.length < pairs;   // still picking on the file itself
+  if (own && s.e.model !== rec) {
+    filesNote.textContent = `That is “${s.e.model.name}”: click ${picks.length ? 'the second' : 'a'} point on “${rec.name}” first.`;
     return;
   }
-  if (s.e.model === rec) { filesNote.textContent = `That is on “${rec.name}” too: click the point on another file.`; return; }
-  const from = moveFrame(moving.first.local, rec), to = moveFrame(s.anchor.local, rec);
-  const delta = to.map((v, k) => v - from[k]);
-  setMove(rec, rec.move.map((v, k) => v + delta[k]));
-  endPickMove(`Moved “${rec.name}” by ${fmtMove(delta)} m.`);
+  if (!own && s.e.model === rec) {
+    filesNote.textContent = `That is on “${rec.name}” too: click the ${pairs === 1 ? '' : picks.length === pairs ? 'first ' : 'second '}point on another file.`;
+    return;
+  }
+  picks.push(s.anchor);
+  const n = picks.length;
+  if (n < 2 * pairs) {
+    // the preview line runs from the pair's first point
+    moving.first = n === 1 || n === 3 ? s.anchor : null;
+    filesNote.textContent = pairs === 1 ? 'Now click the same point on another file. Esc cancels.'
+      : n === 1 ? `Now a second point on “${rec.name}”, far from the first. Esc cancels.`
+        : n === 2 ? 'Now the first point on another file. Esc cancels.'
+          : 'Now the second point on another file. Esc cancels.';
+    return;
+  }
+  const p = picks.map((a) => moveFrame(a.local, rec));  if (pairs === 1) {
+    const delta = p[1].map((v, k) => v - p[0][k]);
+    setMove(rec, rec.move.map((v, k) => v + delta[k]));
+    endPickMove(`Moved “${rec.name}” by ${fmtMove(delta)} m.`);
+    return;
+  }
+  // the file's points are where it is now: rotation about its centre (its pivot) first
+  const pivot = rec.pivot ?? fileCentre(rec).map((v, k) => v - rec.move[k]);
+  const next = alignTwoPoints({ move: rec.move, deg: rec.rotate, pivot }, p[0], p[1], p[2], p[3]);
+  if (!next) {
+    endPickMove('The two points of a pair are too close together in plan to turn by: pick points further apart.');
+    return;
+  }
+  const turnBy = normDeg(next.deg - rec.rotate);
+  setMove(rec, next.move, next.deg, pivot);
+  endPickMove(`Moved and rotated “${rec.name}” by ${fmtDeg(turnBy)}. The second points are ${metres(next.miss)} m apart` +
+    (next.miss > 0.01 ? ': check the points (two different lengths?).' : '.'));
 }
 
 /** The state with element indexes as they are once elements first … first + count - 1 are gone. */
@@ -3043,7 +3115,8 @@ async function pageModels(text, base) {
   const out = [];
   for (const [n, m] of found.entries()) {
     const info = listed[n] ?? {};
-    out.push([await unpackModel(m.base64, m.gz), { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move }]);
+    out.push([await unpackModel(m.base64, m.gz),
+      { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move, rotate: info.rotate, pivot: info.pivot }]);
   }
   if (!out.length) throw new Error('no model in this page');
   return out;
@@ -3317,12 +3390,13 @@ function setupFiles() {
       moveOpen = moveOpen === rec.key ? null : rec.key;
       renderFiles();
     } else if (a === 'apply') {
-      const v = [...b.closest('.fl-move').querySelectorAll('input[data-axis]')].map((x) => Number(x.value) || 0);
-      setMove(rec, v);
+      const row = b.closest('.fl-move');
+      const v = [...row.querySelectorAll('input[data-axis]')].map((x) => Number(x.value) || 0);
+      setMove(rec, v, Number(row.querySelector('input[data-rotate]').value) || 0);
     } else if (a === 'reset') {
-      setMove(rec, [0, 0, 0]);
-    } else if (a === 'pick') {
-      startPickMove(rec);
+      setMove(rec, [0, 0, 0], 0);
+    } else if (a === 'pick' || a === 'pick2') {
+      startPickMove(rec, a === 'pick2' ? 2 : 1);
     } else if (a === 'remove') {
       removeModel(rec);
     }
@@ -3462,7 +3536,7 @@ window.viewer = {
   },
   /** The loaded files, in scene order: key, name, how placed, their elements, placement matrix. */
   models: () => models.map((r) => ({
-    key: r.key, name: r.name, source: r.source, placedBy: r.placedBy, move: [...r.move],
+    key: r.key, name: r.name, source: r.source, placedBy: r.placedBy, move: [...r.move], rotate: r.rotate, pivot: r.pivot && [...r.pivot],
     first: r.first, count: r.count, matrix: r.root.matrix.toArray(),
   })),
   /** The alignment axes: name, stations, the labels and how many show. */

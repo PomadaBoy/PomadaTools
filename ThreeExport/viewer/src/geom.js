@@ -1,6 +1,53 @@
 // Geometry helpers for cuts and measuring: pure, testable in Node.
 import { Vector3 } from 'three';
 
+// what three.js divides a normalized integer by (MathUtils.denormalize)
+const SCALES = new Map([[Uint32Array, 4294967295], [Uint16Array, 65535], [Uint8Array, 255], [Uint8ClampedArray, 255],
+  [Int32Array, 2147483647], [Int16Array, 32767], [Int8Array, 127]]);
+
+/**
+ * The world box of an object and its children from every vertex: the same numbers as
+ * three.js Box3.setFromObject(object, true), read straight from the position arrays, which is
+ * several times faster on models of millions of vertices (opening a file, rotating one).
+ * Anything that one cannot read (morph targets, instances, an odd array type) goes the
+ * three.js way. `box` is set and returned.
+ */
+export function preciseBox(object, box) {
+  let minX = Infinity, minY = Infinity, minZ = Infinity, maxX = -Infinity, maxY = -Infinity, maxZ = -Infinity;
+  let plain = true;
+  object.traverse((o) => {
+    o.updateWorldMatrix(false, false);
+    const g = o.geometry;
+    if (!plain || !g) return;
+    const pos = g.getAttribute?.('position');
+    if (!pos || o.isInstancedMesh || o.isBatchedMesh || (g.morphAttributes?.position && o.morphTargetInfluences)) { plain = false; return; }
+    const inter = !!pos.isInterleavedBufferAttribute;
+    const arr = inter ? pos.data.array : pos.array, stride = inter ? pos.data.stride : pos.itemSize, off = inter ? pos.offset : 0;
+    const scale = pos.normalized && arr.constructor !== Float32Array ? SCALES.get(arr.constructor) : 0;
+    if (scale === undefined || pos.itemSize < 3) { plain = false; return; }
+    const e = o.matrixWorld.elements;
+    for (let i = 0, k = off, n = pos.count; i < n; i++, k += stride) {
+      let x = arr[k], y = arr[k + 1], z = arr[k + 2];
+      if (scale) { x = Math.max(x / scale, -1); y = Math.max(y / scale, -1); z = Math.max(z / scale, -1); }
+      // as Vector3.applyMatrix4, so the numbers are the same to the last bit
+      const w = 1 / (e[3] * x + e[7] * y + e[11] * z + e[15]);
+      const px = (e[0] * x + e[4] * y + e[8] * z + e[12]) * w;
+      const py = (e[1] * x + e[5] * y + e[9] * z + e[13]) * w;
+      const pz = (e[2] * x + e[6] * y + e[10] * z + e[14]) * w;
+      if (px < minX) minX = px;
+      if (py < minY) minY = py;
+      if (pz < minZ) minZ = pz;
+      if (px > maxX) maxX = px;
+      if (py > maxY) maxY = py;
+      if (pz > maxZ) maxZ = pz;
+    }
+  });
+  if (!plain) return box.setFromObject(object, true);
+  box.makeEmpty();
+  if (minX <= maxX) { box.min.set(minX, minY, minZ); box.max.set(maxX, maxY, maxZ); }
+  return box;
+}
+
 /**
  * Revit internal coordinates (metres) of a viewer point. The exporter writes Revit
  * (x, y, z) as glTF (x, z, -y), recentred: revit = (x + o.x, -z + o.y, y + o.z).

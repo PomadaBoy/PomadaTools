@@ -31,7 +31,7 @@ Colours come from the materials, not from view overrides.
 
 | | |
 |---|---|
-| **Files** | **Add file** (or drop files on the page): IFC files (.ifc), our exports (.html) and their .glb, one scene with all of them. Each file: show / hide, zoom to, **move** (typed metres, or **Pick two points**: a point on this file, then the same point on another), remove |
+| **Files** | **Add file** (or drop files on the page): IFC files (.ifc), our exports (.html) and their .glb, one scene with all of them. Each file: show / hide, zoom to, **move and rotate** (typed metres and degrees; **Pick 1 point**: a point on this file, then the same point on another, moves it; **Pick 2 points**: two points on this file, then the same two on another, moves and rotates it), remove |
 | **Tree** (in Files) | each file down to its elements: an IFC by its spatial structure (project, site, building, storey) then IFC class; an export by level (lowest first) then category. Ticks hide by hand (**Undo**, **Show all**); each row can **Isolate** or **Zoom to**; clicking an element in the model opens its branch; arrow keys move, open and close |
 | Click / tap | inspect an element: parameters, materials, **Copy** ID, **Zoom to**. On phones the details come up from the bottom: close them with ×, a swipe down on their top edge, or the phone's Back button |
 | ⌄ next to the title | folds the model information away (folded at first on phones) |
@@ -122,9 +122,13 @@ for our exports, IFC classes (IfcBeam, IfcWall …) for IFC.
 and the scene both have them (an export's shared coordinates; an IFC's `IfcMapConversion`, or a
 Revit IFC export made on shared coordinates), else by its own coordinates; Files says which, and
 warns when only one side has survey coordinates. A file that is off can be moved by typed
-metres (East / North / Height when placed by survey) or by picking the same point on it and on
-another file; the move is kept in saved views and Save file. Measure reads in the first file's
-coordinates.
+metres (East / North / Height when placed by survey) and rotated by typed degrees
+(anticlockwise seen from above, about the vertical through the file's centre), or by picking
+points: one point on it and the same point on another file moves it; two points on it and the
+same two on another file moves and rotates it, so the first points meet exactly and the line
+between them runs the same way (the note says how far apart the second points end up, a check
+that the right points were picked). The move and rotation are kept in saved views and Save file.
+Measure reads in the first file's coordinates.
 
 **IFC.** IFC2x3, IFC4 and IFC4.3 files open in the page itself, with no internet: the IFC engine
 (web-ifc 0.0.81, MPL-2.0, about 1.4 MB packed) rides in every page and converts the file in the
@@ -279,12 +283,14 @@ shared coordinates, the root `extras` also hold `sharedCoordinates` (`location`,
 `<script id="model-glb">`; the others follow it as `<script data-model data-key="m2">` (same
 packing). Every model tag has a `data-key` once the page holds more than one, and a block in
 front of them says what they are:
-`<script id="pb-models" type="application/json">{ version: 1, scene, models: [{ key, name, move }] }`.
+`<script id="pb-models" type="application/json">{ version: 1, scene, models: [{ key, name, move, rotate, pivot }] }`.
 `scene` is the frame the scene is in (`document, view, exportedAt, source, revitOffsetMetres,
 sharedCoordinates` of the first file at the time), so a saved page keeps its coordinates even
 after its first file was taken out; `move` is a file's manual move in metres, in the scene's
-survey coordinates when the file is placed by them, else in the scene's Revit axes. A plain export (one
-file, not moved) has no block. In saved views and `start`, elements are counted across the
+survey coordinates when the file is placed by them, else in the scene's Revit axes; `rotate`
+(degrees, anticlockwise seen from above) and `pivot` (`[x, y]`, in the same coordinates) are
+there only for a rotated file: it turns about the vertical through `pivot`, then moves by
+`move`. A plain export (one file, not moved) has no block. In saved views and `start`, elements are counted across the
 files in their order (the second file's first element follows the first file's last), and
 `files: { hidden: [keys] }` lists the files hidden with their eye.
 
