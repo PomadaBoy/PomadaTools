@@ -73,6 +73,35 @@ export const savedModels = takeBlock('pb-models');
 export const modelTags = () => (typeof document === 'undefined' ? []
   : [...document.querySelectorAll('script#model-glb, script[data-model]')]);
 
+/**
+ * The models in another page's text (an export or a saved file opened with Add file), in scene
+ * order: { meta: its files' block or null, models: [{ base64, gz }] }. Script bodies are found
+ * with indexOf, never a pattern: a model is tens of MB of text, and a regular expression over
+ * that runs out of stack. Skipping each body also keeps the page's own code (which spells these
+ * tags out) from being read as data.
+ */
+export function modelsInPage(text) {
+  let meta = null;
+  const models = [];
+  const open = /<script\b([^>]*)>/g;
+  for (let m; (m = open.exec(text));) {
+    const attrs = m[1], start = open.lastIndex;
+    const end = text.indexOf('</script>', start);
+    if (end < 0) break;
+    open.lastIndex = end + 9;
+    if (/\bid="pb-models"/.test(attrs)) {
+      try { meta = JSON.parse(text.slice(start, end)); } catch { meta = null; }
+      continue;
+    }
+    if (!/\bid="model-glb"|\bdata-model\b/.test(attrs) || /\bdata-src=/.test(attrs)) continue;
+    // an empty tag (the model is a file next to the page) or the template's placeholder
+    const head = text.slice(start, Math.min(end, start + 256)).trim();
+    if (head.length < 16 || /[^A-Za-z0-9+/=\s]/.test(head)) continue;
+    models.push({ base64: text.slice(start, end), gz: /\bdata-encoding="gzip-base64"/.test(attrs) });
+  }
+  return { meta: meta && typeof meta === 'object' ? meta : null, models };
+}
+
 /** In PB Viewer's own page (no model yet), where the models of a saved copy go. */
 export const EMPTY_MARK = 'pb-models-here';
 

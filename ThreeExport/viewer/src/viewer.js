@@ -22,7 +22,7 @@ import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
-import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64, offlinePage } from './page.js';
+import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64, offlinePage, modelsInPage } from './page.js';
 import { placement, placedBy, hasSurvey, sceneFrame, newKey } from './models.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
@@ -3038,19 +3038,12 @@ function removeModel(rec) {
 
 /** Models of an export or saved page (.html): its model elements, gzip + base64 or plain base64. */
 async function pageModels(text, base) {
-  const block = text.match(/<script id="pb-models" type="application\/json">([^<]*)<\/script>/);
-  let listed = [];
-  try { listed = block ? JSON.parse(block[1]).models ?? [] : []; } catch { listed = []; }
+  const { meta, models: found } = modelsInPage(text);
+  const listed = Array.isArray(meta?.models) ? meta.models : [];
   const out = [];
-  const re = /<script\b([^>]*)>([A-Za-z0-9+/=\s]{16,})<\/script>/g;
-  let m, n = 0;
-  while ((m = re.exec(text))) {
-    const attrs = m[1];
-    if (!/\bid="model-glb"|\bdata-model\b/.test(attrs) || /\bdata-src=/.test(attrs)) continue;
-    const meta = listed[n] ?? {};
-    const buf = await unpackModel(m[2], /data-encoding="gzip-base64"/.test(attrs));
-    out.push([buf, { name: meta.name ?? (n ? `${base} (${n + 1})` : base), move: meta.move }]);
-    n++;
+  for (const [n, m] of found.entries()) {
+    const info = listed[n] ?? {};
+    out.push([await unpackModel(m.base64, m.gz), { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move }]);
   }
   if (!out.length) throw new Error('no model in this page');
   return out;

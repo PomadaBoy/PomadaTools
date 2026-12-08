@@ -478,3 +478,29 @@ test('Save file: the views go in front of the model; their JSON cannot end the s
     '<script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64">H4sIAAA</script><script>app()</script></body></html>');
   assert.throws(() => pageParts('<html></html>', data, '', '<!--here-->'), /no place for the model/);
 });
+
+test('Add file reads the models of a page of any size: a 20 MB model, the files block, not the page code', async () => {
+  const { modelsInPage } = await import('../src/page.js');
+  const big = 'QUJD'.repeat(5e6);   // 20 MB of base64, like a real export (a pattern over it ran out of stack)
+  const text = '<!doctype html>\n<html><head><script data-app>navigator.serviceWorker.register("sw.js")</script></head><body>\n' +
+    '<script id="rte-views" type="application/json">{"views":[]}</script>' +
+    '<script id="pb-models" type="application/json">{"version":1,"models":[{"key":"m1","name":"Deck"},{"key":"m2","name":"Piers","move":[1.5,0,0]}]}</script>' +
+    `<script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64" data-key="m1">${big}</script>` +
+    '<script data-model type="application/octet-stream" data-encoding="gzip-base64" data-key="m2">\nQUJDREVGR0hJSktMTU5PUA==\n</script>' +
+    '<script data-model data-src="far.glb" data-encoding="gzip-base64">QUJDREVGR0hJSktMTU5PUA==</script>' +
+    '<!-- IFC engine below -->\n<script id="ifc-engine-js" type="application/octet-stream" data-encoding="gzip-base64">H4sIAAAAAAAAA+3BMQEAAADCoPVPbQ</script>' +
+    // the page's own code spells the tags out; it is not data
+    '<script>const a = \'<script id="model-glb" data-encoding="gzip-base64">QUJDREVGR0hJSktMTU5PUA==<\\/script>\';' +
+    ' const b = \'<script id="pb-models" type="application/json">{"models":[{"name":"wrong"}]}<\\/script>\';</script>\n</body></html>';
+  const t0 = performance.now();
+  const { meta, models } = modelsInPage(text);
+  assert.ok(performance.now() - t0 < 2000, 'quick');
+  assert.deepEqual(meta.models.map((m) => m.name), ['Deck', 'Piers']);
+  assert.equal(models.length, 2);
+  assert.equal(models[0].base64.length, big.length);
+  assert.equal(models[0].gz, true);
+  assert.equal(models[1].base64.trim(), 'QUJDREVGR0hJSktMTU5PUA==');
+  // a plain export: no files block; the template's placeholder and an empty tag are no model
+  assert.deepEqual(modelsInPage('<script id="model-glb" data-encoding="gzip-base64">__MODEL_BASE64__</script><script data-model></script>'), { meta: null, models: [] });
+  assert.equal(modelsInPage('<script id="pb-models" type="application/json">{damaged</script>').meta, null);
+});
