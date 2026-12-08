@@ -178,7 +178,8 @@ repository): `index.html` (the page with `<!--pb-models-here-->` where a saved c
 go, plus a manifest link and the offline worker, marked `data-app` so the offline copy can
 leave them out), `manifest.webmanifest`, `sw.js` (its cache named after the page's hash, so a
 new build replaces the old one), the icons from `viewer/app/`, and `THIRD-PARTY-NOTICES.txt`.
-A release copies that folder into the `pb-viewer` repository, whose GitHub Pages serve it.
+Every page, Revit exports and offline copies included, carries the tab icon (`viewer/app/icon.svg`)
+inside it as a data URL, so it shows wherever the file goes. A release copies that folder into the `pb-viewer` repository, whose GitHub Pages serve it.
 
 The button loads the DLL from its bytes (`Assembly.Load(File.ReadAllBytes(...))`), so it
 is never locked and can be rebuilt while Revit is open. The next click uses the new DLL.

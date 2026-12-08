@@ -14,6 +14,8 @@ const out = path.join(here, '..', '..', 'tests', 'out');
 const dist = path.join(here, '..', 'dist', 'pb-viewer');
 const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 const HOST = 'http://localhost:4310';
+// the PB icon, inside the page (not a file next to it), so it travels with every copy
+const ICON = /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+">/g;
 
 let browser;
 before(async () => { browser = await chromium.launch({ args }); });
@@ -45,6 +47,12 @@ test('app: the page has no model, a place for them, its manifest, worker and not
   assert.equal(html.match(/<!--pb-models-here-->/g).length, 1);
   assert.match(html, /<title>PB Viewer<\/title>/);
   assert.match(html, /<link data-app rel="manifest" href="manifest.webmanifest">/);
+  assert.equal(html.match(ICON).length, 1, 'one tab icon, inside the page');
+  // the same icon as the app's icon.svg, and Revit exports carry it too
+  const svg = Buffer.from(html.match(ICON)[0].split('base64,')[1].slice(0, -2), 'base64').toString();
+  assert.equal(svg, fs.readFileSync(path.join(dist, 'icon.svg'), 'utf8').replace(/\r\n/g, '\n').trim());
+  const exportTemplate = fs.readFileSync(path.join(here, '..', '..', 'src', 'RevitThreeExport', 'Resources', 'viewer.html'), 'utf8');
+  assert.equal(exportTemplate.match(ICON).length, 1, 'the Revit export page has the icon');
   assert.equal(html.match(/<script id="ifc-engine-(js|wasm)"[^>]*>H4sI/g).length, 2);
   const manifest = JSON.parse(fs.readFileSync(path.join(dist, 'manifest.webmanifest'), 'utf8'));
   assert.equal(manifest.name, 'PB Viewer');
@@ -68,6 +76,7 @@ test('app: hosted, it starts with Open files and offers an offline copy: one fil
   const text = fs.readFileSync(copy, 'utf8');
   assert.ok(!/<(link|script)\b[^>]*\bdata-app\b/.test(text), 'no manifest or worker');
   assert.ok(/<(link|script)\b[^>]*\bdata-app\b/.test(fs.readFileSync(path.join(dist, 'index.html'), 'utf8')), 'the hosted page has them');
+  assert.equal(text.match(ICON).length, 1, 'the copy keeps the PB icon, inside it');
   assert.equal(text.match(/<!--pb-models-here-->/g).length, 1);
   // (the page's own code has these tags' text too: look for ones with data)
   assert.ok(!/<script id="(rte-views|pb-models)" type="application\/json">\{/.test(text), 'no views, no files');
@@ -115,8 +124,10 @@ test('app: the offline copy from a file, no network: a bad file says so, a dropp
   assert.deepEqual(errors(), []);
   await context.close();
 
+  assert.equal(fs.readFileSync(saved, 'utf8').match(ICON).length, 1, 'a saved file keeps the icon');
   const again = await page({ file: saved });
   assert.equal(await again.page.evaluate(() => window.viewer.ready), true);
+  assert.match(await again.page.evaluate(() => document.querySelector('link[rel="icon"]').href), /^data:image\/svg\+xml;base64,/);
   assert.ok(await again.page.isHidden('#start'));
   assert.deepEqual((await again.page.evaluate(() => window.viewer.models())).map((m) => [m.key, m.name, m.count]), [['m1', 'sample', 4], ['m2', 'synthetic', 305]]);
   assert.deepEqual(again.errors(), []);

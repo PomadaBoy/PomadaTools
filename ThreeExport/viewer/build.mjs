@@ -61,8 +61,11 @@ const engineTags =
 
 const modelTag = '<script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64">' +
   '__MODEL_BASE64__</script>';
+// the PB icon inside the page, so the tab shows it in exports, saved files and the offline copy too
+const iconSvg = fs.readFileSync(path.join(here, 'app', 'icon.svg'), 'utf8').replace(/\r\n/g, '\n').trim();
+const favicon = `<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;base64,${Buffer.from(iconSvg).toString('base64')}">`;
 const html = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
-  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n</head>\n<body>\n' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n' + favicon + '\n</head>\n<body>\n' +
   template.replace('__MODEL_TAG__', () => modelTag).replace('__IFC_ENGINE__', () => engineTags)
     .replace('__APP_TAGS__', () => `<script>${js}</script>`) +
   '\n</body>\n</html>\n';
@@ -82,7 +85,7 @@ fs.writeFileSync(outFile, html);
 const appDir = path.join(here, 'dist', 'pb-viewer');
 const appHead = [
   '<link data-app rel="manifest" href="manifest.webmanifest">',
-  '<link data-app rel="icon" href="icon.svg" type="image/svg+xml">',
+  favicon,
   '<link data-app rel="apple-touch-icon" href="icon-180.png">',
   '<meta name="theme-color" content="#1f6feb">',
   '<meta name="description" content="IFC files and Revit exports in one 3D scene, in the browser, offline.">',
