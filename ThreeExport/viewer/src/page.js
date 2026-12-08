@@ -2,14 +2,20 @@
 // can't change itself, so the copy is downloaded (or written where the reader picks).
 //
 // This module runs before the viewer touches the page (the bundle evaluates its imports
-// first, and the app script is the page's last element): it reads the saved views and keeps
-// the page's source without them and without the model's data, which can be tens of MB. When
-// saving, the model goes back in from the .glb bytes the viewer keeps anyway.
+// first, and the app script is the page's last element): it reads the saved views and the
+// files' block, and keeps the page's source without them and without the models' data,
+// which can be tens of MB. When saving, the models go back in from the .glb bytes the viewer
+// keeps anyway.
 //
 //   <script id="rte-views" type="application/json">{ version, savedAt, start, views }</script>
-//   <script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64">…</script>
+//   <script id="pb-models" type="application/json">{ version, scene, models: [{ key, name, move, visible }] }</script>
+//   <script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64" data-key="m1">…</script>
+//   <script data-model type="application/octet-stream" data-encoding="gzip-base64" data-key="m2">…</script>
+//
+// A Revit export has one model and no files' block; a page with several files (or one that
+// is not the scene's own) has the block, and one model element per file, in scene order.
 
-// where the model was, while the page is kept: a name its own code does not contain
+// where the models were, while the page is kept: a name its own code does not contain
 const MARK = `<!--rte-model-${Math.random().toString(36).slice(2)}-->`;
 
 /** JSON that can sit inside a <script> element: no "</script>" or "<!--" in it. */
@@ -20,42 +26,65 @@ export function jsonForScript(value) {
 /** The saved views block of a page, as an element's HTML. */
 export const viewsTag = (data) => `<script id="rte-views" type="application/json">${jsonForScript(data)}</script>`;
 
+/** The files' block (names, placement, scene frame), as an element's HTML. */
+export const modelsTag = (meta) => `<script id="pb-models" type="application/json">${jsonForScript(meta)}</script>`;
+
 /**
- * The page's source with the saved views and the model put back where the model was.
- * source: the page without them (MARK where the model was); base64: the gzipped .glb. Returns
- * Blob parts, so the model's text is not copied into one more big string.
+ * The page's source with the saved views and the models put back where the first model was.
+ * source: the page without them (MARK where the models were); models: the gzipped .glb as
+ * base64 (one model), or [{ base64, key }] in scene order. opts: { mark, meta } (meta: the
+ * files' block), or the mark alone. Returns Blob parts, so the models' text is not copied into
+ * one more big string.
  */
-export function pageParts(source, data, base64, mark = MARK) {
+export function pageParts(source, data, models, opts = {}) {
+  const { mark = MARK, meta = null } = typeof opts === 'string' ? { mark: opts } : opts;
   const at = source.indexOf(mark);
   if (at < 0) throw new Error('the page has no place for the model');
-  return [
-    source.slice(0, at),
-    viewsTag(data),
-    '<script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64">', base64, '</script>',
-    source.slice(at + mark.length),
-  ];
+  const list = typeof models === 'string' ? [{ base64: models }] : models;
+  const parts = [source.slice(0, at), viewsTag(data)];
+  if (meta) parts.push(modelsTag(meta));
+  list.forEach((m, i) => {
+    const key = m.key ? ` data-key="${String(m.key).replace(/[^\w-]/g, '')}"` : '';
+    parts.push(`<script${i === 0 ? ' id="model-glb"' : ' data-model'} type="application/octet-stream" data-encoding="gzip-base64"${key}>`,
+      m.base64, '</script>');
+  });
+  parts.push(source.slice(at + mark.length));
+  return parts;
 }
 
-/** The views saved in this file, or null. Read once, then taken out of the page. */
-export const savedViews = (() => {
+/** A JSON block of the page, read once, then taken out of it; null if missing or damaged. */
+function takeBlock(id) {
   if (typeof document === 'undefined') return null;
-  const el = document.getElementById('rte-views');
+  const el = document.getElementById(id);
   if (!el) return null;
   let data = null;
-  try { data = JSON.parse(el.textContent); } catch { /* a damaged block: no views */ }
+  try { data = JSON.parse(el.textContent); } catch { /* damaged: as if missing */ }
   el.remove();
   return data && typeof data === 'object' ? data : null;
-})();
+}
 
-/** The page as loaded, without its saved views and with MARK in place of the model; null if it has no model element. */
+/** The views saved in this file, or null. */
+export const savedViews = takeBlock('rte-views');
+
+/** The files' block of this page (scene frame, names, moves), or null for a plain export. */
+export const savedModels = takeBlock('pb-models');
+
+/** The page's model elements, in scene order: the first is #model-glb. */
+export const modelTags = () => (typeof document === 'undefined' ? []
+  : [...document.querySelectorAll('script#model-glb, script[data-model]')]);
+
+/** The page as loaded, without its blocks and models, with MARK in place of the models; null if it has none. */
 export const pageSource = (() => {
-  if (typeof document === 'undefined') return null;
-  const tag = document.getElementById('model-glb');
-  if (!tag) return null;
+  const tags = modelTags();
+  if (!tags.length) return null;
   const mark = document.createComment(MARK.slice(4, -3));
-  tag.replaceWith(mark);
+  const places = tags.map((t) => [t, t.parentNode, t.nextSibling]);
+  tags[0].replaceWith(mark);
+  for (const t of tags.slice(1)) t.remove();
   const html = `<!doctype html>\n${document.documentElement.outerHTML}`;
-  mark.replaceWith(tag);
+  // back where they were, for the viewer to read
+  for (const [t, parent, next] of places.slice(1).reverse()) parent.insertBefore(t, next);
+  mark.replaceWith(tags[0]);
   return html;
 })();
 

@@ -22,7 +22,8 @@ import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
-import { savedViews, pageSource, pageParts, gzipBase64 } from './page.js';
+import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64 } from './page.js';
+import { placement, placedBy, sceneFrame, newKey } from './models.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -139,14 +140,13 @@ async function download(src) {
   return out;
 }
 
-// Model sources, from <script id="model-glb">:
+// Model sources, from <script id="model-glb"> (and <script data-model> for more files, page.js):
 //   data-encoding="gzip-base64"             gzipped .glb as base64: inline text (the Revit
 //                                           exporter's offline file) or data-src (web page,
 //                                           artifact hosts don't serve .glb)
 //   data-src                                plain .glb beside the page
 //   text content                            offline file, base64 .glb
-async function modelBuffer() {
-  const tag = $('#model-glb');
+async function modelBuffer(tag) {
   const { src, encoding } = tag.dataset;
   if (encoding === 'gzip-base64') {
     const text = src ? new TextDecoder().decode(await download(src)) : tag.textContent;
@@ -162,12 +162,21 @@ async function modelBuffer() {
   return bytes.buffer;
 }
 
-let model = null;
-let batches = null;      // what is drawn: the model's meshes in a few batched draw calls
+let model = null;        // the loaded files, one placed root each (not drawn itself: see batches)
+let batches = null;      // what is drawn: the models' meshes in a few batched draw calls
 let grid = null;
-let glbBytes = null;     // the .glb, for "Download .glb"
-let docInfo = {};        // root node extras: document, view, exportedAt ...
+let docInfo = {};        // the scene's frame: the first file's root extras (document, view, revitOffsetMetres ...)
 let modelRadius = 1;     // bounding radius: the largest explode displacement
+
+/**
+ * One record per loaded file, in scene order (models.js):
+ *   key, name   stable id in the saved page, and what the reader sees
+ *   root        its glTF scene, placed in the scene's frame (matrix = placement)
+ *   info        its root extras; bytes: its .glb, for "Download .glb" and Save file
+ *   move        manual move in metres (survey or own coordinates, see placedBy)
+ *   inverse     placement's 3×3 inverse: explode offsets are in the scene's frame
+ */
+const models = [];
 
 /**
  * One record per Revit element, independent of how it is drawn:
@@ -181,18 +190,46 @@ const elements = [];
 const byObject = new Map();
 const baseMaterial = new WeakMap();   // mesh -> its own material (ghost/highlight swap it)
 
-async function init() {
-  const buf = await modelBuffer();
-  glbBytes = buf;
-  statusText.textContent = 'Preparing model…';
+/** Puts a file's root where it belongs in the scene (its placement and manual move). */
+function placeModel(rec) {
+  const m = placement(docInfo, rec.info, rec.move);
+  rec.root.matrixAutoUpdate = false;
+  rec.root.matrix.copy(m);
+  rec.placedBy = placedBy(docInfo, rec.info);
+  const lin = new THREE.Matrix3().setFromMatrix4(m);
+  rec.inverse = lin.equals(new THREE.Matrix3()) ? null : lin.invert();
+}
+
+/**
+ * Adds a file to the scene: its elements go to the end of `elements`, its meshes into new
+ * batches. meta: { key, name, move } from the page's files' block. The first file sets the
+ * scene's frame unless the page brings one (a saved page whose first file was removed).
+ */
+async function loadModel(buf, meta = {}) {
   const gltf = await new GLTFLoader().parseAsync(buf, '');
-  model = gltf.scene;
-  // the glTF scene is not drawn itself: its meshes are drawn in batches (see batches.js)
-  model.updateMatrixWorld(true);
+  const root = gltf.scene;
+  const info = root.children[0]?.userData ?? {};
+  if (!model) {
+    model = new THREE.Group();
+    model.name = 'models';
+    docInfo = savedModels?.scene && typeof savedModels.scene === 'object' ? savedModels.scene : info;
+  }
+  const taken = models.map((r) => r.key);
+  const key = typeof meta.key === 'string' && meta.key && !taken.includes(meta.key) ? meta.key : newKey(taken);
+  const move = Array.isArray(meta.move) && meta.move.length === 3 && meta.move.every(Number.isFinite) ? meta.move : [0, 0, 0];
+  const rec = {
+    key, name: String(meta.name || info.document || (models.length ? `Model ${models.length + 1}` : 'Revit model')),
+    source: info.source ?? 'revit',
+    root, info, bytes: buf, move, first: elements.length, count: 0,
+  };
+  placeModel(rec);
+  model.add(root);
+  // the glTF scenes are not drawn themselves: their meshes are drawn in batches (see batches.js)
+  root.updateMatrixWorld(true);
 
   // type parameters are stored once per type (root "types"); elements name theirs by typeRef
-  const types = model.children[0]?.userData?.types ?? null;
-  model.traverse((o) => {
+  const types = info.types ?? null;
+  root.traverse((o) => {
     if (!(o.userData?.id && o.userData?.category)) return;
     const t = types && o.userData.typeRef != null ? types[o.userData.typeRef] : null;
     if (t && !o.userData.typeParams) {
@@ -200,7 +237,7 @@ async function init() {
       o.userData.typeParamNumbers = t.numbers ?? {};
     }
     const e = {
-      i: elements.length, obj: o, d: o.userData, text: searchText(o.userData), meshes: [],
+      i: elements.length, obj: o, d: o.userData, text: searchText(o.userData), meshes: [], model: rec,
       // precise: a turned family instance's own box, turned, would be larger than the element
       box0: new THREE.Box3().setFromObject(o, true), orig: o.position.clone(),
       offset: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(),
@@ -211,12 +248,17 @@ async function init() {
     elements.push(e);
     byObject.set(o, e);
   });
-  docInfo = model.children[0]?.userData ?? {};
+  rec.count = elements.length - rec.first;
   const meshes = [];
-  model.traverse((o) => { if (o.isMesh) meshes.push(o); });
-  batches = new Batches(scene, ghostMaterial);
+  root.traverse((o) => { if (o.isMesh) meshes.push(o); });
+  batches ??= new Batches(scene, ghostMaterial);
   batches.build(meshes);
+  models.push(rec);
+  return rec;
+}
 
+/** After files are added: the scene's size, the header and the grid follow all of them. */
+function sceneChanged() {
   const box = new THREE.Box3();
   for (const e of elements) box.union(e.box0);
   if (box.isEmpty()) box.setFromObject(model);
@@ -229,7 +271,19 @@ async function init() {
   const cells = Math.ceil((span * 1.4) / step);
   gridSpec = { size: cells * step, cells, y: box.min.y - 0.01 };
   applyTheme();
+}
 
+async function init() {
+  const tags = modelTags();
+  if (!tags.length) throw new Error('this page has no model');
+  const listed = Array.isArray(savedModels?.models) ? savedModels.models : [];
+  for (const [n, tag] of tags.entries()) {
+    const buf = await modelBuffer(tag);
+    statusText.textContent = tags.length > 1 ? `Preparing model ${n + 1} of ${tags.length}…` : 'Preparing model…';
+    const meta = listed.find((m) => m && m.key === tag.dataset.key) ?? listed[n] ?? {};
+    await loadModel(buf, meta);
+  }
+  sceneChanged();
   fit(model, false);
   setupTools();
   setupViews();
@@ -238,14 +292,14 @@ async function init() {
 }
 
 function fillHeader(info, size) {
-  const name = info.document ?? 'Revit model';
+  const many = models.length > 1;
+  const name = many ? models.map((r) => r.name).join(' + ') : (models[0]?.name ?? info.document ?? 'Revit model');
   $('#doc-title').textContent = name;
   const counts = {};
   for (const e of elements) counts[e.d.category] = (counts[e.d.category] ?? 0) + 1;
   const m = (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
-  $('#doc-meta').textContent =
-    `Revit view "${info.view ?? '?'}" · exported ${info.exportedAt ?? '?'} · ` +
-    `${m(size.x)} × ${m(size.z)} m in plan, ${m(size.y)} m high`;
+  const what = many ? `${models.length} files` : `Revit view "${info.view ?? '?'}" · exported ${info.exportedAt ?? '?'}`;
+  $('#doc-meta').textContent = `${what} · ${m(size.x)} × ${m(size.z)} m in plan, ${m(size.y)} m high`;
   $('#doc-cats').textContent = `${elements.length} elements: ` + Object.entries(counts)
     .sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${n}`).join(' · ');
 }
@@ -783,8 +837,11 @@ async function copyText(text) {
 const explode = { mode: 'centre', f: 0, anim: null };
 
 let moved = false;        // explode moved elements this frame: measurements follow
+const _local = new THREE.Vector3();
 function place(e) {
-  e.obj.position.copy(e.orig).add(e.offset);
+  // the offset is in the scene's frame; a file placed turned takes it in its own
+  const inv = e.model.inverse;
+  e.obj.position.copy(e.orig).add(inv ? _local.copy(e.offset).applyMatrix3(inv) : e.offset);
   e.obj.updateMatrixWorld(true);   // not in the drawn scene: picking and the batches need it now
   for (const m of e.meshes) batches.move(m);
   moved = true;
@@ -2335,8 +2392,22 @@ function saveFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
+/** The .glb of each file: the export's own name for one, the file names for several. */
 function downloadGlb() {
-  saveFile(new Blob([glbBytes], { type: 'model/gltf-binary' }), `${fileBase()}.glb`);
+  const safe = (s) => s.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_');
+  for (const r of models) {
+    saveFile(new Blob([r.bytes], { type: 'model/gltf-binary' }), models.length > 1 ? `${safe(r.name)}.glb` : `${fileBase()}.glb`);
+  }
+}
+
+/**
+ * The files' block for Save file: none for a plain export (one file, the scene's own, not
+ * moved), so such a page is written as the exporter wrote it.
+ */
+function modelsMeta() {
+  const plain = models.length === 1 && models[0].info === docInfo && models[0].move.every((v) => v === 0);
+  if (plain) return null;
+  return { version: 1, scene: sceneFrame(docInfo), models: models.map((r) => ({ key: r.key, name: r.name, move: r.move })) };
 }
 
 // ---------- views: saved views, and the file that opens as it was left ----------
@@ -2553,7 +2624,7 @@ function pageFileName() {
 }
 
 async function saveWithViews() {
-  if (views.saving || !pageSource || !glbBytes) return;
+  if (views.saving || !pageSource || !models.length) return;
   const name = pageFileName();
   // ask where first: the browser lets a page do that only right after the click
   let handle = null;
@@ -2569,7 +2640,10 @@ async function saveWithViews() {
   renderViews();
   try {
     const data = { version: VIEW_VERSION, savedAt: new Date().toISOString(), start: captureState(), views: views.list };
-    const blob = new Blob(pageParts(pageSource, data, await gzipBase64(glbBytes)), { type: 'text/html' });
+    const list = [];
+    for (const r of models) list.push({ key: r.key, base64: await gzipBase64(r.bytes) });
+    const meta = modelsMeta();
+    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta }), { type: 'text/html' });
     if (handle) {
       const w = await handle.createWritable();
       await w.write(blob);
@@ -2752,8 +2826,20 @@ window.viewer = {
     pixelRatio: renderer.getPixelRatio(), geometries: renderer.info.memory.geometries,
     bvh: { ...bvh }, lod: { ...lod }, batches: batches?.info ?? null,
   }),
+  /** Where element i is drawn now, from its meshes as placed (explode, the file's placement): [min, max]. */
+  drawnBox(i) {
+    const e = elements[i];
+    if (!e) return null;
+    const b = new THREE.Box3().setFromObject(e.obj, true);
+    return [b.min.toArray(), b.max.toArray()];
+  },
+  /** The loaded files, in scene order: key, name, how placed, their elements, placement matrix. */
+  models: () => models.map((r) => ({
+    key: r.key, name: r.name, source: r.source, placedBy: r.placedBy, move: [...r.move],
+    first: r.first, count: r.count, matrix: r.root.matrix.toArray(),
+  })),
   elements: () => elements.map((e) => ({
-    id: e.d.id, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: e.shown, ghost: e.ghost,
+    id: e.d.id, model: e.model.key, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: e.shown, ghost: e.ghost,
     position: e.obj.position.toArray(), original: e.orig.toArray(),
     tones: colour.scheme ? [...new Set(e.meshes.map((m) => (colour.byMesh ? meshTone.get(m) : e.tone)))] : null,
     // the colours drawn now (sRGB hex), one per mesh

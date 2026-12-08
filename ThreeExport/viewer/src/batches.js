@@ -41,9 +41,13 @@ export class Batches {
     this.lods = [];                // { m, s, full, levels: [{ id, error }] } for meshes with lighter versions
   }
 
-  /** Puts every mesh into a batch, grouped by how see-through its material is. */
+  /**
+   * Puts every mesh into a batch, grouped by how see-through its material is. Called again for
+   * each file added to the scene: its meshes get batches of their own.
+   */
   build(meshes) {
-    this.meshes = meshes;
+    for (const m of meshes) this.meshes.push(m);
+    if (this.ghostSlots) this._fillGhost(meshes);
     const groups = new Map();
     for (const m of meshes) {
       const mat = m.material;
@@ -110,10 +114,14 @@ export class Batches {
   }
 
   _buildGhost() {
+    this.ghostSlots = new Map();
+    this._fillGhost(this.meshes);
+  }
+
+  _fillGhost(meshes) {
     const material = this.ghostMaterial.clone();
     material.name = 'batch ghost';
-    this.ghostSlots = new Map();
-    for (const batch of this._fill(this.meshes, material, (m, slot) => {
+    for (const batch of this._fill(meshes, material, (m, slot) => {
       slot.batch.setVisibleAt(slot.id, false);
       this.ghostSlots.set(m, slot);
     })) {
