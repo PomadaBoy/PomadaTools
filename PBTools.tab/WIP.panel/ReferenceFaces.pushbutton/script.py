@@ -9,6 +9,7 @@ Use the faces for Set Work Plane, dimensions or Align. First run builds the smal
 'PB Reference Points' from Revit's adaptive template. Works in Revit 2023 and 2025."""
 
 import os
+import re
 import tempfile
 
 import clr
@@ -17,7 +18,7 @@ from System.Collections.Generic import List
 
 from pyrevit import revit, forms, script
 from Autodesk.Revit.DB import (AdaptiveComponentFamilyUtils, AdaptiveComponentInstanceUtils, AdaptivePointType,
-                               BuiltInCategory, BuiltInParameter, Color, DirectShape, DirectShapeReferencingOption,
+                               BasicFileInfo, BuiltInCategory, BuiltInParameter, Color, DirectShape, DirectShapeReferencingOption,
                                ElementId, Family, FamilyInstance, FilteredElementCollector, GeometryObject,
                                Material, ReferencePointArray, SaveAsOptions, TessellatedFace,
                                TessellatedShapeBuilder, TessellatedShapeBuilderFallback,
@@ -52,10 +53,30 @@ def find_family():
     return None
 
 
+def template_version(path):
+    """Revit version the template was saved in (e.g. 2025), or None if it cannot be read."""
+    try:
+        return int(str(BasicFileInfo.Extract(path).Format))
+    except Exception:
+        pass
+    m = re.search(r"RVT (20\d\d)", path, re.IGNORECASE)     # C:\ProgramData\Autodesk\RVT 2025\...
+    return int(m.group(1)) if m else None
+
+
+def opens_here(path):
+    """True if this Revit can open the template (it exists and is not from a later Revit)."""
+    if not path or not os.path.isfile(path):
+        return False
+    version = template_version(path)
+    return version is None or version <= int(app.VersionNumber)
+
+
 def find_adaptive_template():
-    """Revit's 'Generic Model Adaptive' template (any language), remembered after the first time."""
-    saved = str(config.get_option("adaptive_template", "") or "")
-    if saved and os.path.isfile(saved):
+    """Revit's 'Generic Model Adaptive' template (any language), remembered per Revit version.
+    The pyRevit config is shared by all Revit versions, so each version keeps its own path."""
+    option = "adaptive_template_" + str(app.VersionNumber)
+    saved = str(config.get_option(option, "") or "")
+    if opens_here(saved):
         return saved
     found = []
     root = app.FamilyTemplatePath or ""
@@ -67,14 +88,20 @@ def find_adaptive_template():
                 low = f.lower()
                 if low.endswith(".rft") and "adaptiv" in low and "pattern" not in low and "muster" not in low:
                     found.append(os.path.join(folder, f))
+        found = [p for p in found if opens_here(p)]
         if found:
             break
     found.sort(key=lambda p: (0 if "metric" in os.path.basename(p).lower() else 1, len(p)))
     path = found[0] if found else forms.pick_file(file_ext="rft", title="Choose the 'Generic Model Adaptive' "
-                                                                         "family template")
+                                                                         "family template for Revit {}"
+                                                                         .format(app.VersionNumber))
+    if path and not opens_here(path):
+        forms.alert(u"This template was saved in Revit {} and cannot be opened in Revit {}:\n{}"
+                    .format(template_version(path), app.VersionNumber, path), title=TITLE)
+        return None
     if path:
         try:
-            config.adaptive_template = path
+            config.set_option(option, path)
             script.save_config()
         except Exception:
             pass
