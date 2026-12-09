@@ -1,7 +1,7 @@
 // Unit tests for Element keys (src/keys.js): how saved views name elements.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { elementKeys, fileOfKey } from '../src/keys.js';
+import { elementKeys, fileOfKey, axisKeys } from '../src/keys.js';
 
 const UID = '6a0e5c2b-1f3d-4b8e-9c7a-2d4e6f8a0b1c-0001a2b3';
 
@@ -42,4 +42,11 @@ test('fileOfKey gives the File entry', () => {
   assert.equal(fileOfKey(3), null);
   assert.equal(fileOfKey('m1'), null);
   assert.equal(fileOfKey(null), null);
+});
+
+test('an alignment axis is named by its name, which a newer IFC keeps; the line number only when names repeat', () => {
+  assert.deepEqual(axisKeys('m2', [{ id: 120, name: 'Road axis' }, { id: 300, name: 'Ramp' }]), ['m2:Road axis', 'm2:Ramp']);
+  assert.deepEqual(axisKeys('m2', [{ id: 4500, name: 'Road axis' }]), ['m2:Road axis'], 'the same axis in a newer IFC');
+  assert.deepEqual(axisKeys('m1', [{ id: 7, name: 'Axis' }, { id: 9, name: 'Axis' }, { name: 'Axis' }, {}]),
+    ['m1:Axis#7', 'm1:Axis#9', 'm1:Axis#2', 'm1:Alignment']);
 });

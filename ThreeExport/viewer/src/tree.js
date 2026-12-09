@@ -11,6 +11,7 @@
 //   els   every element under it, itself included
 
 import { stationText } from './ifc/alignment.js';
+import { axisKeys } from './keys.js';
 
 const byText = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 const byLabel = (a, b) => byText(a.label, b.label) || byText(a.e?.d.id ?? '', b.e?.d.id ?? '');
@@ -38,10 +39,12 @@ function elementNode(rec, e, ifc) {
 
 function fileNode(rec, list) {
   const ifc = !!rec.info?.spatial?.nodes;
-  const axes = (rec.info?.alignments ?? []).filter((a) => a.points?.length >= 6).map((a, i) => ({
-    key: `x:${rec.key}:${a.id ?? i}`, kind: 'axis', axis: `${rec.key}:${a.id ?? i}`, label: String(a.name ?? 'Alignment'),
+  const all = rec.info?.alignments ?? [];
+  const keys = axisKeys(rec.key, all);
+  const axes = all.map((a, i) => (a.points?.length >= 6 ? {
+    key: `x:${keys[i]}`, kind: 'axis', axis: keys[i], label: String(a.name ?? 'Alignment'),
     sub: `${stationText(a.station ?? 0)} – ${stationText((a.station ?? 0) + (a.length ?? 0))}`, kids: [], els: [], rec,
-  }));
+  } : null)).filter(Boolean);
   const kids = ifc ? ifcKids(rec, list) : exportKids(rec, list);
   return group(`f:${rec.key}`, 'file', rec.name, null, [...axes, ...kids], rec);
 }

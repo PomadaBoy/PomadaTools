@@ -317,7 +317,10 @@ survey coordinates when the file is placed by them, else in the scene's Revit ax
 (degrees, anticlockwise seen from above) and `pivot` (`[x, y]`, in the same coordinates) are
 there only for a rotated file: it turns about the vertical through `pivot`, then moves by
 `move`. A plain export (one file, not moved) has no block; its entry is `m1`. In saved views and
-`start`, `files: { hidden: [keys] }` lists the files hidden with their eye.
+`start`, `files: { hidden: [keys] }` lists the files hidden with their eye, and
+`axes: { off: [keys] }` the alignment axes switched off, each named `m2:<alignment name>`
+(`m2:<name>#<IFC line number>` when a file has two of the same name), which a newer IFC of the
+same model keeps.
 
 **IFC models** use the same layout: a root node, one node per IFC class, one per element (an
 element made of several placed geometries has one child node per part). The root `extras` hold

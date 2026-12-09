@@ -1,7 +1,8 @@
 // Alignment axes of IFC 4.3 files: the axis drawn over the model, a tick across it at every
 // station mark, and the stations as labels (3+800). Read from a file's root extras
 // "alignments" (the IFC import writes them, ifc/convert.js); each file's axes follow its
-// placement and move. Labels that would overlap one already shown are left out.
+// placement and move. Labels that would overlap one already shown are left out. An axis is
+// named by its key (keys.js axisKeys), which views use and a newer IFC keeps.
 import * as THREE from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
@@ -9,6 +10,7 @@ import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { stationMarks, stationText, autoInterval, pointAlong } from './ifc/alignment.js';
+import { axisKeys } from './keys.js';
 
 export const AXIS_COLOUR = '#d6336c';
 const LABEL_GAP = 8;   // px between labels
@@ -30,7 +32,9 @@ export class Axes {
 
   /** Draws a file's alignments (none: nothing). */
   add(rec) {
-    (rec.info?.alignments ?? []).forEach((a, i) => {
+    const all = rec.info?.alignments ?? [];
+    const keys = axisKeys(rec.key, all);
+    all.forEach((a, i) => {
       if (!(a.points?.length >= 6) || a.along?.length !== a.points.length / 3) return;
       const group = new THREE.Group();
       group.matrixAutoUpdate = false;
@@ -61,7 +65,7 @@ export class Axes {
       tickLines.renderOrder = 10;
       group.add(tickLines);
       this.overlay.add(group);
-      const item = { key: `${rec.key}:${a.id ?? i}`, rec, name: a.name, station: a.station, length: a.length, interval, group, labels, on: true };
+      const item = { key: keys[i], rec, name: a.name, station: a.station, length: a.length, interval, group, labels, on: true };
       this.items.push(item);
       this.follow(rec);
     });

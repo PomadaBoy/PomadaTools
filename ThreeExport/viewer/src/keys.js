@@ -22,5 +22,17 @@ export function elementKeys(fileKey, data) {
   });
 }
 
+/**
+ * The keys of one File's IFC 4.3 alignment axes (its root extras "alignments", in order):
+ * "m1:<name>", which a newer IFC of the same model keeps (its line numbers change). Two axes
+ * with the same name: "m1:<name>#<line number>" each.
+ */
+export function axisKeys(fileKey, alignments) {
+  const name = (a) => String(a?.name ?? 'Alignment');
+  const count = new Map();
+  for (const a of alignments) count.set(name(a), (count.get(name(a)) ?? 0) + 1);
+  return alignments.map((a, i) => `${fileKey}:${name(a)}${count.get(name(a)) > 1 ? `#${a?.id ?? i}` : ''}`);
+}
+
 /** The File entry a key belongs to ("m1" for "m1/…"). */
 export const fileOfKey = (key) => (typeof key === 'string' && key.includes('/') ? key.slice(0, key.indexOf('/')) : null);
