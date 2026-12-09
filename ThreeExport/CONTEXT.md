@@ -81,6 +81,12 @@ _Avoid_: marked
 **Look order**:
 When several things decide an Element's Look, the first one in this list wins: Hidden, Ghost, Highlighted, clash or issue colour, colour by parameter, own colour.
 
+### Clicking on the model
+
+**Click mode**:
+What a click on the model does: Select (the default), Measure, or Pick points (to place a File). One at a time: starting one ends the other, Escape goes to the one that is on, and Select comes back when it ends. Dragging a cut arrow works in every Click mode.
+_Avoid_: tool (the toolbar's Filter, Colour… are tools that do not change what a click does), input mode
+
 ### Views
 
 **View**:
