@@ -1,4 +1,4 @@
-// Several files in one scene: placement maths (models.js) and pages with two models, built
+// Several files in one scene: placement maths (frames.js) and pages with two models, built
 // from the synthetic export (tests/out/synthetic.*, written by the C# tests).
 //   dotnet test ../tests/RevitThreeExport.Tests && node --test test/models.test.mjs
 import { test, before, after } from 'node:test';
@@ -9,9 +9,8 @@ import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { Vector3 } from 'three';
-import { placement, placedBy, newKey, sceneFrame, worldMatrix, turnMatrix, normDeg, alignTwoPoints } from '../src/models.js';
-import { toRevit, toShared } from '../src/geom.js';
-import { elementKeys } from '../src/keys.js';
+import { placement, placedBy, sceneFrame, worldMatrix, turnMatrix, normDeg, alignTwoPoints, toRevit, toShared } from '../src/frames.js';
+import { elementKeys, newKey } from '../src/keys.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');

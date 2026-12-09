@@ -1,5 +1,5 @@
 // Unit tests for where things are (src/frames.js): the scene's coordinates, placing Files,
-// Drawn and As built. The placement maths itself is tested in models.test.mjs.
+// Drawn and As built. The placement maths itself is tested in models.test.mjs, with pages.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Group, Object3D, Vector3 } from 'three';

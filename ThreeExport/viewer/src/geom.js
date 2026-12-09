@@ -1,4 +1,4 @@
-// Geometry helpers for cuts and measuring: pure, testable in Node.
+// Geometry helpers for cuts and measuring: pure, testable in Node. Coordinates: frames.js.
 import { Vector3 } from 'three';
 
 // what three.js divides a normalized integer by (MathUtils.denormalize)
@@ -47,9 +47,6 @@ export function preciseBox(object, box) {
   if (minX <= maxX) { box.min.set(minX, minY, minZ); box.max.set(maxX, maxY, maxZ); }
   return box;
 }
-
-// moved to frames.js (where things are); re-exported here until the viewer imports it
-export { toRevit, toShared, REVIT_AXES } from './frames.js';
 
 /**
  * Parameter t of the point origin + t·dir (dir a unit vector) that is closest to the

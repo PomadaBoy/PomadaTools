@@ -331,7 +331,8 @@ test('range labels keep enough decimals to tell steps apart', () => {
 
 // ---------- cuts and measuring ----------
 import { Vector3, Plane } from 'three';
-import { toRevit, axisParam, snapNormal, nearestWithin, keptBy, metres } from '../src/geom.js';
+import { axisParam, snapNormal, nearestWithin, keptBy, metres } from '../src/geom.js';
+import { toRevit } from '../src/frames.js';
 
 test('preciseBox: the same numbers as three.js setFromObject(precise), for every kind of position data', async () => {
   const THREE = await import('three');
@@ -419,7 +420,7 @@ test('metres: three decimals', () => {
 });
 
 test('toShared: survey coordinates from the exporter map, rotation included', async () => {
-  const { toShared } = await import('../src/geom.js');
+  const { toShared } = await import('../src/frames.js');
   const flat = { origin: [6601541.966, 4699562.621, 0], basisX: [1, 0, 0], basisY: [0, 1, 0], basisZ: [0, 0, 1] };
   assert.deepEqual(toShared([-9.138, -5.761, 30.214], flat).map((v) => Number(v.toFixed(3))), [6601532.828, 4699556.86, 30.214]);
   // project north turned 90° from true north: internal +X is shared +Y

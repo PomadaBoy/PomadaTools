@@ -5,25 +5,26 @@ import * as THREE from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
-import { toRevit, toShared, metres } from './geom.js';
+import { metres } from './geom.js';
+import { drawnPoint } from './frames.js';
 
 export const AXIS_COLOURS = { X: '#e34948', Y: '#008300', Z: '#2a78d6' };
 const DISTANCE_COLOUR = '#eb6834';
 
 /** Where an anchor is drawn now (with the explode offset). */
-export const drawnAt = (a) => (a.e ? a.local.clone().add(a.e.offset) : a.local.clone());
+export const drawnAt = (a) => drawnPoint(a.e, a.local);
 /** Where an anchor really is (no explode). */
 const realAt = (a) => a.local.clone();
 
 export class Measure {
   /**
    * overlay: scene drawn on top; host: HTML layer for dots and labels;
-   * info(): the model's export info (revitOffsetMetres, sharedCoordinates)
+   * frames: where things are (frames.js): positions in the scene File's own or Survey coordinates
    */
-  constructor(overlay, host, info) {
+  constructor(overlay, host, frames) {
     this.overlay = overlay;
     this.host = host;
-    this.info = info;
+    this.frames = frames;
     this.items = [];
     this.nextId = 1;
     this.materials = new Map();
@@ -32,9 +33,10 @@ export class Measure {
     this.rubber = null;      // the line from the first point to the pointer
   }
 
-  revit(a) { return toRevit(realAt(a), this.info().revitOffsetMetres ?? [0, 0, 0]); }
-  /** Survey (shared) coordinates of Revit internal ones, when the model has them; else null. */
-  shared(r) { return toShared(r, this.info().sharedCoordinates); }
+  /** An anchor's own coordinates (Revit internal, IFC world) as built. */
+  revit(a) { return this.frames.own(realAt(a)); }
+  /** Survey coordinates of own ones, when the scene has them; else null. */
+  shared(r) { return this.frames.surveyOf(r); }
 
   material(colour) {
     let m = this.materials.get(colour);

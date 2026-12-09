@@ -213,11 +213,15 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/look.test.mjs`: the Look (`src/look.js`, words in `CONTEXT.md`): the Look order
   (Hide, a File switched off and Hide matching win over everything Left out), the filter's
   Isolate, Isolate by hand, unticked legend rows and missing colour values as Hidden or Ghosts,
-  Undo (50 steps), Show all, the visibility bar's counts, saved views' indexes, removing a File;
+  Undo (50 steps), Show all, the visibility bar's counts, saved views' indexes, removing a File and putting it back;
   what it draws: colour by parameter per mesh, Highlighted (only what changes is drawn again),
   a Ghost never Highlighted.
 - `viewer/test/keys.test.mjs`: Element keys (UniqueId, linked elements, GlobalId, no ID, IDs
-  met again, the same model in two files, keys kept by a newer version).
+  met again, the same model in two files, keys kept by a newer version), alignment axis keys.
+- `viewer/test/frames.test.mjs`: where things are (`src/frames.js`, words in `CONTEXT.md`): a
+  file placed in the scene, a point in the scene file's own and survey coordinates and in a
+  move's coordinates, Drawn and As built, an element's node at its explode offset in a turned
+  file, and the laser's as-built pass putting every node back where it is drawn.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
   and their errors), CSV for comma and point regions, and the .xlsx zip (CRCs, parts, cells).

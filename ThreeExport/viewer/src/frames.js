@@ -144,6 +144,15 @@ export function sceneFrame(info) {
   return out;
 }
 
+// ---------- Drawn and As built ----------
+
+/** Where a point as built on Element e (none: a free point) is drawn now: plus its explode offset. */
+export const drawnPoint = (e, p) => (e ? p.clone().add(e.offset) : p.clone());
+/** Where a point drawn on Element e is as built. */
+export const builtPoint = (e, p) => (e ? p.clone().sub(e.offset) : p.clone());
+/** Where an Element's box (box0, as built) is drawn now. */
+export const drawnBox = (e) => e.box0.clone().translate(e.offset);
+
 // ---------- the scene: what the viewer asks ----------
 
 const IDENTITY3 = new Matrix3();
@@ -193,10 +202,13 @@ export class Frames {
   // ---------- Drawn and As built ----------
 
   /** Where a point as built on Element e (none: a free point) is drawn now. */
-  drawn(e, p) { return e ? p.clone().add(e.offset) : p.clone(); }
+  drawn(e, p) { return drawnPoint(e, p); }
 
   /** Where a point drawn on Element e is as built. */
-  built(e, p) { return e ? p.clone().sub(e.offset) : p.clone(); }
+  built(e, p) { return builtPoint(e, p); }
+
+  /** Where an Element's box is drawn now. */
+  drawnBox(e) { return drawnBox(e); }
 
   /** Puts an Element's node at explode offset `offset` (Scene coordinates; a turned File takes it in its own). */
   setNode(e, offset) {

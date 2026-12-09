@@ -36,3 +36,11 @@ export function axisKeys(fileKey, alignments) {
 
 /** The File entry a key belongs to ("m1" for "m1/…"). */
 export const fileOfKey = (key) => (typeof key === 'string' && key.includes('/') ? key.slice(0, key.indexOf('/')) : null);
+
+/** A File entry no File in `taken` has: m1, m2 ... */
+export function newKey(taken) {
+  const used = new Set(taken);
+  let n = 1;
+  while (used.has(`m${n}`)) n++;
+  return `m${n}`;
+}

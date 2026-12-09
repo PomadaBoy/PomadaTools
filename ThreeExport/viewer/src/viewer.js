@@ -16,19 +16,19 @@ import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex,
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts } from './cuts.js';
 import { Measure } from './measure.js';
-import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, toShared, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
+import { snapNormal, nearestWithin, metres, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
+import { Frames, REVIT_AXES, hasSurvey, sceneFrame, normDeg, alignTwoPoints, drawnBox } from './frames.js';
 import { buildQto, cellText, toCsv, toSheet, compileFormula, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64, offlinePage, modelsInPage } from './page.js';
-import { placement, placedBy, hasSurvey, sceneFrame, newKey, normDeg, alignTwoPoints } from './models.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
 import { Look } from './look.js';
-import { elementKeys, fileOfKey } from './keys.js';
+import { elementKeys, fileOfKey, newKey } from './keys.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -180,11 +180,13 @@ async function modelBuffer(tag) {
 let model = null;        // the loaded files, one placed root each (not drawn itself: see batches)
 let batches = null;      // what is drawn: the models' meshes in a few batched draw calls
 let grid = null;
-let docInfo = {};        // the scene's frame: the first file's root extras (document, view, revitOffsetMetres ...)
+// where things are (frames.js): frames.info is the scene's frame, the first file's root extras
+// (document, view, revitOffsetMetres ...), or a saved page's
+const frames = new Frames();
 let modelRadius = 1;     // bounding radius: the largest explode displacement
 
 /**
- * One record per loaded file, in scene order (models.js):
+ * One record per loaded file, in scene order (placed by frames.js):
  *   key, name   stable id in the saved page, and what the reader sees
  *   root        its glTF scene, placed in the scene's frame (matrix = placement)
  *   info        its root extras; bytes: its .glb, for "Download .glb" and Save file
@@ -216,12 +218,7 @@ const byKey = new Map();
 
 /** Puts a file's root where it belongs in the scene (its placement, manual rotation and move). */
 function placeModel(rec) {
-  const m = placement(docInfo, rec.info, rec.move, { deg: rec.rotate, pivot: rec.pivot });
-  rec.root.matrixAutoUpdate = false;
-  rec.root.matrix.copy(m);
-  rec.placedBy = placedBy(docInfo, rec.info);
-  const lin = new THREE.Matrix3().setFromMatrix4(m);
-  rec.inverse = lin.equals(new THREE.Matrix3()) ? null : lin.invert();
+  frames.place(rec);
   axes.follow(rec);
 }
 
@@ -247,9 +244,9 @@ async function loadModel(buf, meta = {}, root = null) {
   if (!model) {
     model = new THREE.Group();
     model.name = 'models';
-    docInfo = savedModels?.scene && typeof savedModels.scene === 'object' ? savedModels.scene : info;
+    frames.info = savedModels?.scene && typeof savedModels.scene === 'object' ? savedModels.scene : info;
   }
-  if (meta.scene) docInfo = info;   // the same numbers: the files already placed stay where they are
+  if (meta.scene) frames.info = info;   // the same numbers: the files already placed stay where they are
   // a file taken out keeps its entry while it can be put back
   const taken = [...models.map((r) => r.key), ...removedFiles.map((f) => f.key)];
   const key = typeof meta.key === 'string' && meta.key && !taken.includes(meta.key) ? meta.key : newKey(taken);
@@ -309,7 +306,7 @@ function sceneChanged() {
   if (box.isEmpty()) box.setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   modelRadius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 0.5);
-  fillHeader(docInfo, size);
+  fillHeader(frames.info, size);
 
   const span = Math.max(size.x, size.z);
   // at most about 200 cells: files kilometres apart would otherwise make a grid of millions of lines
@@ -508,9 +505,9 @@ new MutationObserver(applyTheme).observe(document.documentElement, { attributes:
 /** Current bounds: for the model, the shown (not ghosted) elements where they are now. */
 function boundsOf(obj) {
   if (obj.isBox3) return obj.clone();
-  if (obj !== model) return byObject.has(obj) ? byObject.get(obj).box0.clone().translate(byObject.get(obj).offset) : new THREE.Box3().setFromObject(obj, true);
+  if (obj !== model) return byObject.has(obj) ? drawnBox(byObject.get(obj)) : new THREE.Box3().setFromObject(obj, true);
   const b = new THREE.Box3();
-  for (const e of elements) if (look.of(e) === 'shown') b.union(e.box0.clone().translate(e.offset));
+  for (const e of elements) if (look.of(e) === 'shown') b.union(drawnBox(e));
   b.union(axes.box());
   if (b.isEmpty()) b.setFromObject(model);
   // with a section box, what is left of the model is inside it
@@ -640,7 +637,7 @@ function firstHit(min = 0) {
     while (o && !byObject.has(o)) o = o.parent;
     const e = o && byObject.get(o);
     // cuts apply where the element is drawn: exploded, while rays are cast in the model as built
-    const drawnAt = e && asBuiltRays ? hit.point.clone().add(e.offset) : hit.point;
+    const drawnAt = e && frames.raysAsBuilt ? frames.drawn(e, hit.point) : hit.point;
     if (e && look.of(e) === 'shown' && cuts.isKept(drawnAt)) {
       // the face normal in world space, towards the viewer
       const normal = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
@@ -677,7 +674,7 @@ function surfaceAt(ev) {
     const k = nearestWithin(screen, [ev.clientX - r.left, ev.clientY - r.top], 12);
     if (k >= 0) { point = corners[k]; snapped = true; }
   }
-  return { ...hit, hit: hit.point, point, snapped, anchor: { e: hit.e, local: point.clone().sub(hit.e.offset) } };
+  return { ...hit, hit: hit.point, point, snapped, anchor: { e: hit.e, local: frames.built(hit.e, point) } };
 }
 
 /** Selects an element (or nothing). point, normal: where it was clicked, for the Hide / Isolate / Cut bar. */
@@ -1014,16 +1011,8 @@ async function copyText(text) {
 const explode = { mode: 'centre', f: 0, anim: null };
 
 let moved = false;        // explode moved elements this frame: measurements follow
-const _local = new THREE.Vector3();
-/** Puts the element's node (what clicks hit) at its explode offset `offset`. */
-function setNode(e, offset) {
-  // the offset is in the scene's frame; a file placed turned takes it in its own
-  const inv = e.model.inverse;
-  e.obj.position.copy(e.orig).add(inv ? _local.copy(offset).applyMatrix3(inv) : offset);
-  e.obj.updateMatrixWorld(true);   // not in the drawn scene: picking and the batches need it now
-}
 function place(e) {
-  setNode(e, e.offset);
+  frames.setNode(e, e.offset);   // what clicks hit
   for (const m of e.meshes) batches.move(m);
   moved = true;
 }
@@ -1221,7 +1210,7 @@ let pickSize = null;
 
 let pickNormal = null;                  // the clicked face's normal, towards the viewer
 function showPick(e, point, normal = null) {
-  pickAt.copy(point ? point.clone().sub(e.offset) : e.center0);
+  pickAt.copy(point ? frames.built(e, point) : e.center0);
   pickNormal = point && normal ? normal.clone() : null;
   closePickMenu();
   pickBar.hidden = false;
@@ -1251,7 +1240,7 @@ function freeArea() {
 function placePick() {
   if (pickBar.hidden || !selected) return;
   const e = byObject.get(selected);
-  pickNdc.copy(pickAt).add(e.offset).project(camera);
+  pickNdc.copy(frames.drawn(e, pickAt)).project(camera);
   const W = viewport.clientWidth, H = viewport.clientHeight;
   const x = ((pickNdc.x + 1) / 2) * W, y = ((1 - pickNdc.y) / 2) * H;
   const a = freeArea();
@@ -1529,9 +1518,9 @@ function togglePanel(button, section, open = section.hidden) {
 function planeCut(e) {
   const size = THREE.MathUtils.clamp(e.box0.getSize(new THREE.Vector3()).length() * 1.2, 1, modelRadius * 1.5);
   if (pickNormal) {
-    cuts.addPlane(pickAt.clone().add(e.offset), snapNormal(pickNormal).negate(), size);
+    cuts.addPlane(frames.drawn(e, pickAt), snapNormal(pickNormal).negate(), size);
   } else {
-    cuts.addPlane(e.center0.clone().add(e.offset), new THREE.Vector3(0, -1, 0), size);
+    cuts.addPlane(frames.drawn(e, e.center0), new THREE.Vector3(0, -1, 0), size);
   }
 }
 
@@ -1550,7 +1539,7 @@ function boxCut(e) {
  */
 const TURN_GAIN = 0.97;   // turn only when the box's plan gets at least 3% smaller
 function fittedBox(e) {
-  const square = { box: e.box0.clone().translate(e.offset), angle: 0 };
+  const square = { box: drawnBox(e), angle: 0 };
   let n = 0;
   for (const m of e.meshes) n += m.geometry.attributes.position.count;
   if (n < 3) return square;
@@ -1705,31 +1694,17 @@ function meshCorners(mesh) {
  * - straight out: the clear distance to the next surface in front.
  */
 /**
- * Runs fn with the model put back as built (no explode offsets) for picking: what the laser
- * hits and how far, then as when nothing is exploded. Only the picked copy moves; what is
- * drawn (the batches) stays exploded.
+ * The laser runs with the model put back as built (no explode offsets): what it hits and how
+ * far, then as when nothing is exploded. Only the clicked copy moves; what is drawn (the
+ * batches) stays exploded.
  */
-let asBuiltRays = false;
-function asBuilt(fn) {
-  const moved = elements.filter((e) => e.offset.lengthSq() > 0);
-  if (!moved.length) return fn();
-  for (const e of moved) { e.obj.position.copy(e.orig); e.obj.updateMatrixWorld(true); }
-  asBuiltRays = true;
-  try {
-    return fn();
-  } finally {
-    asBuiltRays = false;
-    for (const e of moved) setNode(e, e.offset);
-  }
-}
-
 function laser(s) {
-  asBuilt(() => laserAsBuilt(s));
+  frames.asBuilt(elements, () => laserAsBuilt(s));
 }
 
-/** The laser, in the model as built (see asBuilt): s is the clicked surface, where it is drawn. */
+/** The laser, in the model as built (see laser): s is the clicked surface, where it is drawn. */
 function laserAsBuilt(s) {
-  const P = s.hit.clone().sub(s.e.offset);   // the clicked point, as built
+  const P = frames.built(s.e, s.hit);   // the clicked point, as built
   const n = s.normal.clone().normalize();          // the face normal, towards the viewer
   const up = REVIT_AXES.Z;
   const flat = Math.abs(n.dot(up)) > 0.7;          // floors, decks, footings, roofs
@@ -1812,7 +1787,7 @@ function renderMeasures() {
 }
 
 function setupMeasure() {
-  measure = new Measure(overlay, marks, () => docInfo);
+  measure = new Measure(overlay, marks, frames);
   measure.setSize(viewport.clientWidth, viewport.clientHeight);
   for (const b of document.querySelectorAll('#m-mode button')) {
     b.addEventListener('click', () => {
@@ -2240,7 +2215,7 @@ const QTO_ACTS =
   `<button type="button" data-a="hide" title="Hide these elements" aria-label="Hide these elements">${ICONS.hide}</button>`;
 
 // remembered per model in this browser (columns, grouping, height)
-const qtoStore = () => `rte-qto:${docInfo.document ?? ''}`;
+const qtoStore = () => `rte-qto:${frames.info.document ?? ''}`;
 function saveQto() {
   try { localStorage.setItem(qtoStore(), JSON.stringify({ spec: qto.spec, scope: qto.scope, height: qto.height })); } catch { /* not remembered */ }
 }
@@ -2335,7 +2310,7 @@ function showQtoRow(r) {
   highlight();
   markQtoRows();
   const box = new THREE.Box3();
-  for (const e of list) if (look.of(e) === 'shown') box.union(e.box0.clone().translate(e.offset));
+  for (const e of list) if (look.of(e) === 'shown') box.union(drawnBox(e));
   if (!box.isEmpty()) fit(box);
 }
 function clearMarks() {
@@ -2368,7 +2343,7 @@ function qtoMeta() {
   const which = qto.scope === 'all' ? `All ${n} elements in the file`
     : n === elements.length ? `All ${n} elements` : `${n} of ${elements.length}: the elements shown in the viewer (filter, hide and isolate applied)`;
   const meta = [
-    ['Model', docInfo.document ?? ''], ['Revit view', docInfo.view ?? ''], ['Exported from Revit', docInfo.exportedAt ?? ''],
+    ['Model', frames.info.document ?? ''], ['Revit view', frames.info.view ?? ''], ['Exported from Revit', frames.info.exportedAt ?? ''],
     ['Table made', new Date().toLocaleString()], ['Elements', which],
     ['Grouped by', qto.spec.groupBy.map(resolveName).join(', ') || '(not grouped)'],
   ];
@@ -2501,7 +2476,7 @@ function setupQto() {
   });
 
   $('#q-xlsx').addEventListener('click', () => {
-    const sheet = toSheet(qto.table, `Quantities – ${docInfo.document ?? 'model'}`, qtoMeta());
+    const sheet = toSheet(qto.table, `Quantities – ${frames.info.document ?? 'model'}`, qtoMeta());
     saveFile(new Blob([xlsx({ name: 'Quantities', ...sheet })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
       `${fileBase()}_quantities.xlsx`);
   });
@@ -2536,7 +2511,7 @@ function setupQto() {
 }
 
 /** "<document>_<view>", safe as a file name. */
-const fileBase = () => `${docInfo.document ?? 'model'}_${docInfo.view ?? 'view'}`.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_');
+const fileBase = () => `${frames.info.document ?? 'model'}_${frames.info.view ?? 'view'}`.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_');
 
 function saveFile(blob, name) {
   const url = URL.createObjectURL(blob);
@@ -2562,10 +2537,10 @@ function downloadGlb() {
  * moved), so such a page is written as the exporter wrote it.
  */
 function modelsMeta() {
-  const plain = models.length === 1 && models[0].info === docInfo && !isMoved(models[0]);
+  const plain = models.length === 1 && models[0].info === frames.info && !isMoved(models[0]);
   if (plain) return null;
   return {
-    version: 1, scene: sceneFrame(docInfo),
+    version: 1, scene: sceneFrame(frames.info),
     models: models.map((r) => ({ key: r.key, name: r.name, move: r.move, ...(r.rotate ? { rotate: r.rotate, pivot: r.pivot } : {}) })),
   };
 }
@@ -2886,7 +2861,7 @@ function setupViews() {
 // ---------- files: add, show / hide, move, remove ----------
 // Files come in as our exports (.glb, or the .html with the model inside) and, with the IFC
 // engine, as .ifc. Each is placed by survey coordinates when it and the scene have them
-// (models.js); one that is off can be moved and rotated by typed numbers, or by picking one
+// (frames.js); one that is off can be moved and rotated by typed numbers, or by picking one
 // point (moves) or two points (moves and rotates) on it and the same ones on another file.
 const filesNote = $('#fl-note');
 let moveOpen = null;     // the file whose move row is open
@@ -2907,8 +2882,8 @@ function renderFiles() {
   badge.hidden = !many;
   badge.textContent = String(models.length);
   $('#fl-list').innerHTML = models.map((r) => {
-    const own = r.info === docInfo;
-    const mismatch = r.placedBy === 'own' && (hasSurvey(docInfo) || hasSurvey(r.info));
+    const own = r.info === frames.info;
+    const mismatch = r.placedBy === 'own' && (hasSurvey(frames.info) || hasSurvey(r.info));
     const how = own && !isMoved(r) ? (hasSurvey(r.info) ? 'sets the scene: survey coordinates' : 'sets the scene: its own coordinates')
       : r.placedBy === 'survey' ? 'placed by survey coordinates'
         : mismatch ? 'no survey coordinates on both: check it lines up' : 'placed by its own coordinates';
@@ -2942,17 +2917,11 @@ function renderFiles() {
       `<button type="button" class="ghost" data-a="putback" title="Bring it back as it was">Put back</button></div></li>`).join('');
 }
 
-/** The scene's survey (or own Z-up) coordinates of a viewer point: where a move is measured. */
-function moveFrame(p, rec) {
-  const r = toRevit(p, docInfo.revitOffsetMetres ?? [0, 0, 0]);
-  return rec.placedBy === 'survey' ? toShared(r, docInfo.sharedCoordinates) : r;
-}
-
 /** The file's plan centre now, in its move's coordinates: [x, y]. */
 function fileCentre(rec) {
   const box = new THREE.Box3();
   for (let i = rec.first; i < rec.first + rec.count; i++) box.union(elements[i].box0);
-  const c = moveFrame(box.getCenter(new THREE.Vector3()), rec);
+  const c = frames.moveCoords(box.getCenter(new THREE.Vector3()), rec);
   return [c[0], c[1]];
 }
 
@@ -3051,7 +3020,7 @@ function pickMoveClick(ev) {
           : 'Now the second point on another file. Esc cancels.';
     return;
   }
-  const p = picks.map((a) => moveFrame(a.local, rec));  if (pairs === 1) {
+  const p = picks.map((a) => frames.moveCoords(a.local, rec));  if (pairs === 1) {
     const delta = p[1].map((v, k) => v - p[0][k]);
     setMove(rec, rec.move.map((v, k) => v + delta[k]));
     endPickMove(`Moved “${rec.name}” by ${fmtMove(delta)} m.`);
@@ -3212,7 +3181,7 @@ function removeModel(rec) {
   const at = takeOut(rec);
   setMeasures(rest);
   removedFiles.push({
-    key: rec.key, name: rec.name, bytes: rec.bytes, count: rec.count, at, scene: rec.info === docInfo,
+    key: rec.key, name: rec.name, bytes: rec.bytes, count: rec.count, at, scene: rec.info === frames.info,
     move: rec.move, rotate: rec.rotate, pivot: rec.pivot, hidden: !!rec.hidden, previous: rec.previous ?? null,
     setup, measures: theirs,
   });
@@ -3303,7 +3272,7 @@ async function swapVersion(rec, bytes, name, { back = false } = {}) {
   clearMarks();
   const setup = setupOf(rec);
   const measures = measure ? measure.items.map(measureOut) : [];
-  const old = { bytes: rec.bytes, name: rec.name, scene: rec.info === docInfo };
+  const old = { bytes: rec.bytes, name: rec.name, scene: rec.info === frames.info };
   const moveWasOpen = moveOpen === rec.key;
   const at = takeOut(rec);
   // back to the version that set the scene's frame: it sets it again (the same numbers)
@@ -3401,7 +3370,7 @@ async function addFiles(files) {
 /** Frames the given elements where they are drawn now. */
 function zoomToElements(list) {
   const box = new THREE.Box3();
-  for (const e of list) box.union(e.box0.clone().translate(e.offset));
+  for (const e of list) box.union(drawnBox(e));
   if (!box.isEmpty()) fit(box);
 }
 
@@ -3794,7 +3763,7 @@ window.viewer = {
     tones: colour.scheme ? [...new Set(e.meshes.map((m) => (colour.byMesh ? meshTone.get(m) : e.tone)))] : null,
     // the colours drawn now (sRGB hex), one per mesh, before the Highlighted tint
     colours: e.meshes.map((m) => `#${(look.of(e) === 'ghost' ? hookColour.setHex(GHOST_COLOUR) : hookColour.set(colourOf(e, m) ?? m.material.color)).getHexString()}`),
-    box: (() => { const b = e.box0.clone().translate(e.offset); return [b.min.toArray(), b.max.toArray()]; })(),
+    box: (() => { const b = drawnBox(e); return [b.min.toArray(), b.max.toArray()]; })(),
   })),
   state: () => ({
     explode: { mode: explode.mode, amount: explode.f, animating: !!explode.anim },
@@ -3840,7 +3809,7 @@ window.viewer = {
     const r = renderer.domElement.getBoundingClientRect();
     return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
   },
-  toRevit: (p) => toRevit(new THREE.Vector3(...p), docInfo.revitOffsetMetres),
+  toRevit: (p) => frames.own(new THREE.Vector3(...p)),
   /** Screen positions of the cut arrows: { kind: 'plane' | 'box', axis, side, at }. */
   handles() {
     const out = [];
@@ -3862,7 +3831,7 @@ window.viewer = {
   screenPoint(id) {
     const e = elements.find((x) => x.d.id === id);
     if (!e) return null;
-    const c = e.center0.clone().add(e.offset).project(camera);
+    const c = frames.drawn(e, e.center0).project(camera);
     const r = renderer.domElement.getBoundingClientRect();
     return [r.left + ((c.x + 1) / 2) * r.width, r.top + ((1 - c.y) / 2) * r.height];
   },

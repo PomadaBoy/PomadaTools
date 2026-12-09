@@ -342,7 +342,7 @@ function convertOpen(api, W, id, name, onProgress) {
     const [x, y, z] = axes[0].world.slice(0, 3);
     coord[12] = -Math.round(x); coord[13] = -Math.round(z); coord[14] = Math.round(y);
   }
-  // glTF (x, y, z) -> world (x - tx, -(z - tz), y - ty): as the Revit exporter's offset (geom.js toRevit)
+  // glTF (x, y, z) -> world (x - tx, -(z - tz), y - ty): as the Revit exporter's offset (frames.js toRevit)
   const revitOffsetMetres = [-coord[12], coord[14], -coord[13]];
   const rootExtras = {
     source: 'IFC', document: name, schema, application: application ?? undefined,
