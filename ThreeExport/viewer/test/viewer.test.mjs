@@ -398,10 +398,12 @@ test('Revit shortcuts: HH, HI, HC, IC, HR and Ctrl+Z; typing in a box does not t
   await selectById(page, 843064);
   await page.locator('#f-search').focus();
   await keys('h', 'h');
-  assert.equal(await shownCount(page), all, 'keys typed in the search box are text');
-  await page.locator('#f-search').fill('');
+  assert.equal((await state(page)).hidden, 0, 'keys typed in the search box are text');
+  // that text filters the model after a short pause, which can take the selection away: select again
+  await selectById(page, 843064);
   await page.evaluate(() => document.activeElement.blur());
   await keys('h', 'h');
+  assert.equal((await state(page)).hidden, 1);
   assert.equal((await els(page)).find((e) => e.id === 843064).shown, false);
 
   // the results list shows hand-hidden elements dimmed; picking one shows it again
