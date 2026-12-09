@@ -215,23 +215,24 @@ test('summary counts for the visibility bar; handHidden', () => {
   assert.equal(look.summary().isolated, 1);
 });
 
-test('a saved view keeps Element indexes in order; restoring drops bad ones and adds one step', () => {
+test('a saved view gets the Elements hidden by hand in order; restoring them is one step', () => {
   const a = scene(3);
   a.look.hide([a.els[2], a.els[0]]);
-  assert.deepEqual(a.look.snapshot(), { hidden: [2, 0], off: [], isolated: null });
+  assert.deepEqual(a.look.snapshot(), { hidden: [a.els[2], a.els[0]], off: [], isolated: null });
 
   const { els, look } = scene(3);
-  const view = { hidden: [2, 0, 99, -1, 1.5, 'x'], off: [], isolated: [0, 2] };
+  const view = { hidden: [els[2], els[0]], off: [], isolated: [els[0], els[2]] };
   assert.equal(look.restore(view), true);
   look.refresh();
   assert.deepEqual(looks(look, els), ['hidden', 'hidden', 'hidden']);
-  assert.deepEqual(look.snapshot(), { hidden: [2, 0], off: [], isolated: [0, 2] });
+  assert.deepEqual(look.snapshot(), view);
   assert.equal(look.summary().undo, 1);
   assert.equal(look.restore(view), false, 'the same again changes nothing');
   assert.equal(look.summary().undo, 1);
-  assert.equal(look.restore({ camera: null }), false, 'a view without hidden, off or isolated');
-  assert.equal(look.restore({ isolated: null }), true, 'isolated: null ends Isolate');
+  assert.equal(look.restore({ isolated: null }), true, 'nothing hidden, Isolate off');
   assert.deepEqual(look.snapshot(), { hidden: [], off: [], isolated: null });
+  look.undo();
+  assert.deepEqual(look.snapshot(), view, 'Undo brings the view back');
 });
 
 test('removing a File\'s Elements keeps the rest hidden by hand and drops the steps to undo', () => {
@@ -239,13 +240,13 @@ test('removing a File\'s Elements keeps the rest hidden by hand and drops the st
   look.hide([els[0], els[3]]);
   look.isolate([els[2], els[3]]);
   look.remove([els[2], els[3]]);
-  assert.deepEqual(look.snapshot(), { hidden: [0], off: [], isolated: null }, 'only removed Elements were isolated: Isolate ends');
+  assert.deepEqual(look.snapshot(), { hidden: [els[0]], off: [], isolated: null }, 'only removed Elements were isolated: Isolate ends');
   assert.equal(look.summary().undo, 0);
 
   const b = scene(3);
   b.look.isolate([b.els[0], b.els[1]]);
   b.look.remove([b.els[0]]);
-  assert.deepEqual(b.look.snapshot().isolated, [1]);
+  assert.deepEqual(b.look.snapshot().isolated, [b.els[1]]);
 
   const c = scene(2);
   c.look.isolate([]);

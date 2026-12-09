@@ -28,6 +28,7 @@ import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
 import { Look } from './look.js';
+import { elementKeys, fileOfKey } from './keys.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -201,9 +202,12 @@ const models = [];
  *   box0    world bounding box before any explode; center0 its centre; orig the node position
  *   offset  current explode offset (from -> to while animating)
  *   match   passes the filter. Hidden, Ghost or shown: look.of(e) (look.js)
+ *   i       its place in `elements` now (changes when a file is removed); key: its Element key
+ *           (keys.js), which saved views use
  */
 const elements = [];
 const byObject = new Map();
+const byKey = new Map();
 
 /** Puts a file's root where it belongs in the scene (its placement, manual rotation and move). */
 function placeModel(rec) {
@@ -269,6 +273,8 @@ async function loadModel(buf, meta = {}) {
     byObject.set(o, e);
   });
   rec.count = elements.length - rec.first;
+  const mine = elements.slice(rec.first);
+  elementKeys(rec.key, mine.map((e) => e.d)).forEach((k, n) => { mine[n].key = k; byKey.set(k, mine[n]); });
   const meshes = [];
   root.traverse((o) => { if (o.isMesh) meshes.push(o); });
   batches ??= new Batches(scene);
@@ -2543,14 +2549,18 @@ function modelsMeta() {
 
 // ---------- views: saved views, and the file that opens as it was left ----------
 // A view is everything the reader set up: camera, explode, filter, cube, colour, hide /
-// isolate, cuts, measurements, the selection and the quantities table. Elements are kept by
-// their index in this file's model. "Save file" writes a copy of the page with the views and
+// isolate, cuts, measurements, the selection and the quantities table. Elements are named by
+// their Element key (keys.js); an element a view names that is not in the scene is skipped.
+// Version 1 views (until 2026-12-09) named them by index; only pages saved by that viewer
+// have them, and they open with it. "Save file" writes a copy of the page with the views and
 // with the state as it is now, which the copy opens with (page.js).
-const VIEW_VERSION = 1;
+const VIEW_VERSION = 2;
 const views = { list: [], current: -1, dirty: false, savedAt: null, saving: false };
 
-const anchorOut = (a) => ({ i: a.e ? a.e.i : -1, p: a.local.toArray() });
-const anchorIn = (o) => ({ e: o.i >= 0 ? elements[o.i] ?? null : null, local: new THREE.Vector3().fromArray(o.p) });
+/** The elements a view names by key that are in the scene, in its order. */
+const fromKeys = (list) => (Array.isArray(list) ? list.map((k) => (typeof k === 'string' ? byKey.get(k) : null)).filter(Boolean) : []);
+const anchorOut = (a) => ({ k: a.e ? a.e.key : null, p: a.local.toArray() });
+const anchorIn = (o) => ({ e: typeof o.k === 'string' ? byKey.get(o.k) ?? null : null, local: new THREE.Vector3().fromArray(o.p) });
 
 function measureOut(item) {
   const out = { kind: item.kind, anchors: item.anchors.map(anchorOut) };
@@ -2589,13 +2599,15 @@ function captureState() {
     },
     ghostRest: look.ghostCube,
     colour: colour.field.trim() ? { field: colour.field.trim(), kind: colour.kind, colours: { ...pickedColours() } } : null,
-    ...look.snapshot(),
+    ...(({ hidden, off, isolated }) => ({
+      hidden: hidden.map((e) => e.key), off: off.map((e) => e.key), isolated: isolated && isolated.map((e) => e.key),
+    }))(look.snapshot()),
     cuts: {
       planes: cuts.items.map((i) => ({ base: i.base.toArray(), normal: i.normal.toArray(), offset: i.offset, size: i.size })),
       box: cuts.box ? { min: cuts.box.box.min.toArray(), max: cuts.box.box.max.toArray(), angle: cuts.box.angle } : null,
     },
     measures: measure ? measure.items.map(measureOut) : [],
-    selected: selected ? byObject.get(selected).i : null,
+    selected: selected ? byObject.get(selected).key : null,
     ...(models.length > 1 ? { files: { hidden: models.filter((r) => r.hidden).map((r) => r.key) } } : {}),
     ...(axes.items.some((a) => !a.on) ? { axes: { off: axes.items.filter((a) => !a.on).map((a) => a.key) } } : {}),
     qto: { open: !qtoEl.hidden, spec: JSON.parse(JSON.stringify(qto.spec)), scope: qto.scope },
@@ -2631,7 +2643,12 @@ function applyState(s, { animate = true } = {}) {
   }
   if (typeof s.ghostRest === 'boolean') look.setGhostCube(s.ghostRest);
   renderFilterMode();
-  look.restore(s);   // a step to undo only when the view changes what is hidden or isolated
+  if (s.hidden || s.off || 'isolated' in s) {
+    // isolated, but none of them in the scene: Isolate is off rather than everything hidden
+    const iso = Array.isArray(s.isolated) ? fromKeys(s.isolated) : null;
+    // a step to undo only when the view changes what is hidden or isolated
+    look.restore({ hidden: fromKeys(s.hidden), off: fromKeys(s.off), isolated: iso && (iso.length || !s.isolated.length) ? iso : null });
+  }
   applyFilter();
   if ('colour' in s) {
     colour.field = s.colour?.field ? String(s.colour.field) : '';
@@ -2700,7 +2717,7 @@ function applyState(s, { animate = true } = {}) {
   for (const a of axes.items) a.on = !axesOff.includes(a.key);
   axes.update();
   renderTree();
-  const e = Number.isInteger(s.selected) ? elements[s.selected] : null;
+  const e = typeof s.selected === 'string' ? byKey.get(s.selected) : null;
   if (e && look.of(e) === 'shown') select(e.obj);
   invalidate(2);
 }
@@ -2940,7 +2957,7 @@ function setMove(rec, move, deg = rec.rotate, pivot = rec.pivot) {
     const kept = measure.items.map(measureOut);
     for (const m of kept) {
       for (const a of m.anchors) {
-        if (a.i < rec.first || a.i >= end) continue;
+        if (fileOfKey(a.k) !== rec.key) continue;
         const p = new THREE.Vector3().fromArray(a.p);
         a.p = (turned ? p.applyMatrix4(change) : p.add(delta)).toArray();
       }
@@ -3017,24 +3034,20 @@ function pickMoveClick(ev) {
     (next.miss > 0.01 ? ': check the points (two different lengths?).' : '.'));
 }
 
-/** The state with element indexes as they are once elements first … first + count - 1 are gone. */
-function withoutRange(s, first, count) {
+/** The state without the elements of the file with entry `key` (taken out of the scene). */
+function withoutFile(s, key) {
   if (!s || typeof s !== 'object') return s;
-  const map = (i) => (i < first ? i : i < first + count ? -1 : i - count);
+  const theirs = (k) => fileOfKey(k) === key;
   const out = JSON.parse(JSON.stringify(s));
-  const list = (a) => (Array.isArray(a) ? a.map(map).filter((i) => i >= 0) : a);
+  const list = (a) => (Array.isArray(a) ? a.filter((k) => !theirs(k)) : a);
   out.hidden = list(out.hidden);
   out.off = list(out.off);
   if (Array.isArray(out.isolated)) {
     const kept = list(out.isolated);
     out.isolated = kept.length || !s.isolated.length ? kept : null;   // only the file's elements were isolated
   }
-  if (Number.isInteger(out.selected)) out.selected = map(out.selected) >= 0 ? map(out.selected) : null;
-  if (Array.isArray(out.measures)) {
-    out.measures = out.measures
-      .filter((m) => (m.anchors ?? []).every((a) => !Number.isInteger(a.i) || a.i < 0 || map(a.i) >= 0))
-      .map((m) => ({ ...m, anchors: m.anchors.map((a) => ({ ...a, i: Number.isInteger(a.i) && a.i >= 0 ? map(a.i) : -1 })) }));
-  }
+  if (theirs(out.selected)) out.selected = null;
+  if (Array.isArray(out.measures)) out.measures = out.measures.filter((m) => !(m.anchors ?? []).some((a) => theirs(a.k)));
   return out;
 }
 
@@ -3044,11 +3057,10 @@ function removeModel(rec) {
   endPickMove();
   select(null);
   clearMarks();
-  const { first, count } = rec;
-  const state = withoutRange(captureState(), first, count);
-  for (const v of views.list) v.state = withoutRange(v.state, first, count);
-  const gone = elements.splice(first, count);
-  for (const e of gone) byObject.delete(e.obj);
+  const state = withoutFile(captureState(), rec.key);
+  for (const v of views.list) v.state = withoutFile(v.state, rec.key);
+  const gone = elements.splice(rec.first, rec.count);
+  for (const e of gone) { byObject.delete(e.obj); byKey.delete(e.key); }
   elements.forEach((e, i) => { e.i = i; });
   batches.remove(gone.flatMap((e) => e.meshes));
   model.remove(rec.root);

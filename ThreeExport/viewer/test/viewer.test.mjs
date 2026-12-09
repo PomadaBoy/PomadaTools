@@ -1155,6 +1155,16 @@ test('Views: Save file writes a page that opens as it was left, with its views; 
   assert.equal(text.match(/<script id="ifc-engine-(js|wasm)"[^>]*>H4sI/g).length, 2, 'the IFC engine, once');
   assert.equal(text.match(/<script id="rte-views" type="application\/json">{/g).length, 1);
   assert.ok(text.startsWith('<!doctype html>'));
+  // views name elements by their Element key: the file's entry and the element's UniqueId
+  const open1 = '<script id="rte-views" type="application/json">';
+  const at = text.indexOf(`${open1}{`) + open1.length;   // the block, not the page's own code
+  const block = JSON.parse(text.slice(at, text.indexOf('</script>', at)));
+  assert.equal(block.version, 2);
+  const keys = new Set(data.map((d) => `m1/${d.uniqueId}`));
+  assert.ok(keys.has(block.start.selected), `the selected element by key: ${block.start.selected}`);
+  assert.ok(block.start.hidden.length === 1 && keys.has(block.start.hidden[0]), 'the hidden element by key');
+  assert.ok(block.start.measures.length && block.start.measures.every((m) => m.anchors.every((a) => a.k === null || keys.has(a.k))),
+    'measurements are anchored by key');
 
   // the copy opens as it was left, with the view listed and the Views card open
   const second = await open({ file: saved, init: noPicker });

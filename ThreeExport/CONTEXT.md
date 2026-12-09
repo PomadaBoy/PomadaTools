@@ -14,6 +14,10 @@ _Avoid_: model (for one file), document
 One Revit element or IFC product in a File. It is the thing that gets clicked, filtered, coloured and counted.
 _Avoid_: object, node, item
 
+**Element key**:
+The name that saved views and other saved data use for an Element. It is the File's entry in the page plus the Element's own ID: its Revit UniqueId (after the link instance, for an Element of a linked model) or its IFC GlobalId. The key stays the same when the File is replaced by a newer version.
+_Avoid_: index, element number, id
+
 **Zone**:
 A box, or a band between planes, that divides the Elements it crosses into Parts, like Revit's Parts.
 

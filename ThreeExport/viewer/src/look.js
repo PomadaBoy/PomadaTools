@@ -197,23 +197,20 @@ export class Look {
 
   // ---------- saved views ----------
 
-  /** What was hidden by hand, as a saved view keeps it: Element indexes, in the order they were added. */
+  /**
+   * What was hidden by hand, for a saved view: the Elements hidden by Hide, in unticked legend
+   * rows, and isolated (null when Isolate is off), each in the order they were added.
+   */
   snapshot() {
-    const ids = (set) => [...set].map((e) => e.i);
-    return { hidden: ids(this._hidden), off: ids(this._off), isolated: this._isolated ? ids(this._isolated) : null };
+    return { hidden: [...this._hidden], off: [...this._off], isolated: this._isolated ? [...this._isolated] : null };
   }
 
   /**
-   * Shows what a saved view hid by hand. Indexes outside the scene are dropped. A view without any
-   * of hidden, off or isolated changes nothing. One step to undo, only when something changes.
-   * Returns whether it changed.
+   * Shows what a saved view hid by hand: { hidden, off, isolated } as snapshot() gives them.
+   * One step to undo, only when something changes. Returns whether it changed.
    */
-  restore(s) {
-    if (!s || !(s.hidden || s.off || 'isolated' in s)) return false;
-    const pick = (list) => new Set((Array.isArray(list) ? list : [])
-      .filter((i) => Number.isInteger(i) && i >= 0 && i < this.elements.length)
-      .map((i) => this.elements[i]));
-    const next = { hidden: pick(s.hidden), off: pick(s.off), isolated: Array.isArray(s.isolated) ? pick(s.isolated) : null };
+  restore({ hidden = [], off = [], isolated = null }) {
+    const next = { hidden: new Set(hidden), off: new Set(off), isolated: isolated ? new Set(isolated) : null };
     const same = (x, y) => x === y || (!!x && !!y && x.size === y.size && [...x].every((e) => y.has(e)));
     if (same(this._hidden, next.hidden) && same(this._off, next.off) && same(this._isolated, next.isolated)) return false;
     this._remember();

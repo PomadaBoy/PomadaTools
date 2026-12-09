@@ -216,6 +216,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   Undo (50 steps), Show all, the visibility bar's counts, saved views' indexes, removing a File;
   what it draws: colour by parameter per mesh, Highlighted (only what changes is drawn again),
   a Ghost never Highlighted.
+- `viewer/test/keys.test.mjs`: Element keys (UniqueId, linked elements, GlobalId, no ID, IDs
+  met again, the same model in two files, keys kept by a newer version).
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
   and their errors), CSV for comma and point regions, and the .xlsx zip (CRCs, parts, cells).
@@ -265,13 +267,20 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 ## File format
 
 A page saved with **Save file** has its views in front of the model, in
-`<script id="rte-views" type="application/json">`: `{ version, savedAt, start, views: [{ name,
+`<script id="rte-views" type="application/json">`: `{ version: 2, savedAt, start, views: [{ name,
 state }] }`, where `start` is the state the page opens with. A state holds the camera
 (position and target, viewer metres), explode, the filter (search, rules, unticked checkboxes,
-mode), the cube, colour by (parameter, kind, picked colours as value -> #rrggbb), hidden / legend-unticked / isolated elements (their
-index in this file's model), the cuts (planes, the box in its own frame and its turn),
-measurements (points as element index + point as built), the selected element and the
+mode), the cube, colour by (parameter, kind, picked colours as value -> #rrggbb), hidden / legend-unticked / isolated elements, the cuts (planes, the box in its own frame and its turn),
+measurements (points as `{ k, p }`: element + point as built), the selected element and the
 Quantities table. The model in a saved page is the same .glb, packed again.
+
+Elements are named by their **Element key** (`viewer/src/keys.js`): the file's entry in the page
+and the element's own ID, `m1/<UniqueId>` for a Revit element, `m1/L<link instance id>/<UniqueId>`
+for an element of a linked model, `m1/<GlobalId>` for IFC, `m1/id:<number>` when it has no ID,
+and `#2`, `#3`… after an ID met again in the same file. An element a view names that is not in
+the scene is skipped; removing a file takes its elements out of the views. Pages saved by earlier builds
+(up to December 9, 2026) have `version: 1` views that name elements by their index across the files;
+they open with the viewer saved inside them.
 
 The .glb inside the page (gzip + base64 in `<script id="model-glb" data-encoding="gzip-base64">`)
 uses the prototype's layout: a root node with the export info in `extras`, one node per category,
@@ -307,9 +316,8 @@ after its first file was taken out; `move` is a file's manual move in metres, in
 survey coordinates when the file is placed by them, else in the scene's Revit axes; `rotate`
 (degrees, anticlockwise seen from above) and `pivot` (`[x, y]`, in the same coordinates) are
 there only for a rotated file: it turns about the vertical through `pivot`, then moves by
-`move`. A plain export (one file, not moved) has no block. In saved views and `start`, elements are counted across the
-files in their order (the second file's first element follows the first file's last), and
-`files: { hidden: [keys] }` lists the files hidden with their eye.
+`move`. A plain export (one file, not moved) has no block; its entry is `m1`. In saved views and
+`start`, `files: { hidden: [keys] }` lists the files hidden with their eye.
 
 **IFC models** use the same layout: a root node, one node per IFC class, one per element (an
 element made of several placed geometries has one child node per part). The root `extras` hold

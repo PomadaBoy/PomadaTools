@@ -12,6 +12,14 @@ version, December 2026, opens IFC files and our exports together:
 
 Decided to come after IFC, in this order unless something more urgent turns up:
 
+## Next: replace a file with a newer version
+
+- A Replace button on a file in the files panel: a newer export of the same model takes the
+  old one's place, and its saved views, hidden elements, measurements and (later) our own
+  parameters carry over to the elements that still exist.
+- Saved views name elements by Element keys (see CONTEXT.md) since December 9, 2026, which is
+  what makes this possible.
+
 ## 1. Clash check
 
 - Between two files (structure against architecture, a bridge against the terrain or a road),
@@ -37,8 +45,7 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   yes/no, a list of values.
 - They work like any other: Filter, Colour by, Quantities, the inspect panel; kept in Save
   file, and exported with the issues where it fits.
-- Needs elements named by stable keys (GlobalId, UniqueId) in saved views and saved data,
-  instead of the element indexes the views keep now. Old files keep opening.
+- Kept by Element key (see CONTEXT.md), like saved views since December 9, 2026.
 
 ## 4. Cutting elements into zones (like Revit Parts)
 
@@ -69,6 +76,10 @@ the saved page directly.
 - Older IFC4x1 / IFC4x2 alignments (`IfcAlignment2DHorizontal` …), if such files turn up.
 - Opening .ifc files from Explorer with PB Viewer (a file handler of the installed app):
   decided against for now.
+- Moving an old saved file onto the newest viewer with its views, through Add file or an
+  "Update this file" button. A saved page always opens with the viewer saved inside it, so
+  old files never break, but they don't get new features either. Views saved before Element
+  keys name elements by position, so they need a one-time conversion.
 - Found while planning the Look (see CONTEXT.md), left as they are for you to decide:
   - Ghosts can't be clicked. Revit lets you select halftone elements.
   - Undo covers Hide, Isolate and unticked legend rows, but not the filter or the colours.
