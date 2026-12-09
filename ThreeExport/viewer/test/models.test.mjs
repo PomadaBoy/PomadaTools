@@ -509,3 +509,98 @@ test('Remove a file: the others stay where they are, hidden elements and views f
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+/** The views block of a saved page. */
+function viewsBlock(file) {
+  const text = fs.readFileSync(file, 'utf8');
+  const tag = '<script id="rte-views" type="application/json">';
+  const at = text.indexOf(`${tag}{`) + tag.length;   // the block, not the page's own code
+  return JSON.parse(text.slice(at, text.indexOf('</script>', at)));
+}
+
+test('Remove a file: Undo and Put back bring it back as it was; views keep it, Save file writes only the files in the scene', async () => {
+  const east = glbWith((x) => { x.sharedCoordinates.origin[0] += 10; });
+  const { page, errors } = await open(twoModelPage('two-models-putback.html', east, meta));
+  const before = await els(page);
+  const roofs = before.filter((e) => e.model === 'm1' && e.category === 'Roofs').sort((p, q) => q.box[1][2] - p.box[1][2] || q.box[0][0] - p.box[0][0]);
+  // on the first file, with the second's eye off so a click can only hit it: a roof hidden by hand, a position marker on another
+  if (await page.isHidden('#files')) await page.click('#tb-files');
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  await page.mouse.click(...await page.evaluate((p) => window.viewer.project(p), centre(roofs[0].box)));
+  await page.click('#pk-hide');
+  await page.click('#tb-measure');
+  await page.click('#m-mode [data-mode="point"]');
+  await page.mouse.click(...await page.evaluate((p) => window.viewer.project(p), centre(roofs[1].box)));
+  await page.click('#tb-measure');
+  if (await page.isHidden('#files')) await page.click('#tb-files');   // Measure took its place
+  // the second file's eye stays off: it comes back with the first
+  const hidden = (await els(page)).filter((e) => !e.shown && e.model === 'm1').map((e) => e.key);
+  assert.equal(hidden.length, 1);
+  const marker = await page.evaluate(() => window.viewer.measures());
+  assert.equal(marker.length, 1);
+  await page.click('#tb-views');
+  await page.fill('#v-name', 'Both');
+  await page.press('#v-name', 'Enter');
+  const asWas = async () => {
+    const models = await page.evaluate(() => window.viewer.models());
+    assert.deepEqual(models.map((m) => [m.key, m.name, m.first, m.count, m.hidden]), [['m1', 'Bridge', 0, 305, false], ['m2', 'Bridge, 10 m east', 305, 305, true]]);
+    const now = await els(page);
+    assert.deepEqual(now.map((e) => e.key), before.map((e) => e.key), 'the same elements, in the same order');
+    for (const i of [0, 9, 304]) close(now[i].box[0], before[i].box[0], 1e-9, `element ${i} where it was`);
+    assert.deepEqual(now.filter((e) => !e.shown && e.model === 'm1').map((e) => e.key), hidden, 'the element hidden on it');
+    assert.deepEqual(await page.evaluate(() => window.viewer.measures()), marker, 'its position marker');
+    assert.deepEqual(await page.evaluate(() => window.viewer.removed()), []);
+    assert.equal(await page.locator('#fl-list li.out').count(), 0);
+  };
+  const takeOut = async () => {
+    await page.click(`${fileRow('m1')} [data-a="remove"]`);
+    assert.deepEqual((await page.evaluate(() => window.viewer.models())).map((m) => [m.key, m.first]), [['m2', 0]]);
+    assert.deepEqual(await page.evaluate(() => window.viewer.removed()), [{ key: 'm1', name: 'Bridge', at: 0 }]);
+    assert.deepEqual(await page.evaluate(() => window.viewer.measures()), [], 'its marker went with it');
+    assert.match(await page.textContent('#fl-note'), /^Took “Bridge” out of the scene\. Undo$/);
+    assert.match(await page.textContent('#fl-list li[data-out="m1"]'), /Bridge.*taken out · 305 elements.*Put back/);
+  };
+
+  await takeOut();
+  await page.click('#fl-note button');
+  await page.waitForFunction(() => window.viewer.models().length === 2);
+  await asWas();
+  await takeOut();
+  await page.click('#fl-list li[data-out="m1"] [data-a="putback"]');
+  await page.waitForFunction(() => window.viewer.models().length === 2);
+  await asWas();
+  assert.equal(await page.textContent('#fl-note'), 'Put “Bridge” back.');
+
+  // a file added while one is out gets a new entry: the one taken out keeps its own
+  await page.click(`${fileRow('m1')} [data-a="remove"]`);
+  await page.evaluate(async (b64) => {
+    const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+    const dt = new DataTransfer();
+    dt.items.add(new File([bytes], 'west.glb'));
+    window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, cancelable: true }));
+  }, glbWith((x) => { x.sharedCoordinates.origin[0] -= 20; }).toString('base64'));
+  await page.waitForFunction(() => window.viewer.models().length === 2);
+  assert.deepEqual((await page.evaluate(() => window.viewer.models())).map((m) => m.key), ['m2', 'm3']);
+
+  // saved with the first file out: the view and the start have only the files in the scene
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
+  const saved = path.join(out, 'two-models-putback-saved.html');
+  await dl.saveAs(saved);
+  await page.waitForFunction(() => /^Saved at/.test(document.querySelector('#v-note').textContent));
+  const block = viewsBlock(saved);
+  const files = (s) => [...new Set([...s.hidden, ...s.off, ...(s.isolated ?? []), ...s.measures.flatMap((m) => m.anchors.map((a) => a.k)), s.selected]
+    .filter(Boolean).map((k) => k.split('/')[0]))];
+  assert.deepEqual(files(block.views[0].state), [], 'the view loses the first file\'s hidden element and marker');
+  assert.deepEqual(block.views[0].state.files.hidden, ['m2']);
+  // in this page the view still has them: put back, it hides the element again
+  await page.click('#fl-list li[data-out="m1"] [data-a="putback"]');
+  await page.waitForFunction(() => window.viewer.models().length === 3);
+  await page.click('#v-home');
+  assert.ok((await els(page)).filter((e) => e.model !== 'm2').every((e) => e.shown), 'all shown but the file with its eye off');
+  await page.click('#v-list [data-a="go"]');
+  assert.deepEqual((await els(page)).filter((e) => !e.shown && e.model === 'm1').map((e) => e.key), hidden);
+  assert.equal((await page.evaluate(() => window.viewer.measures())).length, 1);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

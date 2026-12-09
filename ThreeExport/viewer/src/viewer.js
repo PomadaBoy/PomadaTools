@@ -194,6 +194,11 @@ let modelRadius = 1;     // bounding radius: the largest explode displacement
  *   inverse     placement's 3×3 inverse: explode offsets are in the scene's frame
  */
 const models = [];
+/**
+ * Files taken out of the scene, which can be put back until the page closes, oldest first:
+ * what putBack needs to bring one back as it was (removeModel).
+ */
+const removedFiles = [];
 
 /**
  * One record per Revit element, independent of how it is drawn:
@@ -220,21 +225,33 @@ function placeModel(rec) {
   axes.follow(rec);
 }
 
+/** A file's glTF scene from its .glb. */
+const parseModel = async (buf) => (await new GLTFLoader().parseAsync(buf, '')).scene;
+/** The element nodes' metadata of a parsed file, in the order loadModel takes them. */
+function elementData(root) {
+  const out = [];
+  root.traverse((o) => { if (o.userData?.id && o.userData?.category) out.push(o.userData); });
+  return out;
+}
+
 /**
  * Adds a file to the scene: its elements go to the end of `elements`, its meshes into new
- * batches. meta: { key, name, move } from the page's files' block. The first file sets the
+ * batches. meta: { key, name, move, rotate, pivot } from the page's files' block, or of a file
+ * put back (scene: it set the scene's frame, and does again). The first file sets the
  * scene's frame unless the page brings one (a saved page whose first file was removed).
+ * root: the .glb already parsed (parseModel).
  */
-async function loadModel(buf, meta = {}) {
-  const gltf = await new GLTFLoader().parseAsync(buf, '');
-  const root = gltf.scene;
+async function loadModel(buf, meta = {}, root = null) {
+  root ??= await parseModel(buf);
   const info = root.children[0]?.userData ?? {};
   if (!model) {
     model = new THREE.Group();
     model.name = 'models';
     docInfo = savedModels?.scene && typeof savedModels.scene === 'object' ? savedModels.scene : info;
   }
-  const taken = models.map((r) => r.key);
+  if (meta.scene) docInfo = info;   // the same numbers: the files already placed stay where they are
+  // a file taken out keeps its entry while it can be put back
+  const taken = [...models.map((r) => r.key), ...removedFiles.map((f) => f.key)];
   const key = typeof meta.key === 'string' && meta.key && !taken.includes(meta.key) ? meta.key : newKey(taken);
   const move = Array.isArray(meta.move) && meta.move.length === 3 && meta.move.every(Number.isFinite) ? meta.move : [0, 0, 0];
   // a rotation needs the line it turns about
@@ -253,7 +270,7 @@ async function loadModel(buf, meta = {}) {
   // type parameters are stored once per type (root "types"); elements name theirs by typeRef
   const types = info.types ?? null;
   root.traverse((o) => {
-    if (!(o.userData?.id && o.userData?.category)) return;
+    if (!(o.userData?.id && o.userData?.category)) return;   // (as elementData)
     const t = types && o.userData.typeRef != null ? types[o.userData.typeRef] : null;
     if (t && !o.userData.typeParams) {
       o.userData.typeParams = t.params ?? {};
@@ -458,9 +475,11 @@ function fillHeader(info, size) {
   for (const e of elements) counts[e.d.category] = (counts[e.d.category] ?? 0) + 1;
   const m = (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
   const ifc = /^ifc$/i.test(models[0]?.info.source ?? '');
+  // one file: its own view and date (a newer version keeps the scene's frame, not its date)
+  const own = models[0]?.info ?? info;
   const what = many ? `${models.length} files`
-    : ifc ? `${models[0].info.schema ?? 'IFC'}${models[0].info.application ? ` from ${models[0].info.application}` : ''}`
-      : `Revit view "${info.view ?? '?'}" · exported ${info.exportedAt ?? '?'}`;
+    : ifc ? `${own.schema ?? 'IFC'}${own.application ? ` from ${own.application}` : ''}`
+      : `Revit view "${own.view ?? '?'}" · exported ${own.exportedAt ?? '?'}`;
   $('#doc-meta').textContent = `${what} · ${m(size.x)} × ${m(size.z)} m in plan, ${m(size.y)} m high`;
   $('#doc-cats').textContent = `${elements.length} elements: ` + Object.entries(counts)
     .sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${n}`).join(' · ');
@@ -2789,7 +2808,12 @@ async function saveWithViews() {
   views.saving = true;
   renderViews();
   try {
-    const data = { version: VIEW_VERSION, savedAt: new Date().toISOString(), start: captureState(), views: views.list };
+    // only the files in the scene: views here keep a file taken out, the saved page does not have it
+    const present = new Set(models.map((r) => r.key));
+    const data = {
+      version: VIEW_VERSION, savedAt: new Date().toISOString(), start: captureState(),
+      views: views.list.map((v) => ({ ...v, state: onlyFiles(v.state, present) })),
+    };
     const list = [];
     for (const r of models) list.push({ key: r.key, base64: await gzipBase64(r.bytes) });
     const meta = modelsMeta();
@@ -2903,7 +2927,12 @@ function renderFiles() {
       `<button type="button" class="icon" data-a="move" aria-expanded="${moveOpen === r.key}" title="Move this file">${ICONS.move}</button>` +
       (many ? `<button type="button" class="icon" data-a="remove" title="Take this file out of the scene" aria-label="Remove ${esc(r.name)}">×</button>` : '') +
       `</div>${row}</li>`;
-  }).join('');
+  }).join('') +
+    // taken out: can be put back until the page closes
+    removedFiles.map((f) => `<li data-out="${esc(f.key)}" class="out"><div class="fl-row">` +
+      `<div class="fl-text"><span class="fl-name" title="${esc(f.name)}">${esc(f.name)}</span>` +
+      `<span class="fl-sum">taken out · ${f.count} elements</span></div>` +
+      `<button type="button" class="ghost" data-a="putback" title="Bring it back as it was">Put back</button></div></li>`).join('');
 }
 
 /** The scene's survey (or own Z-up) coordinates of a viewer point: where a move is measured. */
@@ -3034,52 +3063,181 @@ function pickMoveClick(ev) {
     (next.miss > 0.01 ? ': check the points (two different lengths?).' : '.'));
 }
 
-/** The state without the elements of the file with entry `key` (taken out of the scene). */
-function withoutFile(s, key) {
+/**
+ * A saved state with only the files in `present` (their entries): the elements, measurements,
+ * hidden files and axes of the others left out. Views keep a file taken out while it can be
+ * put back; Save file writes only the files in the scene.
+ */
+function onlyFiles(s, present) {
   if (!s || typeof s !== 'object') return s;
-  const theirs = (k) => fileOfKey(k) === key;
+  const absent = (k) => { const f = fileOfKey(k); return f !== null && !present.has(f); };
   const out = JSON.parse(JSON.stringify(s));
-  const list = (a) => (Array.isArray(a) ? a.filter((k) => !theirs(k)) : a);
+  const list = (a) => (Array.isArray(a) ? a.filter((k) => !absent(k)) : a);
   out.hidden = list(out.hidden);
   out.off = list(out.off);
   if (Array.isArray(out.isolated)) {
     const kept = list(out.isolated);
-    out.isolated = kept.length || !s.isolated.length ? kept : null;   // only the file's elements were isolated
+    out.isolated = kept.length || !s.isolated.length ? kept : null;   // only absent files' elements were isolated
   }
-  if (theirs(out.selected)) out.selected = null;
-  if (Array.isArray(out.measures)) out.measures = out.measures.filter((m) => !(m.anchors ?? []).some((a) => theirs(a.k)));
+  if (absent(out.selected)) out.selected = null;
+  if (Array.isArray(out.measures)) out.measures = out.measures.filter((m) => !(m.anchors ?? []).some((a) => absent(a.k)));
+  if (Array.isArray(out.files?.hidden)) out.files.hidden = out.files.hidden.filter((k) => present.has(k));
+  if (Array.isArray(out.axes?.off)) out.axes.off = out.axes.off.filter((k) => present.has(String(k).split(':')[0]));
   return out;
 }
 
-/** Takes a file out of the scene. Views keep what they can; the scene keeps its frame. */
+/** After files came, went or changed: everything that follows the elements in the scene. fresh: elements new to it. */
+function filesChanged(fresh = []) {
+  model.updateMatrixWorld(true);
+  sceneChanged();
+  refreshFilterData();
+  rebuildTree();
+  applyFilter();
+  if (colour.field.trim()) applyColour();
+  if (explode.f > 0) updateExplode(false);
+  views.dirty = true;
+  renderFiles();
+  renderViews();
+  // the spatial index and lighter versions for the new meshes, while the browser is idle
+  if (fresh.length) buildBoundsTrees(() => buildLods(fresh), fresh);
+}
+
+/** `first` of every file and `i` of every element, after files came or went. */
+function renumber() {
+  let at = 0;
+  for (const r of models) { r.first = at; at += r.count; }
+  elements.forEach((e, i) => { e.i = i; });
+}
+
+/** The elements of a file, in its order. */
+const elementsOf = (rec) => elements.slice(rec.first, rec.first + rec.count);
+
+/** Puts a file at place `at` in the list (its elements follow: each file's are together, in list order). */
+function moveTo(rec, at) {
+  const own = new Map(models.map((r) => [r, elementsOf(r)]));
+  models.splice(models.indexOf(rec), 1);
+  models.splice(Math.min(at, models.length), 0, rec);
+  elements.length = 0;
+  for (const r of models) for (const e of own.get(r)) elements.push(e);
+  renumber();
+}
+
+/**
+ * Takes a file's elements, meshes and axes out of the scene, and the file out of the list:
+ * where it was in the list. What was hidden by hand on the others stays; no steps back (look.js).
+ */
+function takeOut(rec) {
+  const gone = elements.splice(rec.first, rec.count);
+  for (const e of gone) { byObject.delete(e.obj); byKey.delete(e.key); }
+  batches.remove(gone.flatMap((e) => e.meshes));
+  model.remove(rec.root);
+  axes.remove(rec);
+  const at = models.indexOf(rec);
+  models.splice(at, 1);
+  renumber();
+  if (moveOpen === rec.key) moveOpen = null;
+  look.remove(gone);
+  return at;
+}
+
+/**
+ * What was set up on a file's elements, by key, to bring it back with: hidden by hand, in
+ * unticked legend rows, isolated (alone: only its elements were, so Isolate ends without
+ * them), and its axes switched off.
+ */
+function setupOf(rec) {
+  const mine = (e) => e.model === rec;
+  const { hidden, off, isolated } = look.snapshot();
+  return {
+    hidden: hidden.filter(mine).map((e) => e.key),
+    off: off.filter(mine).map((e) => e.key),
+    isolated: (isolated ?? []).filter(mine).map((e) => e.key),
+    alone: !!isolated?.length && isolated.every(mine),
+    axesOff: axes.of(rec).filter((a) => !a.on).map((a) => a.key),
+  };
+}
+
+/** Gives a file's elements (and axes) what setupOf took. Its isolated ones join Isolate if it is on, or was ended by them going. */
+function giveSetup(set) {
+  const iso = look.summary().isolated !== null || set.alone ? fromKeys(set.isolated) : [];
+  look.admit({ hidden: fromKeys(set.hidden), off: fromKeys(set.off), isolated: iso });
+  for (const a of axes.items) if (set.axesOff.includes(a.key)) a.on = false;
+}
+
+/** Measurements as saved data, split: those on the file with entry `key`, and the rest. */
+function measuresBy(key) {
+  const all = measure ? measure.items.map(measureOut) : [];
+  const on = (m) => m.anchors.some((a) => fileOfKey(a.k) === key);
+  return { theirs: all.filter(on), rest: all.filter((m) => !on(m)) };
+}
+
+/** Shows `list` (saved measurements) in place of those shown now. */
+function setMeasures(list) {
+  if (!measure) return;
+  if (mState.first) { mState.first = null; measure.preview(null); syncMeasure(); }
+  measure.clear();
+  for (const m of list) measureIn(m);
+  renderMeasures();
+}
+
+/** A line in the files card, with a link that takes back what it says (`undo`: what the link does). */
+function noteWithUndo(text, undo) {
+  filesNote.textContent = `${text} `;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'link';
+  b.textContent = 'Undo';
+  b.addEventListener('click', undo, { once: true });
+  filesNote.appendChild(b);
+}
+
+/**
+ * Takes a file out of the scene; it can be put back as it was until the page closes. Views
+ * keep its elements; the scene keeps its frame. The steps of Ctrl+Z are dropped.
+ */
 function removeModel(rec) {
   if (models.length < 2) return;
   endPickMove();
   select(null);
   clearMarks();
-  const state = withoutFile(captureState(), rec.key);
-  for (const v of views.list) v.state = withoutFile(v.state, rec.key);
-  const gone = elements.splice(rec.first, rec.count);
-  for (const e of gone) { byObject.delete(e.obj); byKey.delete(e.key); }
-  elements.forEach((e, i) => { e.i = i; });
-  batches.remove(gone.flatMap((e) => e.meshes));
-  model.remove(rec.root);
-  axes.remove(rec);
-  models.splice(models.indexOf(rec), 1);
-  let at = 0;
-  for (const r of models) { r.first = at; at += r.count; }
-  if (moveOpen === rec.key) moveOpen = null;
-  look.remove(gone);   // the other files keep what was hidden by hand; no steps back
-  measure?.clear();
-  sceneChanged();
-  refreshFilterData();
-  rebuildTree();
-  applyState(state, { animate: false });
-  views.dirty = true;
-  renderFiles();
-  renderViews();
-  filesNote.textContent = `Took “${rec.name}” out of the scene.`;
+  const setup = setupOf(rec);
+  const { theirs, rest } = measuresBy(rec.key);
+  const at = takeOut(rec);
+  setMeasures(rest);
+  removedFiles.push({
+    key: rec.key, name: rec.name, bytes: rec.bytes, count: rec.count, at, scene: rec.info === docInfo,
+    move: rec.move, rotate: rec.rotate, pivot: rec.pivot, hidden: !!rec.hidden, previous: rec.previous ?? null,
+    setup, measures: theirs,
+  });
+  filesChanged();
+  noteWithUndo(`Took “${rec.name}” out of the scene.`, () => putBack(rec.key));
 }
+
+/** Brings back a file taken out, as it was: its place in the list, name, move, eye, what was hidden on it, its measurements. */
+async function putBack(key) {
+  const i = removedFiles.findIndex((f) => f.key === key);
+  if (i < 0) return;
+  const [f] = removedFiles.splice(i, 1);
+  endPickMove();
+  filesNote.textContent = `Putting back “${f.name}”…`;
+  let rec;
+  try {
+    rec = await loadModel(f.bytes, { key: f.key, name: f.name, move: f.move, rotate: f.rotate, pivot: f.pivot, scene: f.scene });
+  } catch (err) {
+    console.warn(err);
+    removedFiles.splice(i, 0, f);
+    filesNote.textContent = `Could not put back “${f.name}”: ${err?.message ?? err}`;
+    return;
+  }
+  rec.hidden = f.hidden;
+  rec.previous = f.previous;
+  moveTo(rec, f.at);
+  giveSetup(f.setup);
+  setMeasures([...(measure ? measure.items.map(measureOut) : []), ...f.measures]);
+  filesChanged(elementsOf(rec));
+  filesNote.textContent = `Put “${f.name}” back.`;
+}
+
 
 /** Models of an export or saved page (.html): its model elements, gzip + base64 or plain base64. */
 async function pageModels(text, base) {
@@ -3133,19 +3291,8 @@ async function addFiles(files) {
     }
   }
   if (added.length) {
-    model.updateMatrixWorld(true);
-    sceneChanged();
-    refreshFilterData();
-    rebuildTree();
-    applyFilter();
-    if (colour.field.trim()) applyColour();
-    if (explode.f > 0) updateExplode(false);
-    views.dirty = true;
-    renderViews();
+    filesChanged(added.flatMap(elementsOf));
     fit(model);
-    // the spatial index and lighter versions for the new files' meshes, while the browser is idle
-    const fresh = added.flatMap((r) => elements.slice(r.first, r.first + r.count));
-    buildBoundsTrees(() => buildLods(fresh), fresh);
   }
   renderFiles();
   const ok = added.length ? `Added ${added.map((r) => `“${r.name}”`).join(', ')}.` : '';
@@ -3350,6 +3497,7 @@ function setupFiles() {
   $('#fl-close').addEventListener('click', () => togglePanel($('#tb-files'), $('#files'), false));
   $('#fl-list').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-a]');
+    if (b?.dataset.a === 'putback') { putBack(b.closest('li[data-out]')?.dataset.out); return; }
     const rec = b && fileOf(b.closest('li[data-key]')?.dataset.key);
     if (!rec) return;
     const a = b.dataset.a;
@@ -3511,8 +3659,10 @@ window.viewer = {
   /** The loaded files, in scene order: key, name, how placed, their elements, placement matrix. */
   models: () => models.map((r) => ({
     key: r.key, name: r.name, source: r.source, placedBy: r.placedBy, move: [...r.move], rotate: r.rotate, pivot: r.pivot && [...r.pivot],
-    first: r.first, count: r.count, matrix: r.root.matrix.toArray(),
+    first: r.first, count: r.count, matrix: r.root.matrix.toArray(), hidden: !!r.hidden, previous: r.previous?.name ?? null,
   })),
+  /** Files taken out that can be put back: key, name, where they were in the list. */
+  removed: () => removedFiles.map((f) => ({ key: f.key, name: f.name, at: f.at })),
   /** The alignment axes: name, stations, the labels and how many show. */
   axes: () => axes.list(),
   /** The model tree, depth first: key, label, kind, level, element count, open. */
@@ -3526,7 +3676,7 @@ window.viewer = {
     return out;
   },
   elements: () => elements.map((e) => ({
-    id: e.d.id, model: e.model.key, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: look.of(e) !== 'hidden', ghost: look.of(e) === 'ghost',
+    id: e.d.id, key: e.key, model: e.model.key, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: look.of(e) !== 'hidden', ghost: look.of(e) === 'ghost',
     position: e.obj.position.toArray(), original: e.orig.toArray(),
     tones: colour.scheme ? [...new Set(e.meshes.map((m) => (colour.byMesh ? meshTone.get(m) : e.tone)))] : null,
     // the colours drawn now (sRGB hex), one per mesh, before the Highlighted tint

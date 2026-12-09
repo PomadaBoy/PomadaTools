@@ -236,4 +236,20 @@ export class Look {
     if (wasIsolated && !this._isolated.size) this._isolated = null;
     this._undo.length = 0;
   }
+
+  /**
+   * Elements come into the scene with what was hidden by hand on them (a File put back, or
+   * replaced by a newer version): { hidden, off, isolated } as Elements. Isolated ones join
+   * Isolate, or start it when it is off; none: Isolate stays as it is. Like remove, no step to
+   * undo: the steps to undo are dropped.
+   */
+  admit({ hidden = [], off = [], isolated = [] }) {
+    for (const e of hidden) this._hidden.add(e);
+    for (const e of off) this._off.add(e);
+    if (isolated.length) {
+      this._isolated ??= new Set();
+      for (const e of isolated) this._isolated.add(e);
+    }
+    this._undo.length = 0;
+  }
 }

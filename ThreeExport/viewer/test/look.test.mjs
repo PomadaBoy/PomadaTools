@@ -254,6 +254,24 @@ test('removing a File\'s Elements keeps the rest hidden by hand and drops the st
   assert.deepEqual(c.look.snapshot().isolated, [], 'an empty Isolate stays');
 });
 
+test('Elements come back with what was hidden on them: isolated ones join Isolate or start it; no step to undo', () => {
+  const { els, look } = scene(5);
+  look.isolate([els[0], els[1]]);
+  look.hide([els[0]]);
+  look.admit({ hidden: [els[2]], off: [els[3]], isolated: [els[4]] });
+  assert.deepEqual(look.snapshot(), { hidden: [els[0], els[2]], off: [els[3]], isolated: [els[0], els[1], els[4]] });
+  assert.equal(look.summary().undo, 0);
+  look.refresh();
+  assert.deepEqual(looks(look, els), ['hidden', 'shown', 'hidden', 'hidden', 'shown']);
+
+  const b = scene(2);
+  b.look.admit({ isolated: [b.els[1]] });
+  assert.deepEqual(b.look.snapshot().isolated, [b.els[1]], 'Isolate was off: it starts with them');
+  const c = scene(2);
+  c.look.admit({ hidden: [c.els[0]], isolated: [] });
+  assert.equal(c.look.snapshot().isolated, null, 'none isolated: Isolate stays off');
+});
+
 test('an Element added after the last refresh is shown until the next one', () => {
   const { els, look } = scene(1);
   look.isolate([els[0]]);
