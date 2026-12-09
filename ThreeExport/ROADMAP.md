@@ -86,6 +86,14 @@ the saved page directly.
 
 ## Smaller things noted on the way
 
+- Less memory, next steps (December 9, 2026: the .glb is kept gzipped and Ghosts need no copy,
+  which took a 282 MB IFC from 694 to 433 MB):
+  - The shapes used for clicking and measuring could share the drawn copy's memory (about
+    90 MB more on that IFC); it ties clicking to three.js internals and to the lighter
+    versions, so it waits until memory is a problem again.
+  - Element data is held more than once: as text in the .glb (43 MB on that IFC), as the
+    parameters read from it, and as search text built at load (20 MB), which could be built on
+    the first search instead.
 - Smaller saved files for phones without changing the geometry (positions stored as integers
   in their element's frame, normals rebuilt from flat faces), so a big converted IFC opens on a
   phone.

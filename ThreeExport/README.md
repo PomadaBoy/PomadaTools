@@ -80,6 +80,10 @@ All elements are drawn in a few batched draw calls (a 28,000-element steel hall:
 far away (also parts repeated thousands of times): at most 5 mm, 5 cm or 50 cm from the real surface, used only where that is under a
 pixel on screen. Clicking, snapping and measuring always use the full geometry, so measured
 values never change. A spatial index makes clicks take a few milliseconds on any model.
+Ghosts are drawn from the same batches in a second pass, so they need no memory of their own,
+and each file's .glb is kept gzipped (for Save file, Download .glb, Undo and Put back): a
+282 MB IFC with Ghosts on went from 694 to 433 MB of page memory, and from 248 to 125 MB on the
+graphics card.
 
 On the test bridge in software rendering (like a slow PC), orbiting went from 199 to 25 ms
 a frame, with rebar from 579 to 43 ms.
@@ -243,7 +247,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   folding model information, closing the details sheet with ×, a swipe and Back), drawing only
   on changes, views (saved, shown again, Whole model, Update, Delete) and Save file (the copy
   opens as it was left with its views, saving that copy again keeps them, the .glb inside is
-  byte for byte the same), the batches following selection / hide / ghost, the same hits with and without
+  byte for byte the same), the batches following selection / hide / ghost (a Ghost plain grey whatever its colour),
+  memory (the .glb kept gzipped, no copy for Ghosts, Download .glb the exported bytes), the same hits with and without
   the spatial index and the lighter versions, and measuring 1234.5 mm and 16 mm 20 km out.
 - `viewer/test/models.test.mjs`: placing files by survey or their own coordinates (millions of
   metres out and turned, to well under a micrometre), two files in one page (filter, colour,

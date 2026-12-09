@@ -41,7 +41,7 @@ const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').match
 // ---------- renderer / scene ----------
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-renderer.info.autoReset = false;   // a frame is two passes (model, overlay): counted together
+renderer.info.autoReset = false;   // a frame is two or three passes (model, Ghosts, overlay): counted together
 let framesDrawn = 0;
 
 // Frames are drawn only when something changed: a still model costs nothing (on a slow PC a
@@ -3541,6 +3541,7 @@ renderer.setAnimationLoop((t) => {
   renderer.clippingPlanes = cuts.planes;
   renderer.render(scene, camera);
   renderer.autoClear = false;
+  batches?.drawGhosts(renderer, camera);
   renderer.clippingPlanes = noPlanes;
   renderer.render(overlay, camera);
   renderer.autoClear = true;
@@ -3556,9 +3557,9 @@ window.viewer = {
   /**
    * The copies of the files' shapes in memory, in bytes: kept (the files' .glb as kept for Save
    * file and Download .glb; gzip: all of them gzipped), shapes (read from them, for clicking,
-   * measuring and the spatial index), drawn and ghost (the batches: the drawn copy, a copy for
-   * Ghosts; each also on the graphics card), index (the spatial index), held (the .glb of
-   * versions and files kept for Undo and Put back).
+   * measuring and the spatial index), drawn (the batches, also on the graphics card), ghost
+   * (a copy for Ghosts: none, they are drawn from the batches), index (the spatial index),
+   * held (the .glb of versions and files kept for Undo and Put back).
    */
   async memory() {
     const seen = new Set();

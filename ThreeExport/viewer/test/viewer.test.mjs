@@ -1947,11 +1947,20 @@ test('batches: the drawn model follows selection, hide, show all and ghost', asy
   await page.fill('#f-search', '');
   await page.waitForTimeout(400);
   assert.ok((await spot()).equals(plain), 'not ghosted any more');
+  // coloured by type, then a Ghost: plain grey all the same (not its colour)
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Type"]');
+  await page.click('#c-close');
+  assert.ok(!(await spot()).equals(plain), 'coloured by type');
+  if (await page.isHidden('#filter')) await page.click('#tb-filter');
+  await page.fill('#f-search', 'Roofs');
+  await page.waitForTimeout(400);
+  assert.ok((await spot()).equals(ghosted), 'a Ghost is not coloured');
   assert.deepEqual(errors(), []);
   await page.close();
 });
 
-test('memory: the .glb is kept gzipped; Download .glb gives the same bytes', async () => {
+test('memory: the .glb is kept gzipped; Ghosts need no copy of their own; Download .glb gives the same bytes', async () => {
   const { page, errors } = await open();
   const m = await page.evaluate(() => window.viewer.memory());
   assert.ok(m.shapes > 0 && m.drawn > 0, 'the shapes are read and drawn');
@@ -1963,6 +1972,7 @@ test('memory: the .glb is kept gzipped; Download .glb gives the same bytes', asy
   await page.click('#f-mode button[data-mode="ghost"]');
   await page.fill('#f-search', 'Roofs');
   await page.waitForFunction(() => window.viewer.elements().some((e) => e.ghost));
+  assert.equal((await page.evaluate(() => window.viewer.memory())).ghost, 0, 'Ghosts are drawn from the drawn copy');
   // Download .glb unpacks it: the same bytes as exported
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#tb-download')]);
   assert.deepEqual(fs.readFileSync(await download.path()), glb);

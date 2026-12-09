@@ -6,6 +6,9 @@
 // itself. Instead every mesh is an instance in a batch. draw() is the Look's draw adapter
 // (look.js): it sets a mesh's instance to what the Look decided (shown or not, its colour,
 // Ghost, Highlighted). move() follows where the mesh is (explode moves the meshes).
+//
+// Ghosts have no copy of their own: drawGhosts() draws the same batches a second time, faint
+// grey, with only their Ghost instances shown.
 import * as THREE from 'three';
 
 const HIGHLIGHT = new THREE.Color(0x1f6feb);
@@ -27,15 +30,19 @@ function batchable(geometry) {
 }
 
 export class Batches {
-  /**
-   * scene: where the batches are added. A Ghost is drawn faint in a separate batch, made the
-   * first time something is a Ghost.
-   */
+  /** scene: where the batches are added (with the lights, and nothing else). */
   constructor(scene, { maxVertices = 4_000_000 } = {}) {
     this.scene = scene;
     this.maxVertices = maxVertices;
     this.slots = new Map();        // mesh -> { batch, id, visible, ghost, small }
-    this.ghostSlots = null;        // mesh -> { batch, id }, once something is ghosted
+    this.ghostMaterial = new THREE.MeshStandardMaterial({
+      color: GHOST_COLOUR, transparent: true, opacity: GHOST_OPACITY, depthWrite: false, side: THREE.DoubleSide,
+    });
+    this.ghostMaterial.name = 'batch ghost';
+    // plain grey: not the instances' own colours (colour by parameter, Highlighted)
+    this.ghostMaterial.onBeforeCompile = (shader) => {
+      shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', '');
+    };
     this.meshes = [];
     this.batches = [];
     this.skipping = false;
@@ -49,7 +56,6 @@ export class Batches {
    */
   build(meshes) {
     for (const m of meshes) this.meshes.push(m);
-    if (this.ghostSlots) this._fillGhost(meshes);
     const groups = new Map();
     for (const m of meshes) {
       const mat = m.material;
@@ -116,33 +122,34 @@ export class Batches {
     return g;
   }
 
-  _buildGhost() {
-    this.ghostSlots = new Map();
-    this._fillGhost(this.meshes);
-  }
-
-  _fillGhost(meshes) {
-    const material = new THREE.MeshStandardMaterial({
-      color: GHOST_COLOUR, transparent: true, opacity: GHOST_OPACITY, depthWrite: false, side: THREE.DoubleSide,
-    });
-    material.name = 'batch ghost';
-    for (const batch of this._fill(meshes, material, (m, slot) => {
-      slot.batch.setVisibleAt(slot.id, false);
-      this.ghostSlots.set(m, slot);
-    })) {
-      batch.sortObjects = false;
-      this.batches.push(batch);
-    }
-  }
-
-  _apply(m, s) {
+  /** Shown in the scene: visible, not a Ghost, not left out while moving. */
+  _apply(s) {
     s.batch.setVisibleAt(s.id, s.visible && !s.ghost && !s.small);
-    const g = this.ghostSlots?.get(m);
-    if (g) g.batch.setVisibleAt(g.id, s.visible && s.ghost && !s.small);
+  }
+
+  /** Drawn in the Ghost pass. */
+  static _ghostly(s) { return s.visible && s.ghost && !s.small; }
+
+  /**
+   * Draws the Ghosts, after the scene was drawn (renderer.autoClear off): the batches that have
+   * any, again, faint grey, with only their Ghost instances shown; then as they were. False when
+   * there is none.
+   */
+  drawGhosts(renderer, camera) {
+    const ghostly = new Set();
+    for (const s of this.slots.values()) if (Batches._ghostly(s)) ghostly.add(s.batch);
+    if (!ghostly.size) return false;
+    const was = this.batches.map((b) => [b, b.material, b.visible]);
+    for (const b of this.batches) { b.visible = ghostly.has(b); b.material = this.ghostMaterial; }
+    for (const s of this.slots.values()) if (ghostly.has(s.batch)) s.batch.setVisibleAt(s.id, Batches._ghostly(s));
+    renderer.render(this.scene, camera);
+    for (const s of this.slots.values()) if (ghostly.has(s.batch)) this._apply(s);
+    for (const [b, material, visible] of was) { b.material = material; b.visible = visible; }
+    return true;
   }
 
   /**
-   * Draws a mesh as the Look decided. visible: shown at all; ghost: faint, in the ghost batch;
+   * Draws a mesh as the Look decided. visible: shown at all; ghost: faint, in the Ghost pass;
    * colour: '#rrggbb', or null for the colour of the mesh's own material; highlighted: tinted blue.
    */
   draw(m, { visible, ghost, colour, highlighted }) {
@@ -150,13 +157,12 @@ export class Batches {
     if (!s) return;
     s.visible = visible;
     s.ghost = ghost;
-    if (s.ghost && !this.ghostSlots) this._buildGhost();
     if (!s.ghost) {
       if (colour) _color.set(colour); else _color.copy(m.material.color);
       if (highlighted) _color.lerp(HIGHLIGHT, 0.5);
       s.batch.setColorAt(s.id, _color);
     }
-    this._apply(m, s);
+    this._apply(s);
   }
 
   /** Takes meshes out (a file removed from the scene); batches left empty are dropped. */
@@ -169,7 +175,7 @@ export class Batches {
       s.batch.userData.live--;
       slots.delete(m);
     };
-    for (const m of meshes) { drop(this.slots, m); drop(this.ghostSlots, m); }
+    for (const m of meshes) drop(this.slots, m);
     this.meshes = this.meshes.filter((m) => !gone.has(m));
     this.lods = this.lods.filter((l) => !gone.has(l.m));
     this.batches = this.batches.filter((b) => {
@@ -186,8 +192,6 @@ export class Batches {
     const s = this.slots.get(m);
     if (!s) return;
     s.batch.setMatrixAt(s.id, m.matrixWorld);
-    const g = this.ghostSlots?.get(m);
-    if (g) g.batch.setMatrixAt(g.id, m.matrixWorld);
   }
 
   /**
@@ -208,7 +212,7 @@ export class Batches {
         const d = Math.max(_sphere.center.distanceTo(eye) - _sphere.radius, 1e-6);
         small = (_sphere.radius * k) / d < minPx;
       }
-      if (small !== s.small) { s.small = small; this._apply(m, s); }
+      if (small !== s.small) { s.small = small; this._apply(s); }
     }
   }
 
@@ -220,7 +224,7 @@ export class Batches {
   addLods(lods) {
     for (const batch of this.batches) {
       const ids = batch.userData.geometryIds;
-      if (!ids || batch.material.name === 'batch ghost') continue;
+      if (!ids) continue;
       let extraV = 0, extraI = 0;
       const here = [];
       for (const [geo] of ids) {
@@ -268,13 +272,12 @@ export class Batches {
     return changed;
   }
 
-  /** Bytes of shapes the batches hold (each also on the graphics card): drawn, and the Ghosts' copy. */
+  /** Bytes of shapes the batches hold (each also on the graphics card): drawn, and a copy for Ghosts (none). */
   get bytes() {
     const out = { drawn: 0, ghost: 0 };
     for (const b of this.batches) {
-      let n = b.geometry.index?.array.byteLength ?? 0;
-      for (const a of Object.values(b.geometry.attributes)) n += a.array.byteLength;
-      out[b.material.name === 'batch ghost' ? 'ghost' : 'drawn'] += n;
+      out.drawn += b.geometry.index?.array.byteLength ?? 0;
+      for (const a of Object.values(b.geometry.attributes)) out.drawn += a.array.byteLength;
     }
     return out;
   }
@@ -282,6 +285,8 @@ export class Batches {
   /** Draw calls the batches need at most, and how many meshes they hold. */
   get info() {
     const levels = this.lods.reduce((n, l) => n + (l.current >= 0 ? 1 : 0), 0);
-    return { batches: this.batches.length, instances: this.slots.size, ghost: !!this.ghostSlots, lods: this.lods.length, lighter: levels };
+    let ghost = false;
+    for (const s of this.slots.values()) if (Batches._ghostly(s)) { ghost = true; break; }
+    return { batches: this.batches.length, instances: this.slots.size, ghost, lods: this.lods.length, lighter: levels };
   }
 }
