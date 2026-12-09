@@ -226,6 +226,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   file placed in the scene, a point in the scene file's own and survey coordinates and in a
   move's coordinates, Drawn and As built, an element's node at its explode offset in a turned
   file, and the laser's as-built pass putting every node back where it is drawn.
+- `viewer/test/clickmode.test.mjs`: Click modes (`src/clickmode.js`, words in `CONTEXT.md`):
+  one at a time, starting one ends the other, the pointer and Escape going to the one that is
+  on, and Select back when it ends.
 - `viewer/test/viewstate.test.mjs`: what a View remembers (`src/viewstate.js`, words in
   `CONTEXT.md`): every feature saved and taken back the same in one pass (the scene drawn once,
   then the camera and the selection), Whole model (the files and axes switched off stay off),
@@ -253,7 +256,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/models.test.mjs`: placing files by survey or their own coordinates (millions of
   metres out and turned, to well under a micrometre), two files in one page (filter, colour,
   explode, Save file and reopen, each file's .glb), Add file (.glb, .html, a drop), the File
-  facet, hide, typed and two-point moves, a view and Whole model drawn in one pass, removing a file with its saved views kept right, Undo and
+  facet, hide, typed and two-point moves, a view and Whole model drawn in one pass, one Click mode at a time (Measure and Pick points), removing a file with its saved views kept right, Undo and
   Put back bringing it back as it was, and replacing a file with a newer version (kept, new and
   gone elements, what carries over, the question when most are gone, Undo).
 - `viewer/test/ifc.test.mjs`: IFC units and values, survey coordinates, the .glb writer, and

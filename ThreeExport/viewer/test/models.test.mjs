@@ -409,6 +409,38 @@ test('Add file: an export\'s .glb and .html join the scene; File facet, hide a f
   await page.close();
 });
 
+test('Click modes: one at a time; opening Measure ends picking points, Pick points closes Measure; Esc brings Select back', async () => {
+  const east = glbWith((x) => { x.sharedCoordinates.origin[0] += 10; });
+  const { page, errors } = await open(twoModelPage('two-models-modes.html', east, meta));
+  const all = await els(page);
+  const modeNow = () => page.evaluate(() => ({
+    picking: document.querySelector('#viewport').classList.contains('picking'),
+    measuring: window.viewer.state().measure.active, measureOpen: !document.querySelector('#measure').hidden,
+  }));
+  if (await page.isHidden('#files')) await page.click('#tb-files');
+  await page.click(`${fileRow('m2')} [data-a="move"]`);
+  await page.click(`${fileRow('m2')} [data-a="pick"]`);
+  assert.deepEqual(await modeNow(), { picking: true, measuring: false, measureOpen: false });
+  // Measure opened while picking: the picking ends, and a click measures
+  await page.click('#tb-measure');
+  assert.deepEqual(await modeNow(), { picking: false, measuring: true, measureOpen: true });
+  assert.equal(await page.textContent('#fl-note'), '', 'the picking note goes');
+  await clickCorner(page, roofOf(all, 'm1'));
+  assert.equal((await page.evaluate(() => window.viewer.state())).measure.first, true, 'the click is the first point of a distance');
+  // Pick points again: Measure closes, its half-made distance with it
+  await page.click(`${fileRow('m2')} [data-a="pick"]`);
+  assert.deepEqual(await modeNow(), { picking: true, measuring: false, measureOpen: false });
+  assert.equal((await page.evaluate(() => window.viewer.state())).measure.first, false);
+  // Esc: Select is on again, and a click selects
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await modeNow(), { picking: false, measuring: false, measureOpen: false });
+  await clickCorner(page, roofOf(all, 'm1'));
+  assert.ok((await page.evaluate(() => window.viewer.state())).selected != null, 'a click selects');
+  assert.equal((await page.evaluate(() => window.viewer.measures())).length, 0);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 const extrasOf = (buf) => { const j = JSON.parse(buf.subarray(20, 20 + buf.readUInt32LE(12)).toString('utf8')); return j.nodes[j.scenes[j.scene ?? 0].nodes[0]].extras; };
 const unionOf = (list) => list.reduce((b, e) => [b[0].map((v, k) => Math.min(v, e.box[0][k])), b[1].map((v, k) => Math.max(v, e.box[1][k]))],
   [[Infinity, Infinity, Infinity], [-Infinity, -Infinity, -Infinity]]);

@@ -30,6 +30,7 @@ import { Axes } from './axes.js';
 import { Look } from './look.js';
 import { elementKeys, fileOfKey, newKey } from './keys.js';
 import { ViewState, viewFeatures, measureOut, measureIn } from './viewstate.js';
+import { ClickModes } from './clickmode.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -735,11 +736,12 @@ const endDrag = (ev) => {
 };
 viewport.addEventListener('pointerup', endDrag);
 viewport.addEventListener('pointercancel', endDrag);
-viewport.addEventListener('pointerleave', () => { hoverAt = null; if (measureMode()) { measure.preview(null); invalidate(); } });
+viewport.addEventListener('pointerleave', () => { hoverAt = null; clickModes.leave(); });
 
 /**
- * Pointer moves: handle cursor, and the measuring preview. Until the spatial index is built a
- * raycast on a big model can take tens of milliseconds: at most one every 50 ms then.
+ * Pointer moves: the cut-arrow cursor, then the Click mode's (the preview line of Measure and
+ * Pick points). Until the spatial index is built a raycast on a big model can take tens of
+ * milliseconds: at most one every 50 ms then.
  */
 let hoverAt = null, lastHover = 0;
 function hover() {
@@ -751,15 +753,7 @@ function hover() {
   hoverAt = null;
   const onHandle = cuts.count > 0 && !!cuts.handleAt(rayFrom(ev));
   viewport.classList.toggle('on-handle', onHandle);
-  if (moving) {
-    const s = onHandle ? null : surfaceAt(ev);
-    measure?.preview(s?.anchor ?? null, s?.snapped, moving.first);
-    invalidate();
-  } else if (measureMode()) {
-    const s = onHandle ? null : surfaceAt(ev);
-    measure.preview(s?.anchor ?? null, s?.snapped, mState.first);
-    invalidate();
-  }
+  clickModes.hover(ev, onHandle);
 }
 
 let down = null;
@@ -774,19 +768,24 @@ renderer.domElement.addEventListener('pointerdown', (ev) => { down = { x: ev.cli
 renderer.domElement.addEventListener('pointerup', (ev) => {
   if (!down || !model || ev.button !== 0) return;
   const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
-  if (moved < 6 && performance.now() - down.t < 600) {
-    if (moving) pickMoveClick(ev);
-    else if (measureMode()) measureClick(ev);
-    else {
-      const hit = elementAt(ev);
-      // a finger tap is followed by a click at the same spot: it must not land on the panel or
-      // buttons this tap is about to show there (on phones it hid or isolated the element)
-      if (ev.pointerType !== 'mouse') swallowClicksUntil = performance.now() + 500;
-      select(hit?.obj ?? null, hit?.point, hit?.normal);
-    }
-  }
+  if (moved < 6 && performance.now() - down.t < 600) clickModes.click(ev);
   down = null;
 });
+
+// What a click on the model does (clickmode.js, words in CONTEXT.md): Select, the default, or
+// Measure (its card open) or Pick points (placing a file), one at a time.
+const selectMode = {
+  name: 'select',
+  click(ev) {
+    const hit = elementAt(ev);
+    // a finger tap is followed by a click at the same spot: it must not land on the panel or
+    // buttons this tap is about to show there (on phones it hid or isolated the element)
+    if (ev.pointerType !== 'mouse') swallowClicksUntil = performance.now() + 500;
+    select(hit?.obj ?? null, hit?.point, hit?.normal);
+  },
+  escape() { clearMarks(); select(null); },
+};
+const clickModes = new ClickModes(selectMode);
 renderer.domElement.addEventListener('dblclick', () => model && fit(model));
 $('#fit').addEventListener('click', () => model && fit(model));
 
@@ -812,9 +811,7 @@ window.addEventListener('keydown', (ev) => {
   if (k === 'Escape') {
     if (!cpick.hidden) closeColourPicker(true);
     else if (!pickMenu.hidden) closePickMenu(true);
-    else if (moving) endPickMove();
-    else if (measureMode()) escapeMeasuring();
-    else { clearMarks(); select(null); }
+    else clickModes.escape();
   }
   if (k === 'f' && model) fit(selected ?? model);
 });
@@ -1517,7 +1514,7 @@ function setupFilter() {
 // opening the Measure panel starts measuring; closing it stops
 const PANEL_HOOKS = {
   files: (open) => { if (open) markTreeSelection(); },
-  measure: (open) => (open ? startMeasuring() : stopMeasuring()),
+  measure: (open) => (open ? clickModes.start(measureMode) : clickModes.end(measureMode)),
   qto: (open) => qtoOpened(open),
 };
 function setPanel(button, section, open) {
@@ -1644,7 +1641,6 @@ function setupCuts() {
 
 // ---------- measure ----------
 const mState = { mode: 'distance', active: false, first: null, note: '' };
-const measureMode = () => mState.active && !!measure;
 const MEASURE_NOTES = {
   distance: 'Click two points. A corner within a few pixels is snapped to.',
   distance2: 'Click the second point. Esc starts again.',
@@ -1652,20 +1648,38 @@ const MEASURE_NOTES = {
   point: 'Click a point for its coordinates: survey (East, North) when the model has them, else Revit internal.',
 };
 
-function startMeasuring() {
-  mState.active = true;
-  mState.first = null;
-  mState.note = '';
-  viewport.classList.add('measuring');
-  syncMeasure();
-}
-function stopMeasuring() {
-  mState.active = false;
-  mState.first = null;
-  measure?.preview(null);
-  viewport.classList.remove('measuring');
-  syncMeasure();
-}
+/** The Measure Click mode: on while the Measure card is open (another mode closes the card). */
+const measureMode = {
+  name: 'measure',
+  start() {
+    mState.active = true;
+    mState.first = null;
+    mState.note = '';
+    viewport.classList.add('measuring');
+    syncMeasure();
+  },
+  end() {
+    mState.active = false;
+    mState.first = null;
+    measure?.preview(null);
+    viewport.classList.remove('measuring');
+    syncMeasure();
+    togglePanel($('#tb-measure'), $('#measure'), false);
+  },
+  click(ev) { if (measure) measureClick(ev); },
+  hover(ev, onHandle) {
+    if (!measure) return;
+    const s = onHandle ? null : surfaceAt(ev);
+    measure.preview(s?.anchor ?? null, s?.snapped, mState.first);
+    invalidate();
+  },
+  leave() {
+    if (!measure) return;
+    measure.preview(null);
+    invalidate();
+  },
+  escape: () => escapeMeasuring(),
+};
 function escapeMeasuring() {
   if (mState.first) { mState.first = null; measure.preview(null); syncMeasure(); return; }
   togglePanel($('#tb-measure'), $('#measure'), false);
@@ -1818,7 +1832,7 @@ function setupMeasure() {
       mState.first = null;
       mState.note = '';
       measure.preview(null);
-      if (!mState.active) startMeasuring(); else syncMeasure();
+      if (!clickModes.is(measureMode)) clickModes.start(measureMode); else syncMeasure();
     });
   }
   $('#m-list').addEventListener('click', (ev) => {
@@ -2869,21 +2883,40 @@ function setMove(rec, move, deg = rec.rotate, pivot = rec.pivot) {
   invalidate(2);
 }
 
+/** The Pick points Click mode: points on a file, then the same ones on another, to place it. */
+const pickMode = {
+  name: 'pick',
+  start(rec, pairs) {
+    moving = { rec, pairs, picks: [], first: null };
+    viewport.classList.add('picking');
+    filesNote.textContent = pairs === 1 ? `Click a point on “${rec.name}”, then the same point on another file. Esc cancels.`
+      : `Click two points on “${rec.name}”, far apart, then the same two on another file, in the same order. Esc cancels.`;
+  },
+  end() {
+    moving = null;
+    viewport.classList.remove('picking');
+    measure?.preview(null);
+    filesNote.textContent = '';
+    invalidate();
+  },
+  click: (ev) => pickMoveClick(ev),
+  hover(ev, onHandle) {
+    const s = onHandle ? null : surfaceAt(ev);
+    measure?.preview(s?.anchor ?? null, s?.snapped, moving.first);
+    invalidate();
+  },
+  escape: () => endPickMove(),
+};
+
+/** Starts picking points to place `rec` (again, when it was on: picking starts over). */
 function startPickMove(rec, pairs = 1) {
-  if (measureMode()) togglePanel($('#tb-measure'), $('#measure'), false);
-  moving = { rec, pairs, picks: [], first: null };
-  viewport.classList.add('picking');
-  filesNote.textContent = pairs === 1 ? `Click a point on “${rec.name}”, then the same point on another file. Esc cancels.`
-    : `Click two points on “${rec.name}”, far apart, then the same two on another file, in the same order. Esc cancels.`;
+  clickModes.end(pickMode);
+  clickModes.start(pickMode, rec, pairs);
 }
 
+/** Ends picking points, if it was on; text: what the files card says then. */
 function endPickMove(text = '') {
-  if (!moving) return;
-  moving = null;
-  viewport.classList.remove('picking');
-  measure?.preview(null);
-  filesNote.textContent = text;
-  invalidate();
+  if (clickModes.end(pickMode)) filesNote.textContent = text;
 }
 
 function pickMoveClick(ev) {
