@@ -1,0 +1,388 @@
+// The View state (see CONTEXT.md, View): what a View remembers, as plain data a page can save.
+// Each feature of the viewer has one entry here (viewFeatures): how its state is saved, taken
+// back, cleared by Whole model, described in the list of views, and which Files it names.
+// A View is shown in one pass: every feature takes its state, the scene is drawn once, then
+// the camera flies and the selection comes back (they need what is shown).
+//
+// The saved format (README, "File format") is the features' keys together:
+//   filter     { search, combine, mode, rules: [{ name, op, value }], excluded: { facet: [values] } }
+//   ghostRest  the Ghost cube
+//   colour     { field, kind, colours: { value: '#rrggbb' } }, or null
+//   hidden, off, isolated   Element keys hidden by hand, in unticked legend rows, isolated (or null)
+//   cuts       { planes: [{ base, normal, offset, size }], box: { min, max, angle } or null }
+//   explode    { mode, amount }
+//   measures   [{ kind, anchors: [{ k: Element key or null, p }], beams?, info? }]
+//   qto        { open, spec, scope }
+//   files      { hidden: [File entries] }   (only with more than one File)
+//   axes       { off: [axis keys] }         (only when some are switched off)
+//   camera     { position, target }, viewer metres (null in Whole model: fitted)
+//   selected   an Element key, or null
+// A View without a feature's keys leaves that feature as it is, except the axes: a View with
+// none switched off turns them all on.
+
+import * as THREE from 'three';
+import { fileOfKey } from './keys.js';
+
+/**
+ * features: in the order they take a View (and describe it):
+ *   [{ name, save, set?, show?, home?, describe?, only?, take?, give? }]
+ *   save()             its keys of what is shown now
+ *   set(s)             takes its keys from View s, before the scene is drawn; true when s had them
+ *   show(s, opts)      after the scene is drawn (the camera, the selection)
+ *   home()             its keys of the Whole model (none: Whole model leaves it as it is)
+ *   describe(s)        words for the list of views
+ *   only(s, present)   leaves out of s (a copy, changed in place) what names a File not in present
+ *   take(key)          its share of what is shown that is on the File with entry `key`
+ *   give(share)        puts back what take gave (the File is in the scene again)
+ * draw(changed, { animate }): draws the scene once after a View was taken; changed: the names
+ * of the features whose set() returned true.
+ */
+export class ViewState {
+  constructor(features, { draw = () => {} } = {}) {
+    this.features = features;
+    this.draw = draw;
+  }
+
+  /** What is shown now, as a View's state. */
+  capture() {
+    return Object.assign({}, ...this.features.map((f) => f.save()));
+  }
+
+  /** The Whole model. */
+  home() {
+    return Object.assign({}, ...this.features.map((f) => f.home?.() ?? {}));
+  }
+
+  /** Shows View s: every feature takes its state, the scene is drawn once. animate: fly the camera there. */
+  apply(s, { animate = true } = {}) {
+    if (!s || typeof s !== 'object') return;
+    const changed = new Set();
+    for (const f of this.features) if (f.set?.(s)) changed.add(f.name);
+    this.draw(changed, { animate });
+    for (const f of this.features) f.show?.(s, { animate });
+  }
+
+  /** A few words on what View s holds, for the list. */
+  describe(s) {
+    return this.features.flatMap((f) => f.describe?.(s) ?? []).join(' · ') || 'camera only';
+  }
+
+  /** View s with only the Files whose entries are in `present` (a Set): a copy. */
+  only(s, present) {
+    if (!s || typeof s !== 'object') return s;
+    const out = JSON.parse(JSON.stringify(s));
+    for (const f of this.features) f.only?.(out, present);
+    return out;
+  }
+
+  /** What is set up on the File with entry `key`, to give back when it comes into the scene again. */
+  take(key) {
+    return Object.fromEntries(this.features.filter((f) => f.take).map((f) => [f.name, f.take(key)]));
+  }
+
+  /** Gives a File what take() took from it. */
+  give(share) {
+    for (const f of this.features) if (f.give && share?.[f.name] !== undefined) f.give(share[f.name]);
+  }
+}
+
+const finite = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
+const EXPLODE_MODES = ['centre', 'vertical', 'category'];
+
+/** Whether key `k` (an Element or axis key) is on a File not in `present`. */
+const absent = (k, present) => { const f = fileOfKey(k); return f !== null && !present.has(f); };
+const onlyIn = (list, present) => list.filter((k) => !absent(k, present));
+
+/** A measurement as saved data: its anchors by Element key and point; a laser's beams by anchor. */
+export function measureOut(item) {
+  const out = { kind: item.kind, anchors: item.anchors.map((a) => ({ k: a.e ? a.e.key : null, p: a.local.toArray() })) };
+  if (item.kind === 'laser') {
+    const k = (a) => item.anchors.indexOf(a);
+    out.beams = item.beams.map((b) => ({
+      label: b.label, colour: b.colour, d: b.d, from: k(b.from), to: k(b.to), at: b.at ? [k(b.at[0]), k(b.at[1]), b.at[2]] : null,
+    }));
+    out.info = item.info;
+  }
+  return out;
+}
+
+/** Adds saved measurement m to `measure` (measure.js); its Elements found by key in byKey (none: a free point). */
+export function measureIn(m, measure, byKey) {
+  const a = (m.anchors ?? []).map((o) => ({
+    e: typeof o.k === 'string' ? byKey.get(o.k) ?? null : null, local: new THREE.Vector3().fromArray(o.p),
+  }));
+  if (m.kind === 'distance' && a.length === 2) measure.addDistance(a[0], a[1]);
+  else if (m.kind === 'point' && a.length === 1) measure.addPoint(a[0]);
+  else if (m.kind === 'laser' && a.length && Array.isArray(m.beams)) {
+    const beams = m.beams.filter((b) => a[b.from] && a[b.to]).map((b) => ({
+      label: b.label, colour: b.colour, d: b.d, from: a[b.from], to: a[b.to],
+      at: b.at && a[b.at[0]] && a[b.at[1]] ? [a[b.at[0]], a[b.at[1]], b.at[2]] : undefined,
+    }));
+    measure.addLaser(a[0], beams, m.info ?? null);
+  }
+}
+
+/**
+ * The viewer's features, in the order they take a View. v: the live state they keep and what
+ * they need from the viewer:
+ *   camera, controls       the camera and its target (controls.target)
+ *   fly(position, target, animate)   puts the camera there; fitAll(animate): the whole scene in view
+ *   explode                { mode, f }
+ *   filter, facets         the filter (filter.js emptyFilter) and its facets [{ key }]
+ *   resultMode             { get(), set(mode) }: the filter's Isolate or Hide matching
+ *   look                   the Look (look.js)
+ *   colour                 { field, kind }; pickedColours: { get(), set(colours) } for the field
+ *   cuts                   the Cuts (cuts.js)
+ *   measure()              the Measure (measure.js), or null before it is set up;
+ *                          measuresShown(): its list was replaced (the panel shows it)
+ *   qto                    { spec, scope }; qtoOpen: { get(), set(open) }
+ *   models                 the Files in the scene, in order ({ key, hidden })
+ *   axes                   the Axes (axes.js): items [{ key, rec, on }]
+ *   byKey                  Element key -> Element ({ key, model: { key } })
+ *   selection              { get(): Element or null, set(Element or null) }
+ */
+export function viewFeatures(v) {
+  const elementsOf = (list) => (Array.isArray(list) ? list.map((k) => (typeof k === 'string' ? v.byKey.get(k) : null)).filter(Boolean) : []);
+  const keys = (list) => list.map((e) => e.key);
+  const f = v.filter;
+  const savedMeasures = () => (v.measure() ? v.measure().items.map(measureOut) : []);
+  const showMeasures = (list) => {
+    const m = v.measure();
+    m.clear();
+    for (const x of list) measureIn(x, m, v.byKey);
+    v.measuresShown?.();
+  };
+  const axesOff = () => v.axes.items.filter((a) => !a.on).map((a) => a.key);
+
+  return [
+    {
+      name: 'filter',
+      save: () => ({
+        filter: {
+          search: f.search, combine: f.combine, mode: v.resultMode.get(),
+          rules: f.rules.map((r) => ({ name: r.name, op: r.op, value: r.value })),
+          excluded: Object.fromEntries(v.facets.map((x) => [x.key, [...f.excluded[x.key]]])),
+        },
+      }),
+      set(s) {
+        if (!s.filter) return false;
+        const x = s.filter;
+        f.search = String(x.search ?? '');
+        f.combine = x.combine === 'or' ? 'or' : 'and';
+        f.rules = Array.isArray(x.rules) ? x.rules.map((r) => ({ name: String(r.name ?? ''), op: String(r.op ?? 'eq'), value: String(r.value ?? '') })) : [];
+        for (const facet of v.facets) {
+          const values = x.excluded?.[facet.key];
+          f.excluded[facet.key] = new Set((Array.isArray(values) ? values : []).map(String));
+        }
+        v.resultMode.set(x.mode === 'hide' ? 'hide' : 'isolate');
+        if (x.mode === 'ghost') v.look.setGhostCube(true);   // views from before the Ghost cube
+        return true;
+      },
+      home: () => ({ filter: { search: '', combine: 'and', mode: v.resultMode.get(), rules: [], excluded: {} } }),
+      describe(s) {
+        const x = s.filter;
+        return x && (x.search?.trim() || x.rules?.some((r) => r.name) || Object.values(x.excluded ?? {}).some((l) => l.length)) ? ['filter'] : [];
+      },
+    },
+    {
+      name: 'ghost',
+      save: () => ({ ghostRest: v.look.ghostCube }),
+      set(s) {
+        if (typeof s.ghostRest !== 'boolean') return false;
+        v.look.setGhostCube(s.ghostRest);
+        return true;
+      },
+    },
+    {
+      name: 'colour',
+      save() {
+        const field = v.colour.field.trim();
+        return { colour: field ? { field, kind: v.colour.kind, colours: { ...v.pickedColours.get() } } : null };
+      },
+      set(s) {
+        if (!('colour' in s)) return false;
+        v.colour.field = s.colour?.field ? String(s.colour.field) : '';
+        v.colour.kind = ['values', 'range'].includes(s.colour?.kind) ? s.colour.kind : 'auto';
+        // the colours as they were when the view was saved (not remembered in this browser)
+        if (v.colour.field.trim()) v.pickedColours.set(s.colour?.colours);
+        return true;
+      },
+      home: () => ({ colour: null }),
+      describe: (s) => (s.colour ? [`colour: ${s.colour.field}`] : []),
+    },
+    {
+      name: 'look',
+      save() {
+        const { hidden, off, isolated } = v.look.snapshot();
+        return { hidden: keys(hidden), off: keys(off), isolated: isolated && keys(isolated) };
+      },
+      set(s) {
+        if (!(s.hidden || s.off || 'isolated' in s)) return false;
+        // isolated, but none of them in the scene: Isolate is off rather than everything hidden
+        const iso = Array.isArray(s.isolated) ? elementsOf(s.isolated) : null;
+        // a step to undo only when the view changes what is hidden or isolated
+        v.look.restore({ hidden: elementsOf(s.hidden), off: elementsOf(s.off), isolated: iso && (iso.length || !s.isolated.length) ? iso : null });
+        return true;
+      },
+      home: () => ({ hidden: [], off: [], isolated: null }),
+      describe: (s) => [...(s.isolated ? ['isolated'] : []), ...(s.hidden?.length || s.off?.length ? ['hidden'] : [])],
+      only(s, present) {
+        if (Array.isArray(s.hidden)) s.hidden = onlyIn(s.hidden, present);
+        if (Array.isArray(s.off)) s.off = onlyIn(s.off, present);
+        if (Array.isArray(s.isolated)) {
+          const kept = onlyIn(s.isolated, present);
+          s.isolated = kept.length || !s.isolated.length ? kept : null;   // only absent Files' Elements were isolated
+        }
+      },
+      // hidden by hand, in unticked legend rows, isolated (alone: only the File's Elements were,
+      // so Isolate ends without them and starts again with them)
+      take(key) {
+        const mine = (e) => e.model.key === key;
+        const { hidden, off, isolated } = v.look.snapshot();
+        return {
+          hidden: keys(hidden.filter(mine)), off: keys(off.filter(mine)),
+          isolated: keys((isolated ?? []).filter(mine)), alone: !!isolated?.length && isolated.every(mine),
+        };
+      },
+      // its isolated ones join Isolate if it is on, or was ended by them going
+      give(share) {
+        const iso = v.look.summary().isolated !== null || share.alone ? elementsOf(share.isolated) : [];
+        v.look.admit({ hidden: elementsOf(share.hidden), off: elementsOf(share.off), isolated: iso });
+      },
+    },
+    {
+      name: 'cuts',
+      save: () => ({
+        cuts: {
+          planes: v.cuts.items.map((i) => ({ base: i.base.toArray(), normal: i.normal.toArray(), offset: i.offset, size: i.size })),
+          box: v.cuts.box ? { min: v.cuts.box.box.min.toArray(), max: v.cuts.box.box.max.toArray(), angle: v.cuts.box.angle } : null,
+        },
+      }),
+      set(s) {
+        if (!s.cuts) return false;
+        v.cuts.clear();
+        for (const p of s.cuts.planes ?? []) {
+          if (!finite(p.base, 3) || !finite(p.normal, 3)) continue;
+          const item = v.cuts.addPlane(new THREE.Vector3().fromArray(p.base), new THREE.Vector3().fromArray(p.normal), Number(p.size) || 1);
+          v.cuts.setOffset(item, Number(p.offset) || 0);
+        }
+        const b = s.cuts.box;
+        if (b && finite(b.min, 3) && finite(b.max, 3)) {
+          v.cuts.setBox(new THREE.Box3(new THREE.Vector3().fromArray(b.min), new THREE.Vector3().fromArray(b.max)), Number(b.angle) || 0);
+        }
+        return true;
+      },
+      home: () => ({ cuts: { planes: [], box: null } }),
+      describe(s) {
+        const n = (s.cuts?.planes?.length ?? 0) + (s.cuts?.box ? 1 : 0);
+        if (!n) return [];
+        return [s.cuts.box ? (n > 1 ? `box + ${n - 1} cut${n > 2 ? 's' : ''}` : 'box') : `${n} cut${n > 1 ? 's' : ''}`];
+      },
+    },
+    {
+      name: 'explode',
+      save: () => ({ explode: { mode: v.explode.mode, amount: v.explode.f } }),
+      set(s) {
+        if (!s.explode) return false;
+        v.explode.mode = EXPLODE_MODES.includes(s.explode.mode) ? s.explode.mode : 'centre';
+        v.explode.f = THREE.MathUtils.clamp(Number(s.explode.amount) || 0, 0, 1);
+        return true;
+      },
+      home: () => ({ explode: { mode: v.explode.mode, amount: 0 } }),
+      describe: (s) => (s.explode?.amount > 0 ? ['exploded'] : []),
+    },
+    {
+      name: 'measures',
+      save: () => ({ measures: savedMeasures() }),
+      set(s) {
+        if (!s.measures || !v.measure()) return false;
+        showMeasures(s.measures);
+        return true;
+      },
+      home: () => ({ measures: [] }),
+      describe: (s) => (s.measures?.length ? [`${s.measures.length} measure${s.measures.length > 1 ? 's' : ''}`] : []),
+      only(s, present) {
+        if (Array.isArray(s.measures)) s.measures = s.measures.filter((m) => !(m.anchors ?? []).some((a) => absent(a.k, present)));
+      },
+      // those with a point on the File, with their place in the list
+      take: (key) => savedMeasures().map((m, at) => ({ at, m })).filter(({ m }) => m.anchors.some((a) => fileOfKey(a.k) === key)),
+      // back at their places in the list
+      give(share) {
+        if (!v.measure() || !share.length) return;
+        const list = savedMeasures();
+        for (const { at, m } of [...share].sort((a, b) => a.at - b.at)) list.splice(Math.min(at, list.length), 0, m);
+        showMeasures(list);
+      },
+    },
+    {
+      name: 'qto',
+      save: () => ({ qto: { open: v.qtoOpen.get(), spec: JSON.parse(JSON.stringify(v.qto.spec)), scope: v.qto.scope } }),
+      set(s) {
+        const spec = s.qto?.spec;
+        if (!(spec && Array.isArray(spec.groupBy) && Array.isArray(spec.columns))) return false;
+        v.qto.spec = { groupBy: spec.groupBy.map(String), columns: spec.columns.filter((c) => c && c.name), itemize: !!spec.itemize, sort: spec.sort ?? null };
+        v.qto.scope = s.qto.scope === 'all' ? 'all' : 'visible';
+        v.qtoOpen.set(!!s.qto.open);
+        return true;
+      },
+      describe: (s) => (s.qto?.open ? ['quantities'] : []),
+    },
+    {
+      name: 'files',
+      save: () => (v.models.length > 1 ? { files: { hidden: v.models.filter((r) => r.hidden).map((r) => r.key) } } : {}),
+      set(s) {
+        if (!Array.isArray(s.files?.hidden)) return false;
+        for (const r of v.models) r.hidden = s.files.hidden.includes(r.key);
+        return true;
+      },
+      only(s, present) {
+        if (Array.isArray(s.files?.hidden)) s.files.hidden = s.files.hidden.filter((k) => present.has(k));
+      },
+    },
+    {
+      name: 'axes',
+      save: () => { const off = axesOff(); return off.length ? { axes: { off } } : {}; },
+      set(s) {
+        const off = Array.isArray(s.axes?.off) ? s.axes.off : [];
+        for (const a of v.axes.items) a.on = !off.includes(a.key);
+        return true;
+      },
+      // Whole model leaves them as they are, like the Files' eyes
+      home: () => ({ axes: { off: axesOff() } }),
+      only(s, present) {
+        if (Array.isArray(s.axes?.off)) s.axes.off = s.axes.off.filter((k) => present.has(String(k).split(':')[0]));
+      },
+      take: (key) => v.axes.items.filter((a) => a.rec.key === key && !a.on).map((a) => a.key),
+      give(off) {
+        for (const a of v.axes.items) if (off.includes(a.key)) a.on = false;
+      },
+    },
+    {
+      name: 'camera',
+      save: () => ({ camera: { position: v.camera.position.toArray(), target: v.controls.target.toArray() } }),
+      home: () => ({ camera: null }),
+      // last but the selection: fitting the whole scene uses what is shown
+      show(s, { animate }) {
+        if (s.camera && finite(s.camera.position, 3) && finite(s.camera.target, 3)) {
+          v.fly(new THREE.Vector3().fromArray(s.camera.position), new THREE.Vector3().fromArray(s.camera.target), animate);
+        } else if (s.camera === null) {
+          v.fitAll(animate);
+        }
+      },
+    },
+    {
+      name: 'selected',
+      save: () => ({ selected: v.selection.get()?.key ?? null }),
+      set() { v.selection.set(null); return false; },
+      home: () => ({ selected: null }),
+      // selected again only when it is shown
+      show(s) {
+        const e = typeof s.selected === 'string' ? v.byKey.get(s.selected) : null;
+        if (e && v.look.of(e) === 'shown') v.selection.set(e);
+      },
+      only(s, present) {
+        if (absent(s.selected, present)) s.selected = null;
+      },
+    },
+  ];
+}

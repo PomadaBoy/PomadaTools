@@ -80,3 +80,13 @@ _Avoid_: marked
 
 **Look order**:
 When several things decide an Element's Look, the first one in this list wins: Hidden, Ghost, Highlighted, clash or issue colour, colour by parameter, own colour.
+
+### Views
+
+**View**:
+A named way of looking at the scene that the viewer remembers: the camera, Explode, the filter, the Ghost cube, colour by parameter, the Elements hidden and isolated by hand, the cuts, the measurements, the selected Element, the Files and axes switched off, and the Quantities table. Save file writes the Views and opens on what was shown when it was saved.
+_Avoid_: viewpoint (BCF's word, for an issue's view), bookmark, scene
+
+**Whole model**:
+The View with nothing filtered, coloured, hidden by hand, cut, exploded or measured, fitted on the screen. The Files and axes switched off stay off: which ones to look at is a choice of its own, like a link's visibility in Revit.
+_Avoid_: home, reset
