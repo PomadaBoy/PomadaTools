@@ -12,13 +12,30 @@ version, December 2026, opens IFC files and our exports together:
 
 Decided to come after IFC, in this order unless something more urgent turns up:
 
-## Next: replace a file with a newer version
+## Next: replace a file with a newer version (being built)
 
 - A Replace button on a file in the files panel: a newer export of the same model takes the
   old one's place, and its saved views, hidden elements, measurements and (later) our own
   parameters carry over to the elements that still exist.
 - Saved views name elements by Element keys (see CONTEXT.md) since December 9, 2026, which is
   what makes this possible.
+- Decided (grilling, December 9, 2026):
+  - Any file (.glb, .html, .ifc) may replace any other. When fewer than half of the old
+    elements are found in the new one, the viewer asks before replacing. From a saved page
+    with several models, it takes the one with the same name, else refuses.
+  - The entry keeps its manual move and rotation, its eye and everything shown now; it takes
+    the new file's name. Measurements stay where they were.
+  - A note afterwards: elements kept, new, no longer there.
+  - Undo: the old version is held until the page closes, one step back per file, through
+    an Undo link in the note and "Back to the previous version" on the file's row. It works
+    like replacing back: what was done since carries over by key. Save file writes only the
+    current version.
+  - Remove (×) gets an Undo too: an Undo link, and a dimmed "Put back" row per removed file
+    until the page closes. The file comes back as it was when removed (place in the list,
+    name, move, eye, hidden elements, legend rows, measurements, its isolated elements). Views
+    keep its elements while it is out; Save file writes only the files in the scene.
+  - IFC alignment axes are remembered by their name (their line number changes in a newer
+    IFC), with the line number only when two have the same name.
 
 ## 1. Clash check
 
@@ -76,6 +93,10 @@ the saved page directly.
 - Older IFC4x1 / IFC4x2 alignments (`IfcAlignment2DHorizontal` …), if such files turn up.
 - Opening .ifc files from Explorer with PB Viewer (a file handler of the installed app):
   decided against for now.
+- Compare versions: after a Replace, show what changed (new, gone and moved elements, changed
+  parameters) in colour.
+- Export 3D HTML from Revit straight into an existing saved page ("Update an existing page"),
+  replacing its matching model and keeping its views.
 - Moving an old saved file onto the newest viewer with its views, through Add file or an
   "Update this file" button. A saved page always opens with the viewer saved inside it, so
   old files never break, but they don't get new features either. Views saved before Element

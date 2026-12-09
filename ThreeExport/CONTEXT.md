@@ -14,6 +14,10 @@ _Avoid_: model (for one file), document
 One Revit element or IFC product in a File. It is the thing that gets clicked, filtered, coloured and counted.
 _Avoid_: object, node, item
 
+**Version**:
+A later export of the same model as a File. Replace puts it into the File's entry, and its Elements are matched to the old ones by Element key: kept, new, or no longer there.
+_Avoid_: revision, update
+
 **Element key**:
 The name that saved views and other saved data use for an Element. It is the File's entry in the page plus the Element's own ID: its Revit UniqueId (after the link instance, for an Element of a linked model) or its IFC GlobalId. The key stays the same when the File is replaced by a newer version.
 _Avoid_: index, element number, id
