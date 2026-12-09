@@ -1015,11 +1015,15 @@ const explode = { mode: 'centre', f: 0, anim: null };
 
 let moved = false;        // explode moved elements this frame: measurements follow
 const _local = new THREE.Vector3();
-function place(e) {
+/** Puts the element's node (what clicks hit) at its explode offset `offset`. */
+function setNode(e, offset) {
   // the offset is in the scene's frame; a file placed turned takes it in its own
   const inv = e.model.inverse;
-  e.obj.position.copy(e.orig).add(inv ? _local.copy(e.offset).applyMatrix3(inv) : e.offset);
+  e.obj.position.copy(e.orig).add(inv ? _local.copy(offset).applyMatrix3(inv) : offset);
   e.obj.updateMatrixWorld(true);   // not in the drawn scene: picking and the batches need it now
+}
+function place(e) {
+  setNode(e, e.offset);
   for (const m of e.meshes) batches.move(m);
   moved = true;
 }
@@ -1715,7 +1719,7 @@ function asBuilt(fn) {
     return fn();
   } finally {
     asBuiltRays = false;
-    for (const e of moved) { e.obj.position.copy(e.orig).add(e.offset); e.obj.updateMatrixWorld(true); }
+    for (const e of moved) setNode(e, e.offset);
   }
 }
 

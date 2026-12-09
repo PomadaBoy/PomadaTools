@@ -383,6 +383,37 @@ async function clickTowards(page, point, inner) {
   await page.mouse.click(...at);
 }
 
+test('two files: after a laser on the exploded scene, a turned file can still be clicked where it is drawn', async () => {
+  const turnedCopy = glbWith((x) => { x.sharedCoordinates = { ...x.sharedCoordinates, basisX: [0, 1, 0], basisY: [-1, 0, 0] }; });
+  const { page, errors } = await open(twoModelPage('two-models-turned-laser.html', turnedCopy, meta));
+  await page.click('#tb-explode');
+  await page.locator('#explode-amount').fill('60');
+  await page.waitForTimeout(300);
+  await page.click('#fit');
+  await page.waitForTimeout(500);
+  const exploded = await els(page);
+  // the laser on the first file's top roof, where it is drawn
+  await page.click('#tb-measure');
+  await page.click('#m-mode [data-mode="laser"]');
+  const roof = roofOf(exploded, 'm1');
+  await page.mouse.click(...await page.evaluate((p) => window.viewer.project(p), centre(roof.box)));
+  assert.equal((await page.evaluate(() => window.viewer.measures())).filter((m) => m.kind === 'laser').length, 1, 'the laser measured');
+  await page.click('#m-close');
+  // the copy that clicks hit is where each element is drawn, in both files
+  for (const i of [5, 200, 310, 400, 600]) {
+    const drawn = await page.evaluate((k) => window.viewer.drawnBox(k), i);
+    close(drawn[0], exploded[i].box[0], 1e-6, `clickable where drawn, element ${i}`);
+    close(drawn[1], exploded[i].box[1], 1e-6, `clickable where drawn, element ${i}`);
+  }
+  // a click on the turned file's top roof selects it
+  const turnedRoof = roofOf(exploded, 'm2');
+  await page.mouse.click(...await page.evaluate((p) => window.viewer.project(p), centre(turnedRoof.box)));
+  const picked = await page.evaluate(() => window.viewer.state().selected);
+  assert.equal(picked, turnedRoof.id, 'the turned file\'s roof is picked');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('Rotate: typed degrees turn a file about its centre, anticlockwise; Pick 2 points lays it onto another; Save file keeps it', async () => {
   // the copy: its survey map turned 30° and moved 25 m east, 8 m north
   const copy = glbWith((x) => {
