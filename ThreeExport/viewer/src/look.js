@@ -19,7 +19,7 @@ const UNDO_STEPS = 50;
 export class Look {
   /**
    * elements: the scene's Elements, in order. This is the viewer's own list; the Look reads it
-   * and never changes it. Each one has { i, meshes, model: { hidden }, match, shown, ghost }.
+   * and never changes it. Each one has { i, meshes, model: { hidden }, match }.
    * draw(mesh, look): draws one mesh as look = { visible, ghost, colour, highlighted } says.
    *   colour: '#rrggbb' from colour by parameter, or null for the mesh's own colour. The look
    *   object is reused for the next mesh, so draw must not keep it.
@@ -42,6 +42,7 @@ export class Look {
     this._off = new Set();         // unticked in the colour legend
     this._isolated = null;         // when set, only these can show
     this._undo = [];
+    this._looks = new Map();       // Element -> 'hidden' | 'ghost' | 'shown', from the last refresh()
     this._drawn = { visible: true, ghost: false, colour: null, highlighted: false };
   }
 
@@ -73,28 +74,38 @@ export class Look {
 
   // ---------- the Look of every Element ----------
 
-  /** Decides every Element's Look, writes it on the Element (e.shown, e.ghost) and draws it. */
+  /**
+   * An Element's Look: 'hidden', 'ghost' or 'shown'. Only a shown Element can be clicked, and
+   * only shown Elements count for zooming to and for the take-off of what is visible. An
+   * Element added since the last refresh() is shown.
+   */
+  of(e) { return this._looks.get(e) ?? 'shown'; }
+
+  /** Decides every Element's Look and draws it. */
   refresh() {
     for (const e of this.elements) {
-      let shown = true, ghost = false;
-      if (this._hiddenOnPurpose(e)) shown = false;
-      else if (this._leftOut(e)) {
-        if (this._ghostCube) ghost = true; else shown = false;
-      } else if (this._ghostCube && this._noColour(e)) ghost = true;
-      e.shown = shown;
-      e.ghost = ghost;
+      this._looks.set(e, this._decide(e));
       this._drawElement(e);
     }
     this._onDraw();
   }
 
+  /** The Look order: Hidden, then Left out, then no value for the colour. */
+  _decide(e) {
+    if (this._hiddenOnPurpose(e)) return 'hidden';
+    if (this._leftOut(e)) return this._ghostCube ? 'ghost' : 'hidden';
+    if (this._ghostCube && this._noColour(e)) return 'ghost';
+    return 'shown';
+  }
+
   _drawElement(e, highlighted = this._highlighted.has(e)) {
+    const look = this.of(e);
     const d = this._drawn;
-    d.visible = e.shown;
-    d.ghost = e.ghost;
-    d.highlighted = !e.ghost && highlighted;
+    d.visible = look !== 'hidden';
+    d.ghost = look === 'ghost';
+    d.highlighted = !d.ghost && highlighted;
     for (const m of e.meshes) {
-      d.colour = e.ghost ? null : this._colourOf(e, m);
+      d.colour = d.ghost ? null : this._colourOf(e, m);
       this._draw(m, d);
     }
   }
@@ -219,6 +230,7 @@ export class Look {
   remove(gone) {
     const wasIsolated = this._isolated?.size > 0;
     for (const e of gone) {
+      this._looks.delete(e);
       this._highlighted.delete(e);
       this._hidden.delete(e);
       this._off.delete(e);

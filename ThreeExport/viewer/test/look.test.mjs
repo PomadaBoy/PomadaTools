@@ -9,18 +9,18 @@ import { Look } from '../src/look.js';
  */
 function scene(n, options = {}) {
   const model = { hidden: false };
-  const els = Array.from({ length: n }, (_, i) => ({ i, model, match: true, shown: true, ghost: false, meshes: [{ name: `m${i}` }] }));
+  const els = Array.from({ length: n }, (_, i) => ({ i, model, match: true, meshes: [{ name: `m${i}` }] }));
   const drawn = new Map();
   let frames = 0;
   const look = new Look(els, { draw: (m, l) => drawn.set(m, { ...l }), onDraw: () => { frames++; }, ...options });
   return { els, look, drawn, frames: () => frames };
 }
-const looks = (els) => els.map((e) => (!e.shown ? 'hidden' : e.ghost ? 'ghost' : 'shown'));
+const looks = (look, els) => els.map((e) => look.of(e));
 
 test('nothing set: every Element shows in its own colour', () => {
   const { els, look, drawn } = scene(3);
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'shown', 'shown']);
+  assert.deepEqual(looks(look, els), ['shown', 'shown', 'shown']);
   assert.deepEqual(drawn.get(els[0].meshes[0]), { visible: true, ghost: false, colour: null, highlighted: false });
 });
 
@@ -30,18 +30,18 @@ test('Hide wins over the Ghost cube, also for an Element that is Left out too', 
   look.leaveOut([els[0], els[1]]);
   look.setGhostCube(true);
   look.refresh();
-  assert.deepEqual(looks(els), ['hidden', 'ghost', 'shown']);
+  assert.deepEqual(looks(look, els), ['hidden', 'ghost', 'shown']);
 });
 
 test('a File switched off is Hidden, with the Ghost cube off and on, even when Left out', () => {
   const { els, look } = scene(2);
   els[0].model.hidden = true;
   look.refresh();
-  assert.deepEqual(looks(els), ['hidden', 'hidden']);
+  assert.deepEqual(looks(look, els), ['hidden', 'hidden']);
   look.setGhostCube(true);
   look.isolate([]);
   look.refresh();
-  assert.deepEqual(looks(els), ['hidden', 'hidden']);
+  assert.deepEqual(looks(look, els), ['hidden', 'hidden']);
 });
 
 test('Hide matching wins over isolated away', () => {
@@ -51,7 +51,7 @@ test('Hide matching wins over isolated away', () => {
   look.setGhostCube(true);
   look.isolate([]);
   look.refresh();
-  assert.deepEqual(looks(els), ['hidden', 'ghost']);
+  assert.deepEqual(looks(look, els), ['hidden', 'ghost']);
 });
 
 test('the filter\'s Isolate leaves out what does not match: Hidden, or Ghosts with the cube on', () => {
@@ -60,13 +60,13 @@ test('the filter\'s Isolate leaves out what does not match: Hidden, or Ghosts wi
   els[2].match = false;
   look.setFilter({ active: true, mode: 'isolate' });
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'hidden', 'hidden']);
+  assert.deepEqual(looks(look, els), ['shown', 'hidden', 'hidden']);
   look.setGhostCube(true);
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'ghost', 'ghost']);
+  assert.deepEqual(looks(look, els), ['shown', 'ghost', 'ghost']);
   look.setFilter({ active: false, mode: 'isolate' });
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'shown', 'shown']);
+  assert.deepEqual(looks(look, els), ['shown', 'shown', 'shown']);
 });
 
 test('Hide matching hides what matches, also with the Ghost cube on', () => {
@@ -76,7 +76,7 @@ test('Hide matching hides what matches, also with the Ghost cube on', () => {
   look.setFilter({ active: true, mode: 'hide' });
   look.setGhostCube(true);
   look.refresh();
-  assert.deepEqual(looks(els), ['hidden', 'shown', 'shown']);
+  assert.deepEqual(looks(look, els), ['hidden', 'shown', 'shown']);
 });
 
 test('Isolate by hand shows a hidden Element again; reveal adds to the isolated', () => {
@@ -84,10 +84,10 @@ test('Isolate by hand shows a hidden Element again; reveal adds to the isolated'
   look.hide([els[1]]);
   look.isolate([els[0], els[1]]);
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'shown', 'hidden']);
+  assert.deepEqual(looks(look, els), ['shown', 'shown', 'hidden']);
   look.reveal([els[2]]);
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'shown', 'shown']);
+  assert.deepEqual(looks(look, els), ['shown', 'shown', 'shown']);
   assert.equal(look.summary().isolated, 3);
 });
 
@@ -95,22 +95,22 @@ test('an unticked legend row is Left out: Hidden, a Ghost with the cube on, back
   const { els, look } = scene(2);
   look.leaveOut([els[0]]);
   look.refresh();
-  assert.deepEqual(looks(els), ['hidden', 'shown']);
+  assert.deepEqual(looks(look, els), ['hidden', 'shown']);
   look.setGhostCube(true);
   look.refresh();
-  assert.deepEqual(looks(els), ['ghost', 'shown']);
+  assert.deepEqual(looks(look, els), ['ghost', 'shown']);
   look.reveal([els[0]]);
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'shown']);
+  assert.deepEqual(looks(look, els), ['shown', 'shown']);
 });
 
 test('no value for the colour: shown grey, a Ghost with the cube on', () => {
   const { els, look } = scene(3, { noColour: (e) => e.i === 2 });
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'shown', 'shown']);
+  assert.deepEqual(looks(look, els), ['shown', 'shown', 'shown']);
   look.setGhostCube(true);
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'shown', 'ghost']);
+  assert.deepEqual(looks(look, els), ['shown', 'shown', 'ghost']);
 });
 
 test('the Ghost cube can start on', () => {
@@ -118,7 +118,7 @@ test('the Ghost cube can start on', () => {
   assert.equal(look.ghostCube, true);
   look.leaveOut([els[1]]);
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'ghost']);
+  assert.deepEqual(looks(look, els), ['shown', 'ghost']);
 });
 
 test('refresh draws every Element as decided, and asks for one frame', () => {
@@ -177,10 +177,10 @@ test('Undo takes back one step at a time, at most 50', () => {
   look.leaveOut([els[1]]);
   assert.equal(look.undo(), true);
   look.refresh();
-  assert.deepEqual(looks(els), ['hidden', 'shown', 'shown']);
+  assert.deepEqual(looks(look, els), ['hidden', 'shown', 'shown']);
   assert.equal(look.undo(), true);
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'shown', 'shown']);
+  assert.deepEqual(looks(look, els), ['shown', 'shown', 'shown']);
   assert.equal(look.undo(), false);
 
   assert.equal(look.showAll(), false, 'nothing to show');
@@ -197,11 +197,11 @@ test('Show all clears everything hidden by hand, as one step', () => {
   look.isolate([els[1], els[2]]);
   assert.equal(look.showAll(), true);
   look.refresh();
-  assert.deepEqual(looks(els), ['shown', 'shown', 'shown']);
+  assert.deepEqual(looks(look, els), ['shown', 'shown', 'shown']);
   assert.deepEqual(look.snapshot(), { hidden: [], off: [], isolated: null });
   look.undo();
   look.refresh();
-  assert.deepEqual(looks(els), ['hidden', 'hidden', 'shown']);
+  assert.deepEqual(looks(look, els), ['hidden', 'hidden', 'shown']);
 });
 
 test('summary counts for the visibility bar; handHidden', () => {
@@ -224,7 +224,7 @@ test('a saved view keeps Element indexes in order; restoring drops bad ones and 
   const view = { hidden: [2, 0, 99, -1, 1.5, 'x'], off: [], isolated: [0, 2] };
   assert.equal(look.restore(view), true);
   look.refresh();
-  assert.deepEqual(looks(els), ['hidden', 'hidden', 'hidden']);
+  assert.deepEqual(looks(look, els), ['hidden', 'hidden', 'hidden']);
   assert.deepEqual(look.snapshot(), { hidden: [2, 0], off: [], isolated: [0, 2] });
   assert.equal(look.summary().undo, 1);
   assert.equal(look.restore(view), false, 'the same again changes nothing');
@@ -251,4 +251,14 @@ test('removing a File\'s Elements keeps the rest hidden by hand and drops the st
   c.look.isolate([]);
   c.look.remove([c.els[0]]);
   assert.deepEqual(c.look.snapshot().isolated, [], 'an empty Isolate stays');
+});
+
+test('an Element added after the last refresh is shown until the next one', () => {
+  const { els, look } = scene(1);
+  look.isolate([els[0]]);
+  look.refresh();
+  els.push({ i: 1, model: els[0].model, match: true, meshes: [] });
+  assert.equal(look.of(els[1]), 'shown');
+  look.refresh();
+  assert.equal(look.of(els[1]), 'hidden', 'isolated away');
 });

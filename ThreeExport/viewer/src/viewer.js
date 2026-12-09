@@ -200,7 +200,7 @@ const models = [];
  *   d       metadata, text (lower-case search text)
  *   box0    world bounding box before any explode; center0 its centre; orig the node position
  *   offset  current explode offset (from -> to while animating)
- *   match   passes the filter; shown: visible; ghost: drawn as a faint ghost, not pickable
+ *   match   passes the filter. Hidden, Ghost or shown: look.of(e) (look.js)
  */
 const elements = [];
 const byObject = new Map();
@@ -261,7 +261,7 @@ async function loadModel(buf, meta = {}) {
       // precise: a turned family instance's own box, turned, would be larger than the element
       box0: preciseBox(o, new THREE.Box3()), orig: o.position.clone(),
       offset: new THREE.Vector3(), from: new THREE.Vector3(), to: new THREE.Vector3(),
-      match: true, shown: true, ghost: false,
+      match: true,
     };
     e.center0 = e.box0.getCenter(new THREE.Vector3());
     o.traverse((m) => { if (m.isMesh) e.meshes.push(m); });
@@ -485,7 +485,7 @@ function boundsOf(obj) {
   if (obj.isBox3) return obj.clone();
   if (obj !== model) return byObject.has(obj) ? byObject.get(obj).box0.clone().translate(byObject.get(obj).offset) : new THREE.Box3().setFromObject(obj, true);
   const b = new THREE.Box3();
-  for (const e of elements) if (e.shown && !e.ghost) b.union(e.box0.clone().translate(e.offset));
+  for (const e of elements) if (look.of(e) === 'shown') b.union(e.box0.clone().translate(e.offset));
   b.union(axes.box());
   if (b.isEmpty()) b.setFromObject(model);
   // with a section box, what is left of the model is inside it
@@ -616,7 +616,7 @@ function firstHit(min = 0) {
     const e = o && byObject.get(o);
     // cuts apply where the element is drawn: exploded, while rays are cast in the model as built
     const drawnAt = e && asBuiltRays ? hit.point.clone().add(e.offset) : hit.point;
-    if (e && e.shown && !e.ghost && cuts.isKept(drawnAt)) {
+    if (e && look.of(e) === 'shown' && cuts.isKept(drawnAt)) {
       // the face normal in world space, towards the viewer
       const normal = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
       if (normal.dot(raycaster.ray.direction) > 0) normal.negate();
@@ -1001,7 +1001,7 @@ function place(e) {
 
 /** Moves every element towards its explode target (animated unless reduced motion). */
 function updateExplode(animate = true) {
-  const items = elements.map((e) => ({ center: [e.center0.x, e.center0.y, e.center0.z], category: e.d.category, shown: e.shown }));
+  const items = elements.map((e) => ({ center: [e.center0.x, e.center0.y, e.center0.z], category: e.d.category, shown: look.of(e) !== 'hidden' }));
   const targets = explodeOffsets(items, explode.mode, explode.f, modelRadius);
   elements.forEach((e, i) => { e.from.copy(e.offset); e.to.fromArray(targets[i]); });
   if (!animate || reducedMotion()) {
@@ -1094,10 +1094,9 @@ const look = new Look(elements, {
 function applyVisibility() {
   look.setFilter({ active: filterActive(filter), mode: resultMode });
   look.refresh();
-  for (const e of elements) e.obj.visible = e.shown;
   if (selected) {
     const s = byObject.get(selected);
-    if (!s.shown || s.ghost) select(null);
+    if (look.of(s) !== 'shown') select(null);
   }
   axes.update();
   renderList();
@@ -2227,7 +2226,7 @@ function loadQto() {
   } catch { return false; }
 }
 
-const inQto = (e) => qto.scope === 'all' || (e.shown && !e.ghost);
+const inQto = (e) => qto.scope === 'all' || look.of(e) === 'shown';
 const rowKey = (r) => `${r.kind}|${JSON.stringify(r.keys)}`;
 function renderQtoSoon() { if (!qtoEl.hidden) renderQto(); }
 
@@ -2307,7 +2306,7 @@ function showQtoRow(r) {
   highlight();
   markQtoRows();
   const box = new THREE.Box3();
-  for (const e of list) if (e.shown && !e.ghost) box.union(e.box0.clone().translate(e.offset));
+  for (const e of list) if (look.of(e) === 'shown') box.union(e.box0.clone().translate(e.offset));
   if (!box.isEmpty()) fit(box);
 }
 function clearMarks() {
@@ -2702,7 +2701,7 @@ function applyState(s, { animate = true } = {}) {
   axes.update();
   renderTree();
   const e = Number.isInteger(s.selected) ? elements[s.selected] : null;
-  if (e && e.shown && !e.ghost) select(e.obj);
+  if (e && look.of(e) === 'shown') select(e.obj);
   invalidate(2);
 }
 
@@ -3178,7 +3177,7 @@ function treeState(n) {
   let off = 0, seen = 0;
   for (const e of n.els) {
     if (e.model.hidden || look.handHidden(e)) off++;
-    else if (e.shown && !e.ghost) seen++;
+    else if (look.of(e) === 'shown') seen++;
   }
   return { state: off === 0 ? 'on' : off === n.els.length ? 'off' : 'mixed', dim: seen === 0 && off < n.els.length };
 }
@@ -3282,7 +3281,7 @@ function setupTree() {
     else if (a === 'pick') {
       // an element: inspect it (when it shows); a branch: open or close it
       if (!n.e) toggleBranch(n);
-      else if (n.e.shown && !n.e.ghost) select(n.e.obj);
+      else if (look.of(n.e) === 'shown') select(n.e.obj);
       else filesNote.textContent = `${n.label} is hidden. Tick it to show it.`;
     } else if (a === 'isolate') {
       for (const r of new Set(n.els.map((e) => e.model))) r.hidden = false;
@@ -3515,11 +3514,11 @@ window.viewer = {
     return out;
   },
   elements: () => elements.map((e) => ({
-    id: e.d.id, model: e.model.key, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: e.shown, ghost: e.ghost,
+    id: e.d.id, model: e.model.key, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: look.of(e) !== 'hidden', ghost: look.of(e) === 'ghost',
     position: e.obj.position.toArray(), original: e.orig.toArray(),
     tones: colour.scheme ? [...new Set(e.meshes.map((m) => (colour.byMesh ? meshTone.get(m) : e.tone)))] : null,
     // the colours drawn now (sRGB hex), one per mesh, before the Highlighted tint
-    colours: e.meshes.map((m) => `#${(e.ghost ? hookColour.setHex(GHOST_COLOUR) : hookColour.set(colourOf(e, m) ?? m.material.color)).getHexString()}`),
+    colours: e.meshes.map((m) => `#${(look.of(e) === 'ghost' ? hookColour.setHex(GHOST_COLOUR) : hookColour.set(colourOf(e, m) ?? m.material.color)).getHexString()}`),
     box: (() => { const b = e.box0.clone().translate(e.offset); return [b.min.toArray(), b.max.toArray()]; })(),
   })),
   state: () => ({
