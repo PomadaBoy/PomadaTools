@@ -268,6 +268,17 @@ export class Batches {
     return changed;
   }
 
+  /** Bytes of shapes the batches hold (each also on the graphics card): drawn, and the Ghosts' copy. */
+  get bytes() {
+    const out = { drawn: 0, ghost: 0 };
+    for (const b of this.batches) {
+      let n = b.geometry.index?.array.byteLength ?? 0;
+      for (const a of Object.values(b.geometry.attributes)) n += a.array.byteLength;
+      out[b.material.name === 'batch ghost' ? 'ghost' : 'drawn'] += n;
+    }
+    return out;
+  }
+
   /** Draw calls the batches need at most, and how many meshes they hold. */
   get info() {
     const levels = this.lods.reduce((n, l) => n + (l.current >= 0 ? 1 : 0), 0);

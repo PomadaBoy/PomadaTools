@@ -3550,6 +3550,31 @@ let readyResolve;
 const ready = new Promise((r) => { readyResolve = r; });
 window.viewer = {
   ready,
+  /**
+   * The copies of the files' shapes in memory, in bytes: kept (the files' .glb as kept for Save
+   * file and Download .glb; gzip: all of them gzipped), shapes (read from them, for clicking,
+   * measuring and the spatial index), drawn and ghost (the batches: the drawn copy, a copy for
+   * Ghosts; each also on the graphics card), index (the spatial index), held (the .glb of
+   * versions and files kept for Undo and Put back).
+   */
+  async memory() {
+    const seen = new Set();
+    const size = (a) => { const b = a?.buffer ?? a; if (!b || seen.has(b)) return 0; seen.add(b); return b.byteLength; };
+    const isGzip = (b) => { const u = new Uint8Array(b, 0, 2); return u[0] === 0x1f && u[1] === 0x8b; };
+    const kept = models.map((r) => r.bytes);
+    const held = [...models.filter((r) => r.previous).map((r) => r.previous.bytes), ...removedFiles.map((f) => f.bytes)];
+    const out = {
+      kept: kept.reduce((n, b) => n + b.byteLength, 0), gzip: kept.every(isGzip),
+      held: held.reduce((n, b) => n + b.byteLength, 0), heldGzip: held.every(isGzip),
+      shapes: 0, ...batches.bytes, index: 0,
+    };
+    for (const g of new Set(batches.meshes.map((m) => m.geometry))) {
+      for (const a of Object.values(g.attributes)) out.shapes += size(a.array);
+      if (g.index) out.shapes += size(g.index.array);
+      if (g.boundsTree) out.index += g.boundsTree._roots.reduce((n, r) => n + r.byteLength, 0) + (g.boundsTree._indirectBuffer?.byteLength ?? 0);
+    }
+    return out;
+  },
   /** Frames drawn so far, and the draw calls and triangles of the last one. */
   stats: () => ({
     frames: framesDrawn, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,

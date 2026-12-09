@@ -1951,6 +1951,23 @@ test('batches: the drawn model follows selection, hide, show all and ghost', asy
   await page.close();
 });
 
+test('memory: each copy of the shapes is measured; Download .glb gives the same bytes', async () => {
+  const { page, errors } = await open();
+  const m = await page.evaluate(() => window.viewer.memory());
+  assert.ok(m.shapes > 0 && m.drawn > 0, 'the shapes are read and drawn');
+  assert.equal(m.ghost, 0, 'no Ghost yet');
+  // everything but the roofs a Ghost: still no copy for them
+  await page.click('#tb-filter');
+  await page.click('#f-mode button[data-mode="ghost"]');
+  await page.fill('#f-search', 'Roofs');
+  await page.waitForFunction(() => window.viewer.elements().some((e) => e.ghost));
+  // Download .glb unpacks it: the same bytes as exported
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#tb-download')]);
+  assert.deepEqual(fs.readFileSync(await download.path()), glb);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('big model: a few draw calls; tiny parts are left out while the view moves', async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   await page.route(/^https?:/, (route) => route.abort());
