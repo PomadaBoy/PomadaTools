@@ -4,28 +4,45 @@
 // an unticked colour legend row. A Left out Element is Hidden, or a Ghost when the Ghost cube is
 // on. Last, an Element with no value for the colour is drawn grey, or a Ghost with the cube on.
 //
+// The colour comes next in the Look order: colour by parameter, or the Element's own colour.
+// Highlighted (the selected Element, the take-off row clicked last) tints it blue; a Ghost is
+// never Highlighted.
+//
 // The Look keeps what was hidden by hand (Hide, Isolate, unticked legend rows) and the steps to
 // undo it. Other parts of the viewer tell it what they decide: the filter (which Elements match,
 // on e.match, and whether it isolates or hides them), whether each File is switched off (on
-// e.model.hidden), and which Elements have no value for the colour.
+// e.model.hidden), colour by parameter (each mesh's colour, and which Elements have no value for
+// it), and what is Highlighted. The Look draws the result through its draw adapter (batches.js).
 
 const UNDO_STEPS = 50;
 
 export class Look {
   /**
    * elements: the scene's Elements, in order. This is the viewer's own list; the Look reads it
-   * and never changes it. Each one has { i, model: { hidden }, match, shown, ghost }.
+   * and never changes it. Each one has { i, meshes, model: { hidden }, match, shown, ghost }.
+   * draw(mesh, look): draws one mesh as look = { visible, ghost, colour, highlighted } says.
+   *   colour: '#rrggbb' from colour by parameter, or null for the mesh's own colour. The look
+   *   object is reused for the next mesh, so draw must not keep it.
+   * onDraw(): called once after the Look has drawn, so the frame is drawn again.
+   * colourOf(e, mesh): colour by parameter's colour for that mesh, '#rrggbb', or null when it is off.
    * noColour(e): true when colour by parameter is on and e has no value for it.
    */
-  constructor(elements, { ghostCube = false, noColour = () => false } = {}) {
+  constructor(elements, {
+    draw = () => {}, onDraw = () => {}, colourOf = () => null, noColour = () => false, ghostCube = false,
+  } = {}) {
     this.elements = elements;
-    this._ghostCube = !!ghostCube;
+    this._draw = draw;
+    this._onDraw = onDraw;
+    this._colourOf = colourOf;
     this._noColour = noColour;
+    this._ghostCube = !!ghostCube;
     this._filter = { active: false, mode: 'isolate' };
+    this._highlighted = new Set();
     this._hidden = new Set();      // hidden by hand
     this._off = new Set();         // unticked in the colour legend
     this._isolated = null;         // when set, only these can show
     this._undo = [];
+    this._drawn = { visible: true, ghost: false, colour: null, highlighted: false };
   }
 
   // ---------- what the rest of the viewer decides ----------
@@ -38,25 +55,48 @@ export class Look {
     this._filter = { active: !!active, mode: mode === 'hide' ? 'hide' : 'isolate' };
   }
 
+  /** The Highlighted Elements: the selected one and the take-off row's. Draws those that change. */
+  setHighlighted(list) {
+    const next = new Set(list);
+    let drawn = false;
+    for (const e of this._highlighted) if (!next.has(e)) { this._drawElement(e, false); drawn = true; }
+    for (const e of next) if (!this._highlighted.has(e)) { this._drawElement(e, true); drawn = true; }
+    this._highlighted = next;
+    if (drawn) this._onDraw();
+  }
+
+  /** Colour by parameter changed its colours (a colour picked, the theme): draws every Element again. */
+  recolour() {
+    for (const e of this.elements) this._drawElement(e);
+    this._onDraw();
+  }
+
   // ---------- the Look of every Element ----------
 
-  /**
-   * Decides every Element's Look and writes it on the Element (e.shown, e.ghost). Returns the
-   * Elements that became a Ghost or stopped being one: they need repainting.
-   */
+  /** Decides every Element's Look, writes it on the Element (e.shown, e.ghost) and draws it. */
   refresh() {
-    const changed = [];
     for (const e of this.elements) {
       let shown = true, ghost = false;
       if (this._hiddenOnPurpose(e)) shown = false;
       else if (this._leftOut(e)) {
         if (this._ghostCube) ghost = true; else shown = false;
       } else if (this._ghostCube && this._noColour(e)) ghost = true;
-      if (ghost !== e.ghost) changed.push(e);
       e.shown = shown;
       e.ghost = ghost;
+      this._drawElement(e);
     }
-    return changed;
+    this._onDraw();
+  }
+
+  _drawElement(e, highlighted = this._highlighted.has(e)) {
+    const d = this._drawn;
+    d.visible = e.shown;
+    d.ghost = e.ghost;
+    d.highlighted = !e.ghost && highlighted;
+    for (const m of e.meshes) {
+      d.colour = e.ghost ? null : this._colourOf(e, m);
+      this._draw(m, d);
+    }
   }
 
   _hiddenOnPurpose(e) {
@@ -179,6 +219,7 @@ export class Look {
   remove(gone) {
     const wasIsolated = this._isolated?.size > 0;
     for (const e of gone) {
+      this._highlighted.delete(e);
       this._hidden.delete(e);
       this._off.delete(e);
       this._isolated?.delete(e);

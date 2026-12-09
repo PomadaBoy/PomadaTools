@@ -20,7 +20,7 @@ import { REVIT_AXES, snapNormal, nearestWithin, metres, toRevit, toShared, faceE
 import { buildQto, cellText, toCsv, toSheet, compileFormula, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
-import { Batches } from './batches.js';
+import { Batches, GHOST_COLOUR } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64, offlinePage, modelsInPage } from './page.js';
 import { placement, placedBy, hasSurvey, sceneFrame, newKey, normDeg, alignTwoPoints } from './models.js';
@@ -204,7 +204,6 @@ const models = [];
  */
 const elements = [];
 const byObject = new Map();
-const baseMaterial = new WeakMap();   // mesh -> its own material (ghost/highlight swap it)
 
 /** Puts a file's root where it belongs in the scene (its placement, manual rotation and move). */
 function placeModel(rec) {
@@ -265,14 +264,14 @@ async function loadModel(buf, meta = {}) {
       match: true, shown: true, ghost: false,
     };
     e.center0 = e.box0.getCenter(new THREE.Vector3());
-    o.traverse((m) => { if (m.isMesh) { baseMaterial.set(m, m.material); e.meshes.push(m); } });
+    o.traverse((m) => { if (m.isMesh) e.meshes.push(m); });
     elements.push(e);
     byObject.set(o, e);
   });
   rec.count = elements.length - rec.first;
   const meshes = [];
   root.traverse((o) => { if (o.isMesh) meshes.push(o); });
-  batches ??= new Batches(scene, ghostMaterial);
+  batches ??= new Batches(scene);
   batches.build(meshes);
   models.push(rec);
   axes.add(rec);
@@ -523,49 +522,11 @@ function fit(obj, animate = true) {
   flight = { t: 0, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos: to, toTgt: sphere.center.clone() };
 }
 
-// ---------- materials: own, highlighted (selected) or ghost ----------
-const ghostMaterial = new THREE.MeshStandardMaterial({
-  color: 0xc3c8cf, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide,
-});
-const highlights = new Map();
-function highlightOf(base) {
-  let hl = highlights.get(base);
-  if (!hl) {
-    hl = base.clone();
-    hl.emissive = new THREE.Color(0x1f6feb);
-    hl.emissiveIntensity = 0.55;
-    highlights.set(base, hl);
-  }
-  return hl;
-}
-function paint(e) {
-  const sel = selected === e.obj || marked.has(e.i);
-  for (const m of e.meshes) {
-    let mat = baseMaterial.get(m);
-    if (colour.scheme) mat = colourMaterial(colour.byMesh ? meshTone.get(m) : e.tone, mat);
-    m.material = e.ghost ? ghostMaterial : sel ? highlightOf(mat) : mat;
-    batches?.update(m, e.shown);
-  }
-  invalidate();
-}
-
-// colour by parameter: one material per colour (and transparency), shared by all meshes
-const colourMats = new Map();
-function colourMaterial(tone, base) {
-  const hex = colour.tones[tone] || '#a0a0a0';
-  const opacity = base.transparent ? base.opacity : 1;
-  const key = `${hex}|${opacity}`;
-  let m = colourMats.get(key);
-  if (!m) {
-    // like the exported materials: matte, double-sided, see-through ones keep their transparency
-    m = new THREE.MeshStandardMaterial({
-      color: new THREE.Color(hex), roughness: 0.85, metalness: 0, side: THREE.DoubleSide,
-      transparent: opacity < 1, opacity, depthWrite: opacity >= 1,
-    });
-    m.name = `colour ${hex}`;
-    colourMats.set(key, m);
-  }
-  return m;
+/** Highlighted (look.js): the selected element and the elements of the take-off row clicked last. */
+function highlight() {
+  const list = [...marked].map((i) => elements[i]);
+  if (selected) list.push(byObject.get(selected));
+  look.setHighlighted(list);
 }
 
 // ---------- picking ----------
@@ -701,12 +662,10 @@ function select(obj, point = null, normal = null) {
     if (obj && point) showPick(byObject.get(obj), point, normal);
     return;
   }
-  const prev = selected;
   selected = obj;
-  if (prev) paint(byObject.get(prev));
+  highlight();
   if (obj) {
     const e = byObject.get(obj);
-    paint(e);
     showPanel(obj);
     showPick(e, point, normal);
   } else {
@@ -847,7 +806,7 @@ function swatches(obj) {
   const seen = new Map();
   obj.traverse((m) => {
     if (!m.isMesh) return;
-    const mat = baseMaterial.get(m) ?? m.material;
+    const mat = m.material;
     if (!seen.has(mat.name)) seen.set(mat.name, mat.userData?.rgb ?? [160, 160, 160]);
   });
   return [...seen].map(([name, rgb]) =>
@@ -1121,21 +1080,21 @@ const applyFilterSoon = debounce(applyFilter, 120);
 /** Coloured by a parameter, and the element has no value for it (grey "(none)"). */
 const colourless = (e) => !!colour.scheme &&
   (colour.byMesh ? e.meshes.every((m) => meshTone.get(m) === 'none') : e.tone === 'none');
+/** Colour by parameter's colour for a mesh, or null when it is off (the mesh's own colour). */
+const colourOf = (e, m) => (colour.scheme ? colour.tones[colour.byMesh ? meshTone.get(m) : e.tone] || '#a0a0a0' : null);
 const look = new Look(elements, {
-  ghostCube: (() => { try { return localStorage.getItem(GHOST_KEY) === '1'; } catch { return false; } })(),
+  draw: (m, l) => batches?.draw(m, l),
+  onDraw: () => invalidate(),
+  colourOf,
   noColour: colourless,
+  ghostCube: (() => { try { return localStorage.getItem(GHOST_KEY) === '1'; } catch { return false; } })(),
 });
 
 /** Shows, hides and ghosts every element from the filter result, colour and the hand-made hide / isolate. */
 function applyVisibility() {
   look.setFilter({ active: filterActive(filter), mode: resultMode });
-  const repaint = new Set(look.refresh());
-  for (const e of elements) {
-    e.obj.visible = e.shown;
-    if (repaint.has(e)) paint(e);
-    else for (const m of e.meshes) batches.update(m, e.shown);
-  }
-  invalidate();
+  look.refresh();
+  for (const e of elements) e.obj.visible = e.shown;
   if (selected) {
     const s = byObject.get(selected);
     if (!s.shown || s.ghost) select(null);
@@ -1918,11 +1877,11 @@ function pickColour(i, hex) {
   if (colourFrame) return;
   colourFrame = requestAnimationFrame(() => {
     colourFrame = 0;
-    for (const e of elements) paint(e);
+    look.recolour();
   });
 }
 
-const meshMaterialName = (m) => baseMaterial.get(m).name || 'Default';
+const meshMaterialName = (m) => m.material.name || 'Default';
 
 function applyColour() {
   const name = colour.field.trim() ? resolveName(colour.field.trim()) : '';
@@ -1950,12 +1909,11 @@ function applyColour() {
     });
   }
   colour.tones = buildTones();
-  applyVisibility();   // with the cube on, elements without a value are ghosts
-  for (const e of elements) paint(e);
+  applyVisibility();   // draws the new colours; with the cube on, elements without a value are ghosts
   renderLegend();
 }
 
-/** Theme switched: the colours come from the page tokens, so rebuild the colour materials. */
+/** Theme switched: the colours come from the page tokens, so draw them again. */
 function refreshColourTheme() {
   colour.tones = buildTones();
   for (const b of document.querySelectorAll('#c-legend button[data-colour]')) {
@@ -1963,13 +1921,7 @@ function refreshColourTheme() {
     if (en) b.style.background = colour.tones[en.tone];
   }
   if (!cpick.hidden) syncPicker();
-  for (const m of colourMats.values()) {
-    highlights.get(m)?.dispose();
-    highlights.delete(m);
-    m.dispose();
-  }
-  colourMats.clear();
-  for (const e of elements) paint(e);
+  look.recolour();
 }
 
 function renderLegend() {
@@ -2352,7 +2304,7 @@ function showQtoRow(r) {
   clearMarks();
   for (const e of list) marked.add(e.i);
   qto.markedKey = key;
-  for (const e of list) paint(e);
+  highlight();
   markQtoRows();
   const box = new THREE.Box3();
   for (const e of list) if (e.shown && !e.ghost) box.union(e.box0.clone().translate(e.offset));
@@ -2360,10 +2312,9 @@ function showQtoRow(r) {
 }
 function clearMarks() {
   if (!marked.size && !qto.markedKey) return;
-  const was = [...marked];
   marked.clear();
   qto.markedKey = null;
-  for (const i of was) paint(elements[i]);
+  highlight();
   markQtoRows();
 }
 function markQtoRows() {
@@ -3528,6 +3479,7 @@ renderer.setAnimationLoop((t) => {
 });
 
 // ---------- a small read-only API, for tests and the browser console ----------
+const hookColour = new THREE.Color();
 let readyResolve;
 const ready = new Promise((r) => { readyResolve = r; });
 window.viewer = {
@@ -3566,8 +3518,8 @@ window.viewer = {
     id: e.d.id, model: e.model.key, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: e.shown, ghost: e.ghost,
     position: e.obj.position.toArray(), original: e.orig.toArray(),
     tones: colour.scheme ? [...new Set(e.meshes.map((m) => (colour.byMesh ? meshTone.get(m) : e.tone)))] : null,
-    // the colours drawn now (sRGB hex), one per mesh
-    colours: e.meshes.map((m) => `#${m.material.color.getHexString()}`),
+    // the colours drawn now (sRGB hex), one per mesh, before the Highlighted tint
+    colours: e.meshes.map((m) => `#${(e.ghost ? hookColour.setHex(GHOST_COLOUR) : hookColour.set(colourOf(e, m) ?? m.material.color)).getHexString()}`),
     box: (() => { const b = e.box0.clone().translate(e.offset); return [b.min.toArray(), b.max.toArray()]; })(),
   })),
   state: () => ({

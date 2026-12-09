@@ -2,13 +2,16 @@
 // with 30,000 elements (bolts, nuts, plates) would otherwise cost 30,000 draw calls a frame.
 //
 // The loaded glTF scene stays as it is, the "logical" model: picking, measuring, bounding
-// boxes and metadata keep using its meshes, and the viewer keeps setting their materials
-// (own, colour-by, highlighted, ghost). It is not drawn itself. Instead every mesh is an
-// instance in a batch, and update() copies the mesh's state into it: shown or not, colour
-// (from its material), ghosted, and where it is (explode moves the meshes).
+// boxes and metadata keep using its meshes, which keep their own materials. It is not drawn
+// itself. Instead every mesh is an instance in a batch. draw() is the Look's draw adapter
+// (look.js): it sets a mesh's instance to what the Look decided (shown or not, its colour,
+// Ghost, Highlighted). move() follows where the mesh is (explode moves the meshes).
 import * as THREE from 'three';
 
 const HIGHLIGHT = new THREE.Color(0x1f6feb);
+/** How a Ghost is drawn: faint grey, see-through, both sides. */
+export const GHOST_COLOUR = 0xc3c8cf;
+const GHOST_OPACITY = 0.1;
 const _color = new THREE.Color();
 const _sphere = new THREE.Sphere();
 
@@ -25,12 +28,11 @@ function batchable(geometry) {
 
 export class Batches {
   /**
-   * scene: where the batches are added. ghostMaterial: the viewer's ghost material; a mesh
-   * that has it is drawn faint in a separate batch (made the first time it is needed).
+   * scene: where the batches are added. A Ghost is drawn faint in a separate batch, made the
+   * first time something is a Ghost.
    */
-  constructor(scene, ghostMaterial, { maxVertices = 4_000_000 } = {}) {
+  constructor(scene, { maxVertices = 4_000_000 } = {}) {
     this.scene = scene;
-    this.ghostMaterial = ghostMaterial;
     this.maxVertices = maxVertices;
     this.slots = new Map();        // mesh -> { batch, id, visible, ghost, small }
     this.ghostSlots = null;        // mesh -> { batch, id }, once something is ghosted
@@ -120,7 +122,9 @@ export class Batches {
   }
 
   _fillGhost(meshes) {
-    const material = this.ghostMaterial.clone();
+    const material = new THREE.MeshStandardMaterial({
+      color: GHOST_COLOUR, transparent: true, opacity: GHOST_OPACITY, depthWrite: false, side: THREE.DoubleSide,
+    });
     material.name = 'batch ghost';
     for (const batch of this._fill(meshes, material, (m, slot) => {
       slot.batch.setVisibleAt(slot.id, false);
@@ -137,18 +141,19 @@ export class Batches {
     if (g) g.batch.setVisibleAt(g.id, s.visible && s.ghost && !s.small);
   }
 
-  /** Copies a mesh's state into its batch: shown (visible), its material's colour, ghosted. */
-  update(m, visible) {
+  /**
+   * Draws a mesh as the Look decided. visible: shown at all; ghost: faint, in the ghost batch;
+   * colour: '#rrggbb', or null for the colour of the mesh's own material; highlighted: tinted blue.
+   */
+  draw(m, { visible, ghost, colour, highlighted }) {
     const s = this.slots.get(m);
     if (!s) return;
-    const mat = m.material;
     s.visible = visible;
-    s.ghost = mat === this.ghostMaterial;
+    s.ghost = ghost;
     if (s.ghost && !this.ghostSlots) this._buildGhost();
     if (!s.ghost) {
-      _color.copy(mat.color);
-      // the highlight material glows blue: tint towards it
-      if (mat.emissive && mat.emissiveIntensity > 0 && (mat.emissive.r + mat.emissive.g + mat.emissive.b) > 0) _color.lerp(HIGHLIGHT, 0.5);
+      if (colour) _color.set(colour); else _color.copy(m.material.color);
+      if (highlighted) _color.lerp(HIGHLIGHT, 0.5);
       s.batch.setColorAt(s.id, _color);
     }
     this._apply(m, s);

@@ -3,18 +3,25 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Look } from '../src/look.js';
 
-/** n Elements of one File, all matching the filter; look: their Look. */
-function scene(n, options) {
+/**
+ * n Elements of one File, all matching the filter, one mesh each; look: their Look, drawing
+ * into `drawn` (mesh -> what it was last drawn as); frames(): how often it asked for a frame.
+ */
+function scene(n, options = {}) {
   const model = { hidden: false };
-  const els = Array.from({ length: n }, (_, i) => ({ i, model, match: true, shown: true, ghost: false }));
-  return { els, look: new Look(els, options) };
+  const els = Array.from({ length: n }, (_, i) => ({ i, model, match: true, shown: true, ghost: false, meshes: [{ name: `m${i}` }] }));
+  const drawn = new Map();
+  let frames = 0;
+  const look = new Look(els, { draw: (m, l) => drawn.set(m, { ...l }), onDraw: () => { frames++; }, ...options });
+  return { els, look, drawn, frames: () => frames };
 }
 const looks = (els) => els.map((e) => (!e.shown ? 'hidden' : e.ghost ? 'ghost' : 'shown'));
 
-test('nothing set: every Element shows', () => {
-  const { els, look } = scene(3);
-  assert.deepEqual(look.refresh(), []);
+test('nothing set: every Element shows in its own colour', () => {
+  const { els, look, drawn } = scene(3);
+  look.refresh();
   assert.deepEqual(looks(els), ['shown', 'shown', 'shown']);
+  assert.deepEqual(drawn.get(els[0].meshes[0]), { visible: true, ghost: false, colour: null, highlighted: false });
 });
 
 test('Hide wins over the Ghost cube, also for an Element that is Left out too', () => {
@@ -98,9 +105,7 @@ test('an unticked legend row is Left out: Hidden, a Ghost with the cube on, back
 });
 
 test('no value for the colour: shown grey, a Ghost with the cube on', () => {
-  const model = { hidden: false };
-  const els = Array.from({ length: 3 }, (_, i) => ({ i, model, match: true, shown: true, ghost: false }));
-  const look = new Look(els, { noColour: (e) => e === els[2] });
+  const { els, look } = scene(3, { noColour: (e) => e.i === 2 });
   look.refresh();
   assert.deepEqual(looks(els), ['shown', 'shown', 'shown']);
   look.setGhostCube(true);
@@ -116,14 +121,54 @@ test('the Ghost cube can start on', () => {
   assert.deepEqual(looks(els), ['shown', 'ghost']);
 });
 
-test('refresh returns the Elements that became a Ghost or stopped being one', () => {
-  const { els, look } = scene(3);
+test('refresh draws every Element as decided, and asks for one frame', () => {
+  const { els, look, drawn, frames } = scene(3);
   look.setGhostCube(true);
   look.leaveOut([els[1]]);
-  assert.deepEqual(look.refresh(), [els[1]]);
-  assert.deepEqual(look.refresh(), []);
-  look.hide([els[1]]);
-  assert.deepEqual(look.refresh(), [els[1]], 'a Ghost that becomes Hidden is no longer a Ghost');
+  look.hide([els[2]]);
+  look.refresh();
+  assert.equal(frames(), 1);
+  assert.deepEqual([...drawn.values()].map((d) => [d.visible, d.ghost]), [[true, false], [true, true], [false, false]]);
+});
+
+test('colour by parameter: each mesh its own colour; a Ghost has none', () => {
+  const tones = new Map();
+  const { els, look, drawn } = scene(2, { colourOf: (e, m) => tones.get(m) ?? null });
+  const [a, b] = [{ name: 'a' }, { name: 'b' }];
+  els[0].meshes = [a, b];
+  tones.set(a, '#ff0000').set(b, '#00ff00').set(els[1].meshes[0], '#0000ff');
+  look.refresh();
+  assert.deepEqual([drawn.get(a).colour, drawn.get(b).colour], ['#ff0000', '#00ff00']);
+  look.setGhostCube(true);
+  look.leaveOut([els[1]]);
+  look.refresh();
+  assert.equal(drawn.get(els[1].meshes[0]).colour, null);
+  tones.set(a, '#123456');
+  look.recolour();
+  assert.equal(drawn.get(a).colour, '#123456', 'a colour picked: drawn again');
+});
+
+test('Highlighted: only the Elements that change are drawn; a Ghost is never Highlighted', () => {
+  const { els, look, drawn, frames } = scene(3);
+  look.refresh();
+  drawn.clear();
+  look.setHighlighted([els[0]]);
+  assert.deepEqual([...drawn.keys()], [els[0].meshes[0]]);
+  assert.equal(drawn.get(els[0].meshes[0]).highlighted, true);
+  assert.equal(frames(), 2);
+  drawn.clear();
+  look.setHighlighted([els[0]]);
+  assert.equal(drawn.size, 0, 'the same again draws nothing');
+  assert.equal(frames(), 2, 'and asks for no frame');
+  look.setHighlighted([els[1]]);
+  assert.deepEqual([drawn.get(els[0].meshes[0]).highlighted, drawn.get(els[1].meshes[0]).highlighted], [false, true]);
+  look.setGhostCube(true);
+  look.leaveOut([els[1]]);
+  look.refresh();
+  assert.deepEqual(drawn.get(els[1].meshes[0]), { visible: true, ghost: true, colour: null, highlighted: false });
+  look.reveal([els[1]]);
+  look.refresh();
+  assert.equal(drawn.get(els[1].meshes[0]).highlighted, true, 'Highlighted again when it is no longer a Ghost');
 });
 
 test('Undo takes back one step at a time, at most 50', () => {
