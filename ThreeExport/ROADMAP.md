@@ -48,6 +48,9 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   parameters, for quantities by zone.
 - The cut is exact (the closed solids are split, not just hidden), so volumes add up to the
   element's.
+- Parts behave as they do in Revit. Each part can be selected, hidden, isolated, filtered and
+  coloured on its own, and has its own quantity parameters. A switch chooses Show Parts, Show
+  Original or Show Both, and Show Parts is the default.
 
 ## 5. Converter .exe, only if needed
 
@@ -66,3 +69,8 @@ the saved page directly.
 - Older IFC4x1 / IFC4x2 alignments (`IfcAlignment2DHorizontal` …), if such files turn up.
 - Opening .ifc files from Explorer with PB Viewer (a file handler of the installed app):
   decided against for now.
+- Found while planning the Look (see CONTEXT.md), left as they are for you to decide:
+  - Ghosts can't be clicked. Revit lets you select halftone elements.
+  - Undo covers Hide, Isolate and unticked legend rows, but not the filter or the colours.
+  - The screen calls Ghosts "transparent" in two places: the Ghost cube's tooltip and the
+    count in the visibility bar.

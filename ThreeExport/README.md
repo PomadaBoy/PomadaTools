@@ -210,6 +210,10 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   schemes (values, generated colours, Other past 250, ranges, codes), the palette and typed
   Hex / RGB codes, cut and measure geometry (handle drag, clipping
   side, Revit axes, the turned section box and how far to turn it).
+- `viewer/test/look.test.mjs`: the Look (`src/look.js`, words in `CONTEXT.md`): the Look order
+  (Hide, a File switched off and Hide matching win over everything Left out), the filter's
+  Isolate, Isolate by hand, unticked legend rows and missing colour values as Hidden or Ghosts,
+  Undo (50 steps), Show all, the visibility bar's counts, saved views' indexes, removing a File.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
   and their errors), CSV for comma and point regions, and the .xlsx zip (CRCs, parts, cells).

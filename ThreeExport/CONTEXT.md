@@ -1,0 +1,52 @@
+# PB Viewer
+
+The 3D viewer used by Export 3D HTML and by the standalone PB Viewer. It is one page that shows our Revit exports and IFC files together, so they can be looked at, filtered, coloured and measured, and their quantities taken off.
+
+## Language
+
+### The scene
+
+**File**:
+One model loaded into the scene: a Revit export or an IFC file.
+_Avoid_: model (for one file), document
+
+**Element**:
+One Revit element or IFC product in a File. It is the thing that gets clicked, filtered, coloured and counted.
+_Avoid_: object, node, item
+
+**Zone**:
+A box, or a band between planes, that divides the Elements it crosses into Parts, like Revit's Parts.
+
+**Part**:
+The piece of an Element inside one Zone. Like a Revit Part, it has its own Look and its own quantity parameters.
+_Avoid_: piece, fragment
+
+**Parts visibility**:
+The switch that shows the Parts, the original Elements, or both, as in Revit.
+_Avoid_: part mode
+
+### How elements look
+
+**Look**:
+How one Element is drawn right now: Hidden, Ghost or shown, the colour it has, and whether it is Highlighted.
+_Avoid_: visibility, display, state
+
+**Hidden**:
+Not drawn, on purpose: by Hide, by Hide matching, or because its File is switched off. A Hidden Element stays Hidden when the Ghost cube is on.
+
+**Left out**:
+Not part of what is being looked at: outside the filter, isolated away, or in an unticked colour legend row. It is Hidden, or a Ghost when the Ghost cube is on.
+
+**Ghost**:
+Drawn faint grey and see-through. A Ghost cannot be clicked.
+_Avoid_: transparent (glass is transparent too), halftone
+
+**Ghost cube**:
+The switch that draws Left out Elements as Ghosts instead of hiding them. It also turns Elements with no value for the colour from grey into Ghosts.
+
+**Highlighted**:
+Tinted blue over whatever colour the Element has: the selected Element, or the Elements of the take-off row clicked last.
+_Avoid_: marked
+
+**Look order**:
+When several things decide an Element's Look, the first one in this list wins: Hidden, Ghost, Highlighted, clash or issue colour, colour by parameter, own colour.

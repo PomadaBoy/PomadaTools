@@ -27,6 +27,7 @@ import { placement, placedBy, hasSurvey, sceneFrame, newKey, normDeg, alignTwoPo
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
+import { Look } from './look.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -1088,12 +1089,9 @@ function setupExplode() {
 
 // ---------- filter ----------
 const filter = emptyFilter();
-let resultMode = 'isolate';     // isolate | hide (matching); the filter's "Ghost" is isolate with ghostRest
-// The cube in the visibility bar: what is left out (outside the filter, isolated away, an
-// unticked colour row, no value for the colour) is drawn as a faint ghost instead of hidden.
-// Hidden on purpose (Hide, HH, the filter's Hide matching) stays hidden.
+let resultMode = 'isolate';     // isolate | hide (matching); the filter's "Ghost" is isolate with the Ghost cube on
+// The Ghost cube in the visibility bar (look.js), remembered in this browser
 const GHOST_KEY = 'rte-ghost';
-let ghostRest = (() => { try { return localStorage.getItem(GHOST_KEY) === '1'; } catch { return false; } })();
 let listOrder = [];              // elements sorted for the results list
 const LIST_LIMIT = 300;
 const canonicalName = new Map(); // lower-case parameter name -> name as written in the model
@@ -1119,31 +1117,23 @@ function applyFilter() {
 }
 const applyFilterSoon = debounce(applyFilter, 120);
 
-// ---------- hide / isolate (on top of the filter) ----------
-// hidden: elements hidden by hand; off: left out with the colour legend; isolated: when set,
-// only these can show.
-const manual = { hidden: new Set(), off: new Set(), isolated: null, undo: [] };
-const isolatedAway = (e) => manual.isolated != null && !manual.isolated.has(e.i);
-const handHidden = (e) => manual.hidden.has(e.i) || manual.off.has(e.i) || isolatedAway(e);
+// ---------- the Look: hidden, ghost or shown (look.js), with hide / isolate on top of the filter ----------
 /** Coloured by a parameter, and the element has no value for it (grey "(none)"). */
 const colourless = (e) => !!colour.scheme &&
   (colour.byMesh ? e.meshes.every((m) => meshTone.get(m) === 'none') : e.tone === 'none');
+const look = new Look(elements, {
+  ghostCube: (() => { try { return localStorage.getItem(GHOST_KEY) === '1'; } catch { return false; } })(),
+  noColour: colourless,
+});
 
 /** Shows, hides and ghosts every element from the filter result, colour and the hand-made hide / isolate. */
 function applyVisibility() {
-  const active = filterActive(filter);
+  look.setFilter({ active: filterActive(filter), mode: resultMode });
+  const repaint = new Set(look.refresh());
   for (const e of elements) {
-    let shown = true, ghost = false;
-    if (e.model.hidden || manual.hidden.has(e.i) || (active && resultMode === 'hide' && e.match)) shown = false;
-    else if ((active && resultMode === 'isolate' && !e.match) || isolatedAway(e) || manual.off.has(e.i)) {
-      if (ghostRest) ghost = true; else shown = false;
-    } else if (ghostRest && colourless(e)) ghost = true;
-    const repaint = ghost !== e.ghost;
-    e.shown = shown;
-    e.ghost = ghost;
-    e.obj.visible = shown;
-    if (repaint) paint(e);
-    else for (const m of e.meshes) batches.update(m, shown);
+    e.obj.visible = e.shown;
+    if (repaint.has(e)) paint(e);
+    else for (const m of e.meshes) batches.update(m, e.shown);
   }
   invalidate();
   if (selected) {
@@ -1159,82 +1149,62 @@ function applyVisibility() {
   if (explode.f > 0) updateExplode();
 }
 
-function remember() {
-  manual.undo.push({ hidden: new Set(manual.hidden), off: new Set(manual.off), isolated: manual.isolated && new Set(manual.isolated) });
-  if (manual.undo.length > 50) manual.undo.shift();
-}
 function hideElements(list) {
-  remember();
-  for (const e of list) manual.hidden.add(e.i);
+  look.hide(list);
   applyVisibility();
 }
 /** Unticked in the colour legend: hidden, or a ghost with the cube on. */
 function leaveOut(list) {
-  remember();
-  for (const e of list) manual.off.add(e.i);
+  look.leaveOut(list);
   applyVisibility();
 }
 function isolateElements(list) {
-  remember();
-  manual.isolated = new Set(list.map((e) => e.i));
-  for (const e of list) manual.hidden.delete(e.i);
+  look.isolate(list);
   applyVisibility();
 }
 /** Makes hand-hidden elements visible again (the filter still applies). */
 function revealElements(list) {
-  remember();
-  for (const e of list) { manual.hidden.delete(e.i); manual.off.delete(e.i); manual.isolated?.add(e.i); }
+  look.reveal(list);
   applyVisibility();
 }
 function showAll() {
-  if (!manual.hidden.size && !manual.off.size && !manual.isolated) return;
-  remember();
-  manual.hidden.clear();
-  manual.off.clear();
-  manual.isolated = null;
-  applyVisibility();
+  if (look.showAll()) applyVisibility();
 }
 function undoVisibility() {
-  const last = manual.undo.pop();
-  if (!last) return;
-  manual.hidden = last.hidden;
-  manual.off = last.off;
-  manual.isolated = last.isolated;
-  applyVisibility();
+  if (look.undo()) applyVisibility();
 }
 
 function setGhostRest(on) {
-  ghostRest = on;
+  look.setGhostCube(on);
   try { localStorage.setItem(GHOST_KEY, on ? '1' : '0'); } catch { /* private window */ }
   renderFilterMode();
   applyVisibility();
 }
 /** The filter's Isolate / Ghost / Hide matching buttons: Ghost is Isolate with the cube on. */
-const filterMode = () => (resultMode === 'isolate' && ghostRest ? 'ghost' : resultMode);
+const filterMode = () => (resultMode === 'isolate' && look.ghostCube ? 'ghost' : resultMode);
 function renderFilterMode() {
   for (const b of document.querySelectorAll('#f-mode button')) b.setAttribute('aria-pressed', String(b.dataset.mode === filterMode()));
 }
 
 function renderVisibility() {
-  const iso = manual.isolated;
-  const offOnly = [...manual.off].filter((i) => !manual.hidden.has(i)).length;
-  const h = manual.hidden.size + (ghostRest ? 0 : offOnly);
+  const v = look.summary();
+  const h = v.hidden + (look.ghostCube ? 0 : v.offOnly);
   const n = (k) => `${k} element${k === 1 ? '' : 's'}`;
-  const handMade = manual.hidden.size + manual.off.size > 0 || !!iso;
+  const handMade = v.hidden + v.off > 0 || v.isolated != null;
   const active = filterActive(filter);
   $('#vis').hidden = !handMade && !active && !colour.scheme;
   const matching = active ? elements.filter((e) => e.match).length : 0;
   $('#vis-text').textContent = [
     active && `Filter: ${matching} of ${elements.length}`,
     colour.scheme && `Colour: ${resolveName(colour.field.trim())}`,
-    iso && `Isolated: ${n(iso.size)}`,
+    v.isolated != null && `Isolated: ${n(v.isolated)}`,
     h && `Hidden: ${n(h)}`,
-    ghostRest && offOnly && `Transparent: ${n(offOnly)}`,
+    look.ghostCube && v.offOnly && `Transparent: ${n(v.offOnly)}`,
   ].filter(Boolean).join(' · ');
-  $('#vis-ghost').setAttribute('aria-pressed', String(ghostRest));
+  $('#vis-ghost').setAttribute('aria-pressed', String(look.ghostCube));
   $('#vis-all').hidden = !handMade;
-  $('#vis-undo').hidden = !handMade && !manual.undo.length;
-  $('#vis-undo').disabled = !manual.undo.length;
+  $('#vis-undo').hidden = !handMade && !v.undo;
+  $('#vis-undo').disabled = !v.undo;
 }
 
 /** Elements like e: the same element, type, family, category or level. */
@@ -1374,14 +1344,14 @@ function setupPick() {
   renderer.domElement.addEventListener('wheel', () => closePickMenu(), { passive: true });
   $('#vis-undo').addEventListener('click', undoVisibility);
   $('#vis-all').addEventListener('click', showAll);
-  $('#vis-ghost').addEventListener('click', () => setGhostRest(!ghostRest));
+  $('#vis-ghost').addEventListener('click', () => setGhostRest(!look.ghostCube));
 }
 
 function renderList() {
   const list = $('#f-list');
   const shownItems = listOrder.filter((e) => e.match);
   const items = shownItems.slice(0, LIST_LIMIT).map((e) =>
-    `<li><button type="button" data-i="${e.i}"${selected === e.obj ? ' aria-current="true"' : ''}${handHidden(e) ? ' class="off"' : ''}>` +
+    `<li><button type="button" data-i="${e.i}"${selected === e.obj ? ' aria-current="true"' : ''}${look.handHidden(e) ? ' class="off"' : ''}>` +
     `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(e.d.type || e.d.family || '')}</span>` +
     `<code>${esc(e.d.id)}</code></button></li>`);
   if (shownItems.length > LIST_LIMIT) {
@@ -1496,8 +1466,8 @@ function setupFilter() {
     b.addEventListener('click', () => {
       // Ghost is Isolate with the rest transparent: the same as the cube in the visibility bar
       resultMode = b.dataset.mode === 'hide' ? 'hide' : 'isolate';
-      if (b.dataset.mode !== 'hide') ghostRest = b.dataset.mode === 'ghost';
-      try { localStorage.setItem(GHOST_KEY, ghostRest ? '1' : '0'); } catch { /* private window */ }
+      if (b.dataset.mode !== 'hide') look.setGhostCube(b.dataset.mode === 'ghost');
+      try { localStorage.setItem(GHOST_KEY, look.ghostCube ? '1' : '0'); } catch { /* private window */ }
       renderFilterMode();
       applyFilter();
     });
@@ -1525,7 +1495,7 @@ function setupFilter() {
     const b = ev.target.closest('button[data-i]');
     if (!b) return;
     const e = elements[Number(b.dataset.i)];
-    if (handHidden(e)) revealElements([e]);   // picked from the list: show it again
+    if (look.handHidden(e)) revealElements([e]);   // picked from the list: show it again
     select(e.obj);
     fit(e.obj);
   });
@@ -2053,7 +2023,7 @@ function syncLegend() {
   const s = colour.scheme;
   if (!s) return;
   const on = new Array(s.entries.length).fill(false);
-  for (const e of elements) if (!handHidden(e)) for (const i of e.colourEntries) on[i] = true;
+  for (const e of elements) if (!look.handHidden(e)) for (const i of e.colourEntries) on[i] = true;
   for (const cb of document.querySelectorAll('#c-legend input[data-entry]')) cb.checked = on[Number(cb.dataset.entry)];
 }
 
@@ -2371,7 +2341,7 @@ function showQtoRow(r) {
   const list = r.members.map((m) => qto.items[m]);
   if (r.kind === 'item' && list.length === 1) {
     const e = list[0];
-    if (handHidden(e)) revealElements([e]);
+    if (look.handHidden(e)) revealElements([e]);
     select(e.obj);
     fit(e.obj);
     return;
@@ -2667,9 +2637,9 @@ function captureState() {
       rules: filter.rules.map((r) => ({ name: r.name, op: r.op, value: r.value })),
       excluded: Object.fromEntries(FACETS.map((f) => [f.key, [...filter.excluded[f.key]]])),
     },
-    ghostRest,
+    ghostRest: look.ghostCube,
     colour: colour.field.trim() ? { field: colour.field.trim(), kind: colour.kind, colours: { ...pickedColours() } } : null,
-    hidden: [...manual.hidden], off: [...manual.off], isolated: manual.isolated ? [...manual.isolated] : null,
+    ...look.snapshot(),
     cuts: {
       planes: cuts.items.map((i) => ({ base: i.base.toArray(), normal: i.normal.toArray(), offset: i.offset, size: i.size })),
       box: cuts.box ? { min: cuts.box.box.min.toArray(), max: cuts.box.box.max.toArray(), angle: cuts.box.angle } : null,
@@ -2690,7 +2660,6 @@ const homeState = () => ({
 });
 
 const finite = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
-const indices = (list) => (Array.isArray(list) ? list.filter((i) => Number.isInteger(i) && i >= 0 && i < elements.length) : []);
 
 /** Shows a captured state; parts it does not have stay as they are. animate: fly the camera there. */
 function applyState(s, { animate = true } = {}) {
@@ -2704,23 +2673,15 @@ function applyState(s, { animate = true } = {}) {
     filter.rules = Array.isArray(f.rules) ? f.rules.map((r) => ({ name: String(r.name ?? ''), op: String(r.op ?? 'eq'), value: String(r.value ?? '') })) : [];
     for (const facet of FACETS) filter.excluded[facet.key] = new Set((f.excluded?.[facet.key] ?? []).map(String));
     resultMode = f.mode === 'hide' ? 'hide' : 'isolate';
-    if (f.mode === 'ghost') ghostRest = true;
+    if (f.mode === 'ghost') look.setGhostCube(true);
     $('#f-search').value = filter.search;
     $('#f-combine').value = filter.combine;
     for (const det of document.querySelectorAll('#f-facets details')) det.sync();
     renderRules();
   }
-  if (typeof s.ghostRest === 'boolean') ghostRest = s.ghostRest;
+  if (typeof s.ghostRest === 'boolean') look.setGhostCube(s.ghostRest);
   renderFilterMode();
-  if (s.hidden || s.off || 'isolated' in s) {
-    const next = { hidden: new Set(indices(s.hidden)), off: new Set(indices(s.off)), isolated: Array.isArray(s.isolated) ? new Set(indices(s.isolated)) : null };
-    const same = (x, y) => x === y || (!!x && !!y && x.size === y.size && [...x].every((i) => y.has(i)));
-    // a step to undo only when the view changes what is hidden or isolated
-    if (!same(manual.hidden, next.hidden) || !same(manual.off, next.off) || !same(manual.isolated, next.isolated)) {
-      remember();
-      Object.assign(manual, next);
-    }
-  }
+  look.restore(s);   // a step to undo only when the view changes what is hidden or isolated
   applyFilter();
   if ('colour' in s) {
     colour.field = s.colour?.field ? String(s.colour.field) : '';
@@ -3146,15 +3107,12 @@ function removeModel(rec) {
   let at = 0;
   for (const r of models) { r.first = at; at += r.count; }
   if (moveOpen === rec.key) moveOpen = null;
-  manual.hidden.clear();
-  manual.off.clear();
-  manual.isolated = null;
+  look.remove(gone);   // the other files keep what was hidden by hand; no steps back
   measure?.clear();
   sceneChanged();
   refreshFilterData();
   rebuildTree();
   applyState(state, { animate: false });
-  manual.undo.length = 0;   // the steps back hold the old indexes
   views.dirty = true;
   renderFiles();
   renderViews();
@@ -3268,7 +3226,7 @@ function rebuildTree() {
 function treeState(n) {
   let off = 0, seen = 0;
   for (const e of n.els) {
-    if (e.model.hidden || handHidden(e)) off++;
+    if (e.model.hidden || look.handHidden(e)) off++;
     else if (e.shown && !e.ghost) seen++;
   }
   return { state: off === 0 ? 'on' : off === n.els.length ? 'off' : 'mixed', dim: seen === 0 && off < n.els.length };
@@ -3614,9 +3572,11 @@ window.viewer = {
   })),
   state: () => ({
     explode: { mode: explode.mode, amount: explode.f, animating: !!explode.anim },
-    filterActive: filterActive(filter), resultMode: filterMode(), ghostRest,
+    filterActive: filterActive(filter), resultMode: filterMode(), ghostRest: look.ghostCube,
     selected: selected ? selected.userData.id : null,
-    hidden: new Set([...manual.hidden, ...manual.off]).size, off: manual.off.size, isolated: manual.isolated ? manual.isolated.size : null, undo: manual.undo.length,
+    // hidden: by Hide or in an unticked legend row (counted once)
+    hidden: look.summary().hidden + look.summary().offOnly, off: look.summary().off,
+    isolated: look.summary().isolated, undo: look.summary().undo,
     colour: colour.scheme ? {
       field: resolveName(colour.field.trim()), kind: colour.scheme.kind, canRange: colour.scheme.canRange,
       entries: colour.scheme.entries.map(({ label, tone, count }) => ({ label, tone, count })),
