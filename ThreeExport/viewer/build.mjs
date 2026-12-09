@@ -52,7 +52,11 @@ const worker = await esbuild.build({
   entryPoints: [path.join(here, 'src', 'ifc', 'worker.js')], bundle: true, minify: true, platform: 'browser',
   target: 'es2020', write: false, logLevel: 'error', format: 'iife', legalComments: 'eof', banner: { js: ifcNotice },
 });
-const packed = (bytes) => zlib.gzipSync(bytes, { level: 9 }).toString('base64');
+const packed = (bytes) => {
+  const gz = zlib.gzipSync(bytes, { level: 9 });
+  gz[9] = 255;   // the header's OS byte ("unknown"), so a build is the same bytes on any machine
+  return gz.toString('base64');
+};
 // the notice also in plain text next to the tags: inside them it is gzipped, unreadable
 const engineTags =
   `<!-- IFC engine below: ${ifcNotice.replace(/^\/\*!\s*|\s*\*\/$/g, '').replace(/\s+/g, ' ')} -->\n` +
@@ -89,18 +93,26 @@ const appHead = [
   '<link data-app rel="apple-touch-icon" href="icon-180.png">',
   '<meta name="theme-color" content="#1f6feb">',
   '<meta name="description" content="IFC files and Revit exports in one 3D scene, in the browser, offline.">',
+  // this build's name, kept by the offline copy: opened with internet, the copy compares it with
+  // the site's version.json and offers the newer page
+  '<meta name="pb-viewer-build" content="__BUILD__">',
   // the offline worker, on the hosted app only (a saved copy is a file: it needs none)
   "<script data-app>if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) navigator.serviceWorker.register('sw.js');</script>",
 ].join('\n');
-const appHtml = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
+const unnamed = '<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n' +
   '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">\n' + appHead + '\n</head>\n<body>\n' +
   template.replace('__MODEL_TAG__', () => '<!--pb-models-here-->').replace('__IFC_ENGINE__', () => engineTags)
     .replace('__APP_TAGS__', () => `<script>${js}</script>`).replaceAll('__TITLE__', 'PB Viewer') +
   '\n</body>\n</html>\n';
+const build = crypto.createHash('sha256').update(unnamed).digest('hex').slice(0, 12);
+const appHtml = unnamed.replace('__BUILD__', build);
 if (appHtml.includes('__MODEL_BASE64__') || !appHtml.includes('<!--pb-models-here-->')) throw new Error('the app page has a model placeholder');
+const buildMeta = /<meta name="pb-viewer-build" content="[0-9a-f]{12}">/g;
+if (appHtml.match(buildMeta)?.length !== 1 || buildMeta.test(html)) throw new Error('the build name is missing, or in the export page');
 fs.rmSync(appDir, { recursive: true, force: true });
 fs.mkdirSync(appDir, { recursive: true });
 fs.writeFileSync(path.join(appDir, 'index.html'), appHtml);
+fs.writeFileSync(path.join(appDir, 'version.json'), `${JSON.stringify({ build })}\n`);
 const version = crypto.createHash('sha256').update(appHtml).update(fs.readFileSync(path.join(here, 'app', 'sw.js'))).digest('hex').slice(0, 12);
 for (const f of fs.readdirSync(path.join(here, 'app'))) {
   const from = path.join(here, 'app', f);
@@ -122,4 +134,4 @@ fs.writeFileSync(path.join(appDir, 'THIRD-PARTY-NOTICES.txt'), [
 const three = JSON.parse(fs.readFileSync(path.join(here, 'node_modules', 'three', 'package.json'), 'utf8')).version;
 console.log(`${path.relative(process.cwd(), outFile)}: ${(html.length / 1024).toFixed(0)} KB ` +
   `(IFC engine ${(engineTags.length / 1024).toFixed(0)} KB), three ${three}, web-ifc ${ifcVersion}`);
-console.log(`${path.relative(process.cwd(), appDir)}: ${fs.readdirSync(appDir).join(', ')} (version ${version})`);
+console.log(`${path.relative(process.cwd(), appDir)}: ${fs.readdirSync(appDir).join(', ')} (build ${build}, worker cache ${version})`);

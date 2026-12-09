@@ -337,6 +337,7 @@ function startScreen() {
   start.hidden = false;
   $('#start-offline').hidden = !/^https?:$/.test(location.protocol) || !offlinePage();
   $('#start-download').addEventListener('click', () => saveFile(new Blob([offlinePage()], { type: 'text/html' }), 'PB Viewer.html'));
+  offerNewCopy();
   $('#start-open').addEventListener('click', () => input.click());
   return new Promise((resolve) => {
     let busy = false;
@@ -368,6 +369,58 @@ function startScreen() {
     };
     input.addEventListener('change', () => { open(input.files).finally(() => { input.value = ''; }); });
     dropTo = open;
+  });
+}
+
+// where PB Viewer is published: its page, and version.json with the name of its build
+const SITE = 'https://pomadaboy.github.io/pb-viewer/';
+const buildOf = (html) => /<meta name="pb-viewer-build" content="([0-9a-f]{12})">/.exec(html.slice(0, html.indexOf('</head>')))?.[1];
+
+/**
+ * An offline copy (PB Viewer's page kept as a file) opened with internet: when the site has a
+ * newer build, offer it, ready to save over this file. Quiet with no internet, or when this
+ * copy is the newest. Nothing of the reader's is sent: it only reads the site.
+ */
+async function offerNewCopy() {
+  const own = document.querySelector('meta[name="pb-viewer-build"]')?.content;
+  if (location.protocol !== 'file:' || !own || !offlinePage()) return;
+  let copy = null;
+  try {
+    const get = async (url) => {
+      const res = await fetch(url, { cache: 'no-store', signal: AbortSignal.timeout?.(30000) });
+      if (!res.ok) throw new Error(`${url}: ${res.status}`);
+      return res;
+    };
+    const { build } = await (await get(`${SITE}version.json`)).json();
+    if (typeof build !== 'string' || build === own) return;
+    const page = await (await get(SITE)).text();
+    // the page that goes with it (not one from half-way through a deploy)
+    if (buildOf(page) !== build) return;
+    copy = offlinePage(page);
+  } catch (err) {
+    console.info('PB Viewer: could not look for a newer build', err?.message ?? err);
+    return;
+  }
+  if (!copy || $('#start').hidden) return;
+  const note = $('#start-update');
+  note.hidden = false;
+  $('#start-update-save').addEventListener('click', async () => {
+    const blob = new Blob([copy], { type: 'text/html' }), name = pageFileName();
+    // where to: the reader can pick this file and replace it
+    if (typeof window.showSaveFilePicker === 'function') {
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: name, types: [{ description: 'Web page', accept: { 'text/html': ['.html', '.htm'] } }] });
+        const w = await handle.createWritable();
+        await w.write(blob);
+        await w.close();
+      } catch (err) {
+        if (err?.name === 'AbortError') return;
+        saveFile(blob, name);   // not allowed here: download instead
+      }
+    } else {
+      saveFile(blob, name);
+    }
+    note.textContent = 'Saved. Close this page and open the new copy.';
   });
 }
 

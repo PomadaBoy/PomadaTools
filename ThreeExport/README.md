@@ -164,7 +164,10 @@ quickly anywhere, and needs no IFC.
 **Open files** (or drop files on it). Nothing is uploaded; the files are read on the device.
 After the first visit it opens with no internet, and the browser can install it as an app.
 **Download offline copy** on its start screen saves it as one .html file that does the same
-from a disk, a USB stick or an email. **Save file** on a page that started empty writes a page
+from a disk, a USB stick or an email. Opened with internet, such a copy asks the site for the
+name of its newest build; when the site has a newer one, the start screen offers it ("A newer
+PB Viewer is out: save the new copy over this file"). Only the site's page is read; nothing is
+sent. **Save file** on a page that started empty writes a page
 with its files in it, which opens straight into the scene. What comes next:
 [ROADMAP.md](ROADMAP.md).
 
@@ -182,7 +185,10 @@ repository): `index.html` (the page with `<!--pb-models-here-->` where a saved c
 go, plus a manifest link and the offline worker, marked `data-app` so the offline copy can
 leave them out), `manifest.webmanifest`, `sw.js` (the offline worker: the page comes from the
 network whenever there is one, so a new build shows on the first visit after it, and from the
-worker's cache, named after the page's and the worker's hash, only with no network), the icons from `viewer/app/`, and `THIRD-PARTY-NOTICES.txt`.
+worker's cache, named after the page's and the worker's hash, only with no network),
+`version.json` (`{"build": "…"}`, the same name as the page's `<meta name="pb-viewer-build">`,
+which offline copies keep and compare), the icons from `viewer/app/`, and `THIRD-PARTY-NOTICES.txt`.
+The embedded gzip has a fixed OS byte, so a build is the same bytes on Windows and Linux.
 Every page, Revit exports and offline copies included, carries the tab icon (`viewer/app/icon.svg`)
 inside it as a data URL, so it shows wherever the file goes. A release copies that folder into the `pb-viewer` repository, whose GitHub Pages serve it.
 
@@ -241,7 +247,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/app.test.mjs`: PB Viewer's page (no model, its manifest, icons, worker and
   notices), the start screen served over http with its offline copy, and that copy from a file
   with no network: a file it cannot open, an IFC dropped to start, Add file, Save file and the
-  saved page reopening with both files. Over a real http server with GitHub Pages' caching: a
+  saved page reopening with both files. The offline copy with internet: quiet when the site has
+  its build, a newer build offered and saved as a working copy, nothing offered half-way through
+  a deploy. Over a real http server with GitHub Pages' caching: a
   new build shows on the first visit after it, even one a minute after the last, and offline
   keeps the newest.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
