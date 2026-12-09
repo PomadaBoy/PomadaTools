@@ -2921,10 +2921,13 @@ function renderFiles() {
       </div></div>` : '';
     return `<li data-key="${esc(r.key)}"${r.hidden ? ' class="off"' : ''}><div class="fl-row">` +
       `<div class="fl-text"><span class="fl-name" title="${esc(r.name)}">${esc(r.name)}</span>` +
-      `<span class="fl-sum${mismatch ? ' warn' : ''}" title="${esc(`${r.count} elements · ${how}${moved}`)}">${r.count} elements · ${how}${moved}</span></div>` +
+      `<span class="fl-sum${mismatch ? ' warn' : ''}" title="${esc(`${r.count} elements · ${how}${moved}`)}">${r.count} elements · ${how}${moved}</span>` +
+      (r.previous ? `<span><button type="button" class="link" data-a="back" title="${esc(`Put back “${r.previous.name}”, the version this one replaced`)}">Back to the previous version</button></span>` : '') +
+      '</div>' +
       `<button type="button" class="icon" data-a="eye" aria-pressed="${!r.hidden}" title="${r.hidden ? 'Show' : 'Hide'} this file">${r.hidden ? ICONS.hide : ICONS.eye}</button>` +
       `<button type="button" class="icon" data-a="zoom" title="Zoom to this file">${ICONS.zoom}</button>` +
       `<button type="button" class="icon" data-a="move" aria-expanded="${moveOpen === r.key}" title="Move this file">${ICONS.move}</button>` +
+      `<button type="button" class="icon" data-a="replace" title="Replace with a newer version (.ifc, .glb or .html): views, hidden elements and measurements carry over" aria-label="Replace ${esc(r.name)}">${ICONS.replace}</button>` +
       (many ? `<button type="button" class="icon" data-a="remove" title="Take this file out of the scene" aria-label="Remove ${esc(r.name)}">×</button>` : '') +
       `</div>${row}</li>`;
   }).join('') +
@@ -3238,6 +3241,92 @@ async function putBack(key) {
   filesNote.textContent = `Put “${f.name}” back.`;
 }
 
+/**
+ * Replaces a file with a newer version of it: any .glb, .html or .ifc (from a page with
+ * several models, the one of the same name). See swapVersion.
+ */
+async function replaceFile(rec, file) {
+  endPickMove();
+  filesNote.textContent = `Opening ${file.name}…`;
+  let found;
+  try {
+    found = await readFile(file, (t) => { filesNote.textContent = t; });
+  } catch (err) {
+    console.warn(err);
+    filesNote.textContent = `Could not open ${file.name}: ${err?.message ?? err}.`;
+    return;
+  }
+  if (!models.includes(rec)) return;   // taken out or replaced while it was read
+  if (!found.length) { filesNote.textContent = ''; return; }
+  const pick = found.length === 1 ? found[0] : found.find(([, m]) => m.name === rec.name);
+  if (!pick) {
+    filesNote.textContent = `${file.name} holds ${found.length} models and none is called “${rec.name}”: nothing replaced. ` +
+      'Add file brings them all in.';
+    return;
+  }
+  await swapVersion(rec, pick[0], pick[1].name);
+}
+
+/**
+ * Puts another version of a file in its place. The entry stays: its key, place in the list,
+ * move, rotation and eye. What was set up on its elements (hidden, legend rows, isolated,
+ * the selection) goes to the same elements in the new version, by Element key; measurements
+ * stay where they were; filter, colours, cuts, explode and quantities stay as they are. It
+ * takes the new version's name. Unless `back`, the version it replaced is kept until the page
+ * closes, for Undo and "Back to the previous version" (one step per file); fewer than half of
+ * the elements found in the new one: the reader is asked first. The steps of Ctrl+Z are dropped.
+ */
+async function swapVersion(rec, bytes, name, { back = false } = {}) {
+  let root;
+  try {
+    root = await parseModel(bytes);
+  } catch (err) {
+    console.warn(err);
+    filesNote.textContent = `Could not read “${name}”: ${err?.message ?? err}.`;
+    return;
+  }
+  if (!models.includes(rec)) return;
+  const was = new Set(elementsOf(rec).map((e) => e.key));
+  const now = elementKeys(rec.key, elementData(root));
+  const kept = now.filter((k) => was.has(k)).length;
+  if (!back && was.size && kept < was.size / 2 &&
+    !window.confirm(`Only ${kept} of the ${was.size} elements of “${rec.name}” are in “${name}”: it may be another model. Replace anyway?`)) {
+    filesNote.textContent = `“${rec.name}” was not replaced.`;
+    return;
+  }
+  const sel = selected ? byObject.get(selected)?.key : null;
+  select(null);
+  clearMarks();
+  const setup = setupOf(rec);
+  const measures = measure ? measure.items.map(measureOut) : [];
+  const old = { bytes: rec.bytes, name: rec.name, scene: rec.info === docInfo };
+  const moveWasOpen = moveOpen === rec.key;
+  const at = takeOut(rec);
+  // back to the version that set the scene's frame: it sets it again (the same numbers)
+  const next = await loadModel(bytes, { key: rec.key, name, move: rec.move, rotate: rec.rotate, pivot: rec.pivot, scene: back && rec.previous?.scene }, root);
+  next.hidden = rec.hidden;
+  next.previous = back ? null : old;
+  moveTo(next, at);
+  if (moveWasOpen) moveOpen = next.key;
+  giveSetup(setup);
+  // the File facet names files: a value unticked stays unticked
+  const off = filter.excluded.file;
+  if (off?.delete(old.name)) off.add(name);
+  setMeasures(measures);
+  filesChanged(elementsOf(next));
+  const e = sel && byKey.get(sel);
+  if (e && look.of(e) === 'shown') select(e.obj);
+  const counts = `${kept} kept, ${now.length - kept} new, ${was.size - kept} no longer there`;
+  if (back) filesNote.textContent = `Back to “${name}”: ${counts}.`;
+  else noteWithUndo(`Replaced “${old.name}” with “${name}”: ${counts}.`, () => backToPrevious(next));
+}
+
+/** Puts back the version a file replaced (what was done since goes with it, by key). */
+function backToPrevious(rec) {
+  if (!models.includes(rec) || !rec.previous) return;
+  endPickMove();
+  swapVersion(rec, rec.previous.bytes, rec.previous.name, { back: true });
+}
 
 /** Models of an export or saved page (.html): its model elements, gzip + base64 or plain base64. */
 async function pageModels(text, base) {
@@ -3253,16 +3342,15 @@ async function pageModels(text, base) {
   return out;
 }
 
-/** Opens one file: the files it adds to the scene. */
-async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
+/**
+ * Reads one file: the models in it as [.glb, meta], not yet in the scene. None: the reader
+ * said no (a big IFC on a phone).
+ */
+async function readFile(file, say) {
   const ext = (file.name.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase();
   const base = file.name.replace(/\.[^.]+$/, '');
-  if (ext === 'glb') return [await loadModel(await file.arrayBuffer(), { name: base })];
-  if (ext === 'html' || ext === 'htm') {
-    const recs = [];
-    for (const [buf, meta] of await pageModels(await file.text(), base)) recs.push(await loadModel(buf, meta));
-    return recs;
-  }
+  if (ext === 'glb') return [[await file.arrayBuffer(), { name: base }]];
+  if (ext === 'html' || ext === 'htm') return pageModels(await file.text(), base);
   if (ext === 'ifc') {
     if (!hasIfcEngine()) throw new Error('this page has no IFC engine (an export made before it): open the IFC in PB Viewer');
     // a phone's browser gives a page far less memory than a PC's
@@ -3271,9 +3359,16 @@ async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
         'Better: open it on a PC and Save file there; that file opens here quickly. Try anyway?')) return [];
     const { glb } = await ifcToGlb(file, base, (t) => say(`${file.name}: ${t}`));
     say(`${file.name}: preparing the model…`);
-    return [await loadModel(glb, { name: base })];
+    return [[glb, { name: base }]];
   }
   throw new Error('not a file the viewer opens (.ifc, .glb or .html)');
+}
+
+/** Opens one file: the files it adds to the scene. */
+async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
+  const recs = [];
+  for (const [buf, meta] of await readFile(file, say)) recs.push(await loadModel(buf, meta));
+  return recs;
 }
 const PHONE_IFC_BYTES = 100 * 1048576;
 
@@ -3520,7 +3615,21 @@ function setupFiles() {
       startPickMove(rec, a === 'pick2' ? 2 : 1);
     } else if (a === 'remove') {
       removeModel(rec);
+    } else if (a === 'replace') {
+      replacing = rec;
+      replaceInput.click();
+    } else if (a === 'back') {
+      backToPrevious(rec);
     }
+  });
+  const replaceInput = $('#fl-replace');
+  let replacing = null;   // the file the picker replaces
+  replaceInput.addEventListener('change', () => {
+    const [file] = replaceInput.files;
+    const rec = replacing;
+    replacing = null;
+    if (file && rec) replaceFile(rec, file).finally(() => { replaceInput.value = ''; });
+    else replaceInput.value = '';
   });
   renderFiles();
 }

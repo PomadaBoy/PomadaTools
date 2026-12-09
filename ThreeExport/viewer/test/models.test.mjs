@@ -11,6 +11,7 @@ import { chromium } from 'playwright';
 import { Vector3 } from 'three';
 import { placement, placedBy, newKey, sceneFrame, worldMatrix, turnMatrix, normDeg, alignTwoPoints } from '../src/models.js';
 import { toRevit, toShared } from '../src/geom.js';
+import { elementKeys } from '../src/keys.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -114,9 +115,14 @@ test('placement helpers: glTF to Z-up, scene frame, new keys', () => {
 // ---------- pages with two models ----------
 /** The synthetic .glb with its root extras changed. */
 function glbWith(change) {
+  return glbEdited((json) => change(json.nodes[json.scenes[json.scene ?? 0].nodes[0]].extras));
+}
+
+/** The synthetic .glb with its glTF changed by edit(json). */
+function glbEdited(edit) {
   const n = glb.readUInt32LE(12);
   const json = JSON.parse(glb.subarray(20, 20 + n).toString('utf8'));
-  change(json.nodes[json.scenes[json.scene ?? 0].nodes[0]].extras);
+  edit(json);
   let text = Buffer.from(JSON.stringify(json), 'utf8');
   text = Buffer.concat([text, Buffer.alloc((4 - (text.length % 4)) % 4, 0x20)]);
   const rest = glb.subarray(20 + n);
@@ -603,4 +609,179 @@ test('Remove a file: Undo and Put back bring it back as it was; views keep it, S
   assert.equal((await page.evaluate(() => window.viewer.measures())).length, 1);
   assert.deepEqual(errors(), []);
   await page.close();
+});
+
+// ---------- replacing a file with a newer version ----------
+/** A glTF's element nodes in the order the viewer takes them (depth first). */
+function elementNodes(json) {
+  const list = [];
+  const walk = (i) => {
+    const n = json.nodes[i];
+    if (n.extras?.id && n.extras?.category) list.push(n);
+    (n.children ?? []).forEach(walk);
+  };
+  json.scenes[json.scene ?? 0].nodes.forEach(walk);
+  return list;
+}
+const syntheticJson = JSON.parse(glb.subarray(20, 20 + glb.readUInt32LE(12)).toString('utf8'));
+const oldKeys = elementKeys('m1', elementNodes(syntheticJson).map((n) => n.extras));
+const docName = syntheticJson.nodes[syntheticJson.scenes[0].nodes[0]].extras.document;
+
+/**
+ * A newer version of the synthetic model: the last 10 elements have new IDs (10 new, their
+ * old ones gone), the 5 before them are deleted, the first is moved 1 m east.
+ */
+const newer = glbEdited((json) => {
+  const list = elementNodes(json);
+  list.slice(-10).forEach((n, k) => { n.extras.uniqueId = `newer-${k}`; });
+  const drop = new Set(list.slice(-15, -10));
+  for (const n of json.nodes) if (n.children) n.children = n.children.filter((c) => !drop.has(json.nodes[c]));
+  list[0].translation = [1, 0, 0];
+  json.nodes[json.scenes[0].nodes[0]].extras.exportedAt = '2026-12-10 09:00';
+});
+
+/** synthetic.html opening with `views` (the saved views block: start and views). */
+function pageWithViews(name, views) {
+  const html = fs.readFileSync(synthetic, 'utf8');
+  const at = html.indexOf('<script id="model-glb"');
+  const file = path.join(out, name);
+  fs.writeFileSync(file, html.slice(0, at) + `<script id="rte-views" type="application/json">${JSON.stringify(views)}</script>` + html.slice(at));
+  return file;
+}
+
+/** Replace on the file's row, picking `file`. */
+async function replaceWith(page, key, file) {
+  if (await page.isHidden('#files')) await page.click('#tb-files');
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click(`${fileRow(key)} [data-a="replace"]`)]);
+  await chooser.setFiles(file);
+}
+const note = (page) => page.textContent('#fl-note');
+const waitNote = (page, start) => page.waitForFunction((s) => document.querySelector('#fl-note').textContent.startsWith(s), start);
+
+test('Replace a file with a newer version: kept, new and gone elements; what was set up carries over by key; Undo; Save file', async () => {
+  const [moved, hiddenKept, selectedKept, measuredKept, unchanged] = [0, 5, 6, 7, 10].map((i) => oldKeys[i]);
+  const hiddenGone = oldKeys[292], measuredGone = oldKeys[296];
+  const measures = [
+    { kind: 'point', anchors: [{ k: measuredKept, p: [1, 2, 3] }] },
+    { kind: 'point', anchors: [{ k: measuredGone, p: [4, 5, 6] }] },
+  ];
+  const { page, errors } = await open(pageWithViews('replace.html', {
+    version: 2, start: { hidden: [hiddenKept, hiddenGone], selected: selectedKept, measures },
+    views: [{ name: 'Before', state: { hidden: [hiddenKept, hiddenGone], isolated: null, off: [] } }],
+  }));
+  const before = await els(page);
+  const byKey = (list) => new Map(list.map((e) => [e.key, e]));
+  const was = byKey(before);
+  const hiddenNow = async () => (await els(page)).filter((e) => !e.shown).map((e) => e.key).sort();
+  const selectedKey = async () => {
+    const id = (await page.evaluate(() => window.viewer.state())).selected;
+    return (await els(page)).find((e) => e.id === id)?.key ?? null;
+  };
+  assert.deepEqual(await hiddenNow(), [hiddenKept, hiddenGone].sort());
+  assert.equal(await selectedKey(), selectedKept);
+  const marks = await page.evaluate(() => window.viewer.measures());
+  assert.equal(marks.length, 2);
+  const v2 = path.join(out, 'Bridge v2.glb');
+  fs.writeFileSync(v2, newer);
+  await page.click('#tb-files');
+  assert.equal(await page.locator(`${fileRow('m1')} [data-a="remove"]`).count(), 0, 'one file: no ×, but Replace');
+
+  await replaceWith(page, 'm1', v2);
+  await waitNote(page, 'Replaced');
+  assert.equal(await note(page), `Replaced “${docName}” with “Bridge v2”: 290 kept, 10 new, 15 no longer there. Undo`);
+  const models = await page.evaluate(() => window.viewer.models());
+  assert.deepEqual(models.map((m) => [m.key, m.name, m.first, m.count, m.previous]), [['m1', 'Bridge v2', 0, 300, docName]]);
+  const after = await els(page);
+  const now = byKey(after);
+  assert.equal(after.filter((e) => was.has(e.key)).length, 290);
+  assert.deepEqual(after.filter((e) => !was.has(e.key)).map((e) => e.key), Array.from({ length: 10 }, (_, k) => `m1/newer-${k}`));
+  // where they are: the moved one 1 m east, the rest where they were
+  assert.ok(Math.abs(now.get(moved).box[0][0] - was.get(moved).box[0][0] - 1) < 1e-6, 'moved 1 m east');
+  close(now.get(unchanged).box[0], was.get(unchanged).box[0], 1e-6, 'an unchanged element stays');
+  close(now.get(unchanged).box[1], was.get(unchanged).box[1], 1e-6, 'an unchanged element stays');
+  // hidden, selection and measurements carry over; the gone element's are dropped, its marker stays where it was
+  assert.deepEqual(await hiddenNow(), [hiddenKept]);
+  assert.equal(await selectedKey(), selectedKept);
+  assert.deepEqual((await page.evaluate(() => window.viewer.measures())).map((m) => m.points), marks.map((m) => m.points));
+  assert.match(await page.textContent('#doc-meta'), /exported 2026-12-10 09:00/);
+  assert.equal(await page.textContent(`${fileRow('m1')} [data-a="back"]`), 'Back to the previous version');
+  // the view: the element still there hides again, the gone one is skipped
+  if (await page.isHidden('#views')) await page.click('#tb-views');
+  await page.click('#v-home');
+  assert.deepEqual(await hiddenNow(), []);
+  await page.click('#v-list [data-a="go"]');
+  assert.deepEqual(await hiddenNow(), [hiddenKept]);
+
+  // Save file writes only the new version; the copy opens with it in the same place
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
+  const saved = path.join(out, 'replace-saved.html');
+  await dl.saveAs(saved);
+  await page.waitForFunction(() => /^Saved at/.test(document.querySelector('#v-note').textContent));
+  assert.equal(fs.readFileSync(saved, 'utf8').match(/data-key="m\d+">H4sI/g).length, 1, 'one model');
+  const again = await open(saved);
+  assert.deepEqual((await again.page.evaluate(() => window.viewer.models())).map((m) => [m.key, m.name, m.count]), [['m1', 'Bridge v2', 300]]);
+  const reopened = byKey(await els(again.page));
+  for (const k of [moved, unchanged]) close(reopened.get(k).box[0], now.get(k).box[0], 1e-6, `${k} in the same place`);
+  assert.deepEqual((await els(again.page)).filter((e) => !e.shown).map((e) => e.key), [hiddenKept]);
+  assert.deepEqual(again.errors(), []);
+  await again.page.close();
+
+  // Undo: the old version back, with what was done since (by key); the step is used up
+  if (await page.isHidden('#files')) await page.click('#tb-files');
+  await page.click('#fl-note button');
+  await waitNote(page, 'Back to');
+  assert.equal(await note(page), `Back to “${docName}”: 290 kept, 15 new, 10 no longer there.`);
+  assert.deepEqual((await page.evaluate(() => window.viewer.models())).map((m) => [m.name, m.count, m.previous]), [[docName, 305, null]]);
+  const back = await els(page);
+  assert.deepEqual(back.map((e) => e.key), before.map((e) => e.key));
+  for (const i of [0, 10, 304]) close(back[i].box[0], before[i].box[0], 1e-9, `element ${i} where it was`);
+  assert.deepEqual(await hiddenNow(), [hiddenKept], 'the gone element was not hidden any more when this was undone');
+  assert.equal(await page.locator(`${fileRow('m1')} [data-a="back"]`).count(), 0);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Replace: another model asks first; Back to the previous version; from a page with several models, the one of the same name', async () => {
+  const east = glbWith((x) => { x.sharedCoordinates.origin[0] += 10; });
+  const source = twoModelPage('replace-source.html', east, meta);
+  const { page, errors } = await open(twoModelPage('replace-target.html', east, meta));
+  const before = await els(page);
+  // another model: all its elements have other IDs
+  const other = path.join(out, 'Other model.glb');
+  fs.writeFileSync(other, glbEdited((json) => elementNodes(json).forEach((n, k) => { n.extras.uniqueId = `other-${k}`; })));
+  const asked = [];
+  page.once('dialog', (d) => { asked.push(d.message()); d.dismiss(); });
+  await replaceWith(page, 'm2', other);
+  await waitNote(page, '“');
+  assert.deepEqual(asked, ['Only 0 of the 305 elements of “Bridge, 10 m east” are in “Other model”: it may be another model. Replace anyway?']);
+  assert.equal(await note(page), '“Bridge, 10 m east” was not replaced.');
+  assert.deepEqual((await els(page)).map((e) => e.key), before.map((e) => e.key));
+  page.once('dialog', (d) => d.accept());
+  await replaceWith(page, 'm2', other);
+  await waitNote(page, 'Replaced');
+  assert.match(await note(page), /: 0 kept, 305 new, 305 no longer there\. Undo$/);
+  // the entry keeps its place and survey placement: the other model lands where the first file is
+  const models = await page.evaluate(() => window.viewer.models());
+  assert.deepEqual(models.map((m) => [m.key, m.name, m.previous]), [['m1', 'Bridge', null], ['m2', 'Other model', 'Bridge, 10 m east']]);
+  await page.click(`${fileRow('m2')} [data-a="back"]`);
+  await waitNote(page, 'Back to');
+  assert.deepEqual((await els(page)).map((e) => e.key), before.map((e) => e.key));
+  for (const i of [305, 400, 609]) close((await els(page))[i].box[0], before[i].box[0], 1e-9, `element ${i} where it was`);
+
+  // a saved page with two models: the one called like the file replaced
+  await replaceWith(page, 'm2', source);
+  await waitNote(page, 'Replaced');
+  assert.equal(await note(page), 'Replaced “Bridge, 10 m east” with “Bridge, 10 m east”: 305 kept, 0 new, 0 no longer there. Undo');
+  for (const i of [305, 400, 609]) close((await els(page))[i].box[0], before[i].box[0], 1e-9, `element ${i} where it was`);
+  await page.close();
+
+  // none of that name: nothing replaced
+  const single = await open(synthetic);
+  await replaceWith(single.page, 'm1', source);
+  await waitNote(single.page, 'replace-source.html');
+  assert.equal(await note(single.page), `replace-source.html holds 2 models and none is called “${docName}”: nothing replaced. Add file brings them all in.`);
+  assert.equal((await els(single.page)).length, 305);
+  assert.deepEqual(single.errors(), []);
+  await single.page.close();
+  assert.deepEqual(errors(), []);
 });

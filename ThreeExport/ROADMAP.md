@@ -9,17 +9,18 @@ version, December 2026, opens IFC files and our exports together:
 - the model tree (IFC spatial structure; level and category for exports)
 - IFC 4.3 alignment axes with stations
 - Save file with everything in it; PB Viewer as a web app with an offline copy
+- Replace a file with a newer version (December 9, 2026), and Undo / Put back for Remove
 
 Decided to come after IFC, in this order unless something more urgent turns up:
 
-## Next: replace a file with a newer version (being built)
+## Done: replace a file with a newer version
 
 - A Replace button on a file in the files panel: a newer export of the same model takes the
   old one's place, and its saved views, hidden elements, measurements and (later) our own
   parameters carry over to the elements that still exist.
 - Saved views name elements by Element keys (see CONTEXT.md) since December 9, 2026, which is
   what makes this possible.
-- Decided (grilling, December 9, 2026):
+- Built as decided (grilling, December 9, 2026):
   - Any file (.glb, .html, .ifc) may replace any other. When fewer than half of the old
     elements are found in the new one, the viewer asks before replacing. From a saved page
     with several models, it takes the one with the same name, else refuses.

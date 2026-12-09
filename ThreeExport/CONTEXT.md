@@ -18,6 +18,10 @@ _Avoid_: object, node, item
 A later export of the same model as a File. Replace puts it into the File's entry, and its Elements are matched to the old ones by Element key: kept, new, or no longer there.
 _Avoid_: revision, update
 
+**Taken out**:
+A File removed from the scene that can still be put back, as it was, until the page closes. Its entry stays reserved and saved views keep its Elements, but Save file writes only the Files in the scene.
+_Avoid_: deleted, closed
+
 **Element key**:
 The name that saved views and other saved data use for an Element. It is the File's entry in the page plus the Element's own ID: its Revit UniqueId (after the link instance, for an Element of a linked model) or its IFC GlobalId. The key stays the same when the File is replaced by a newer version.
 _Avoid_: index, element number, id

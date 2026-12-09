@@ -31,7 +31,7 @@ Colours come from the materials, not from view overrides.
 
 | | |
 |---|---|
-| **Files** | **Add file** (or drop files on the page): IFC files (.ifc), our exports (.html) and their .glb, one scene with all of them. Each file: show / hide, zoom to, **move and rotate** (typed metres and degrees; **Pick 1 point**: a point on this file, then the same point on another, moves it; **Pick 2 points**: two points on this file, then the same two on another, moves and rotates it), remove |
+| **Files** | **Add file** (or drop files on the page): IFC files (.ifc), our exports (.html) and their .glb, one scene with all of them. Each file: show / hide, zoom to, **move and rotate** (typed metres and degrees; **Pick 1 point**: a point on this file, then the same point on another, moves it; **Pick 2 points**: two points on this file, then the same two on another, moves and rotates it), **Replace** with a newer version (any .ifc, .glb or .html: it keeps its place, move and eye, and views, hidden elements, the selection and measurements carry over to the elements still in it, matched by Element key; it asks first when fewer than half are found; a note says how many were kept, new and no longer there, with **Undo**, and **Back to the previous version** stays on the file until the page closes), remove (×: **Undo**, and a dimmed row to **Put back** the file as it was until the page closes; Save file writes only the files in the scene) |
 | **Tree** (in Files) | each file down to its elements: an IFC by its spatial structure (project, site, building, storey) then IFC class; an export by level (lowest first) then category. Ticks hide by hand (**Undo**, **Show all**); each row can **Isolate** or **Zoom to**; clicking an element in the model opens its branch; arrow keys move, open and close |
 | Click / tap | inspect an element: parameters, materials, **Copy** ID, **Zoom to**. On phones the details come up from the bottom: close them with ×, a swipe down on their top edge, or the phone's Back button |
 | ⌄ next to the title | folds the model information away (folded at first on phones) |
@@ -239,7 +239,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/models.test.mjs`: placing files by survey or their own coordinates (millions of
   metres out and turned, to well under a micrometre), two files in one page (filter, colour,
   explode, Save file and reopen, each file's .glb), Add file (.glb, .html, a drop), the File
-  facet, hide, typed and two-point moves, removing a file with its saved views kept right.
+  facet, hide, typed and two-point moves, removing a file with its saved views kept right, Undo and
+  Put back bringing it back as it was, and replacing a file with a newer version (kept, new and
+  gone elements, what carries over, the question when most are gone, Undo).
 - `viewer/test/ifc.test.mjs`: IFC units and values, survey coordinates, the .glb writer, and
   the converter on a sample IFC with known answers (`ifc-sample.mjs`: millimetre units, a map
   conversion turned 30°, property and quantity sets, a type, materials, two beams sharing one
