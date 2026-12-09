@@ -3,7 +3,9 @@
 //   node build.mjs && dotnet test ../tests/RevitThreeExport.Tests && node --test test/app.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
@@ -132,4 +134,56 @@ test('app: the offline copy from a file, no network: a bad file says so, a dropp
   assert.deepEqual((await again.page.evaluate(() => window.viewer.models())).map((m) => [m.key, m.name, m.count]), [['m1', 'sample', 4], ['m2', 'synthetic', 305]]);
   assert.deepEqual(again.errors(), []);
   await again.context.close();
+});
+
+test('app: hosted, a new deploy shows on the first visit after it, even a minute after the last, and offline keeps the newest', async () => {
+  // GitHub Pages: files may be kept 10 minutes (Cache-Control), with an ETag to ask again.
+  // Two deploys of this build, told apart by a mark in the page and their cache's name.
+  const deploy = (n) => Object.fromEntries(fs.readdirSync(dist).map((f) => {
+    let body = fs.readFileSync(path.join(dist, f));
+    if (f === 'index.html') body = Buffer.from(body.toString('utf8').replace(/<\/body>\s*<\/html>\s*$/, `<!--deploy ${n}--></body></html>`));
+    if (f === 'sw.js') body = Buffer.from(body.toString('utf8').replace(/pb-viewer-[0-9a-f]{12}/, `pb-viewer-00000000000${n}`));
+    return [f, body];
+  }));
+  let live = deploy(1);
+  const sockets = new Set();
+  const server = http.createServer((req, res) => {
+    const name = new URL(req.url, 'http://x').pathname.slice(1) || 'index.html', body = live[name];
+    if (!body) { res.writeHead(404); res.end(); return; }
+    const etag = `"${crypto.createHash('md5').update(body).digest('hex')}"`;
+    const type = { html: 'text/html', js: 'text/javascript', svg: 'image/svg+xml', png: 'image/png' }[name.split('.').pop()] ?? 'application/json';
+    if (req.headers['if-none-match'] === etag) { res.writeHead(304, { ETag: etag, 'Cache-Control': 'max-age=600' }); res.end(); return; }
+    res.writeHead(200, { 'Content-Type': type, ETag: etag, 'Cache-Control': 'max-age=600' });
+    res.end(body);
+  });
+  server.on('connection', (s) => { sockets.add(s); s.on('close', () => sockets.delete(s)); });
+  await new Promise((r) => server.listen(0, 'localhost', r));
+  const site = `http://localhost:${server.address().port}`;
+  const context = await browser.newContext();
+  const p = await context.newPage();
+  const shows = async (url) => {
+    await p.goto(`${site}${url}`);
+    return (await p.content()).match(/<!--deploy (\d)-->/)?.[1];
+  };
+  const cachesAre = async (name) => {   // the new build's worker has taken over (its cache only)
+    for (let t = Date.now(); Date.now() - t < 15000; await p.waitForTimeout(100)) {
+      if (await p.evaluate(async () => (await caches.keys()).join()) === name) return;
+    }
+    assert.fail(`caches are not ${name}`);
+  };
+  try {
+    assert.equal(await shows('/'), '1');
+    await p.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    await cachesAre('pb-viewer-000000000001');
+    live = deploy(2);   // deployed a minute later: the browser still keeps deploy 1's files
+    assert.equal(await shows('/'), '2', 'the first visit after a deploy shows it');
+    await cachesAre('pb-viewer-000000000002');
+    server.close();
+    for (const s of sockets) s.destroy();   // no network
+    assert.equal(await shows('/'), '2', 'offline: the newest page');
+    assert.equal(await shows('/index.html'), '2', 'offline: the newest page, also as index.html');
+  } finally {
+    await context.close();
+    server.close();
+  }
 });

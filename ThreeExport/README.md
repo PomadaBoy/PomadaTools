@@ -180,8 +180,9 @@ Needs Node.js and the .NET SDK (8 or newer). From this folder:
 `viewer/build.mjs` also writes PB Viewer to `viewer/dist/pb-viewer/` (not kept in this
 repository): `index.html` (the page with `<!--pb-models-here-->` where a saved copy's models
 go, plus a manifest link and the offline worker, marked `data-app` so the offline copy can
-leave them out), `manifest.webmanifest`, `sw.js` (its cache named after the page's hash, so a
-new build replaces the old one), the icons from `viewer/app/`, and `THIRD-PARTY-NOTICES.txt`.
+leave them out), `manifest.webmanifest`, `sw.js` (the offline worker: the page comes from the
+network whenever there is one, so a new build shows on the first visit after it, and from the
+worker's cache, named after the page's and the worker's hash, only with no network), the icons from `viewer/app/`, and `THIRD-PARTY-NOTICES.txt`.
 Every page, Revit exports and offline copies included, carries the tab icon (`viewer/app/icon.svg`)
 inside it as a data URL, so it shows wherever the file goes. A release copies that folder into the `pb-viewer` repository, whose GitHub Pages serve it.
 
@@ -240,7 +241,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/app.test.mjs`: PB Viewer's page (no model, its manifest, icons, worker and
   notices), the start screen served over http with its offline copy, and that copy from a file
   with no network: a file it cannot open, an IFC dropped to start, Add file, Save file and the
-  saved page reopening with both files.
+  saved page reopening with both files. Over a real http server with GitHub Pages' caching: a
+  new build shows on the first visit after it, even one a minute after the last, and offline
+  keeps the newest.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file), and the Tree tab (ticks, Undo, a file's tick,
   Isolate, picking in the model and in the tree, arrow keys).

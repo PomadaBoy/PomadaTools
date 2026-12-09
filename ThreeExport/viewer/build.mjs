@@ -101,7 +101,7 @@ if (appHtml.includes('__MODEL_BASE64__') || !appHtml.includes('<!--pb-models-her
 fs.rmSync(appDir, { recursive: true, force: true });
 fs.mkdirSync(appDir, { recursive: true });
 fs.writeFileSync(path.join(appDir, 'index.html'), appHtml);
-const version = crypto.createHash('sha256').update(appHtml).digest('hex').slice(0, 12);
+const version = crypto.createHash('sha256').update(appHtml).update(fs.readFileSync(path.join(here, 'app', 'sw.js'))).digest('hex').slice(0, 12);
 for (const f of fs.readdirSync(path.join(here, 'app'))) {
   const from = path.join(here, 'app', f);
   if (f === 'sw.js') fs.writeFileSync(path.join(appDir, f), fs.readFileSync(from, 'utf8').replace('__VERSION__', version));
