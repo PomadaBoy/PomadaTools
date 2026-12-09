@@ -2589,13 +2589,16 @@ const viewState = new ViewState(viewFeatures({
   resultMode: { get: () => resultMode, set: (m) => { resultMode = m; } },
   pickedColours: { get: pickedColours, set: (c) => { customColours[colourField()] = cleanColours(c); } },
   measure: () => measure,
-  measuresShown: () => {
-    if (mState.first) { mState.first = null; measure.preview(null); syncMeasure(); }
-    renderMeasures();
-  },
+  measuresShown,
   qtoOpen: { get: () => !qtoEl.hidden, set: (open) => togglePanel($('#tb-qto'), qtoEl, open) },
   selection: { get: () => (selected ? byObject.get(selected) : null), set: (e) => select(e ? e.obj : null) },
 }), { draw: drawView });
+
+/** The measurements were replaced: a half-made one ends, the list shows them. */
+function measuresShown() {
+  if (mState.first) { mState.first = null; measure.preview(null); syncMeasure(); }
+  renderMeasures();
+}
 
 /** After a view was taken (viewstate.js): its panels show it, and the scene is drawn once. changed: the features it set. */
 function drawView(changed, { animate }) {
@@ -2962,8 +2965,9 @@ function moveTo(rec, at) {
 }
 
 /**
- * Takes a file's elements, meshes and axes out of the scene, and the file out of the list:
- * where it was in the list. What was hidden by hand on the others stays; no steps back (look.js).
+ * Takes a file's elements, meshes, axes and measurements out of the scene, and the file out of
+ * the list: where it was in the list. What was hidden by hand on the others stays; no steps back
+ * (look.js). What was set up on it goes with viewState.take, taken before.
  */
 function takeOut(rec) {
   const gone = elements.splice(rec.first, rec.count);
@@ -2976,48 +2980,11 @@ function takeOut(rec) {
   renumber();
   if (moveOpen === rec.key) moveOpen = null;
   look.remove(gone);
+  if (measure) {
+    for (const item of measure.items.filter((i) => i.anchors.some((a) => a.e?.model === rec))) measure.remove(item);
+    measuresShown();
+  }
   return at;
-}
-
-/**
- * What was set up on a file's elements, by key, to bring it back with: hidden by hand, in
- * unticked legend rows, isolated (alone: only its elements were, so Isolate ends without
- * them), and its axes switched off.
- */
-function setupOf(rec) {
-  const mine = (e) => e.model === rec;
-  const { hidden, off, isolated } = look.snapshot();
-  return {
-    hidden: hidden.filter(mine).map((e) => e.key),
-    off: off.filter(mine).map((e) => e.key),
-    isolated: (isolated ?? []).filter(mine).map((e) => e.key),
-    alone: !!isolated?.length && isolated.every(mine),
-    axesOff: axes.of(rec).filter((a) => !a.on).map((a) => a.key),
-  };
-}
-
-const fromKeys = (list) => (Array.isArray(list) ? list.map((k) => (typeof k === 'string' ? byKey.get(k) : null)).filter(Boolean) : []);
-/** Gives a file's elements (and axes) what setupOf took. Its isolated ones join Isolate if it is on, or was ended by them going. */
-function giveSetup(set) {
-  const iso = look.summary().isolated !== null || set.alone ? fromKeys(set.isolated) : [];
-  look.admit({ hidden: fromKeys(set.hidden), off: fromKeys(set.off), isolated: iso });
-  for (const a of axes.items) if (set.axesOff.includes(a.key)) a.on = false;
-}
-
-/** Measurements as saved data, split: those on the file with entry `key`, and the rest. */
-function measuresBy(key) {
-  const all = measure ? measure.items.map(measureOut) : [];
-  const on = (m) => m.anchors.some((a) => fileOfKey(a.k) === key);
-  return { theirs: all.filter(on), rest: all.filter((m) => !on(m)) };
-}
-
-/** Shows `list` (saved measurements) in place of those shown now. */
-function setMeasures(list) {
-  if (!measure) return;
-  if (mState.first) { mState.first = null; measure.preview(null); syncMeasure(); }
-  measure.clear();
-  for (const m of list) measureIn(m, measure, byKey);
-  renderMeasures();
 }
 
 /** A line in the files card, with a link that takes back what it says (`undo`: what the link does). */
@@ -3040,14 +3007,11 @@ function removeModel(rec) {
   endPickMove();
   select(null);
   clearMarks();
-  const setup = setupOf(rec);
-  const { theirs, rest } = measuresBy(rec.key);
+  const share = viewState.take(rec.key);
   const at = takeOut(rec);
-  setMeasures(rest);
   removedFiles.push({
     key: rec.key, name: rec.name, bytes: rec.bytes, count: rec.count, at, scene: rec.info === frames.info,
-    move: rec.move, rotate: rec.rotate, pivot: rec.pivot, hidden: !!rec.hidden, previous: rec.previous ?? null,
-    setup, measures: theirs,
+    move: rec.move, rotate: rec.rotate, pivot: rec.pivot, hidden: !!rec.hidden, previous: rec.previous ?? null, share,
   });
   filesChanged();
   noteWithUndo(`Took “${rec.name}” out of the scene.`, () => putBack(rec.key));
@@ -3072,8 +3036,7 @@ async function putBack(key) {
   rec.hidden = f.hidden;
   rec.previous = f.previous;
   moveTo(rec, f.at);
-  giveSetup(f.setup);
-  setMeasures([...(measure ? measure.items.map(measureOut) : []), ...f.measures]);
+  viewState.give(f.share);
   filesChanged(elementsOf(rec));
   filesNote.textContent = `Put “${f.name}” back.`;
 }
@@ -3134,8 +3097,7 @@ async function swapVersion(rec, bytes, name, { back = false } = {}) {
   const sel = selected ? byObject.get(selected)?.key : null;
   select(null);
   clearMarks();
-  const setup = setupOf(rec);
-  const measures = measure ? measure.items.map(measureOut) : [];
+  const share = viewState.take(rec.key);
   const old = { bytes: rec.bytes, name: rec.name, scene: rec.info === frames.info };
   const moveWasOpen = moveOpen === rec.key;
   const at = takeOut(rec);
@@ -3145,11 +3107,10 @@ async function swapVersion(rec, bytes, name, { back = false } = {}) {
   next.previous = back ? null : old;
   moveTo(next, at);
   if (moveWasOpen) moveOpen = next.key;
-  giveSetup(setup);
+  viewState.give(share);
   // the File facet names files: a value unticked stays unticked
   const off = filter.excluded.file;
   if (off?.delete(old.name)) off.add(name);
-  setMeasures(measures);
   filesChanged(elementsOf(next));
   const e = sel && byKey.get(sel);
   if (e && look.of(e) === 'shown') select(e.obj);
