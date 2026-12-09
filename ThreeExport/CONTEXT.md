@@ -37,6 +37,24 @@ _Avoid_: piece, fragment
 The switch that shows the Parts, the original Elements, or both, as in Revit.
 _Avoid_: part mode
 
+### Where things are
+
+**Scene coordinates**:
+The one space every File is placed in, set by the first File. A point has the same coordinates whichever File it is on, and positions, the laser and ΔX ΔY ΔZ are given in them (in Survey coordinates when the scene has those).
+_Avoid_: world, model coordinates
+
+**Survey coordinates**:
+East, North and height on the survey grid. Files that have them are placed by them, so the same point on two Files gets the same numbers.
+_Avoid_: shared coordinates (Revit's name for them), project coordinates
+
+**As built**:
+Where an Element really is. Measurements are always taken as built, so measuring an exploded model gives the same numbers.
+_Avoid_: original, unexploded
+
+**Drawn**:
+Where an Element is shown now: as built, moved by Explode.
+_Avoid_: displayed, exploded position
+
 ### How elements look
 
 **Look**:

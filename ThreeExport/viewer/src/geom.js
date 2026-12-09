@@ -48,29 +48,8 @@ export function preciseBox(object, box) {
   return box;
 }
 
-/**
- * Revit internal coordinates (metres) of a viewer point. The exporter writes Revit
- * (x, y, z) as glTF (x, z, -y), recentred: revit = (x + o.x, -z + o.y, y + o.z).
- */
-export function toRevit(p, o = [0, 0, 0]) {
-  return [p.x + o[0], -p.z + o[1], p.y + o[2]];
-}
-
-/**
- * Shared (survey) coordinates of a point in Revit internal metres, with the map the exporter
- * writes: shared = origin + x·basisX + y·basisY + z·basisZ. null without one.
- */
-export function toShared(r, sc) {
-  if (!sc?.origin) return null;
-  return [0, 1, 2].map((i) => sc.origin[i] + r[0] * sc.basisX[i] + r[1] * sc.basisY[i] + r[2] * sc.basisZ[i]);
-}
-
-/** Revit axes in viewer space: X east, Y north, Z up. */
-export const REVIT_AXES = {
-  X: new Vector3(1, 0, 0),
-  Y: new Vector3(0, 0, -1),
-  Z: new Vector3(0, 1, 0),
-};
+// moved to frames.js (where things are); re-exported here until the viewer imports it
+export { toRevit, toShared, REVIT_AXES } from './frames.js';
 
 /**
  * Parameter t of the point origin + t·dir (dir a unit vector) that is closest to the

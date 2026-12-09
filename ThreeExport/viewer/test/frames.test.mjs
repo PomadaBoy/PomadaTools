@@ -1,0 +1,116 @@
+// Unit tests for where things are (src/frames.js): the scene's coordinates, placing Files,
+// Drawn and As built. The placement maths itself is tested in models.test.mjs.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Group, Object3D, Vector3 } from 'three';
+import { Frames, placement } from '../src/frames.js';
+
+const close = (a, b, tol, msg) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= tol, `${msg}: ${a} vs ${b}`));
+
+// the scene File: survey origin E 6 600 000, N 4 700 000, 100 m; recentred by (12, 8, 0)
+const sceneInfo = {
+  revitOffsetMetres: [12, 8, 0],
+  sharedCoordinates: { origin: [6600000, 4700000, 100], basisX: [1, 0, 0], basisY: [0, 1, 0], basisZ: [0, 0, 1] },
+};
+// another File whose survey map turns it 90° (anticlockwise seen from above)
+const turnedInfo = {
+  revitOffsetMetres: [12, 8, 0],
+  sharedCoordinates: { ...sceneInfo.sharedCoordinates, basisX: [0, 1, 0], basisY: [-1, 0, 0] },
+};
+
+/** A File placed in a scene: { info, move, rotate, pivot, root }. */
+function file(frames, info, opts = {}) {
+  const rec = { info, move: [0, 0, 0], rotate: 0, pivot: null, root: new Group(), ...opts };
+  frames.place(rec);
+  rec.root.updateMatrixWorld(true);
+  return rec;
+}
+/** An Element of a File, as built at `at` in the File's glTF space. */
+function element(rec, at) {
+  const obj = new Object3D();
+  obj.position.set(...at);
+  rec.root.add(obj);
+  obj.updateMatrixWorld(true);
+  return { obj, orig: obj.position.clone(), offset: new Vector3(), model: rec };
+}
+const worldOf = (e) => e.obj.getWorldPosition(new Vector3()).toArray();
+
+test('the scene File is placed exactly where it is; another is placed by survey coordinates', () => {
+  const frames = new Frames(sceneInfo);
+  assert.equal(frames.survey, true);
+  const own = file(frames, sceneInfo);
+  assert.deepEqual(own.root.matrix.elements, placement(sceneInfo, sceneInfo, [0, 0, 0]).elements);
+  assert.equal(own.placedBy, 'survey');
+  assert.equal(own.inverse, null, 'not turned: no inverse');
+  const turned = file(frames, turnedInfo);
+  assert.deepEqual(turned.root.matrix.elements, placement(sceneInfo, turnedInfo, [0, 0, 0]).elements);
+  assert.ok(turned.inverse, 'turned: directions need its inverse');
+  const plain = file(new Frames({}), { revitOffsetMetres: [5, 0, 0] });
+  assert.equal(plain.placedBy, 'own');
+});
+
+test('a point in Scene coordinates in the scene File\'s own and Survey coordinates; the move\'s coordinates', () => {
+  const frames = new Frames(sceneInfo);
+  // glTF (x, y, z) -> Revit (x + 12, -z + 8, y)
+  const own = frames.own(new Vector3(1, 2, 3));
+  assert.deepEqual(own, [13, 5, 2]);
+  assert.deepEqual(frames.surveyOf(own), [6600013, 4700005, 102]);
+  assert.deepEqual(frames.moveCoords(new Vector3(1, 2, 3), { placedBy: 'survey' }), [6600013, 4700005, 102]);
+  assert.deepEqual(frames.moveCoords(new Vector3(1, 2, 3), { placedBy: 'own' }), [13, 5, 2]);
+  const none = new Frames({});
+  assert.equal(none.survey, false);
+  assert.equal(none.surveyOf([1, 2, 3]), null);
+  assert.deepEqual(none.own(new Vector3(1, 2, 3)), [1, -3, 2]);
+});
+
+test('Drawn and As built: a point moves with its Element\'s explode offset; a free point stays', () => {
+  const frames = new Frames(sceneInfo);
+  const e = { offset: new Vector3(1, 2, 3) };
+  const p = new Vector3(10, 20, 30);
+  assert.deepEqual(frames.drawn(e, p).toArray(), [11, 22, 33]);
+  assert.deepEqual(frames.built(e, frames.drawn(e, p)).toArray(), [10, 20, 30]);
+  assert.deepEqual(frames.drawn(null, p).toArray(), [10, 20, 30]);
+  assert.deepEqual(p.toArray(), [10, 20, 30], 'the point given is not changed');
+});
+
+test('an Element\'s node goes to its explode offset in Scene coordinates, in a turned File too', () => {
+  const frames = new Frames(sceneInfo);
+  for (const info of [sceneInfo, turnedInfo]) {
+    const rec = file(frames, info, info === sceneInfo ? {} : { move: [3, 4, 0], rotate: 30, pivot: [6600010, 4700010] });
+    frames.place(rec);
+    rec.root.updateMatrixWorld(true);
+    const e = element(rec, [7, 1, -2]);
+    const built = worldOf(e);
+    e.offset.set(5, -1, 2);
+    frames.setNode(e, e.offset);
+    close(worldOf(e), [built[0] + 5, built[1] - 1, built[2] + 2], 1e-9, 'drawn at as built + offset');
+    frames.setNode(e, new Vector3());
+    close(worldOf(e), built, 1e-9, 'offset 0: as built');
+  }
+});
+
+test('asBuilt: rays meet the Elements as built; afterwards every node is back where it is drawn, in a turned File too', () => {
+  const frames = new Frames(sceneInfo);
+  const own = file(frames, sceneInfo);
+  const turned = file(frames, turnedInfo);
+  const els = [element(own, [1, 0, 0]), element(turned, [2, 0, 0]), element(turned, [3, 0, 0])];
+  const built = els.map(worldOf);
+  els[0].offset.set(0, 0, 4);
+  els[1].offset.set(6, 0, 0);   // els[2] not exploded
+  for (const e of els) frames.setNode(e, e.offset);
+  const drawn = els.map(worldOf);
+  close(drawn[1], [built[1][0] + 6, built[1][1], built[1][2]], 1e-9, 'the turned File is drawn exploded along Scene x');
+
+  assert.equal(frames.raysAsBuilt, false);
+  const seen = frames.asBuilt(els, () => {
+    assert.equal(frames.raysAsBuilt, true);
+    return els.map(worldOf);
+  });
+  els.forEach((e, i) => close(seen[i], built[i], 1e-9, `as built inside, element ${i}`));
+  assert.equal(frames.raysAsBuilt, false);
+  els.forEach((e, i) => close(worldOf(e), drawn[i], 1e-9, `back where drawn, element ${i}`));
+
+  assert.throws(() => frames.asBuilt(els, () => { throw new Error('a laser that fails'); }), /fails/);
+  els.forEach((e, i) => close(worldOf(e), drawn[i], 1e-9, `back where drawn after an error, element ${i}`));
+  assert.equal(frames.raysAsBuilt, false);
+});
