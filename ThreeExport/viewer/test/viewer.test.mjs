@@ -407,6 +407,8 @@ test('Revit shortcuts: HH, HI, HC, IC, HR and Ctrl+Z; typing in a box does not t
   // the results list shows hand-hidden elements dimmed; picking one shows it again
   await page.fill('#f-search', '843064');
   await page.locator('#f-search').press('Enter');
+  // the search filters after a short pause: wait for the list to show the element
+  await page.waitForFunction(() => document.querySelector('#f-list button[data-i] code')?.textContent === '843064');
   const item = page.locator('#f-list button[data-i]').first();
   assert.equal(await item.getAttribute('class'), 'off');
   await item.click();
