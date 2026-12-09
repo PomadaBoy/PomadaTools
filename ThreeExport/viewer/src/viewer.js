@@ -23,7 +23,7 @@ import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
-import { savedViews, savedModels, modelTags, pageSource, pageParts, gzipBase64, offlinePage, modelsInPage } from './page.js';
+import { savedViews, savedModels, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
@@ -154,14 +154,13 @@ async function download(src) {
 //                                           artifact hosts don't serve .glb)
 //   data-src                                plain .glb beside the page
 //   text content                            offline file, base64 .glb
-/** A model's .glb from its base64 text, gzipped when gz. */
+/** A model's .glb from its base64 text, gzipped when gz: { glb, gz: the gzipped bytes (kept as they are) or null }. */
 async function unpackModel(text, gz) {
   const bytes = fromBase64(text.trim());
-  if (!gz) return bytes.buffer;
-  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
-  return new Response(stream).arrayBuffer();
+  return gz ? { glb: await gunzip(bytes), gz: bytes } : { glb: bytes.buffer, gz: null };
 }
 
+/** A model element's .glb: { glb, gz: the page's gzipped bytes (kept as they are) or null }. */
 async function modelBuffer(tag) {
   const { src, encoding } = tag.dataset;
   if (encoding === 'gzip-base64') {
@@ -169,13 +168,12 @@ async function modelBuffer(tag) {
     tag.textContent = '';   // the text can be tens of MB; the bytes are kept instead
     statusText.textContent = 'Unpacking model…';
     const gz = fromBase64(text.trim());
-    const stream = new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'));
-    return new Response(stream).arrayBuffer();
+    return { glb: await gunzip(gz), gz };
   }
-  if (src) return (await download(src)).buffer;
+  if (src) return { glb: (await download(src)).buffer, gz: null };
   const bytes = fromBase64(tag.textContent.trim());
   tag.textContent = '';
-  return bytes.buffer;
+  return { glb: bytes.buffer, gz: null };
 }
 
 let model = null;        // the loaded files, one placed root each (not drawn itself: see batches)
@@ -190,7 +188,9 @@ let modelRadius = 1;     // bounding radius: the largest explode displacement
  * One record per loaded file, in scene order (placed by frames.js):
  *   key, name   stable id in the saved page, and what the reader sees
  *   root        its glTF scene, placed in the scene's frame (matrix = placement)
- *   info        its root extras; bytes: its .glb, for "Download .glb" and Save file
+ *   info        its root extras
+ *   packed      its .glb gzipped (a promise: packed while the page goes on), for Save file,
+ *               Download .glb, Undo and Put back; the shapes are read from the .glb once
  *   move        manual move in metres (survey or own coordinates, see placedBy)
  *   rotate      manual rotation in degrees, anticlockwise seen from above, about the vertical
  *               through pivot ([x, y] in the move's coordinates; null while not rotated)
@@ -237,9 +237,10 @@ function elementData(root) {
  * batches. meta: { key, name, move, rotate, pivot } from the page's files' block, or of a file
  * put back (scene: it set the scene's frame, and does again). The first file sets the
  * scene's frame unless the page brings one (a saved page whose first file was removed).
- * root: the .glb already parsed (parseModel).
+ * root: the .glb already parsed (parseModel). packed: the .glb gzipped (bytes or a promise of
+ * them), when the source had it so; else it is packed here.
  */
-async function loadModel(buf, meta = {}, root = null) {
+async function loadModel(buf, meta = {}, root = null, packed = null) {
   root ??= await parseModel(buf);
   const info = root.children[0]?.userData ?? {};
   if (!model) {
@@ -258,7 +259,7 @@ async function loadModel(buf, meta = {}, root = null) {
   const rec = {
     key, name: String(meta.name || info.document || (models.length ? `Model ${models.length + 1}` : 'Revit model')),
     source: info.source ?? 'revit',
-    root, info, bytes: buf, move, rotate, pivot: rotate ? pivot : null, first: elements.length, count: 0,
+    root, info, packed: packed ? Promise.resolve(packed) : gzip(buf), move, rotate, pivot: rotate ? pivot : null, first: elements.length, count: 0,
   };
   placeModel(rec);
   model.add(root);
@@ -324,10 +325,10 @@ async function init() {
   if (!tags.length) problems = await startScreen();
   const listed = Array.isArray(savedModels?.models) ? savedModels.models : [];
   for (const [n, tag] of tags.entries()) {
-    const buf = await modelBuffer(tag);
+    const { glb, gz } = await modelBuffer(tag);
     statusText.textContent = tags.length > 1 ? `Preparing model ${n + 1} of ${tags.length}…` : 'Preparing model…';
     const meta = listed.find((m) => m && m.key === tag.dataset.key) ?? listed[n] ?? {};
-    await loadModel(buf, meta);
+    await loadModel(glb, meta, null, gz);
   }
   sceneChanged();
   fit(model, false);
@@ -2550,12 +2551,12 @@ function saveFile(blob, name) {
   setTimeout(() => URL.revokeObjectURL(url), 30000);
 }
 
-/** The .glb of each file: the export's own name for one, the file names for several. */
-function downloadGlb() {
+/** The .glb of each file (unpacked): the export's own name for one, the file names for several. */
+async function downloadGlb() {
   const safe = (s) => s.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_');
-  for (const r of models) {
-    saveFile(new Blob([r.bytes], { type: 'model/gltf-binary' }), models.length > 1 ? `${safe(r.name)}.glb` : `${fileBase()}.glb`);
-  }
+  const list = [...models];
+  const blobs = await Promise.all(list.map(async (r) => new Blob([await gunzipBlob(await r.packed)], { type: 'model/gltf-binary' })));
+  list.forEach((r, i) => saveFile(blobs[i], list.length > 1 ? `${safe(r.name)}.glb` : `${fileBase()}.glb`));
 }
 
 /**
@@ -2683,7 +2684,7 @@ async function saveWithViews() {
       views: views.list.map((v) => ({ ...v, state: viewState.only(v.state, present) })),
     };
     const list = [];
-    for (const r of models) list.push({ key: r.key, base64: await gzipBase64(r.bytes) });
+    for (const r of models) list.push({ key: r.key, base64: await base64Of(await r.packed) });
     const meta = modelsMeta();
     const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta }), { type: 'text/html' });
     if (handle) {
@@ -3010,7 +3011,7 @@ function removeModel(rec) {
   const share = viewState.take(rec.key);
   const at = takeOut(rec);
   removedFiles.push({
-    key: rec.key, name: rec.name, bytes: rec.bytes, count: rec.count, at, scene: rec.info === frames.info,
+    key: rec.key, name: rec.name, packed: rec.packed, count: rec.count, at, scene: rec.info === frames.info,
     move: rec.move, rotate: rec.rotate, pivot: rec.pivot, hidden: !!rec.hidden, previous: rec.previous ?? null, share,
   });
   filesChanged();
@@ -3026,7 +3027,8 @@ async function putBack(key) {
   filesNote.textContent = `Putting back “${f.name}”…`;
   let rec;
   try {
-    rec = await loadModel(f.bytes, { key: f.key, name: f.name, move: f.move, rotate: f.rotate, pivot: f.pivot, scene: f.scene });
+    const gz = await f.packed;
+    rec = await loadModel(await gunzip(gz), { key: f.key, name: f.name, move: f.move, rotate: f.rotate, pivot: f.pivot, scene: f.scene }, null, gz);
   } catch (err) {
     console.warn(err);
     removedFiles.splice(i, 0, f);
@@ -3064,7 +3066,7 @@ async function replaceFile(rec, file) {
       'Add file brings them all in.';
     return;
   }
-  await swapVersion(rec, pick[0], pick[1].name);
+  await swapVersion(rec, pick[0], pick[1].name, { packed: pick[2] });
 }
 
 /**
@@ -3076,7 +3078,7 @@ async function replaceFile(rec, file) {
  * closes, for Undo and "Back to the previous version" (one step per file); fewer than half of
  * the elements found in the new one: the reader is asked first. The steps of Ctrl+Z are dropped.
  */
-async function swapVersion(rec, bytes, name, { back = false } = {}) {
+async function swapVersion(rec, bytes, name, { back = false, packed = null } = {}) {
   let root;
   try {
     root = await parseModel(bytes);
@@ -3098,11 +3100,11 @@ async function swapVersion(rec, bytes, name, { back = false } = {}) {
   select(null);
   clearMarks();
   const share = viewState.take(rec.key);
-  const old = { bytes: rec.bytes, name: rec.name, scene: rec.info === frames.info };
+  const old = { packed: rec.packed, name: rec.name, scene: rec.info === frames.info };
   const moveWasOpen = moveOpen === rec.key;
   const at = takeOut(rec);
   // back to the version that set the scene's frame: it sets it again (the same numbers)
-  const next = await loadModel(bytes, { key: rec.key, name, move: rec.move, rotate: rec.rotate, pivot: rec.pivot, scene: back && rec.previous?.scene }, root);
+  const next = await loadModel(bytes, { key: rec.key, name, move: rec.move, rotate: rec.rotate, pivot: rec.pivot, scene: back && rec.previous?.scene }, root, packed);
   next.hidden = rec.hidden;
   next.previous = back ? null : old;
   moveTo(next, at);
@@ -3120,10 +3122,11 @@ async function swapVersion(rec, bytes, name, { back = false } = {}) {
 }
 
 /** Puts back the version a file replaced (what was done since goes with it, by key). */
-function backToPrevious(rec) {
+async function backToPrevious(rec) {
   if (!models.includes(rec) || !rec.previous) return;
   endPickMove();
-  swapVersion(rec, rec.previous.bytes, rec.previous.name, { back: true });
+  const { packed, name } = rec.previous;
+  await swapVersion(rec, await gunzip(await packed), name, { back: true, packed });
 }
 
 /** Models of an export or saved page (.html): its model elements, gzip + base64 or plain base64. */
@@ -3133,16 +3136,16 @@ async function pageModels(text, base) {
   const out = [];
   for (const [n, m] of found.entries()) {
     const info = listed[n] ?? {};
-    out.push([await unpackModel(m.base64, m.gz),
-      { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move, rotate: info.rotate, pivot: info.pivot }]);
+    const { glb, gz } = await unpackModel(m.base64, m.gz);
+    out.push([glb, { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move, rotate: info.rotate, pivot: info.pivot }, gz]);
   }
   if (!out.length) throw new Error('no model in this page');
   return out;
 }
 
 /**
- * Reads one file: the models in it as [.glb, meta], not yet in the scene. None: the reader
- * said no (a big IFC on a phone).
+ * Reads one file: the models in it as [.glb, meta, the .glb gzipped or null], not yet in the
+ * scene. None: the reader said no (a big IFC on a phone).
  */
 async function readFile(file, say) {
   const ext = (file.name.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase();
@@ -3165,7 +3168,7 @@ async function readFile(file, say) {
 /** Opens one file: the files it adds to the scene. */
 async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
   const recs = [];
-  for (const [buf, meta] of await readFile(file, say)) recs.push(await loadModel(buf, meta));
+  for (const [buf, meta, gz] of await readFile(file, say)) recs.push(await loadModel(buf, meta, null, gz));
   return recs;
 }
 const PHONE_IFC_BYTES = 100 * 1048576;
@@ -3560,9 +3563,9 @@ window.viewer = {
   async memory() {
     const seen = new Set();
     const size = (a) => { const b = a?.buffer ?? a; if (!b || seen.has(b)) return 0; seen.add(b); return b.byteLength; };
-    const isGzip = (b) => { const u = new Uint8Array(b, 0, 2); return u[0] === 0x1f && u[1] === 0x8b; };
-    const kept = models.map((r) => r.bytes);
-    const held = [...models.filter((r) => r.previous).map((r) => r.previous.bytes), ...removedFiles.map((f) => f.bytes)];
+    const isGzip = (b) => { const u = new Uint8Array(b.buffer ?? b, b.byteOffset ?? 0, 2); return u[0] === 0x1f && u[1] === 0x8b; };
+    const kept = await Promise.all(models.map((r) => r.packed));
+    const held = await Promise.all([...models.filter((r) => r.previous).map((r) => r.previous.packed), ...removedFiles.map((f) => f.packed)]);
     const out = {
       kept: kept.reduce((n, b) => n + b.byteLength, 0), gzip: kept.every(isGzip),
       held: held.reduce((n, b) => n + b.byteLength, 0), heldGzip: held.every(isGzip),

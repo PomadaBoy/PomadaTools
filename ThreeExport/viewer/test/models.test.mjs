@@ -269,8 +269,8 @@ test('two files: Save file writes both, with the files\' block; the copy opens w
   const downloads = [];
   second.page.on('download', (d) => downloads.push(d));
   await second.page.click('#tb-download');
-  await second.page.waitForFunction(() => true);
-  await new Promise((r) => setTimeout(r, 500));
+  // each is unpacked first (kept gzipped): both come
+  for (let t = 0; downloads.length < 2 && t < 100; t++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(downloads.map((d) => d.suggestedFilename()), ['Bridge.glb', 'Bridge, 10 m east.glb']);
   assert.ok(fs.readFileSync(await downloads[0].path()).equals(glb), 'the first file\'s .glb is unchanged');
   assert.ok(fs.readFileSync(await downloads[1].path()).equals(east), 'the second file\'s .glb is unchanged');
@@ -636,6 +636,8 @@ test('Remove a file: Undo and Put back bring it back as it was; views keep it, S
     assert.deepEqual(await page.evaluate(() => window.viewer.measures()), [], 'its marker went with it');
     assert.match(await page.textContent('#fl-note'), /^Took “Bridge” out of the scene\. Undo$/);
     assert.match(await page.textContent('#fl-list li[data-out="m1"]'), /Bridge.*taken out · 305 elements.*Put back/);
+    const held = await page.evaluate(() => window.viewer.memory());
+    assert.ok(held.heldGzip && held.held > 0 && held.held < glb.length / 2, 'its .glb is held gzipped');
   };
 
   await takeOut();

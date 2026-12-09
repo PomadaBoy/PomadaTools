@@ -1951,11 +1951,13 @@ test('batches: the drawn model follows selection, hide, show all and ghost', asy
   await page.close();
 });
 
-test('memory: each copy of the shapes is measured; Download .glb gives the same bytes', async () => {
+test('memory: the .glb is kept gzipped; Download .glb gives the same bytes', async () => {
   const { page, errors } = await open();
   const m = await page.evaluate(() => window.viewer.memory());
   assert.ok(m.shapes > 0 && m.drawn > 0, 'the shapes are read and drawn');
   assert.equal(m.ghost, 0, 'no Ghost yet');
+  assert.equal(m.gzip, true, 'the .glb is kept gzipped');
+  assert.ok(m.kept < glb.length / 2, `kept ${m.kept} bytes of a ${glb.length}-byte .glb`);
   // everything but the roofs a Ghost: still no copy for them
   await page.click('#tb-filter');
   await page.click('#f-mode button[data-mode="ghost"]');

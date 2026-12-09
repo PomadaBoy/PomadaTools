@@ -151,14 +151,24 @@ export function offlinePage(source = pageSource) {
     .replace(/<script\b[^>]*\bdata-app\b[^>]*>[\s\S]*?<\/script>\n?/g, '');
 }
 
-/** gzip + base64 of bytes, with the browser's own code (fast for tens of MB). */
-export async function gzipBase64(bytes) {
-  const gz = await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).blob();
+// A file's .glb is kept gzipped (about a fifth of its size, often less): Save file writes it as
+// it is, Download .glb, Undo and Put back unpack it. All with the browser's own code.
+/** The bytes, gzipped. */
+export async function gzip(bytes) {
+  return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer());
+}
+/** Gzipped bytes unpacked, as a Blob (not held in the page's memory). */
+export const gunzipBlob = (gz) => new Response(new Blob([gz]).stream().pipeThrough(new DecompressionStream('gzip'))).blob();
+/** Gzipped bytes unpacked. */
+export const gunzip = async (gz) => (await gunzipBlob(gz)).arrayBuffer();
+
+/** base64 of bytes (fast for tens of MB). */
+export async function base64Of(bytes) {
   const url = await new Promise((resolve, reject) => {
     const r = new FileReader();
     r.onload = () => resolve(r.result);
     r.onerror = () => reject(r.error);
-    r.readAsDataURL(gz);
+    r.readAsDataURL(new Blob([bytes]));
   });
   return url.slice(url.indexOf(',') + 1);
 }
