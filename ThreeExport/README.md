@@ -48,7 +48,7 @@ Colours come from the materials, not from view overrides.
 | **Colour** | colour by any parameter, with a legend: each value, or a number range. Click a colour in the legend to pick your own: **Palette** (72 print-ink colours, one click) or **Custom** (the browser's full colour picker, or a Hex or RGB code); **Reset colours** goes back to the viewer's. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
 | **Quantities** | a take-off table along the bottom: elements grouped by any parameters (Category and Type to start), a **Count** and the totals of any parameters (**Sum**, Average, Min or Max), **+ Formula** columns such as `[Volume] * 2400`, **Every element** for one row per element. Counts the elements **Shown** (filter, hide and isolate apply) or **All**. Click a header to sort, a row to highlight and zoom to its elements, the row's buttons to isolate or hide them. **Excel** (.xlsx) and **CSV** download the table. Drag the top edge to resize |
 | **Copy filtered IDs** | comma-separated IDs for Revit's *Select by ID* (elements of linked models are left out) |
-| **Views** | **Save view** keeps what is shown now under a name: the camera, Explode, the filter, the cube, Colour by, hide and isolate, cuts and the section box, measurements, the selected element and the Quantities table. Click a view to go back to it; **Update** replaces it with what is shown now; **Whole model** clears everything. **Save file** writes a copy of the page with the views in it, which opens as you leave it now: send that file and whoever opens it sees the same. Chrome and Edge ask where to save it (pick the same file to replace it); other browsers download it. Views not saved in the file yet are lost when the page is closed: the browser asks first |
+| **Views** | **Save view** keeps what is shown now under a name: the camera, Explode, the filter, the cube, Colour by, hide and isolate, cuts and the section box, measurements, the selected element and the Quantities table. Click a view to go back to it; **Update** replaces it with what is shown now; **Whole model** clears everything but the files and axes switched off, which stay off. **Save file** writes a copy of the page with the views in it, which opens as you leave it now: send that file and whoever opens it sees the same. Chrome and Edge ask where to save it (pick the same file to replace it); other browsers download it. Views not saved in the file yet are lost when the page is closed: the browser asks first |
 | **Download .glb** | the 3D model as glTF binary, for Blender and other tools |
 
 Numeric rules read the number at the start of a value, so `Volume > 8` matches
@@ -222,6 +222,11 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   file placed in the scene, a point in the scene file's own and survey coordinates and in a
   move's coordinates, Drawn and As built, an element's node at its explode offset in a turned
   file, and the laser's as-built pass putting every node back where it is drawn.
+- `viewer/test/viewstate.test.mjs`: what a View remembers (`src/viewstate.js`, words in
+  `CONTEXT.md`): every feature saved and taken back the same in one pass (the scene drawn once,
+  then the camera and the selection), Whole model (the files and axes switched off stay off),
+  a View without a feature's state, the words in the list, Save file leaving out the files not in
+  the scene, and a file's share taken when it goes and given back when it comes back.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
   and their errors), CSV for comma and point regions, and the .xlsx zip (CRCs, parts, cells).
@@ -243,7 +248,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/models.test.mjs`: placing files by survey or their own coordinates (millions of
   metres out and turned, to well under a micrometre), two files in one page (filter, colour,
   explode, Save file and reopen, each file's .glb), Add file (.glb, .html, a drop), the File
-  facet, hide, typed and two-point moves, removing a file with its saved views kept right, Undo and
+  facet, hide, typed and two-point moves, a view and Whole model drawn in one pass, removing a file with its saved views kept right, Undo and
   Put back bringing it back as it was, and replacing a file with a newer version (kept, new and
   gone elements, what carries over, the question when most are gone, Undo).
 - `viewer/test/ifc.test.mjs`: IFC units and values, survey coordinates, the .glb writer, and

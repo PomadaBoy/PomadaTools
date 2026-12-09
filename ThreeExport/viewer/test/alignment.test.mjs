@@ -160,6 +160,6 @@ test('alignment in the page: the axis with its stations; its tree row hides it, 
   assert.deepEqual(axesAgain.map((x) => [x.name, x.shown]), [['Road axis', false]]);
   await again.click('#tb-views');
   await again.click('#v-home');
-  assert.equal((await again.evaluate(() => window.viewer.axes()))[0].shown, true, 'Whole model shows it again');
+  assert.equal((await again.evaluate(() => window.viewer.axes()))[0].shown, false, 'Whole model leaves it off, like a file\'s eye');
   await again.close();
 });

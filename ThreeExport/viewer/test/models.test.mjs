@@ -292,6 +292,47 @@ const fileRow = (key) => `#fl-list li[data-key="${key}"]`;
 const roofOf = (all, key) => all.filter((e) => e.model === key && e.category === 'Roofs')
   .sort((p, q) => q.box[1][2] - p.box[1][2] || q.box[0][0] - p.box[0][0])[0];
 
+test('Views: a view with a filter, colours and a file switched off is drawn in one pass; Whole model too, leaving the file off', async () => {
+  const east = glbWith((x) => { x.sharedCoordinates.origin[0] += 10; });
+  const { page, errors } = await open(twoModelPage('two-models-one-pass.html', east, meta));
+  const all = await els(page);
+  const walls = all.filter((e) => e.category === 'Walls').length;
+  await page.click('#tb-filter');
+  await page.fill('#f-search', 'walls');
+  await page.locator('#f-search').press('Enter');
+  await page.waitForFunction((n) => window.viewer.elements().filter((e) => e.match).length === n, walls);
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Type"]');
+  await page.click('#c-close');
+  if (await page.isHidden('#files')) await page.click('#tb-files');
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  const shownThen = (await els(page)).filter((e) => e.shown).map((e) => e.key);
+  assert.equal(shownThen.length, walls / 2);
+  if (await page.isHidden('#views')) await page.click('#tb-views');
+  await page.fill('#v-name', 'Walls by type');
+  await page.press('#v-name', 'Enter');
+
+  const draws = () => page.evaluate(() => window.viewer.visibilityDraws());
+  let n = await draws();
+  await page.click('#v-home');
+  assert.equal(await draws() - n, 1, 'Whole model draws once');
+  const home = await els(page);
+  assert.ok(home.every((e) => e.match && !e.tones), 'no filter, no colours');
+  assert.deepEqual(home.filter((e) => !e.shown).map((e) => e.model), Array(305).fill('m2'), 'the file switched off stays off');
+  // the file comes back on by hand; the view switches it off again, in the same one pass
+  await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  n = await draws();
+  await page.click('#v-list [data-a="go"]');
+  assert.equal(await draws() - n, 1, 'the view draws once');
+  const back = await els(page);
+  assert.deepEqual(back.filter((e) => e.shown).map((e) => e.key), shownThen);
+  assert.ok(back.filter((e) => e.model === 'm1').every((e) => e.tones?.length), 'coloured by type');
+  assert.deepEqual((await page.evaluate(() => window.viewer.models())).map((m) => m.hidden), [false, true]);
+  assert.equal(await page.inputValue('#f-search'), 'walls');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 /** Clicks a few pixels inside the top corner (hi x, hi y, hi z) of an element, towards its top centre. */
 async function clickCorner(page, e) {
   const corner = [e.box[1][0], e.box[1][1], e.box[1][2]], mid = [(e.box[0][0] + e.box[1][0]) / 2, e.box[1][1], (e.box[0][2] + e.box[1][2]) / 2];

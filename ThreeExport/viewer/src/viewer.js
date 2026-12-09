@@ -29,6 +29,7 @@ import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
 import { Look } from './look.js';
 import { elementKeys, fileOfKey, newKey } from './keys.js';
+import { ViewState, viewFeatures, measureOut, measureIn } from './viewstate.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -542,6 +543,18 @@ function fit(obj, animate = true) {
     return;
   }
   flight = { t: 0, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos: to, toTgt: sphere.center.clone() };
+}
+
+/** Puts the camera at `toPos` looking at `toTgt`; animate: flies there. */
+function flyTo(toPos, toTgt, animate = true) {
+  if (!animate || reducedMotion()) {
+    flight = null;
+    camera.position.copy(toPos);
+    controls.target.copy(toTgt);
+    controls.update();
+  } else {
+    flight = { t: 0, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos, toTgt };
+  }
 }
 
 /** Highlighted (look.js): the selected element and the elements of the take-off row clicked last. */
@@ -1079,7 +1092,8 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
-function applyFilter() {
+/** Which elements match the filter (e.match), and the counts. */
+function countMatches() {
   const active = filterActive(filter);
   let n = 0;
   for (const e of elements) {
@@ -1090,6 +1104,9 @@ function applyFilter() {
   const badge = $('#tb-filter-n');
   badge.hidden = !active;
   badge.textContent = String(n);
+}
+function applyFilter() {
+  countMatches();
   applyVisibility();
 }
 const applyFilterSoon = debounce(applyFilter, 120);
@@ -1108,8 +1125,13 @@ const look = new Look(elements, {
   ghostCube: (() => { try { return localStorage.getItem(GHOST_KEY) === '1'; } catch { return false; } })(),
 });
 
-/** Shows, hides and ghosts every element from the filter result, colour and the hand-made hide / isolate. */
-function applyVisibility() {
+let visibilityDraws = 0;   // for the tests: showing a view draws once
+/**
+ * Shows, hides and ghosts every element from the filter result, colour and the hand-made hide /
+ * isolate. follow: Explode follows what is shown (false: the caller moves the elements).
+ */
+function applyVisibility({ follow = true } = {}) {
+  visibilityDraws++;
   look.setFilter({ active: filterActive(filter), mode: resultMode });
   look.refresh();
   if (selected) {
@@ -1122,7 +1144,7 @@ function applyVisibility() {
   renderTree();
   syncLegend();
   renderQtoSoon();
-  if (explode.f > 0) updateExplode();
+  if (follow && explode.f > 0) updateExplode();
 }
 
 function hideElements(list) {
@@ -1886,7 +1908,8 @@ function pickColour(i, hex) {
 
 const meshMaterialName = (m) => m.material.name || 'Default';
 
-function applyColour() {
+/** Each element's colour (or none) for Colour by, as it is set now. */
+function colourElements() {
   const name = colour.field.trim() ? resolveName(colour.field.trim()) : '';
   meshTone.clear();
   if (!name) {
@@ -1912,6 +1935,9 @@ function applyColour() {
     });
   }
   colour.tones = buildTones();
+}
+function applyColour() {
+  colourElements();
   applyVisibility();   // draws the new colours; with the cube on, elements without a value are ghosts
   renderLegend();
 }
@@ -2555,185 +2581,45 @@ function modelsMeta() {
 const VIEW_VERSION = 2;
 const views = { list: [], current: -1, dirty: false, savedAt: null, saving: false };
 
-/** The elements a view names by key that are in the scene, in its order. */
-const fromKeys = (list) => (Array.isArray(list) ? list.map((k) => (typeof k === 'string' ? byKey.get(k) : null)).filter(Boolean) : []);
-const anchorOut = (a) => ({ k: a.e ? a.e.key : null, p: a.local.toArray() });
-const anchorIn = (o) => ({ e: typeof o.k === 'string' ? byKey.get(o.k) ?? null : null, local: new THREE.Vector3().fromArray(o.p) });
+// What a view remembers, and how each feature saves and takes back its state: viewstate.js.
+const viewState = new ViewState(viewFeatures({
+  camera, controls, explode, filter, facets: FACETS, look, colour, cuts, qto, models, axes, byKey,
+  fly: flyTo,
+  fitAll: (animate) => fit(model, animate),
+  resultMode: { get: () => resultMode, set: (m) => { resultMode = m; } },
+  pickedColours: { get: pickedColours, set: (c) => { customColours[colourField()] = cleanColours(c); } },
+  measure: () => measure,
+  measuresShown: () => {
+    if (mState.first) { mState.first = null; measure.preview(null); syncMeasure(); }
+    renderMeasures();
+  },
+  qtoOpen: { get: () => !qtoEl.hidden, set: (open) => togglePanel($('#tb-qto'), qtoEl, open) },
+  selection: { get: () => (selected ? byObject.get(selected) : null), set: (e) => select(e ? e.obj : null) },
+}), { draw: drawView });
 
-function measureOut(item) {
-  const out = { kind: item.kind, anchors: item.anchors.map(anchorOut) };
-  if (item.kind === 'laser') {
-    const k = (a) => item.anchors.indexOf(a);
-    out.beams = item.beams.map((b) => ({
-      label: b.label, colour: b.colour, d: b.d, from: k(b.from), to: k(b.to), at: b.at ? [k(b.at[0]), k(b.at[1]), b.at[2]] : null,
-    }));
-    out.info = item.info;
-  }
-  return out;
-}
-
-function measureIn(m) {
-  const a = (m.anchors ?? []).map(anchorIn);
-  if (m.kind === 'distance' && a.length === 2) measure.addDistance(a[0], a[1]);
-  else if (m.kind === 'point' && a.length === 1) measure.addPoint(a[0]);
-  else if (m.kind === 'laser' && a.length && Array.isArray(m.beams)) {
-    const beams = m.beams.filter((b) => a[b.from] && a[b.to]).map((b) => ({
-      label: b.label, colour: b.colour, d: b.d, from: a[b.from], to: a[b.to],
-      at: b.at && a[b.at[0]] && a[b.at[1]] ? [a[b.at[0]], a[b.at[1]], b.at[2]] : undefined,
-    }));
-    measure.addLaser(a[0], beams, m.info ?? null);
-  }
-}
-
-/** What is shown now, as plain data. */
-function captureState() {
-  return {
-    camera: { position: camera.position.toArray(), target: controls.target.toArray() },
-    explode: { mode: explode.mode, amount: explode.f },
-    filter: {
-      search: filter.search, combine: filter.combine, mode: resultMode,
-      rules: filter.rules.map((r) => ({ name: r.name, op: r.op, value: r.value })),
-      excluded: Object.fromEntries(FACETS.map((f) => [f.key, [...filter.excluded[f.key]]])),
-    },
-    ghostRest: look.ghostCube,
-    colour: colour.field.trim() ? { field: colour.field.trim(), kind: colour.kind, colours: { ...pickedColours() } } : null,
-    ...(({ hidden, off, isolated }) => ({
-      hidden: hidden.map((e) => e.key), off: off.map((e) => e.key), isolated: isolated && isolated.map((e) => e.key),
-    }))(look.snapshot()),
-    cuts: {
-      planes: cuts.items.map((i) => ({ base: i.base.toArray(), normal: i.normal.toArray(), offset: i.offset, size: i.size })),
-      box: cuts.box ? { min: cuts.box.box.min.toArray(), max: cuts.box.box.max.toArray(), angle: cuts.box.angle } : null,
-    },
-    measures: measure ? measure.items.map(measureOut) : [],
-    selected: selected ? byObject.get(selected).key : null,
-    ...(models.length > 1 ? { files: { hidden: models.filter((r) => r.hidden).map((r) => r.key) } } : {}),
-    ...(axes.items.some((a) => !a.on) ? { axes: { off: axes.items.filter((a) => !a.on).map((a) => a.key) } } : {}),
-    qto: { open: !qtoEl.hidden, spec: JSON.parse(JSON.stringify(qto.spec)), scope: qto.scope },
-  };
-}
-
-/** The whole model: nothing filtered, coloured, hidden, cut or measured, fitted in view. */
-const homeState = () => ({
-  camera: null, explode: { mode: explode.mode, amount: 0 },
-  filter: { search: '', combine: 'and', mode: resultMode, rules: [], excluded: {} },
-  colour: null, hidden: [], off: [], isolated: null, cuts: { planes: [], box: null }, measures: [], selected: null,
-});
-
-const finite = (a, n) => Array.isArray(a) && a.length === n && a.every(Number.isFinite);
-
-/** Shows a captured state; parts it does not have stay as they are. animate: fly the camera there. */
-function applyState(s, { animate = true } = {}) {
-  if (!s || typeof s !== 'object') return;
-  select(null);
-  // filter, cube and hide / isolate first: colour and explode follow what is shown
-  if (s.filter) {
-    const f = s.filter;
-    filter.search = String(f.search ?? '');
-    filter.combine = f.combine === 'or' ? 'or' : 'and';
-    filter.rules = Array.isArray(f.rules) ? f.rules.map((r) => ({ name: String(r.name ?? ''), op: String(r.op ?? 'eq'), value: String(r.value ?? '') })) : [];
-    for (const facet of FACETS) filter.excluded[facet.key] = new Set((f.excluded?.[facet.key] ?? []).map(String));
-    resultMode = f.mode === 'hide' ? 'hide' : 'isolate';
-    if (f.mode === 'ghost') look.setGhostCube(true);
+/** After a view was taken (viewstate.js): its panels show it, and the scene is drawn once. changed: the features it set. */
+function drawView(changed, { animate }) {
+  if (changed.has('filter')) {
     $('#f-search').value = filter.search;
     $('#f-combine').value = filter.combine;
     for (const det of document.querySelectorAll('#f-facets details')) det.sync();
     renderRules();
   }
-  if (typeof s.ghostRest === 'boolean') look.setGhostCube(s.ghostRest);
   renderFilterMode();
-  if (s.hidden || s.off || 'isolated' in s) {
-    // isolated, but none of them in the scene: Isolate is off rather than everything hidden
-    const iso = Array.isArray(s.isolated) ? fromKeys(s.isolated) : null;
-    // a step to undo only when the view changes what is hidden or isolated
-    look.restore({ hidden: fromKeys(s.hidden), off: fromKeys(s.off), isolated: iso && (iso.length || !s.isolated.length) ? iso : null });
-  }
-  applyFilter();
-  if ('colour' in s) {
-    colour.field = s.colour?.field ? String(s.colour.field) : '';
-    colour.kind = ['values', 'range'].includes(s.colour?.kind) ? s.colour.kind : 'auto';
-    $('#c-field').value = colour.field;
-    // the colours as they were when the view was saved (not remembered in this browser)
-    if (colour.field.trim()) customColours[colourField()] = cleanColours(s.colour?.colours);
-    applyColour();
-  }
-  if (s.explode) {
-    explode.mode = ['centre', 'vertical', 'category'].includes(s.explode.mode) ? s.explode.mode : 'centre';
-    explode.f = THREE.MathUtils.clamp(Number(s.explode.amount) || 0, 0, 1);
+  if (changed.has('colour')) $('#c-field').value = colour.field;
+  if (changed.has('explode')) {
     const pct = Math.round(explode.f * 100);
     $('#explode-amount').value = String(pct);
     $('#explode-value').textContent = `${pct}%`;
     for (const b of document.querySelectorAll('#explode-mode button')) b.setAttribute('aria-pressed', String(b.dataset.mode === explode.mode));
-    updateExplode(animate);
   }
-  if (s.cuts) {
-    cuts.clear();
-    for (const p of s.cuts.planes ?? []) {
-      if (!finite(p.base, 3) || !finite(p.normal, 3)) continue;
-      const item = cuts.addPlane(new THREE.Vector3().fromArray(p.base), new THREE.Vector3().fromArray(p.normal), Number(p.size) || 1);
-      cuts.setOffset(item, Number(p.offset) || 0);
-    }
-    const b = s.cuts.box;
-    if (b && finite(b.min, 3) && finite(b.max, 3)) {
-      cuts.setBox(new THREE.Box3(new THREE.Vector3().fromArray(b.min), new THREE.Vector3().fromArray(b.max)), Number(b.angle) || 0);
-    }
-  }
-  if (s.measures && measure) {
-    if (mState.first) { mState.first = null; measure.preview(null); syncMeasure(); }
-    measure.clear();
-    for (const m of s.measures) measureIn(m);
-    renderMeasures();
-  }
-  if (s.qto?.spec && Array.isArray(s.qto.spec.groupBy) && Array.isArray(s.qto.spec.columns)) {
-    qto.spec = {
-      groupBy: s.qto.spec.groupBy.map(String), columns: s.qto.spec.columns.filter((c) => c && c.name),
-      itemize: !!s.qto.spec.itemize, sort: s.qto.spec.sort ?? null,
-    };
-    qto.scope = s.qto.scope === 'all' ? 'all' : 'visible';
-    togglePanel($('#tb-qto'), qtoEl, !!s.qto.open);
-    renderQtoSoon();
-  }
-  // the camera last: fitting the whole model uses what is shown
-  if (s.camera && finite(s.camera.position, 3) && finite(s.camera.target, 3)) {
-    const toPos = new THREE.Vector3().fromArray(s.camera.position), toTgt = new THREE.Vector3().fromArray(s.camera.target);
-    if (!animate || reducedMotion()) {
-      flight = null;
-      camera.position.copy(toPos);
-      controls.target.copy(toTgt);
-      controls.update();
-    } else {
-      flight = { t: 0, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos, toTgt };
-    }
-  } else if (s.camera === null) {
-    fit(model, animate);
-  }
-  if (Array.isArray(s.files?.hidden)) {
-    for (const r of models) r.hidden = s.files.hidden.includes(r.key);
-    applyVisibility();
-    renderFiles();
-  }
-  const axesOff = Array.isArray(s.axes?.off) ? s.axes.off : [];
-  for (const a of axes.items) a.on = !axesOff.includes(a.key);
-  axes.update();
-  renderTree();
-  const e = typeof s.selected === 'string' ? byKey.get(s.selected) : null;
-  if (e && look.of(e) === 'shown') select(e.obj);
+  countMatches();
+  if (changed.has('colour')) colourElements();
+  applyVisibility({ follow: false });   // the one draw
+  if (changed.has('colour')) renderLegend();
+  if (changed.has('explode') || explode.f > 0) updateExplode(animate);
+  if (changed.has('files')) renderFiles();
   invalidate(2);
-}
-
-/** A few words on what a view holds, for the list. */
-function viewSummary(s) {
-  const parts = [];
-  const f = s.filter;
-  if (f && (f.search?.trim() || f.rules?.some((r) => r.name) || Object.values(f.excluded ?? {}).some((v) => v.length))) parts.push('filter');
-  if (s.colour) parts.push(`colour: ${s.colour.field}`);
-  if (s.isolated) parts.push('isolated');
-  if (s.hidden?.length || s.off?.length) parts.push('hidden');
-  const nc = (s.cuts?.planes?.length ?? 0) + (s.cuts?.box ? 1 : 0);
-  if (nc) parts.push(s.cuts.box ? (nc > 1 ? `box + ${nc - 1} cut${nc > 2 ? 's' : ''}` : 'box') : `${nc} cut${nc > 1 ? 's' : ''}`);
-  if (s.explode?.amount > 0) parts.push('exploded');
-  if (s.measures?.length) parts.push(`${s.measures.length} measure${s.measures.length > 1 ? 's' : ''}`);
-  if (s.qto?.open) parts.push('quantities');
-  return parts.join(' · ') || 'camera only';
 }
 
 function renderViews() {
@@ -2741,7 +2627,7 @@ function renderViews() {
   list.innerHTML = views.list.map((v, i) =>
     `<li data-i="${i}"${i === views.current ? ' aria-current="true"' : ''}>` +
     `<button type="button" class="v-go" data-a="go" title="Show this view"><span class="v-name">${esc(v.name)}</span>` +
-    `<span class="v-sum">${esc(viewSummary(v.state))}</span></button>` +
+    `<span class="v-sum">${esc(viewState.describe(v.state))}</span></button>` +
     `<button type="button" class="ghost" data-a="update" title="Replace this view with what is shown now">Update</button>` +
     `<button type="button" class="icon" data-a="remove" title="Delete this view" aria-label="Delete ${esc(v.name)}">×</button></li>`).join('');
   const badge = $('#tb-views-n');
@@ -2758,7 +2644,7 @@ function renderViews() {
 function saveView(name) {
   const label = name.trim() || `View ${views.list.length + 1}`;
   const i = views.list.findIndex((v) => v.name === label);
-  const v = { name: label, state: captureState() };
+  const v = { name: label, state: viewState.capture() };
   if (i >= 0) views.list[i] = v; else views.list.push(v);
   views.current = i >= 0 ? i : views.list.length - 1;
   views.dirty = true;
@@ -2790,8 +2676,8 @@ async function saveWithViews() {
     // only the files in the scene: views here keep a file taken out, the saved page does not have it
     const present = new Set(models.map((r) => r.key));
     const data = {
-      version: VIEW_VERSION, savedAt: new Date().toISOString(), start: captureState(),
-      views: views.list.map((v) => ({ ...v, state: onlyFiles(v.state, present) })),
+      version: VIEW_VERSION, savedAt: new Date().toISOString(), start: viewState.capture(),
+      views: views.list.map((v) => ({ ...v, state: viewState.only(v.state, present) })),
     };
     const list = [];
     for (const r of models) list.push({ key: r.key, base64: await gzipBase64(r.bytes) });
@@ -2833,8 +2719,8 @@ function setupViews() {
     if (!li) return;
     const i = Number(li.dataset.i), v = views.list[i];
     if (!v) return;
-    if (b.dataset.a === 'go') { views.current = i; applyState(v.state); }
-    else if (b.dataset.a === 'update') { v.state = captureState(); views.current = i; views.dirty = true; }
+    if (b.dataset.a === 'go') { views.current = i; viewState.apply(v.state); }
+    else if (b.dataset.a === 'update') { v.state = viewState.capture(); views.current = i; views.dirty = true; }
     else if (b.dataset.a === 'remove') {
       views.list.splice(i, 1);
       views.current = views.current === i ? -1 : views.current > i ? views.current - 1 : views.current;
@@ -2842,7 +2728,7 @@ function setupViews() {
     }
     renderViews();
   });
-  $('#v-home').addEventListener('click', () => { views.current = -1; applyState(homeState()); renderViews(); });
+  $('#v-home').addEventListener('click', () => { views.current = -1; viewState.apply(viewState.home()); renderViews(); });
   $('#v-file').addEventListener('click', saveWithViews);
   $('#v-close').addEventListener('click', () => togglePanel($('#tb-views'), $('#views'), false));
   // the views live in the page until the file is saved
@@ -2854,7 +2740,7 @@ function setupViews() {
   if (!pageSource) $('#v-file').hidden = true;
   renderViews();
   // the file opens as it was left, with its views listed
-  if (saved?.start) applyState(saved.start, { animate: false });
+  if (saved?.start) viewState.apply(saved.start, { animate: false });
   if (views.list.length) togglePanel($('#tb-views'), $('#views'), true);
 }
 
@@ -2968,7 +2854,7 @@ function setMove(rec, move, deg = rec.rotate, pivot = rec.pivot) {
       }
     }
     measure.clear();
-    for (const m of kept) measureIn(m);
+    for (const m of kept) measureIn(m, measure, byKey);
     renderMeasures();
   }
   if (explode.f > 0) updateExplode(false);
@@ -3037,29 +2923,6 @@ function pickMoveClick(ev) {
   setMove(rec, next.move, next.deg, pivot);
   endPickMove(`Moved and rotated “${rec.name}” by ${fmtDeg(turnBy)}. The second points are ${metres(next.miss)} m apart` +
     (next.miss > 0.01 ? ': check the points (two different lengths?).' : '.'));
-}
-
-/**
- * A saved state with only the files in `present` (their entries): the elements, measurements,
- * hidden files and axes of the others left out. Views keep a file taken out while it can be
- * put back; Save file writes only the files in the scene.
- */
-function onlyFiles(s, present) {
-  if (!s || typeof s !== 'object') return s;
-  const absent = (k) => { const f = fileOfKey(k); return f !== null && !present.has(f); };
-  const out = JSON.parse(JSON.stringify(s));
-  const list = (a) => (Array.isArray(a) ? a.filter((k) => !absent(k)) : a);
-  out.hidden = list(out.hidden);
-  out.off = list(out.off);
-  if (Array.isArray(out.isolated)) {
-    const kept = list(out.isolated);
-    out.isolated = kept.length || !s.isolated.length ? kept : null;   // only absent files' elements were isolated
-  }
-  if (absent(out.selected)) out.selected = null;
-  if (Array.isArray(out.measures)) out.measures = out.measures.filter((m) => !(m.anchors ?? []).some((a) => absent(a.k)));
-  if (Array.isArray(out.files?.hidden)) out.files.hidden = out.files.hidden.filter((k) => present.has(k));
-  if (Array.isArray(out.axes?.off)) out.axes.off = out.axes.off.filter((k) => present.has(String(k).split(':')[0]));
-  return out;
 }
 
 /** After files came, went or changed: everything that follows the elements in the scene. fresh: elements new to it. */
@@ -3133,6 +2996,7 @@ function setupOf(rec) {
   };
 }
 
+const fromKeys = (list) => (Array.isArray(list) ? list.map((k) => (typeof k === 'string' ? byKey.get(k) : null)).filter(Boolean) : []);
 /** Gives a file's elements (and axes) what setupOf took. Its isolated ones join Isolate if it is on, or was ended by them going. */
 function giveSetup(set) {
   const iso = look.summary().isolated !== null || set.alone ? fromKeys(set.isolated) : [];
@@ -3152,7 +3016,7 @@ function setMeasures(list) {
   if (!measure) return;
   if (mState.first) { mState.first = null; measure.preview(null); syncMeasure(); }
   measure.clear();
-  for (const m of list) measureIn(m);
+  for (const m of list) measureIn(m, measure, byKey);
   renderMeasures();
 }
 
@@ -3798,8 +3662,10 @@ window.viewer = {
     points: i.anchors.map((a) => measure.revit(a)), text: measure.describe(i),
   })) : []),
   /** The saved views (name, what they hold), the state as a view would save it, and the camera. */
-  views: () => views.list.map((v) => ({ name: v.name, summary: viewSummary(v.state) })),
-  capture: () => JSON.parse(JSON.stringify(captureState())),
+  views: () => views.list.map((v) => ({ name: v.name, summary: viewState.describe(v.state) })),
+  capture: () => JSON.parse(JSON.stringify(viewState.capture())),
+  /** How many times the scene's Look was drawn (applyVisibility) since the page opened. */
+  visibilityDraws: () => visibilityDraws,
   camera: () => ({ position: camera.position.toArray(), target: controls.target.toArray() }),
   /** Frames a box given in viewer space (corners min, max), without animation. */
   fitBox(min, max) { fit(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), false); },
