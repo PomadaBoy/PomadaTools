@@ -10,6 +10,7 @@ version, December 2026, opens IFC files and our exports together:
 - IFC 4.3 alignment axes with stations
 - Save file with everything in it; PB Viewer as a web app with an offline copy
 - Replace a file with a newer version (December 9, 2026), and Undo / Put back for Remove
+- Several elements selected with Ctrl+click (December 10, 2026)
 
 Decided to come after IFC, in this order unless something more urgent turns up:
 
@@ -37,6 +38,21 @@ Decided to come after IFC, in this order unless something more urgent turns up:
     keep its elements while it is out; Save file writes only the files in the scene.
   - IFC alignment axes are remembered by their name (their line number changes in a newer
     IFC), with the line number only when two have the same name.
+
+## Done: several selected with Ctrl+click
+
+- Asked for on December 10, 2026: select several elements on a PC, save a view, and see them
+  on a phone (phones select one at a time).
+- Built as decided (grilling, December 10, 2026):
+  - Ctrl+click adds an element or, when it is selected already, takes it out; Shift+click
+    takes one out, as in Revit. A click selects one, a click on nothing clears; Ctrl+click on
+    nothing keeps the selection. The same on the filter's list and the model tree's rows.
+  - Hide, Isolate and their menus (same type, family, category, level: like any of them), HH
+    HI HC IC, Box cut (one box around all of them), F and Esc act on all of them; Add cut uses
+    the face clicked last.
+  - The inspect panel lists them with their IDs and total volume: a name shows its
+    properties, × takes one out, Copy IDs copies them for Revit's Select by ID.
+  - A view keeps them all; views saved before, with one, open as they did.
 
 ## 1. Clash check
 
@@ -87,7 +103,8 @@ the saved page directly.
 ## 6. DWG and DWF files from Civil 3D
 
 Asked for on December 10, 2026 (much of the work is in Civil 3D); its place in this order is
-still to be decided.
+still to be decided. IFC can be exported from our own Civil 3D work, but many DWG and DWF files
+come from others: the viewer has to open those files themselves.
 
 - Open .dwg, .dwf and .dwfx files like an IFC: added to the scene, placed by their
   coordinates, with what they carry about each object.
@@ -106,12 +123,18 @@ still to be decided.
     (shapes as solids, links as surfaces), TIN surfaces, alignments, bridges and pipe
     networks, and PB Viewer opens IFC 4.3 with its alignments.
 - To decide when we get to it: which Civil 3D objects are needed (surfaces, corridors,
-  alignments, pipes, 2D linework), and which way: a reader inside the page, an export button
-  in Civil 3D like Export 3D HTML in Revit (writing our .glb with each object's data), or the
-  IFC 4.3 export.
+  alignments, pipes, 2D linework), and which reader: libredwg-web (free, but GPL and not every
+  drawing opens), the Open Design Alliance's (paid), or Autodesk's cloud translation (the file
+  leaves the computer). Files from others need a reader; an export button in Civil 3D like
+  Export 3D HTML in Revit, or the IFC 4.3 export, only covers our own drawings.
 
 ## Smaller things noted on the way
 
+- Selecting with a dragged rectangle, as in Revit: dragging turns the view now, so it needs a
+  key held or a button (noted December 10, 2026).
+- On a phone, a saved page that opens with the Views card and something selected shows the card
+  over the top of the details sheet, hiding its × (seen December 10, 2026; also with one
+  selected before Ctrl+click).
 - Less memory, next steps (December 9, 2026: the .glb is kept gzipped and Ghosts need no copy,
   which took a 282 MB IFC from 694 to 433 MB):
   - The shapes used for clicking and measuring could share the drawn copy's memory (about
