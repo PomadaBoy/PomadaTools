@@ -2,7 +2,7 @@
 // faces closed again, so every piece is a closed solid and the volumes add up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solidOf, splitByPlane, clip, divide, volume, area, isClosed, renderable, plane } from '../src/split.js';
+import { solidOf, splitByPlane, clip, divide, volume, area, isClosed, renderable, renderGroups, plane } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
 
@@ -168,6 +168,23 @@ test('a mirrored instance (as Revit exports stand): its triangles turned back, s
   let out = 0;
   for (let i = 0; i < g.normals.length; i += 3) if (g.normals[i] < -0.5 && g.positions[i] < 3.5) out++;
   assert.equal(out, 6, 'the face at x = 3 faces -x');
+});
+
+test('each triangle remembers the mesh it came from (a layered wall keeps its colours); the cut face joins the biggest', () => {
+  const b = box([0, 0, 0], [1, 1, 1]);
+  // the same box as two meshes: four sides in one, top and bottom in the other
+  const sides = { positions: b.positions, index: b.index.slice(0, 24) };
+  const caps = { positions: b.positions, index: b.index.slice(24) };
+  const s = solidOf([caps, sides]);
+  assert.ok(isClosed(s));
+  const { above } = splitByPlane(s, plane([1, 0, 0], [0.5, 0, 0]));
+  const groups = renderGroups(above, [0, 0, 0]);
+  assert.deepEqual(groups.map((g) => g.src), [0, 1]);
+  const tris = groups.map((g) => g.positions.length / 9);
+  // mesh 0 (top and bottom): 3 triangles of each face's half; mesh 1: the +x face whole, 3 of each side's half, and the cut face
+  assert.equal(tris[0], 4 * 1.5);
+  assert.ok(tris[1] >= 2 + 2 * 3 + 2, String(tris[1]));
+  assert.equal(tris.reduce((n, x) => n + x, 0), above.t.length / 3);
 });
 
 test('clip by a box: the inside, and the outside as closed pieces; all of it adds up', () => {

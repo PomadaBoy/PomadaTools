@@ -14,6 +14,8 @@ export const ICONS = {
   explode: svg('<rect x="9" y="9" width="6" height="6" rx="1"/><path d="M7 7 3.5 3.5m0 0v3.2m0-3.2h3.2M17 7l3.5-3.5m0 0v3.2m0-3.2h-3.2M7 17l-3.5 3.5m0 0v-3.2m0 3.2h3.2M17 17l3.5 3.5m0 0v-3.2m0 3.2h-3.2"/>'),
   // a ruler with ticks
   measure: svg('<path d="m3.5 15.8 12.3-12.3 4.7 4.7L8.2 20.5z"/><path d="m7.3 12 1.9 1.9M10.1 9.2l1.4 1.4M12.9 6.4l1.9 1.9"/>'),
+  // a block cut into three Parts
+  zones: svg('<path d="M3 9.5 9 6.5h12l-6 3z"/><path d="M3 9.5v7h12v-7M15 16.5l6-3v-7"/><path d="M7 9.5v7M11 9.5v7M7 9.5l6-3M11 9.5l6-3"/>'),
   // a table with a header row
   table: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/>'),
   // a floppy disk: save the page

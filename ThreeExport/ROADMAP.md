@@ -125,10 +125,11 @@ Decided to come after IFC, in this order unless something more urgent turns up:
 Decided (grilling, December 10, 2026), built in this order, each step tested and published:
 
 1. The cut: closed solids split exactly by planes, the cut faces closed, volumes that add up.
+   Done.
 2. Zones in the scene, made three ways: a box (from the Box cut), a band between two heights,
    or a split along a line picked by two points (every N m, or at listed distances). Parts
    drawn, selected and inspected, each with its own Look; Show Parts / Original / Both; Undo;
-   Save file keeps the Zones and cuts again when it opens.
+   Save file keeps the Zones and cuts again when it opens. Done.
 3. Parts everywhere else: Filter, Colour by and Quantities by Zone; Own parameter values on
    Parts and on Zones; Export to Excel.
 4. Lines drawn on a face of an Element, as Revit's Divide Parts: straight lines from edge to
@@ -142,12 +143,14 @@ The rules:
   the filter when it was made, kept by Element key). An Element wholly inside a Zone is not
   cut but counts for it; what is outside every Zone is one Part with no Zone; where Zones
   overlap, the one higher in the list wins.
-- A Part: Zone, an exact Volume, the Element's other numbers shared by its share of the volume
-  (marked "shared"), the Element's texts. An Element that is not a closed solid is cut too,
-  its numbers shared by surface area, and marked.
+- A Part: Zone, its share of the Element's volume measured exactly; the Element's numbers that
+  add up (volume, area, mass, a length along it) shared by that share and marked "shared"; its
+  other values (thickness, heights, texts) the Element's. A Part's Volume is the Element's own
+  Volume times that share, so the Parts add up to Revit's figure. An Element that is not a
+  closed solid is cut too, its numbers shared by surface area, and marked.
 - Values: a Part's own, else its Zone's, else its Element's. An Element wholly inside a Zone
   shows the Zone's value when it has none of its own.
-- A Zones button by Cuts opens the list of Zones (rename, reorder, delete, show its box) with
+- A Zones button on the toolbar opens the list of Zones (rename, reorder, delete, show its box) with
   the Parts visibility switch. Quantities can group by Zone.
 
 As first written:

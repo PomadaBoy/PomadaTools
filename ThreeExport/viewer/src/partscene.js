@@ -1,0 +1,188 @@
+// Parts in the scene (CONTEXT.md: Zone, Part, Parts visibility). The Zones cut the Elements
+// they cross (split.js, zones.js). A Part is drawn as a small group of meshes, one for each of
+// its Element's meshes it has triangles of (so it keeps their materials), hung under the
+// Element's node: it moves with Explode and with its File. Parts are kept by key (zones.js
+// partKey): cut again after a change, a Part that is still there stays the same object, so
+// what was hidden by hand or selected stays so. An Element is cut again only when the Zones it
+// needs or where it is have changed.
+//
+// A Part is a record like an Element's, so the Look, the Selection and the inspect panel take
+// it as they take an Element: { key, part: true, of (its Element), zone (id, or null), d (its
+// data: zones.js partData), obj (its group; obj.userData is d), meshes, model, offset (its
+// Element's: they move together), box0, center0 (as built), match }. Its Element gets
+// e.parts: its Parts, or null when it is not cut; e.zone: the id of the Zone it lies wholly in,
+// or null.
+import * as THREE from 'three';
+import { solidOf, divide, volume, area, renderGroups } from './split.js';
+import { zoneCells, zonesFor, partData, partKey } from './zones.js';
+
+const _t = new THREE.Matrix4();
+
+/** A BufferAttribute's numbers in order (an interleaved one is copied out). */
+function numbers(attr) {
+  if (!attr) return null;
+  if (!attr.isInterleavedBufferAttribute) return attr.array;
+  const out = new Float32Array(attr.count * 3);
+  for (let i = 0; i < attr.count; i++) { out[3 * i] = attr.getX(i); out[3 * i + 1] = attr.getY(i); out[3 * i + 2] = attr.getZ(i); }
+  return out;
+}
+
+export class Parts {
+  constructor() {
+    this.byKey = new Map();      // part key -> Part
+    this._cut = new Map();       // Element -> { sig, parts }
+  }
+
+  /** Every Part in the scene, Element by Element. */
+  get all() { return [...this.byKey.values()]; }
+
+  /**
+   * Cuts the Elements by the Zones (`list`: zones.js Zones.list) again. pause(): awaited every
+   * ~40 ms, so the page stays alive on a big model; progress(done, of) before it.
+   * Returns { made: Parts new or with new meshes, gone: Parts no longer there, meshesIn: meshes
+   * to draw, meshesOut: meshes to stop drawing }.
+   */
+  async update(list, elements, { pause = null, progress = null } = {}) {
+    const zones = list.map((z) => ({
+      id: z.id, name: z.name, cells: zoneCells(z), only: z.only ? new Set(z.only) : null,
+      shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir]),
+    }));
+    const byId = new Map(zones.map((z) => [z.id, z]));
+    const out = { made: [], gone: [], meshesIn: [], meshesOut: [] };
+    const present = new Set(elements);
+    for (const [e, was] of this._cut) if (!present.has(e)) this._drop(e, was.parts, out);
+    let t0 = performance.now();
+    for (const [n, e] of elements.entries()) {
+      if (pause && performance.now() - t0 > 40) {
+        progress?.(n, elements.length);
+        await pause();
+        t0 = performance.now();
+      }
+      const b = e.box0;
+      const box = { min: [b.min.x, b.min.y, b.min.z], max: [b.max.x, b.max.y, b.max.z] };
+      const need = zonesFor(zones, box, e.key);
+      const was = this._cut.get(e);
+      if (!need.zones) {
+        e.zone = need.whole;
+        if (was) this._drop(e, was.parts, out);
+        e.parts = null;
+        continue;
+      }
+      const sig = `${need.zones.map((id) => `${id}:${byId.get(id).shape}`).join('|')}@${box.min.join(',')},${box.max.join(',')}`;
+      if (was?.sig === sig) { e.zone = was.whole; continue; }
+      const r = this._divide(e, need.zones.map((id) => byId.get(id)));
+      if (r.whole !== undefined) {
+        e.zone = r.whole;
+        if (was) this._drop(e, was.parts, out);
+        e.parts = null;
+        this._cut.set(e, { sig, parts: [], whole: r.whole });
+        continue;
+      }
+      e.zone = undefined;
+      const keep = new Map((was?.parts ?? []).map((p) => [p.key, p]));
+      const parts = r.pieces.map((piece) => {
+        const key = partKey(e.key, piece.zone);
+        const p = keep.get(key) ?? { key, part: true, of: e };
+        keep.delete(key);
+        if (p.obj) this._unhang(p, out);
+        this._hang(p, e, piece, r.c, byId);
+        this.byKey.set(key, p);
+        out.made.push(p);
+        out.meshesIn.push(...p.meshes);
+        return p;
+      });
+      this._drop(e, [...keep.values()], out);
+      e.parts = parts;
+      this._cut.set(e, { sig, parts });
+    }
+    this.rename(list);
+    return out;
+  }
+
+  /** Zones renamed: their Parts' Zone follows, with nothing cut again. */
+  rename(list) {
+    const names = new Map(list.map((z) => [z.id, z.name]));
+    for (const p of this.byKey.values()) p.d.zone = p.zone ? names.get(p.zone) ?? '' : '';
+  }
+
+  /** One Element's solid, as built, divided: { whole: id or null } or { pieces, c }. */
+  _divide(e, zones) {
+    // the solid in Scene coordinates as built, from the Element's box centre c: small numbers
+    const c = e.box0.getCenter(new THREE.Vector3());
+    const o = e.offset;
+    _t.makeTranslation(-c.x - o.x, -c.y - o.y, -c.z - o.z);
+    const s = solidOf(e.meshes.map((m) => ({
+      positions: numbers(m.geometry.getAttribute('position')),
+      normals: numbers(m.geometry.getAttribute('normal')),
+      index: m.geometry.index?.array ?? null,
+      matrix: new THREE.Matrix4().multiplyMatrices(_t, m.matrixWorld).elements,
+    })));
+    const local = zones.map((z) => ({ cells: z.cells.map((cell) => cell.map(({ n, d }) => ({ n, d: d - (n[0] * c.x + n[1] * c.y + n[2] * c.z) }))) }));
+    const r = divide(s, local);
+    if (r.whole !== undefined) return { whole: r.whole >= 0 ? zones[r.whole].id : null };
+    const closed = r.parts[0].volume != null;
+    const whole = closed ? volume(s) : area(s, { cut: false });
+    return {
+      c,
+      pieces: r.parts.map((p) => {
+        const size = closed ? p.volume : area(p.solid, { cut: false });
+        return { zone: p.zone >= 0 ? zones[p.zone].id : null, solid: p.solid, share: whole > 0 ? size / whole : 0, volume: p.volume, by: closed ? 'volume' : 'area' };
+      }),
+    };
+  }
+
+  /** A Part's group of meshes under its Element's node, and its record filled in. */
+  _hang(p, e, piece, c, byId) {
+    const zone = piece.zone ? byId.get(piece.zone) : null;
+    p.zone = piece.zone;
+    p.d = partData(e.d, { zone: zone?.name ?? '', share: piece.share, volume: piece.volume, by: piece.by });
+    const group = new THREE.Group();
+    group.name = `Part ${p.key}`;
+    group.userData = p.d;
+    // group -> node, as built: its world is the solid's frame, moved by c
+    _t.makeTranslation(-e.offset.x, -e.offset.y, -e.offset.z).multiply(e.obj.matrixWorld).invert();
+    group.matrix.copy(_t).multiply(new THREE.Matrix4().makeTranslation(c.x, c.y, c.z));
+    group.matrixAutoUpdate = false;
+    p.meshes = renderGroups(piece.solid).map((g) => {
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
+      geometry.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
+      geometry.computeBoundingBox();
+      geometry.computeBoundingSphere();
+      const from = e.meshes[g.src] ?? e.meshes[0];
+      const mesh = new THREE.Mesh(geometry, from.material);
+      mesh.userData.src = from;   // colour by material follows the Element's mesh
+      group.add(mesh);
+      return mesh;
+    });
+    e.obj.add(group);
+    group.updateMatrixWorld(true);
+    p.obj = group;
+    p.model = e.model;
+    p.offset = e.offset;
+    p.match = e.match;
+    const box = new THREE.Box3();
+    const q = piece.solid.p;
+    for (let i = 0; i < q.length; i += 3) box.expandByPoint(new THREE.Vector3(q[i] + c.x, q[i + 1] + c.y, q[i + 2] + c.z));
+    p.box0 = box;
+    p.center0 = box.getCenter(new THREE.Vector3());
+  }
+
+  /** Takes a Part's meshes out of the scene (it is cut again, or gone). */
+  _unhang(p, out) {
+    p.obj.removeFromParent();
+    for (const m of p.meshes) m.geometry.dispose();
+    out.meshesOut.push(...p.meshes);
+  }
+
+  _drop(e, parts, out) {
+    for (const p of parts) {
+      if (this.byKey.get(p.key) !== p) continue;
+      this._unhang(p, out);
+      this.byKey.delete(p.key);
+      out.gone.push(p);
+    }
+    this._cut.delete(e);
+    e.parts = null;
+  }
+}

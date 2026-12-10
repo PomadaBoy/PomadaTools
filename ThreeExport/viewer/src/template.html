@@ -325,8 +325,9 @@
   .tool svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   /* phones: icons only; the names stay for screen readers and as tooltips */
   @media (max-width: 640px) {
-    .tool { position: relative; padding: 8px 6px; }
-    /* a count or the colour dot sits on the icon's corner: nine tools on one row of a 360 px phone */
+    #tools { gap: 3px; }
+    .tool { position: relative; padding: 8px 5px; }
+    /* a count or the colour dot sits on the icon's corner: ten tools on one row of a 360 px phone */
     .tool .badge { position: absolute; top: 0; right: 0; padding: 0 4px; font-size: 10px; line-height: 14px; }
     .tool .cdot { position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; }
     .tool svg { width: 19px; height: 19px; }
@@ -611,6 +612,32 @@
   }
   #cut-list button.icon { font-size: 18px; }
 
+  /* Zones */
+  #zones { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
+  #zones .f-body { display: grid; gap: 8px; overflow-y: auto; min-height: 0; }
+  #z-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12.5px; }
+  #z-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 1px 6px; align-items: center; padding: 4px 2px 6px; border-bottom: 1px solid var(--line); }
+  #z-list li[aria-current="true"] { box-shadow: inset 3px 0 0 #7048e8; }
+  #z-list .z-name {
+    min-width: 0; padding: 2px 5px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+    color: var(--ink); font: 600 12.5px var(--font, inherit);
+  }
+  #z-list .z-name:hover, #z-list .z-name:focus { border-color: var(--line); background: var(--card-solid); }
+  #z-list .z-acts { display: flex; gap: 0; align-items: center; }
+  #z-list .z-acts button.icon { font-size: 15px; width: 26px; height: 26px; }
+  #z-list .z-acts button.icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #z-list .z-acts button[aria-pressed="true"] { color: #7048e8; }
+  #z-list .z-what { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 12px; padding-left: 6px; color: var(--muted); font-size: 11.5px; }
+  .z-form { display: grid; gap: 6px; font-size: 12.5px; }
+  .z-form .ctl-row { flex-wrap: wrap; gap: 6px; align-items: center; }
+  .z-form label { display: inline-flex; align-items: center; gap: 5px; }
+  .z-form input.field { width: 7.5em; }
+  .z-form input.field.wide { width: 12em; }
+  .z-form .note { margin: 0; }
+  @media (max-width: 640px) {
+    #zones input.field, #z-list .z-name { font-size: 16px; }
+  }
+
   /* Measure */
   #measure { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
   #m-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
@@ -757,6 +784,7 @@
     <button id="tb-filter" class="tool" type="button" aria-expanded="false" aria-controls="filter" data-icon="filter" title="Filter: find and show elements by their properties"><span class="tl">Filter</span><span id="tb-filter-n" class="badge" hidden></span></button>
     <button id="tb-colour" class="tool" type="button" aria-expanded="false" aria-controls="colour" data-icon="colour" title="Colour by a parameter"><span class="tl">Colour</span><span id="tb-colour-dot" class="cdot" hidden></span></button>
     <button id="tb-measure" class="tool" type="button" aria-expanded="false" aria-controls="measure" data-icon="measure" title="Measure distances and positions"><span class="tl">Measure</span></button>
+    <button id="tb-zones" class="tool" type="button" aria-expanded="false" aria-controls="zones" data-icon="zones" title="Zones: divide elements into parts, like Revit's Parts, for quantities by zone"><span class="tl">Zones</span><span id="tb-zones-n" class="badge" hidden></span></button>
     <button id="tb-qto" class="tool" type="button" aria-expanded="false" aria-controls="qto" data-icon="table" title="Quantity take-off: a table of counts and totals"><span class="tl">Quantities</span></button>
     <button id="tb-views" class="tool" type="button" aria-expanded="false" aria-controls="views" data-icon="bookmark" title="Views: save the view, filter, colours and cuts, and save the file with them"><span class="tl">Views</span><span id="tb-views-n" class="badge" hidden></span></button>
     <button id="tb-save" class="tool" type="button" data-icon="save" title="Save a copy of this page that opens as you leave it now, with your views"><span class="tl">Save</span></button>
@@ -798,6 +826,29 @@
       <button id="cut-clear" class="ghost" type="button">Remove all</button>
     </header>
     <ul id="cut-list"></ul>
+  </section>
+  <section id="zones" class="card" aria-label="Zones" hidden>
+    <header class="f-head">
+      <h2>Zones</h2>
+      <span style="margin-right: auto"></span>
+      <button id="z-close" class="icon" type="button" title="Close" aria-label="Close zones">×</button>
+    </header>
+    <div class="f-body">
+      <div id="z-show" class="seg" role="group" aria-label="Parts visibility" hidden>
+        <button type="button" data-show="parts" aria-pressed="true" title="Cut elements as their parts">Show Parts</button>
+        <button type="button" data-show="original" aria-pressed="false" title="The elements as they are, not cut">Show Original</button>
+        <button type="button" data-show="both" aria-pressed="false" title="The parts and the elements">Show Both</button>
+      </div>
+      <ol id="z-list" aria-label="Zones: the first wins where they overlap" hidden></ol>
+      <div class="ctl-row z-add">
+        <button id="z-box" class="ghost" type="button" title="A zone the size of the Box cut (make one first: select elements, then Cut, then Box cut)">+ Box</button>
+        <button id="z-heights" class="ghost" type="button" title="A zone between two heights">+ Heights</button>
+        <button id="z-split" class="ghost" type="button" title="Zones along a line: pick two points, then cut every so many metres or at distances">+ Split</button>
+      </div>
+      <form id="z-form" class="z-form" hidden></form>
+      <p id="z-busy" class="note" role="status" hidden></p>
+      <p id="z-note" class="note" role="status">New zones divide the selected elements, or those the filter matches, or else every element they cross.</p>
+    </div>
   </section>
   <section id="views" class="card" aria-label="Views" hidden>
     <header class="f-head">

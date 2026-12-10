@@ -8,6 +8,7 @@
 //   filter     { search, combine, mode, rules: [{ name, op, value }], excluded: { facet: [values] } }
 //   ghostRest  the Ghost cube
 //   grid       true when the grid shows
+//   parts      Parts visibility: 'parts', 'original' or 'both' (only in a scene with Zones)
 //   colour     { field, kind, colours: { value: '#rrggbb' } }, or null
 //   hidden, off, isolated   Element keys hidden by hand, in unticked legend rows, isolated (or null)
 //   cuts       { planes: [{ base, normal, offset, size }], box: { min, max, angle } or null }
@@ -204,6 +205,17 @@ export function viewFeatures(v) {
         v.grid.set(s.grid);
         return true;
       },
+    },
+    {
+      // before the Look: which of a cut Element and its Parts are in the scene
+      name: 'parts',
+      save: () => { const m = v.parts?.get(); return m ? { parts: m } : {}; },
+      set(s) {
+        if (!v.parts || typeof s.parts !== 'string') return false;
+        v.parts.set(s.parts);
+        return true;
+      },
+      describe: (s) => (s.parts === 'original' ? ['original elements'] : s.parts === 'both' ? ['parts and originals'] : []),
     },
     {
       name: 'colour',

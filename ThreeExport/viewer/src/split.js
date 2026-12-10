@@ -9,6 +9,8 @@
 //   n    Float32Array, a normal for each corner of each triangle (9 per triangle), so curved
 //        faces stay smooth and cut faces are flat
 //   cut  Uint8Array, 1 for a triangle of a cut face
+//   src  Uint16Array, which of the meshes the solid was made of each triangle came from
+//        (CUT_SRC for a cut face): a Part keeps its Element's materials
 // A plane is { n: unit normal, d }; its "below" side is where n·p < d. A cell (a convex piece of
 // space) is a list of planes, inside below all of them. A Zone is { cells }, the cells' union.
 // Pure: testable in Node.
@@ -20,6 +22,8 @@ export const ON_PLANE = 1e-6;
 export const TINY_SHARE = 1e-6;
 /** Open edges closer than this (metres) to edges going the other way are cracks, not holes. */
 export const CRACK = 0.002;
+/** A cut face's triangles come from no mesh of the Element. */
+export const CUT_SRC = 0xffff;
 const WELD = 1e6;   // positions are welded on a micrometre grid
 
 /** The plane through point with that normal (any length). */
@@ -36,8 +40,8 @@ export function plane(normal, point) {
  * place are welded, across the meshes too.
  */
 export function solidOf(meshes) {
-  const ids = new Map(), p = [], t = [], n = [];
-  for (const m of meshes) {
+  const ids = new Map(), p = [], t = [], n = [], src = [];
+  for (const [mi, m] of meshes.entries()) {
     const pos = m.positions, nor = m.normals ?? null, M = m.matrix ?? null;
     const count = pos.length / 3;
     const local = new Int32Array(count);
@@ -64,6 +68,7 @@ export function solidOf(meshes) {
       const a = local[corners[0]], b = local[corners[1]], c = local[corners[2]];
       if (a === b || b === c || a === c) continue;
       t.push(a, b, c);
+      src.push(mi);
       if (nor) {
         for (const v of corners) n.push(...unit(turn(N, nor[3 * v], nor[3 * v + 1], nor[3 * v + 2])));
       } else {
@@ -72,7 +77,7 @@ export function solidOf(meshes) {
       }
     }
   }
-  return { p: Float64Array.from(p), t: Uint32Array.from(t), n: Float32Array.from(n), cut: new Uint8Array(t.length / 3) };
+  return { p: Float64Array.from(p), t: Uint32Array.from(t), n: Float32Array.from(n), cut: new Uint8Array(t.length / 3), src: Uint16Array.from(src) };
 }
 
 function normalMatrix(M) {
@@ -264,13 +269,14 @@ export function splitByPlane(s, pl, eps = ON_PLANE) {
     }
     return id;
   };
-  const sides = [{ t: [], n: [], cut: [] }, { t: [], n: [], cut: [] }];   // below, above
-  const put = (side, ids, nrm, isCut) => {
+  const sides = [{ t: [], n: [], cut: [], src: [] }, { t: [], n: [], cut: [], src: [] }];   // below, above
+  const put = (side, ids, nrm, f) => {
     // a convex polygon (3 or 4 corners) as a fan
     for (let j = 1; j + 1 < ids.length; j++) {
       side.t.push(ids[0], ids[j], ids[j + 1]);
       side.n.push(...nrm[0], ...nrm[j], ...nrm[j + 1]);
-      side.cut.push(isCut);
+      side.cut.push(s.cut[f]);
+      side.src.push(s.src[f]);
     }
   };
   const cornerN = (f, j) => [s.n[9 * f + 3 * j], s.n[9 * f + 3 * j + 1], s.n[9 * f + 3 * j + 2]];
@@ -285,7 +291,7 @@ export function splitByPlane(s, pl, eps = ON_PLANE) {
         const fn = faceNormal(P, v[0], v[1], v[2]);
         side = fn[0] * nx + fn[1] * ny + fn[2] * nz > 0 ? 0 : 1;
       }
-      put(sides[side], v, corners, s.cut[f]);
+      put(sides[side], v, corners, f);
       continue;
     }
     // crosses: clip the triangle into its part below and its part above
@@ -302,8 +308,8 @@ export function splitByPlane(s, pl, eps = ON_PLANE) {
         hi.push(x); hiN.push(nn);
       }
     }
-    put(sides[0], lo, loN, s.cut[f]);
-    put(sides[1], hi, hiN, s.cut[f]);
+    put(sides[0], lo, loN, f);
+    put(sides[1], hi, hiN, f);
   }
   const onAll = new Uint8Array(P.length / 3);
   onAll.set(on);
@@ -314,9 +320,11 @@ export function splitByPlane(s, pl, eps = ON_PLANE) {
     sides[0].t.push(a, b, c);
     sides[0].n.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
     sides[0].cut.push(1);
+    sides[0].src.push(CUT_SRC);
     sides[1].t.push(a, c, b);
     sides[1].n.push(-nx, -ny, -nz, -nx, -ny, -nz, -nx, -ny, -nz);
     sides[1].cut.push(1);
+    sides[1].src.push(CUT_SRC);
   }
   return { below: compact(P, sides[0]), above: compact(P, sides[1]) };
 }
@@ -476,7 +484,7 @@ function compact(P, side) {
     if (m === undefined) { m = p.length / 3; map.set(id, m); p.push(P[3 * id], P[3 * id + 1], P[3 * id + 2]); }
     t[k] = m;
   });
-  return { p: Float64Array.from(p), t, n: Float32Array.from(side.n), cut: Uint8Array.from(side.cut) };
+  return { p: Float64Array.from(p), t, n: Float32Array.from(side.n), cut: Uint8Array.from(side.cut), src: Uint16Array.from(side.src) };
 }
 
 /** Solids side by side as one (each stays closed, so the whole does). */
@@ -484,17 +492,18 @@ export function merge(solids) {
   if (solids.length === 1) return solids[0];
   let np = 0, nt = 0;
   for (const s of solids) { np += s.p.length; nt += s.t.length; }
-  const p = new Float64Array(np), t = new Uint32Array(nt), n = new Float32Array(nt * 3), cut = new Uint8Array(nt / 3);
+  const p = new Float64Array(np), t = new Uint32Array(nt), n = new Float32Array(nt * 3), cut = new Uint8Array(nt / 3), src = new Uint16Array(nt / 3);
   let op = 0, ot = 0;
   for (const s of solids) {
     p.set(s.p, op);
     for (let k = 0; k < s.t.length; k++) t[ot + k] = s.t[k] + op / 3;
     n.set(s.n, ot * 3);
     cut.set(s.cut, ot / 3);
+    src.set(s.src, ot / 3);
     op += s.p.length;
     ot += s.t.length;
   }
-  return { p, t, n, cut };
+  return { p, t, n, cut, src };
 }
 
 /** The solid inside a cell (below all its planes), and what is outside as closed pieces. */
@@ -551,6 +560,36 @@ export function divide(s, zones, eps = ON_PLANE) {
       return { zone: g.zone, solid, volume: closed ? volume(solid, from) : null };
     }),
   };
+}
+
+/**
+ * A solid for drawing, by the mesh its triangles came from: [{ src, positions (Float32, from
+ * origin), normals }], three per triangle corner, in the order of src. The cut faces join the
+ * group with the most triangles.
+ */
+export function renderGroups(s, origin = [0, 0, 0]) {
+  const count = new Map();
+  for (const x of s.src) if (x !== CUT_SRC) count.set(x, (count.get(x) ?? 0) + 1);
+  const biggest = [...count].reduce((a, b) => (b[1] > a[1] ? b : a), [0, -1])[0];
+  const of = (f) => (s.src[f] === CUT_SRC ? biggest : s.src[f]);
+  const sizes = new Map();
+  for (let f = 0; f < s.src.length; f++) sizes.set(of(f), (sizes.get(of(f)) ?? 0) + 1);
+  const groups = new Map([...sizes.keys()].sort((a, b) => a - b).map((k) => [k, { src: k, positions: new Float32Array(sizes.get(k) * 9), normals: new Float32Array(sizes.get(k) * 9), at: 0 }]));
+  const { p, t } = s;
+  for (let f = 0; f < s.src.length; f++) {
+    const g = groups.get(of(f));
+    for (let j = 0; j < 3; j++) {
+      const i = 3 * t[3 * f + j], o = g.at;
+      g.positions[o] = p[i] - origin[0];
+      g.positions[o + 1] = p[i + 1] - origin[1];
+      g.positions[o + 2] = p[i + 2] - origin[2];
+      g.normals[o] = s.n[9 * f + 3 * j];
+      g.normals[o + 1] = s.n[9 * f + 3 * j + 1];
+      g.normals[o + 2] = s.n[9 * f + 3 * j + 2];
+      g.at += 3;
+    }
+  }
+  return [...groups.values()].map(({ src, positions, normals }) => ({ src, positions, normals }));
 }
 
 /** A solid for drawing: positions (Float32, from origin) and normals, three per triangle corner. */

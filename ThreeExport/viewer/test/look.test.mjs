@@ -281,3 +281,34 @@ test('an Element added after the last refresh is shown until the next one', () =
   look.refresh();
   assert.equal(look.of(els[1]), 'hidden', 'isolated away');
 });
+
+test('Parts have a Look of their own; Parts visibility leaves out the cut Element or its Parts', () => {
+  const { els, look, drawn } = scene(2);
+  const parts = [0, 1].map((k) => ({ key: `p${k}`, part: true, of: els[0], model: els[0].model, match: true, meshes: [{ name: `p${k}` }] }));
+  look.setParts(parts);
+  // Show Parts: the cut Element is not in the scene, its Parts are
+  els[0].absent = true;
+  look.refresh();
+  assert.deepEqual([...looks(look, els), ...looks(look, parts)], ['hidden', 'shown', 'shown', 'shown']);
+  assert.equal(drawn.get(parts[1].meshes[0]).visible, true);
+  // one Part hidden by hand: the other shows
+  look.hide([parts[0]]);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['hidden', 'shown']);
+  // isolating one Part leaves the rest out, Parts and Elements alike (the one hidden by hand stays hidden)
+  look.isolate([parts[1]]);
+  look.setGhostCube(true);
+  look.refresh();
+  assert.deepEqual([...looks(look, els), ...looks(look, parts)], ['hidden', 'ghost', 'hidden', 'shown']);
+  // Show Original: the Parts are not in the scene
+  look.showAll();
+  els[0].absent = false;
+  for (const p of parts) p.absent = true;
+  look.refresh();
+  assert.deepEqual([...looks(look, els), ...looks(look, parts)], ['shown', 'shown', 'hidden', 'hidden']);
+  // a File switched off takes its Parts with it
+  for (const p of parts) p.absent = false;
+  els[0].model.hidden = true;
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['hidden', 'hidden']);
+});

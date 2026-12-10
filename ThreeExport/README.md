@@ -255,6 +255,13 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   vertices and along faces (no slivers); cracks and T-junctions under 2 mm as in Revit's
   triangles; mirrored instances; clip by a box; divide by Zones in order, the rest one piece,
   tiny pieces to their neighbour; closed pieces whose volumes add up to the whole.
+- `viewer/test/parts.test.mjs` (Playwright): Zones and Parts in the page (`src/partscene.js`):
+  + Heights cutting the Elements it crosses into Parts whose shares add up, whole Elements
+  counted; Show Parts / Original / Both; a Part clicked, inspected (its Zone, numbers marked
+  shared) and hidden by itself, Ctrl+Z; + Box from the Box cut dividing only the selected; rename
+  (a name taken refused), reorder (the first wins where Zones overlap, by the heights its Parts
+  reach), remove, with Undo; + Split by two points, every N m or at distances; a View keeping
+  the switch and a hidden Part; Save file keeping the Zones, cut again when the copy opens.
 - `viewer/test/ownfile.test.mjs`: own parameters as an Excel file (`src/ownfile.js`): the sheet
   of definitions, and the values of the elements in the scene when asked; read back, or typed by
   hand (columns in any order, kinds in words, a list with ";", a format as an example, a wrong
@@ -358,6 +365,17 @@ with kind `text`, `number` (and its `unit`), `yesno`, `list` (and its values in 
 `yyyy/mm`; `yyyy-mm-dd` when missing, as in files saved before formats), and each value a
 string, a number, true or false, or a date as `"2026-12-10"` (a month: `"2026-12"`). Only the
 elements in the scene are written. Views do not hold own values: every view shows the same ones.
+
+Zones are saved in `<script id="pb-zones" type="application/json">`:
+`{ version: 1, show, zones: [{ id, name, kind, ..., only }] }`, in order (the first wins where
+they overlap), with `show` the Parts visibility (`parts`, `original` or `both`) and each Zone in
+Scene coordinates: a `box` with `min`, `max` (in its own frame) and `angle` (radians about +Y), a
+band of `heights` `from` and `to` (Scene y), or a `segment` along a level line, `origin` and `dir`
+in plan (`[x, z]`) and `from`, `to` (metres along it, `null` for an open end). `only` is the
+Element keys it divides, or `null` for every Element it crosses. The Parts are not saved: the page
+cuts the Elements again when it opens. A Part is named by its Element key and its Zone,
+`<Element key>~z3` (the rest of the Element: `<Element key>~`), so views can hide or isolate it;
+a view also keeps `parts`, the Parts visibility.
 
 Export to Excel (`viewer/src/ownfile.js`) writes a workbook with the sheet **Own parameters**: a
 title, a line on how to fill it in, then `Name | Kind | Unit | Values | Format`, one row per

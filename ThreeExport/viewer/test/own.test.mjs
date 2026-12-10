@@ -225,6 +225,7 @@ test('Manage: rename follows into the filter, colours, Quantities and saved view
   await page.fill('#c-field', 'Status');
   await page.locator('#c-field').press('Enter');
   await page.click('#c-close');
+  await page.keyboard.press('Escape');   // the selected element's bar can float over the toolbar
   await page.click('#tb-views');
   await page.fill('#v-name', 'By status');
   await page.press('#v-name', 'Enter');

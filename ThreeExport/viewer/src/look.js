@@ -13,6 +13,10 @@
 // on e.match, and whether it isolates or hides them), whether each File is switched off (on
 // e.model.hidden), colour by parameter (each mesh's colour, and which Elements have no value for
 // it), and what is Highlighted. The Look draws the result through its draw adapter (batches.js).
+//
+// Parts (CONTEXT.md, Part) have a Look of their own, as in Revit: setParts() gives them, and the
+// Look takes each one as it takes an Element. Parts visibility decides which of a cut Element
+// and its Parts are in the scene at all: the one that is not has `absent` set, and is Hidden.
 
 const UNDO_STEPS = 50;
 
@@ -45,6 +49,16 @@ export class Look {
     this.onStep = null;            // called for each step to undo (the viewer's one Undo history)
     this._looks = new Map();       // Element -> 'hidden' | 'ghost' | 'shown', from the last refresh()
     this._drawn = { visible: true, ghost: false, colour: null, highlighted: false };
+    this.parts = [];
+  }
+
+  /** The Parts in the scene (partscene.js), each with a Look of its own. Call refresh() afterwards. */
+  setParts(list) { this.parts = list; }
+
+  /** The Elements, then the Parts. */
+  *_all() {
+    yield* this.elements;
+    yield* this.parts;
   }
 
   // ---------- what the rest of the viewer decides ----------
@@ -69,7 +83,7 @@ export class Look {
 
   /** Colour by parameter changed its colours (a colour picked, the theme): draws every Element again. */
   recolour() {
-    for (const e of this.elements) this._drawElement(e);
+    for (const e of this._all()) this._drawElement(e);
     this._onDraw();
   }
 
@@ -84,7 +98,7 @@ export class Look {
 
   /** Decides every Element's Look and draws it. */
   refresh() {
-    for (const e of this.elements) {
+    for (const e of this._all()) {
       this._looks.set(e, this._decide(e));
       this._drawElement(e);
     }
@@ -113,7 +127,7 @@ export class Look {
 
   _hiddenOnPurpose(e) {
     const f = this._filter;
-    return !!e.model?.hidden || this._hidden.has(e) || (f.active && f.mode === 'hide' && e.match);
+    return !!e.model?.hidden || !!e.absent || this._hidden.has(e) || (f.active && f.mode === 'hide' && e.match);
   }
 
   _leftOut(e) {

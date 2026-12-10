@@ -23,11 +23,13 @@ import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
-import { savedViews, savedModels, savedParams, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
+import { savedViews, savedModels, savedParams, savedZones, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
+import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong } from './zones.js';
+import { Parts } from './partscene.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
@@ -329,6 +331,7 @@ function sceneChanged() {
   const cells = Math.ceil((span * 1.4) / step);
   gridSpec = { size: cells * step, cells, y: box.min.y - 0.01 };
   applyTheme();
+  if (started && zones.list.length) recut();
 }
 
 async function init() {
@@ -346,6 +349,10 @@ async function init() {
   sceneChanged();
   fit(model, false);
   setupTools();
+  if (zones.list.length) {
+    statusText.textContent = 'Cutting the elements into parts…';
+    await recut({ status: (t) => { statusText.textContent = t; } });
+  }
   setupViews();
   statusEl.hidden = true;
   started = true;
@@ -747,6 +754,7 @@ function selectionChanged() {
   document.body.classList.toggle('inspecting', !!e);
   markListSelection();
   markTreeSelection();
+  if (!$('#zones').hidden) renderZones();   // its "only the selected" follows the Selection
 }
 
 /** The box around the Selection where it is drawn now. */
@@ -889,12 +897,16 @@ function swatches(obj) {
     `<span class="val">${esc(name)}</span>${ACTS}</li>`).join('');
 }
 
-function table(obj) {
-  return Object.keys(obj ?? {}).sort((a, b) => a.localeCompare(b)).map((k) => propRow(k, k, obj[k])).join('');
+/** A Part's numbers shared from its Element (zones.js partData) are marked so. */
+const sharedMark = (d) => (d.volumeSource === 'shared by area' ? ' (shared by area)' : ' (shared)');
+const sharedText = (d, k, v) => (d?.shared?.includes(k) ? `${v}${sharedMark(d)}` : v);
+
+function table(obj, d = null) {
+  return Object.keys(obj ?? {}).sort((a, b) => a.localeCompare(b)).map((k) => propRow(k, k, sharedText(d, k, obj[k]), obj[k])).join('');
 }
 
 /** IFC parameters ("Pset_WallCommon.IsExternal") in one fold per property set. */
-function setFolds(params, label = '') {
+function setFolds(params, label = '', d = null) {
   const groups = new Map();
   for (const k of Object.keys(params ?? {})) {
     const dot = k.indexOf('.');
@@ -904,7 +916,7 @@ function setFolds(params, label = '') {
   }
   return [...groups].sort(([a], [b]) => (b === 'IFC') - (a === 'IFC') || a.localeCompare(b)).map(([g, keys]) =>
     `<details><summary>${esc(label)}${esc(g)} <span>${keys.length}</span></summary><table>${keys.sort((a, b) => a.localeCompare(b))
-      .map((k) => propRow(k.slice(g.length + 1) || k, k, params[k])).join('')}</table></details>`).join('');
+      .map((k) => propRow(k.slice(g.length + 1) || k, k, sharedText(d, k, params[k]), params[k])).join('')}</table></details>`).join('');
 }
 
 /** What the inspect panel calls an element: an IFC one by its name, a Revit one by its type. */
@@ -929,19 +941,24 @@ function selectionList() {
     }).join('')}</ul></section>`;
 }
 
-const volumeText = (d) => (d.volume_m3 ? `${d.volume_m3.toLocaleString(undefined, { maximumFractionDigits: 3 })} m³${d.volumeSource === 'computed' ? ' (computed)' : ''}` : null);
+const VOLUME_SOURCES = { computed: ' (computed)', shared: ' (shared)', 'shared by area': ' (shared by area)' };
+const volumeText = (d) => (d.volume_m3 ? `${d.volume_m3.toLocaleString(undefined, { maximumFractionDigits: 3 })} m³${VOLUME_SOURCES[d.volumeSource] ?? ''}` : null);
 
 function showPanel(obj) {
   const d = obj.userData;
-  const ifc = /^ifc$/i.test(byObject.get(obj)?.model.source ?? '');
+  const item = byObject.get(obj);
+  const ifc = /^ifc$/i.test(item?.model.source ?? '');
+  // a Part's Zone (none: the rest of a cut Element), or the Zone an Element lies wholly in
+  const zoneRow = item?.part ? ['Zone', 'Zone', d.zone || '(none: the rest of the element)']
+    : item?.zone ? ['Zone', 'Zone', zones.get(item.zone)?.name] : ['Zone', 'Zone', null];
   const rows = (ifc ? [
     ['IFC class', 'Category', d.category], ['Name', 'IFC.Name', d.name], ['Type', 'Type', d.type], ['Level', 'Level', d.level],
-    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3],
+    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3], zoneRow,
     ['File', 'File', models.length > 1 ? d.file : null],
   ] : [
     ['Category', 'Category', d.category], ['Family', 'Family', d.family], ['Type', 'Type', d.type],
     ['Level', 'Level', d.level], ['Mark', 'Mark', d.mark], ['Comments', 'Comments', d.comments],
-    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3],
+    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3], zoneRow,
     ['Linked model', 'Link', d.link],
     ['File', 'File', models.length > 1 ? d.file : null],
   ]).filter(([, , v]) => v != null && v !== '');
@@ -956,7 +973,7 @@ function showPanel(obj) {
   panel.innerHTML = `
     <header class="p-head">
       <div class="p-grip" aria-hidden="true"></div>
-      <span class="chip">${esc(d.category)}</span>
+      <span class="chip">${esc(d.category)}${item?.part ? ' · Part' : ''}</span>
       <button class="icon p-close" id="close" type="button" title="Close (Esc)" aria-label="Close">×</button>
     </header>
     <div class="p-body">
@@ -971,8 +988,8 @@ function showPanel(obj) {
     ${ownGroup()}
     <table class="key">${rows.map((r) => propRow(...r)).join('')}</table>
     ${materials ? `<h3>Materials</h3><ul class="mats">${materials}</ul>` : ''}
-    ${ifc ? setFolds(d.params) + setFolds(d.typeParams, 'Type: ') : `
-    <details><summary>Instance parameters <span>${nInst}</span></summary><table>${table(d.params)}</table></details>
+    ${ifc ? setFolds(d.params, '', d) + setFolds(d.typeParams, 'Type: ') : `
+    <details><summary>Instance parameters <span>${nInst}</span></summary><table>${table(d.params, d)}</table></details>
     <details><summary>Type parameters <span>${nType}</span></summary><table>${table(d.typeParams)}</table></details>`}
     <p class="uid">${esc(ifc ? `${d.category} #${d.id}` : d.uniqueId)}</p>
     </div>`;
@@ -1172,6 +1189,7 @@ let moved = false;        // explode moved elements this frame: measurements fol
 function place(e) {
   frames.setNode(e, e.offset);   // what clicks hit
   for (const m of e.meshes) batches.move(m);
+  if (e.parts) for (const p of e.parts) for (const m of p.meshes) batches.move(m);   // they hang under its node
   moved = true;
 }
 
@@ -1259,10 +1277,13 @@ const applyFilterSoon = debounce(applyFilter, 120);
 
 // ---------- the Look: hidden, ghost or shown (look.js), with hide / isolate on top of the filter ----------
 /** Coloured by a parameter, and the element has no value for it (grey "(none)"). */
+// a Part takes its Element's colour, by material its Element's mesh's
+const toneOf = (e) => (e.part ? e.of.tone : e.tone);
+const meshToneOf = (m) => meshTone.get(m) ?? meshTone.get(m.userData.src);
 const colourless = (e) => !!colour.scheme &&
-  (colour.byMesh ? e.meshes.every((m) => meshTone.get(m) === 'none') : e.tone === 'none');
+  (colour.byMesh ? e.meshes.every((m) => meshToneOf(m) === 'none') : toneOf(e) === 'none');
 /** Colour by parameter's colour for a mesh, or null when it is off (the mesh's own colour). */
-const colourOf = (e, m) => (colour.scheme ? colour.tones[colour.byMesh ? meshTone.get(m) : e.tone] || '#a0a0a0' : null);
+const colourOf = (e, m) => (colour.scheme ? colour.tones[colour.byMesh ? meshToneOf(m) : toneOf(e)] || '#a0a0a0' : null);
 const look = new Look(elements, {
   draw: (m, l) => batches?.draw(m, l),
   onDraw: () => invalidate(),
@@ -1278,6 +1299,7 @@ let visibilityDraws = 0;   // for the tests: showing a view draws once
  */
 function applyVisibility({ follow = true } = {}) {
   visibilityDraws++;
+  syncParts();
   look.setFilter({ active: filterActive(filter), mode: resultMode });
   look.refresh();
   if (selection.keep((e) => look.of(e) === 'shown')) selectionChanged();   // hidden: no longer selected
@@ -1327,6 +1349,7 @@ function undoLast() {
   while (undoHistory.length) {
     const h = undoHistory.pop();
     if (h === LOOK_STEP) { if (look.undo()) { applyVisibility(); return; } continue; }
+    if (zoneSteps.has(h)) { undoZone(h); return; }
     undoOwn(h);
     return;
   }
@@ -2854,7 +2877,7 @@ function setupColour() {
     const cb = ev.target.closest('input[data-entry]');
     if (!cb) return;
     const i = Number(cb.dataset.entry);
-    const group = elements.filter((e) => e.colourEntries?.includes(i));
+    const group = elements.filter((e) => e.colourEntries?.includes(i)).flatMap((e) => [e, ...(e.parts ?? [])]);
     if (cb.checked) revealElements(group); else leaveOut(group);
   });
   renderLegend();
@@ -3411,6 +3434,8 @@ const viewState = new ViewState(viewFeatures({
   measuresShown,
   qtoOpen: { get: () => !qtoEl.hidden, set: (open) => togglePanel($('#tb-qto'), qtoEl, open) },
   grid: { get: () => gridOn, set: showGrid },
+  // Parts visibility, in a scene with Zones
+  parts: { get: () => (zones.list.length ? zones.show : null), set: (mode) => setShow(mode, false) },
   // the current one last: it is current again when the view is shown
   selection: {
     get: () => (selection.current ? [...selection.all.filter((e) => e !== selection.current), selection.current] : []),
@@ -3464,6 +3489,7 @@ function renderViews() {
   if (views.saving) note.textContent = 'Saving the file…';
   else if (views.dirty) note.textContent = 'These views are not in the file yet: Save file writes a copy of this page with them.';
   else if (ownDirty) note.textContent = 'The own parameters\' values are not in the file yet: Save file writes a copy of this page with them.';
+  else if (zonesDirty) note.textContent = 'The zones are not in the file yet: Save file writes a copy of this page with them.';
   else if (views.savedAt) note.textContent = `Saved at ${views.savedAt}. The file opens as you left it, with these views.`;
   else note.textContent = 'Save file writes a copy of this page that opens as you leave it now: the same view, filter, colours, cuts and measurements, with the views listed here.';
   $('#v-file').disabled = views.saving;
@@ -3513,7 +3539,7 @@ async function saveWithViews() {
     const meta = modelsMeta();
     // own parameters: the values of the elements in the scene
     const params = ownParams.save(byKey);
-    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params }), { type: 'text/html' });
+    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save() : null }), { type: 'text/html' });
     if (handle) {
       const w = await handle.createWritable();
       await w.write(blob);
@@ -3523,6 +3549,7 @@ async function saveWithViews() {
     }
     views.dirty = false;
     ownDirty = false;
+    zonesDirty = false;
     views.savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   } catch (err) {
     console.error(err);
@@ -3568,7 +3595,7 @@ function setupViews() {
   $('#v-close').addEventListener('click', () => togglePanel($('#tb-views'), $('#views'), false));
   // the views live in the page until the file is saved
   window.addEventListener('beforeunload', (ev) => {
-    if (!views.dirty && !ownDirty) return;
+    if (!views.dirty && !ownDirty && !zonesDirty) return;
     ev.preventDefault();
     ev.returnValue = '';
   });
@@ -3577,6 +3604,395 @@ function setupViews() {
   // the file opens as it was left, with its views listed
   if (saved?.start) viewState.apply(saved.start, { animate: false });
   if (views.list.length) togglePanel($('#tb-views'), $('#views'), true);
+}
+
+// ---------- Zones and Parts (zones.js, partscene.js; CONTEXT.md: Zone, Part, Parts visibility) ----------
+// The Zones card lists the Zones (the first wins where they overlap) and makes new ones: a box
+// from the Box cut, a band between two heights, or segments along a line picked by two points.
+// Every change is one step in the Undo history; the Elements are cut again (only those whose
+// Zones changed) and drawn. Save file keeps the Zones, and the page cuts again when it opens.
+const zones = new Zones(savedZones);
+const parts = new Parts();
+let zonesDirty = false;              // Zones changed since the page was opened or saved
+let recutting = Promise.resolve();   // the cutting under way
+let zoneForm = null;                 // the form under the list: { kind: 'heights' | 'split', a?, b? }
+let zoneShown = null;                // the Zone whose outline is drawn: its id
+let zoneOutline = null;
+const zoneSteps = new WeakSet();
+const ZONE_LINE = 0x7048e8;
+
+/** Parts visibility (and the filter, which Parts take from their Element): what is in the scene. */
+function syncParts() {
+  const mode = zones.show;
+  for (const e of elements) e.absent = mode === 'parts' && !!e.parts;
+  for (const p of parts.byKey.values()) {
+    p.absent = mode === 'original';
+    p.match = p.of.match;
+  }
+}
+
+/**
+ * Cuts the Elements by the Zones again, then draws. One cutting at a time: a change made while
+ * one runs is cut after it. status(text): where its progress is written.
+ */
+function recut({ status = null } = {}) {
+  recutting = recutting.then(async () => {
+    const busy = $('#z-busy');
+    const say = status ?? ((t) => { busy.hidden = false; busy.textContent = t; });
+    const r = await parts.update(zones.list, elements, {
+      pause: () => new Promise((res) => setTimeout(res)),
+      progress: (n, of) => say(`Cutting the elements into parts… ${Math.round((100 * n) / of)}%`),
+    });
+    if (r.gone.length) {
+      const gone = new Set(r.gone);
+      for (const p of r.gone) { byObject.delete(p.obj); byKey.delete(p.key); }
+      look.remove(r.gone);
+      if (selection.keep((x) => !gone.has(x))) selectionChanged();
+    }
+    for (const p of r.made) { byObject.set(p.obj, p); byKey.set(p.key, p); }
+    if (r.meshesOut.length) batches.remove(r.meshesOut);
+    if (r.meshesIn.length) batches.build(r.meshesIn);
+    look.setParts(parts.all);
+    busy.hidden = true;
+    renderZones();
+    applyVisibility();
+    if (selection.current) showPanel(selection.current.obj);   // a renamed Zone, a Part's new share
+    invalidate(2);
+  }).catch((err) => {
+    console.error(err);
+    $('#z-busy').hidden = true;
+    zoneNote(`Could not cut the elements: ${err?.message ?? err}`, null, true);
+  });
+  return recutting;
+}
+
+/** Shows the Parts, the original Elements or both. draw: false when a View draws afterwards. */
+function setShow(mode, draw = true) {
+  if (!zones.setShow(mode)) return false;
+  for (const b of document.querySelectorAll('#z-show button')) b.setAttribute('aria-pressed', String(b.dataset.show === zones.show));
+  if (draw) applyVisibility();
+  return true;
+}
+
+// ---------- the note under the list, with Undo ----------
+const zoneNote = (text, button = null, error = false) => noteIn($('#z-note'), text, button, error);
+
+/** After a change: into the Undo history, a note with Undo, cut again. */
+function zoneDone(step, more = '') {
+  if (!step) return;
+  zoneSteps.add(step);
+  undoHistory.push(step);
+  zonesDirty = true;
+  renderViews();
+  zoneNote(`${step.text}.${more}`, { label: 'Undo', run: () => {
+    const at = undoHistory.indexOf(step);
+    if (at >= 0) undoHistory.splice(at, 1);
+    undoZone(step);
+  } });
+  recut();
+}
+
+function undoZone(step) {
+  zones.undo(step);
+  zonesDirty = true;
+  renderViews();
+  zoneNote(`Undone: ${step.text}.`);
+  recut();
+}
+
+// ---------- heights as shown (Survey, or the scene File's own) and Scene y ----------
+function heightShown(y) {
+  const own = frames.own(new THREE.Vector3(0, y, 0));
+  return (frames.surveyOf(own) ?? own)[2];
+}
+const sceneY = (h) => { const a = heightShown(0), b = heightShown(1); return (h - a) / (b - a); };
+const heightText = (y) => heightShown(y).toFixed(3);
+
+/** The Element keys of the Selection (a Part: its Element's). */
+const selectedKeys = () => [...new Set(selection.all.map((x) => (x.part ? x.of.key : x.key)))];
+
+/** The Elements a new Zone divides (CONTEXT.md, Zone): the Selection's, else the filter's, else all it crosses. */
+function newZoneOnly() {
+  if (selection.size) {
+    const keys = selectedKeys();
+    return { keys, what: `the ${plural(keys.length, 'selected element')}` };
+  }
+  if (filterActive(filter)) {
+    const keys = elements.filter((e) => e.match).map((e) => e.key);
+    return { keys, what: `the ${plural(keys.length, 'element')} the filter matches` };
+  }
+  return { keys: null, what: null };
+}
+
+function addZones(specs) {
+  const only = newZoneOnly();
+  const r = zones.add(specs.map((z) => ({ ...z, only: only.keys })));
+  zoneForm = null;
+  const one = r.added.length === 1;
+  zoneDone(r.step, ` ${one ? 'It divides' : 'They divide'} ${only.what ?? `every element ${one ? 'it crosses' : 'they cross'}`}.`);
+}
+
+// ---------- the card ----------
+const zoneBox = (z) => {
+  const [w, h, d] = [0, 1, 2].map((i) => z.max[i] - z.min[i]);
+  return `Box ${metres(w)} × ${metres(d)} m, ${metres(h)} m high`;
+};
+function zoneWhat(z) {
+  if (z.kind === 'box') return zoneBox(z);
+  if (z.kind === 'heights') return `Heights ${heightText(z.from)} to ${heightText(z.to)}`;
+  const at = (x, end) => (x == null ? end : `${metres(x)} m`);
+  return `Along a line, ${at(z.from, 'its start')} to ${at(z.to, 'its end')}`;
+}
+
+function renderZones() {
+  const list = $('#z-list');
+  const counts = new Map(zones.list.map((z) => [z.id, { parts: 0, whole: 0 }]));
+  for (const p of parts.byKey.values()) if (p.zone) counts.get(p.zone) && counts.get(p.zone).parts++;
+  for (const e of elements) if (e.zone && counts.get(e.zone)) counts.get(e.zone).whole++;
+  list.innerHTML = zones.list.map((z, i) => {
+    const c = counts.get(z.id);
+    const n = [c.parts ? plural(c.parts, 'part') : '', c.whole ? `${plural(c.whole, 'whole element')}` : ''].filter(Boolean).join(', ') || 'nothing in it';
+    const which = z.only ? `only its ${plural(z.only.length, 'element')}` : 'every element it crosses';
+    return `<li data-id="${z.id}"${z.id === zoneShown ? ' aria-current="true"' : ''}>` +
+      `<input class="z-name" value="${esc(z.name)}" aria-label="Name of ${esc(z.name)}" maxlength="60" autocomplete="off">` +
+      '<span class="z-acts">' +
+      `<button type="button" class="icon" data-za="show" aria-pressed="${z.id === zoneShown}" title="Show its outline and select what is in it" aria-label="Show ${esc(z.name)}">${ICONS.zoom}</button>` +
+      `<button type="button" class="icon" data-za="up" title="Up: it wins over the zone above where they overlap" aria-label="Move ${esc(z.name)} up"${i === 0 ? ' disabled' : ''}>↑</button>` +
+      `<button type="button" class="icon" data-za="down" title="Down" aria-label="Move ${esc(z.name)} down"${i === zones.list.length - 1 ? ' disabled' : ''}>↓</button>` +
+      `<button type="button" class="icon" data-za="remove" title="Remove this zone" aria-label="Remove ${esc(z.name)}">×</button></span>` +
+      `<span class="z-what"><span>${esc(zoneWhat(z))}</span><span>${esc(n)}</span><span>Divides ${esc(which)}` +
+      (z.only ? ' <button type="button" class="link" data-za="all">every one</button>' : '') +
+      (selection.size && !z.only ? ' <button type="button" class="link" data-za="only">only the selected</button>' : '') +
+      (selection.size && z.only ? ' <button type="button" class="link" data-za="add">+ the selected</button>' +
+        ' <button type="button" class="link" data-za="drop">− the selected</button>' : '') +
+      '</span></span></li>';
+  }).join('');
+  $('#z-list').hidden = !zones.list.length;
+  const badge = $('#tb-zones-n');
+  badge.hidden = !zones.list.length;
+  badge.textContent = String(zones.list.length);
+  for (const b of document.querySelectorAll('#z-show button')) b.setAttribute('aria-pressed', String(b.dataset.show === zones.show));
+  $('#z-show').hidden = !zones.list.length;
+  renderZoneForm();
+  drawZoneOutline();
+}
+
+function renderZoneForm() {
+  const form = $('#z-form');
+  if (!zoneForm) { form.hidden = true; form.innerHTML = ''; return; }
+  form.hidden = false;
+  if (zoneForm.kind === 'heights') {
+    const box = selection.size ? selectionBox() : sceneBox();
+    form.innerHTML = '<div class="ctl-row"><label>From <input id="z-from" class="field" inputmode="decimal" autocomplete="off"></label>' +
+      '<label>to <input id="z-to" class="field" inputmode="decimal" autocomplete="off"></label></div>' +
+      '<div class="ctl-row"><button type="submit" class="ghost">Add zone</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+    $('#z-from').value = heightText(box.min.y);
+    $('#z-to').value = heightText(box.max.y);
+    return;
+  }
+  // split along a line: the two points, then every N m or at distances
+  if (!zoneForm.b) {
+    form.innerHTML = `<p class="note">${zoneForm.a ? 'Now the second point, along the line.' : 'Click two points on the model: the line to cut along, from its start.'} Esc cancels.</p>` +
+      '<div class="ctl-row"><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+    return;
+  }
+  const length = Math.hypot(zoneForm.b.x - zoneForm.a.x, zoneForm.b.z - zoneForm.a.z);
+  form.innerHTML = `<p class="note">The line is ${metres(length)} m long in plan.</p>` +
+    '<div class="ctl-row"><label><input type="radio" name="z-how" value="every" checked> every</label> <input id="z-every" class="field" inputmode="decimal" autocomplete="off" aria-label="Every how many metres"> m</div>' +
+    '<div class="ctl-row"><label><input type="radio" name="z-how" value="at"> at</label> <input id="z-at" class="field wide" autocomplete="off" placeholder="12; 24.5; 37" aria-label="At these distances from the start, in metres"> m</div>' +
+    '<div class="ctl-row"><button type="submit" class="ghost">Add zones</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+  $('#z-every').value = String(Math.max(1, Math.round(length / 4)));
+}
+
+/** The scene's box, as built. */
+function sceneBox() {
+  const box = new THREE.Box3();
+  for (const e of elements) box.union(e.box0);
+  return box;
+}
+
+/** The outline of the Zone shown: its box, or its band or segment where the scene is. */
+function drawZoneOutline() {
+  if (zoneOutline) { overlay.remove(zoneOutline); zoneOutline.geometry.dispose(); zoneOutline = null; }
+  const z = zoneShown && zones.get(zoneShown);
+  if (!z) { invalidate(); return; }
+  const B = sceneBox();
+  let min, max, angle = 0;
+  if (z.kind === 'box') ({ min, max, angle } = z);
+  else if (z.kind === 'heights') {
+    min = [B.min.x, Math.max(z.from, B.min.y - 1), B.min.z];
+    max = [B.max.x, Math.min(z.to, B.max.y + 1), B.max.z];
+  } else {
+    // in the frame of the line: x along it, z across
+    const [ux, uz] = z.dir, at = ux * z.origin[0] + uz * z.origin[1];
+    angle = Math.atan2(-uz, ux);
+    const corners = [];
+    for (const x of [B.min.x, B.max.x]) for (const w of [B.min.z, B.max.z]) corners.push([ux * x + uz * w, -uz * x + ux * w]);
+    const along = corners.map((c) => c[0] - at), across = corners.map((c) => c[1]);
+    const lo = Math.min(...along), hi = Math.max(...along);
+    min = [at + (z.from == null ? lo : Math.max(z.from, lo - 1)), B.min.y, Math.min(...across)];
+    max = [at + (z.to == null ? hi : Math.min(z.to, hi + 1)), B.max.y, Math.max(...across)];
+  }
+  const size = [0, 1, 2].map((i) => Math.max(max[i] - min[i], 0.01));
+  const centre = new THREE.Vector3(...[0, 1, 2].map((i) => (min[i] + max[i]) / 2)).applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
+  zoneOutline = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(...size)),
+    new THREE.LineBasicMaterial({ color: ZONE_LINE, depthTest: false, transparent: true, opacity: 0.9 }));
+  zoneOutline.position.copy(centre);
+  zoneOutline.rotation.y = angle;
+  zoneOutline.renderOrder = 9;
+  overlay.add(zoneOutline);
+  invalidate();
+}
+
+/** What is in a Zone: its Parts and the Elements wholly in it, as they are shown now. */
+function inZone(id) {
+  const show = zones.show;
+  const list = [];
+  for (const e of elements) if (e.zone === id && look.of(e) === 'shown') list.push(e);
+  if (show !== 'original') for (const p of parts.byKey.values()) if (p.zone === id && look.of(p) === 'shown') list.push(p);
+  return list;
+}
+
+// picking the two points of a split
+const zonePickMode = {
+  name: 'zone-points',
+  start() { viewport.classList.add('picking'); },
+  end() {
+    viewport.classList.remove('picking');
+    measure?.preview(null);
+    if (zoneForm?.kind === 'split' && !zoneForm.b) { zoneForm = null; renderZoneForm(); }
+    invalidate();
+  },
+  click(ev) {
+    const s = surfaceAt(ev);
+    if (!s) return;
+    if (!zoneForm.a) { zoneForm.a = s.anchor.local.clone(); zoneForm.first = s.anchor; renderZoneForm(); return; }
+    const b = s.anchor.local.clone();
+    if (Math.hypot(b.x - zoneForm.a.x, b.z - zoneForm.a.z) < 0.01) { zoneNote('Pick a second point away from the first, in plan.', null, true); return; }
+    zoneForm.b = b;
+    clickModes.end(zonePickMode);
+    renderZoneForm();
+    $('#z-every')?.focus();
+  },
+  hover(ev, onHandle) {
+    const s = onHandle ? null : surfaceAt(ev);
+    measure?.preview(s?.anchor ?? null, s?.snapped, zoneForm?.first ?? null);
+    invalidate();
+  },
+  escape() { clickModes.end(zonePickMode); },
+};
+
+/** The distances typed: "12; 24,5 37" -> [12, 24.5, 37]; null when one is not a number. */
+function distancesOf(text) {
+  const parts = String(text).trim().split(/\s*;\s*|\s+/).filter(Boolean);
+  const out = parts.map((t) => Number(t.replace(',', '.')));
+  return out.length && out.every((x) => Number.isFinite(x)) ? out : null;
+}
+const numberOf = (text) => { const x = Number(String(text).trim().replace(',', '.')); return String(text).trim() && Number.isFinite(x) ? x : null; };
+
+function setupZones() {
+  const card = $('#zones');
+  $('#z-close').addEventListener('click', () => togglePanel($('#tb-zones'), card, false));
+  $('#z-show').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-show]');
+    if (b) setShow(b.dataset.show);
+  });
+  $('#z-box').addEventListener('click', () => {
+    if (!cuts.box) {
+      zoneNote('Make a Box cut first: select elements, then Cut, then Box cut. Its size becomes the zone.', null, true);
+      return;
+    }
+    const b = cuts.box;
+    addZones([{ kind: 'box', min: b.box.min.toArray(), max: b.box.max.toArray(), angle: b.angle }]);
+  });
+  $('#z-heights').addEventListener('click', () => {
+    clickModes.end(zonePickMode);
+    zoneForm = { kind: 'heights' };
+    renderZoneForm();
+    $('#z-from').focus();
+  });
+  $('#z-split').addEventListener('click', () => {
+    zoneForm = { kind: 'split', a: null, b: null };
+    renderZoneForm();
+    clickModes.start(zonePickMode);
+  });
+  $('#z-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    if (zoneForm?.kind === 'heights') {
+      const from = numberOf($('#z-from').value), to = numberOf($('#z-to').value);
+      if (from == null || to == null || from === to) { zoneNote('Type two different heights.', null, true); return; }
+      addZones([{ kind: 'heights', from: sceneY(Math.min(from, to)), to: sceneY(Math.max(from, to)) }]);
+      return;
+    }
+    if (zoneForm?.kind === 'split' && zoneForm.b) {
+      const how = $('#z-form').querySelector('input[name="z-how"]:checked')?.value;
+      let specs;
+      try {
+        if (how === 'at') {
+          const at = distancesOf($('#z-at').value);
+          if (!at) { zoneNote('Type the distances from the start in metres, as 12; 24.5; 37.', null, true); return; }
+          specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { at });
+        } else {
+          specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { every: numberOf($('#z-every').value) });
+        }
+      } catch (err) { zoneNote(`${err.message}.`, null, true); return; }
+      if (specs.length > 200) { zoneNote(`That makes ${specs.length} zones: cut less often.`, null, true); return; }
+      addZones(specs);
+    }
+  });
+  $('#z-form').addEventListener('input', (ev) => {
+    // typing in a field chooses its way of cutting
+    if (ev.target.id === 'z-at' || ev.target.id === 'z-every') {
+      const r = $('#z-form').querySelector(`input[name="z-how"][value="${ev.target.id === 'z-at' ? 'at' : 'every'}"]`);
+      if (r) r.checked = true;
+    }
+  });
+  $('#z-form').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-za="cancel"]')) {
+      clickModes.end(zonePickMode);
+      zoneForm = null;
+      renderZoneForm();
+    }
+  });
+  const list = $('#z-list');
+  list.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-za]');
+    const id = b?.closest('li[data-id]')?.dataset.id;
+    if (!id) return;
+    const act = b.dataset.za;
+    if (act === 'up') zoneDone(zones.move(id, -1).step);
+    else if (act === 'down') zoneDone(zones.move(id, 1).step);
+    else if (act === 'remove') { if (zoneShown === id) zoneShown = null; zoneDone(zones.remove(id).step); }
+    else if (act === 'all') zoneDone(zones.setOnly(id, null).step);
+    else if (act === 'only') zoneDone(zones.setOnly(id, selectedKeys()).step);
+    else if (act === 'add' || act === 'drop') {
+      const z = zones.get(id), picked = new Set(selectedKeys());
+      const keys = act === 'add' ? [...new Set([...z.only, ...picked])] : z.only.filter((k) => !picked.has(k));
+      if (keys.length === z.only.length) zoneNote(act === 'add' ? `The selected are in ${z.name} already.` : `None of the selected is in ${z.name}.`);
+      else zoneDone(zones.setOnly(id, keys).step);
+    }
+    else if (act === 'show') {
+      zoneShown = zoneShown === id ? null : id;
+      renderZones();
+      if (zoneShown) {
+        const what = inZone(id);
+        if (selection.set(what)) selectionChanged();
+        zoneNote(what.length ? `${plural(what.length, 'part or element', 'parts and elements')} in ${zones.get(id).name}, selected.` : `Nothing shown is in ${zones.get(id).name}.`);
+      }
+    }
+  });
+  list.addEventListener('change', (ev) => {
+    const input = ev.target.closest('.z-name');
+    const id = input?.closest('li[data-id]')?.dataset.id;
+    if (!id) return;
+    const r = zones.rename(id, input.value);
+    if (r.error) { input.value = zones.get(id)?.name ?? ''; zoneNote(`${r.error}.`, null, true); return; }
+    zoneDone(r.step);
+  });
+  list.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Enter' && ev.target.matches('.z-name')) ev.target.blur();
+  });
+  renderZones();
 }
 
 // ---------- files: add, show / hide, move, remove ----------
@@ -4303,6 +4719,7 @@ function setupTools() {
   setupCuts();
   setupMeasure();
   setupQto();
+  setupZones();
   for (const b of document.querySelectorAll('#tools .tool[aria-controls]')) {
     const section = document.getElementById(b.getAttribute('aria-controls'));
     b.addEventListener('click', () => togglePanel(b, section));
@@ -4413,6 +4830,17 @@ let readyResolve;
 const ready = new Promise((r) => { readyResolve = r; });
 window.viewer = {
   ready,
+  /** The Zones (zones.js save()), and the cutting under way: await viewer.recut() before reading the Parts. */
+  zones: () => zones.save(),
+  recut: () => recutting,
+  /** The Parts in the scene: key, Element key, Zone (id, name), volume, share, Look, meshes. */
+  parts: () => parts.all.map((p) => ({
+    key: p.key, of: p.of.key, zone: p.zone, name: p.d.zone, volume: p.d.volume_m3, share: p.d.share,
+    source: p.d.volumeSource, look: look.of(p), meshes: p.meshes.length, params: p.d.params, selected: selection.has(p),
+    box: [p.box0.min.toArray(), p.box0.max.toArray()],
+  })),
+  /** Each Element's Zone (the one it lies wholly in), whether it is cut, and its Look. */
+  zoneOf: () => elements.map((e) => ({ key: e.key, zone: e.zone ?? null, cut: !!e.parts, look: look.of(e) })),
   /**
    * The copies of the files' shapes in memory, in bytes: kept (the files' .glb as kept for Save
    * file and Download .glb; gzip: all of them gzipped), shapes (read from them, for clicking,
