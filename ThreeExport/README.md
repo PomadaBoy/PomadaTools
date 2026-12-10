@@ -234,6 +234,12 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   a click selects one, Ctrl+click adds or takes out, Shift+click takes out, a click on nothing
   clears (with Ctrl or Shift held it keeps), the one picked last is current, where each was
   clicked, and a View's list.
+- `viewer/test/ownparams.test.mjs`: Own parameters (`src/ownparams.js`, words in `CONTEXT.md`):
+  each kind typed or imported and shown (numbers with a decimal comma or grouped, yes/no in
+  several words, list values in the list's spelling, dates as 2026-12-10, 10.12.2026 or a
+  spreadsheet's day number), names (unique without case, never a file's, a free one
+  suggested), values by Element key and the rows the viewer reads, Undo of every change back
+  to the start, and Save file's block (only the elements in the scene; a damaged one).
 - `viewer/test/viewstate.test.mjs`: what a View remembers (`src/viewstate.js`, words in
   `CONTEXT.md`): every feature saved and taken back the same in one pass (the scene drawn once,
   then the camera and the selection, one element or several), Whole model (the files and axes switched off stay off),

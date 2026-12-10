@@ -37,6 +37,10 @@ _Avoid_: piece, fragment
 The switch that shows the Parts, the original Elements, or both, as in Revit.
 _Avoid_: part mode
 
+**Own parameter**:
+A parameter added in the viewer, not in any File: text, a number with an optional unit, yes/no, one of a list of values, or a date. Every Element of every File has it, empty until a value is set. Its name differs from every parameter the Files carry. Values belong to Elements, not to Views: every View shows the same values. Save file keeps them by Element key, so they follow an Element into a newer Version.
+_Avoid_: custom parameter, user parameter, added parameter
+
 ### Where things are
 
 **Scene coordinates**:

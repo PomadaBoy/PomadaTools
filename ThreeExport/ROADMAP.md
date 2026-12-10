@@ -15,7 +15,8 @@ version, December 2026, opens IFC files and our exports together:
   kept inside the header, and the Views and Cuts cards scrolling above the details sheet on
   phones (December 10, 2026)
 
-Decided to come after IFC, in this order unless something more urgent turns up:
+Decided to come after IFC, in this order unless something more urgent turns up (own
+parameters first, chosen on December 10, 2026):
 
 ## Done: replace a file with a newer version
 
@@ -57,6 +58,38 @@ Decided to come after IFC, in this order unless something more urgent turns up:
     properties, × takes one out, Copy IDs copies them for Revit's Select by ID.
   - A view keeps them all; views saved before, with one, open as they did.
 
+## Now: own parameters
+
+- Parameters added in the viewer (CONTEXT.md, Own parameter): text, a number with an optional
+  unit, yes/no, one of a list of values, or a date. Every element of every file has each one,
+  empty until a value is set.
+- Decided (grilling, December 10, 2026):
+  - A name a file already uses is refused, and "Status (own)" is suggested.
+  - Made and managed in the details panel: an Own parameters group with **+ Add** and
+    **Manage** (rename, unit, list, delete), no new tool button. Every own parameter shows
+    there as a field, blank when empty. Fields edit directly (Enter or leaving the field
+    saves, Esc cancels), on phones too. With several selected, a field says "varies" when
+    they differ; typing sets all of them, × clears all of them.
+  - Filter: **Set value…** on the matching elements, with the count on the button.
+  - They work like any parameter: Filter (rules and search), Colour by (a list in its own
+    order, dates as a range from earliest to latest), Quantities. For dates, Filter's >, ≥, <
+    and ≤ mean later and earlier. A value not in a list can be added to it while setting.
+  - Rename updates the filter, colours, Quantities and saved views that use the name; delete
+    asks first. One Undo history (Ctrl+Z) with Hide and Isolate, and a note with Undo after
+    each change.
+  - Save file keeps them by Element key; Views do not hold values. A newer Version keeps the
+    values of the elements still in it, and the note counts those no longer there.
+  - Import from Excel or CSV: rows matched by Element key, UniqueId or GlobalId, or Element ID
+    where it is unique in the scene; a preview first; empty cells leave values as they are.
+    Quantities' Every element export gets a Unique ID column, so a table can go to Excel and
+    back.
+- Steps: 1. the module (`viewer/src/ownparams.js`) and its tests; 2. the details panel,
+  Filter, Colour by, Quantities, search, Save file and Undo; 3. Set value in Filter, import,
+  the Unique ID column.
+- Later: a PBTools button that writes the values back into the Revit model from the Every
+  element export; taking values from another copy of the file (two people filling in their
+  own copies), with BCF; setting a value on a Quantities row (its group).
+
 ## 1. Clash check
 
 - Between two files (structure against architecture, a bridge against the terrain or a road),
@@ -76,15 +109,7 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   which the IFC exporter turns into the same GlobalId.
 - A clash (1.) can become an issue.
 
-## 3. Parameters of our own
-
-- Add parameters to elements, one by one or to a selection or a filter result: text, number,
-  yes/no, a list of values.
-- They work like any other: Filter, Colour by, Quantities, the inspect panel; kept in Save
-  file, and exported with the issues where it fits.
-- Kept by Element key (see CONTEXT.md), like saved views since December 9, 2026.
-
-## 4. Cutting elements into zones (like Revit Parts)
+## 3. Cutting elements into zones (like Revit Parts)
 
 - Zones drawn as boxes or between planes (a pour sequence, a segment of a deck, a level band),
   cutting the elements they cross into parts.
@@ -96,14 +121,14 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   coloured on its own, and has its own quantity parameters. A switch chooses Show Parts, Show
   Original or Show Both, and Show Parts is the default.
 
-## 5. Converter .exe, only if needed
+## 4. Converter .exe, only if needed
 
 The browser opened a 600 MB IFC (40,000 elements) in about 16 s with 1.4 GB of memory, so a
 separate converter is not needed now. If a file is too big for the browser, a portable
 `PBConvert.exe file.ifc` (the same converter on Node, reading the file in pieces) would write
 the saved page directly.
 
-## 6. DWG and DWF files from Civil 3D
+## 5. DWG and DWF files from Civil 3D
 
 Asked for on December 10, 2026 (much of the work is in Civil 3D); its place in this order is
 still to be decided. IFC can be exported from our own Civil 3D work, but many DWG and DWF files

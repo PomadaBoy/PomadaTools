@@ -1,0 +1,396 @@
+// Own parameters (CONTEXT.md): parameters added in the viewer, not in any File. Each has a kind:
+// text, a number with an optional unit, yes/no, one of a list of values, or a date. Every
+// Element has every one, empty until a value is set. Values are kept by Element key, so they
+// follow an Element into a newer Version; Save file writes them (README, "File format"):
+//
+//   <script id="pb-params" type="application/json">{ version: 1,
+//     defs: [{ name, kind, unit?, list? }],
+//     values: { "<Element key>": { "<name>": value } } }</script>
+//
+//   value   text, list: a string; number: a number; yes/no: true or false; date: "YYYY-MM-DD"
+//
+// The viewer reads values the way it reads a File's parameters: each Element's data gets a row
+// (row(key), the same object for good) holding the display text of every value set, which
+// Filter, Colour by and Quantities read like any parameter ("12.5 m³", "Yes", "2026-12-10").
+// Values on Elements not in the scene (a File taken out, or gone from a newer Version) are
+// kept, so putting the File back or going back to the previous Version brings them back;
+// Save file writes only those on the Elements in the scene.
+//
+// Every change returns a step, which undo(step) takes back; the viewer keeps one Undo history
+// with Hide and Isolate.
+
+import { parseNumber } from './filter.js';
+
+export const KINDS = ['text', 'number', 'yesno', 'list', 'date'];
+export const KIND_LABELS = { text: 'Text', number: 'Number', yesno: 'Yes / No', list: 'List of values', date: 'Date' };
+/** Units offered for a number (any short text is allowed). */
+export const UNITS = ['', 'm', 'm²', 'm³', 'kg', 't', 'pcs', '%'];
+export const VERSION = 1;
+
+const MAX_NAME = 60, MAX_UNIT = 12, MAX_TEXT = 2000, MAX_LIST = 200;
+const fold = (s) => String(s).trim().toLocaleLowerCase();
+const hasOwn = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+
+// ---------- values: parsing and display ----------
+// typed numbers: 12.5, 12,5, .5, or grouped in threes: 1.234,5, 1,234.5, 1.234.567
+const NUMBER = /^[-+−]?(?:\d+(?:[.,]\d+)?|[.,]\d+|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$/;
+const YES = new Set(['yes', 'y', 'true', '1', 'da', 'x', '✓']);
+const NO = new Set(['no', 'n', 'false', '0', 'ne']);
+const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
+const DOTTED = /^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?$/;      // 10.12.2026 or 10. 12. 2026.
+
+const pad = (n) => String(n).padStart(2, '0');
+/** "YYYY-MM-DD" when y-m-d is a real date, else null. */
+function isoDate(y, m, d) {
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? `${y}-${pad(m)}-${pad(d)}` : null;
+}
+/** Excel's day number (1900 system): 46000 -> 2025-12-09. */
+function excelDate(n) {
+  if (!Number.isFinite(n) || n < 1 || n > 2958465) return null;
+  const t = new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86400000);
+  return isoDate(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
+}
+
+/** A number as it is shown and read back: up to 10 significant digits, a point, no grouping. */
+export function formatNumber(n) {
+  const s = String(Number(n.toPrecision(10)));
+  return /e/i.test(s) ? n.toFixed(Math.max(0, Math.min(20, -Math.floor(Math.log10(Math.abs(n) || 1)) + 9))).replace(/\.?0+$/, '') : s;
+}
+
+/** The text of a value of def, as Filter, Colour by and Quantities read it. */
+export function valueText(def, value) {
+  if (value == null) return '';
+  switch (def.kind) {
+    case 'number': return `${formatNumber(value)}${def.unit ? ` ${def.unit}` : ''}`;
+    case 'yesno': return value ? 'Yes' : 'No';
+    default: return String(value);
+  }
+}
+
+/**
+ * Reads what was typed or imported for def: { value } (null: empty, clears it), or
+ * { error } with words for the reader; a list value not in the list gives { error, add: value }.
+ */
+export function parseValue(def, input) {
+  if (input == null) return { value: null };
+  if (typeof input === 'string' && input.trim() === '') return { value: null };
+  switch (def.kind) {
+    case 'text': {
+      const s = String(input).trim();
+      return s.length > MAX_TEXT ? { error: `At most ${MAX_TEXT} characters` } : { value: s };
+    }
+    case 'number': {
+      if (typeof input === 'number') return Number.isFinite(input) ? { value: input } : { error: 'Not a number' };
+      let s = String(input).trim();
+      if (def.unit && s.endsWith(def.unit)) s = s.slice(0, -def.unit.length).trim();
+      s = s.replace(/(\d)[\s' ](?=\d)/g, '$1');
+      const n = NUMBER.test(s) ? parseNumber(s) : NaN;
+      return Number.isFinite(n) ? { value: n } : { error: 'Not a number' };
+    }
+    case 'yesno': {
+      if (typeof input === 'boolean') return { value: input };
+      const s = fold(input);
+      if (YES.has(s)) return { value: true };
+      if (NO.has(s)) return { value: false };
+      return { error: 'Yes or No' };
+    }
+    case 'list': {
+      const s = String(input).trim();
+      const found = def.list.find((v) => fold(v) === fold(s));
+      return found != null ? { value: found } : { error: `"${s}" is not in the list`, add: s };
+    }
+    case 'date': {
+      // a spreadsheet's date cell is a day number
+      if (typeof input === 'number') { const d = excelDate(input); return d ? { value: d } : { error: 'Not a date' }; }
+      if (input instanceof Date && !Number.isNaN(input.getTime())) {
+        return { value: isoDate(input.getFullYear(), input.getMonth() + 1, input.getDate()) };
+      }
+      const s = String(input).trim();
+      let m = s.match(ISO), d = null;
+      if (m) d = isoDate(+m[1], +m[2], +m[3]);
+      else if ((m = s.match(DOTTED))) d = isoDate(+m[3], +m[2], +m[1]);
+      return d ? { value: d } : { error: 'Not a date: write it as 2026-12-10 or 10.12.2026' };
+    }
+    default: return { error: 'Unknown kind' };
+  }
+}
+
+/** A definition from saved or typed data, cleaned; null when it cannot be one. */
+function cleanDef(x) {
+  if (!x || typeof x !== 'object') return null;
+  const name = String(x.name ?? '').trim();
+  if (!name || name.length > MAX_NAME || !KINDS.includes(x.kind)) return null;
+  const def = { name, kind: x.kind };
+  if (x.kind === 'number') def.unit = String(x.unit ?? '').trim().slice(0, MAX_UNIT);
+  if (x.kind === 'list') def.list = cleanList(x.list);
+  return def;
+}
+function cleanList(list) {
+  const out = [], seen = new Set();
+  for (const v of Array.isArray(list) ? list : []) {
+    const s = String(v ?? '').trim();
+    if (s && !seen.has(fold(s)) && out.length < MAX_LIST) { seen.add(fold(s)); out.push(s); }
+  }
+  return out;
+}
+const copyDef = (d) => ({ ...d, ...(d.list ? { list: [...d.list] } : {}) });
+
+/**
+ * The Own parameters of a page. saved: Save file's block (or null). Names are unique, compared
+ * without case. taken(name): whether a File has a parameter (or field) of that name; a new or
+ * renamed own parameter may not.
+ */
+export class OwnParams {
+  constructor(saved = null) {
+    this._defs = [];
+    this._values = new Map();   // Element key -> Map(name -> value)
+    this._rows = new Map();     // Element key -> { name: text } (each Element's data has its row)
+    if (saved && typeof saved === 'object') this._load(saved);
+  }
+
+  _load(saved) {
+    for (const x of Array.isArray(saved.defs) ? saved.defs : []) {
+      const def = cleanDef(x);
+      if (def && !this.def(def.name)) this._defs.push(def);
+    }
+    const values = saved.values && typeof saved.values === 'object' ? saved.values : {};
+    for (const [key, row] of Object.entries(values)) {
+      if (!row || typeof row !== 'object') continue;
+      for (const [name, v] of Object.entries(row)) {
+        const def = this.def(name);
+        if (!def) continue;
+        // a saved value is taken as typed: a list value missing from the list is added to it
+        let r = parseValue(def, v);
+        if (r.add != null) { def.list.push(r.add); r = { value: r.add }; }
+        if (r.value != null) this._put(key, def.name, r.value);
+      }
+    }
+  }
+
+  /** The definitions, in the order made: [{ name, kind, unit?, list? }] (copies). */
+  get defs() { return this._defs.map(copyDef); }
+  /** The definition named name (any case), or null. The object itself: do not change it. */
+  def(name) { return this._defs.find((d) => fold(d.name) === fold(name)) ?? null; }
+
+  /** An Element's row: { name: display text } of its values, the same object while the page lives. */
+  row(key) {
+    let r = this._rows.get(key);
+    if (!r) { r = {}; this._rows.set(key, r); }
+    return r;
+  }
+
+  /** The value of name on the Element with key, or null. */
+  get(key, name) {
+    const def = this.def(name);
+    return def ? this._values.get(key)?.get(def.name) ?? null : null;
+  }
+
+  /** How many Elements (of keys, or of all kept) have a value of name; without name, any value. */
+  count(name = null, keys = null) {
+    const def = name == null ? null : this.def(name);
+    if (name != null && !def) return 0;
+    let n = 0;
+    for (const key of keys ?? this._values.keys()) {
+      const m = this._values.get(key);
+      if (m && (def ? m.has(def.name) : m.size)) n++;
+    }
+    return n;
+  }
+
+  /** What typing or importing input for name gives: { value } or { error, add? }. */
+  parse(name, input) {
+    const def = this.def(name);
+    return def ? parseValue(def, input) : { error: `No own parameter "${name}"` };
+  }
+
+  /** Why name cannot be a new name ('' when it can), and a name that can be. */
+  check(name, taken = () => false, except = null) {
+    const n = String(name ?? '').trim();
+    if (!n) return { error: 'Give it a name' };
+    if (n.length > MAX_NAME) return { error: `At most ${MAX_NAME} characters` };
+    const own = this.def(n);
+    if (own && own !== except) return { error: `There is an own parameter "${own.name}" already` };
+    if (taken(n)) {
+      let suggest = `${n} (own)`;
+      for (let i = 2; taken(suggest) || (this.def(suggest) && this.def(suggest) !== except); i++) suggest = `${n} (own ${i})`;
+      return { error: `A file has a parameter "${n}" already`, suggest };
+    }
+    return { error: '' };
+  }
+
+  /** Adds a definition { name, kind, unit?, list? }: { step } or { error, suggest? }. */
+  define(spec, taken = () => false) {
+    const c = this.check(spec?.name, taken);
+    if (c.error) return c;
+    const def = cleanDef(spec);
+    if (!def) return { error: 'Choose a kind' };
+    this._defs.push(def);
+    return { step: { kind: 'define', name: def.name, text: `Added ${def.name}` } };
+  }
+
+  /**
+   * Changes a number's unit or a list's values (in their order): { step }. Values no longer in
+   * the list are cleared; the step says how many (cleared).
+   */
+  update(name, { unit, list } = {}) {
+    const def = this.def(name);
+    if (!def) return { error: `No own parameter "${name}"` };
+    const before = copyDef(def);
+    const cleared = [];
+    if (def.kind === 'number' && unit != null) def.unit = String(unit).trim().slice(0, MAX_UNIT);
+    if (def.kind === 'list' && list != null) {
+      def.list = cleanList(list);
+      for (const [key, m] of this._values) {
+        const v = m.get(def.name);
+        if (v == null) continue;
+        const now = def.list.find((x) => fold(x) === fold(v));
+        if (now == null) { cleared.push([key, v]); this._put(key, def.name, null); }
+        else if (now !== v) this._put(key, def.name, now);
+      }
+    }
+    this._retext(def);
+    return { step: { kind: 'update', name: def.name, before, cleared, text: `Changed ${def.name}` }, cleared: cleared.length };
+  }
+
+  /** Renames name to `to`, keeping its values: { step } or { error, suggest? }. */
+  rename(name, to, taken = () => false) {
+    const def = this.def(name);
+    if (!def) return { error: `No own parameter "${name}"` };
+    const target = String(to ?? '').trim();
+    if (target === def.name) return { step: null };
+    const c = this.check(target, taken, def);
+    if (c.error) return c;
+    const from = def.name;
+    this._renameTo(def, target);
+    return { step: { kind: 'rename', from, to: target, text: `Renamed ${from} to ${target}` } };
+  }
+
+  /** Deletes name and its values: { step } (step.count: how many Elements had a value). */
+  remove(name) {
+    const def = this.def(name);
+    if (!def) return { error: `No own parameter "${name}"` };
+    const at = this._defs.indexOf(def);
+    const values = [];
+    for (const [key, m] of this._values) if (m.has(def.name)) values.push([key, m.get(def.name)]);
+    for (const [key] of values) this._put(key, def.name, null);
+    this._defs.splice(at, 1);
+    return { step: { kind: 'remove', def: copyDef(def), at, values, count: values.length, text: `Deleted ${def.name}` } };
+  }
+
+  /**
+   * Sets name to value (already parsed: see parse; null clears it) on the Elements with keys.
+   * A list value not in the list is added to it. Returns the step, or null when nothing changed.
+   */
+  set(keys, name, value) {
+    const def = this.def(name);
+    if (!def) return null;
+    let added = null;
+    if (value != null && def.kind === 'list' && !def.list.some((x) => fold(x) === fold(value))) {
+      added = String(value).trim();
+      def.list.push(added);
+    }
+    const before = [];
+    for (const key of new Set(keys)) {
+      const old = this._values.get(key)?.get(def.name) ?? null;
+      if (old === value) continue;
+      before.push([key, old]);
+      this._put(key, def.name, value);
+    }
+    if (!before.length && added == null) return null;
+    const what = value == null ? `Cleared ${def.name}` : `${def.name} = ${valueText(def, value)}`;
+    return { kind: 'values', name: def.name, before, added, count: before.length,
+      text: `${what} on ${before.length} element${before.length === 1 ? '' : 's'}` };
+  }
+
+  /** Takes a step back. Returns the names whose values or definition changed. */
+  undo(step) {
+    if (!step) return [];
+    switch (step.kind) {
+      case 'values': {
+        const def = this.def(step.name);
+        if (!def) return [];
+        for (const [key, old] of step.before) this._put(key, def.name, old);
+        if (step.added != null) def.list = def.list.filter((x) => x !== step.added);
+        return [def.name];
+      }
+      case 'define': {
+        const def = this.def(step.name);
+        if (!def) return [];
+        for (const m of this._values.values()) m.delete(def.name);
+        for (const r of this._rows.values()) delete r[def.name];
+        this._defs.splice(this._defs.indexOf(def), 1);
+        return [step.name];
+      }
+      case 'update': {
+        const def = this.def(step.name);
+        if (!def) return [];
+        Object.assign(def, copyDef(step.before));
+        for (const [key, v] of step.cleared) this._put(key, def.name, v);
+        this._retext(def);
+        return [def.name];
+      }
+      case 'rename': {
+        const def = this.def(step.to);
+        if (!def) return [];
+        this._renameTo(def, step.from);
+        return [step.to, step.from];
+      }
+      case 'remove': {
+        if (this.def(step.def.name)) return [];
+        this._defs.splice(Math.min(step.at, this._defs.length), 0, copyDef(step.def));
+        for (const [key, v] of step.values) this._put(key, step.def.name, v);
+        return [step.def.name];
+      }
+      default: return [];
+    }
+  }
+
+  /**
+   * Save file's block: the definitions, and the values of the Elements whose keys are in
+   * `present` (a Set or Map of Element keys). null when there is no own parameter.
+   */
+  save(present = null) {
+    if (!this._defs.length) return null;
+    const values = {};
+    for (const [key, m] of this._values) {
+      if (!m.size || (present && !present.has(key))) continue;
+      values[key] = Object.fromEntries(m);
+    }
+    return { version: VERSION, defs: this.defs, values };
+  }
+
+  // ---------- inside ----------
+  _put(key, name, value) {
+    let m = this._values.get(key);
+    if (value == null) {
+      if (!m) return;
+      m.delete(name);
+      if (!m.size) this._values.delete(key);
+      if (this._rows.has(key)) delete this._rows.get(key)[name];
+      return;
+    }
+    if (!m) { m = new Map(); this._values.set(key, m); }
+    m.set(name, value);
+    this.row(key)[name] = valueText(this.def(name), value);
+  }
+
+  /** The rows' texts of def again (its unit changed). */
+  _retext(def) {
+    for (const [key, m] of this._values) if (m.has(def.name)) this.row(key)[def.name] = valueText(def, m.get(def.name));
+  }
+
+  _renameTo(def, to) {
+    const from = def.name;
+    def.name = to;
+    for (const [key, m] of this._values) {
+      if (!m.has(from)) continue;
+      const v = m.get(from);
+      m.delete(from);
+      m.set(to, v);
+      const r = this.row(key);
+      delete r[from];
+      r[to] = valueText(def, v);
+    }
+  }
+}
