@@ -1310,6 +1310,7 @@ test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and
   await pickThree();
   await page.click('#pick .pk-more[data-act="isolate"]');
   assert.match(await page.textContent('#pk-menu [data-scope="element"]'), /^These elements3$/);
+  assert.equal(await page.locator('#pk-menu [data-scope="file"]').count(), 0, 'one file: no Same file');
   const cats = new Set(three.map((id) => byId(id).category));
   const inCats = data.filter((d) => cats.has(d.category)).length;
   assert.equal(await page.textContent('#pk-menu [data-scope="category"] .n'), String(inCats));
@@ -1715,6 +1716,28 @@ test('panels do not overlap the inspect panel (desktop and phone)', async () => 
   }
 });
 
+test('phones: a page that opens with the Views card and a selection keeps the sheet\'s × clear; the card scrolls instead', async () => {
+  // written by "several selected: a view and Save file keep them" above
+  const { page, errors } = await open({ viewport: { width: 375, height: 812 }, file: path.join(out, 'views-three-selected.html') });
+  assert.ok(await page.isVisible('#views'));
+  assert.ok(await page.isVisible('#panel'));
+  const panelBox = await page.locator('#panel').boundingBox();
+  assert.ok(!overlap(await page.locator('#views').boundingBox(), panelBox), 'the Views card stays above the sheet');
+  const x = await page.locator('#panel .p-close').boundingBox();
+  assert.ok(await page.evaluate(([px, py]) => !!document.elementFromPoint(px, py)?.closest('.p-close'), [x.x + x.width / 2, x.y + x.height / 2]),
+    'a tap on the × reaches it');
+  // what does not fit scrolls inside the card
+  const body = await page.$eval('#views .f-body', (b) => ({ scroll: b.scrollHeight, client: b.clientHeight }));
+  assert.ok(body.scroll > body.client, `the card's body scrolls: ${body.scroll} > ${body.client}`);
+  await page.locator('#v-note').scrollIntoViewIfNeeded();
+  const note = await page.locator('#v-note').boundingBox(), card = await page.locator('#views').boundingBox();
+  assert.ok(note.y >= card.y && note.y + 4 <= card.y + card.height, 'its last line can be scrolled to');
+  await page.click('#panel .p-close');
+  assert.ok(await page.isHidden('#panel'));
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 // ---------- quantity take-off ----------
 const qtoOf = (page) => page.evaluate(() => window.viewer.qto());
 const closeTo = (a, b, msg) => assert.ok(Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b)), `${msg}: ${a} vs ${b}`);
@@ -1966,23 +1989,37 @@ test('toolbar buttons have icons; phones show the icons only, on one row', async
   const { page, errors } = await open();
   const tools = page.locator('#tools .tool');
   const n = await tools.count();
-  assert.equal(n, 8);
+  assert.equal(n, 9);
   for (let i = 0; i < n; i++) assert.equal(await tools.nth(i).locator('svg').count(), 1, `tool ${i} has an icon`);
   assert.ok(await page.isVisible('#tb-filter .tl'), 'wide screens: labels shown');
-  for (const id of ['#fit', '#vis-undo', '#vis-all', '#q-xlsx', '#q-csv']) assert.equal(await page.locator(`${id} svg`).count(), 1, `${id} has an icon`);
+  for (const id of ['#fit', '#grid-toggle', '#vis-undo', '#vis-all', '#q-xlsx', '#q-csv']) assert.equal(await page.locator(`${id} svg`).count(), 1, `${id} has an icon`);
   assert.deepEqual(errors(), []);
   await page.close();
 
   const phone = (await open({ viewport: { width: 375, height: 812 } })).page;
-  const box = await phone.locator('#tools').boundingBox();
+  let box = await phone.locator('#tools').boundingBox();
   assert.ok(box.height < 56, `one row of tools: ${box.height}px`);
   const label = await phone.locator('#tb-filter .tl').boundingBox();
   assert.ok(label.width <= 1, 'phones: the label is only for screen readers');
   // the names stay
-  for (const name of ['Files', 'Explode', 'Filter', 'Colour', 'Measure', 'Quantities', 'Views']) {
+  for (const name of ['Files', 'Explode', 'Filter', 'Colour', 'Measure', 'Quantities', 'Views', 'Save']) {
     assert.equal(await phone.getByRole('button', { name, exact: true }).count(), 1, `button named ${name}`);
   }
+  // still one row with a count on Views and the colour dot
+  await phone.click('#tb-views');
+  await phone.fill('#v-name', 'One');
+  await phone.press('#v-name', 'Enter');
+  await phone.click('#tb-colour');
+  await phone.click('#c-quick [data-field="Type"]');
+  assert.ok(await phone.isVisible('#tb-views-n') && await phone.isVisible('#tb-colour-dot'));
+  box = await phone.locator('#tools').boundingBox();
+  assert.ok(box.height < 56, `one row of tools with the count and the dot: ${box.height}px`);
   await phone.close();
+  // a narrower phone too
+  const narrow = (await open({ viewport: { width: 360, height: 780 } })).page;
+  box = await narrow.locator('#tools').boundingBox();
+  assert.ok(box.height < 56, `360 px: one row of tools: ${box.height}px`);
+  await narrow.close();
 });
 
 test('model information folds away to the title, remembered; folded at first on phones', async () => {
@@ -2005,6 +2042,41 @@ test('model information folds away to the title, remembered; folded at first on 
   assert.ok(await phone.isHidden('#doc-meta'), 'phones: folded at first');
   assert.equal(await phone.textContent('#doc-title'), 'Sintetički model');
   await phone.close();
+});
+
+test('grid: the button by Fit model hides and shows it; a view and Save on the toolbar keep it', async () => {
+  const first = await open({ init: noPicker });
+  const { page } = first;
+  assert.equal((await state(page)).grid, true);
+  assert.equal(await page.getAttribute('#grid-toggle', 'aria-pressed'), 'true');
+  await page.click('#grid-toggle');
+  assert.equal((await state(page)).grid, false);
+  assert.equal(await page.getAttribute('#grid-toggle', 'aria-pressed'), 'false');
+  await page.click('#tb-views');
+  await page.fill('#v-name', 'No grid');
+  await page.press('#v-name', 'Enter');
+  await page.click('#grid-toggle');
+  assert.equal((await state(page)).grid, true);
+  await page.click('#v-list [data-a="go"]');
+  assert.equal((await state(page)).grid, false, 'the view hides it again');
+  assert.equal(await page.getAttribute('#grid-toggle', 'aria-pressed'), 'false');
+  await page.click('#v-close');
+  // Save on the toolbar does what Save file in Views does
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]);
+  assert.equal(dl.suggestedFilename(), 'synthetic.html');
+  const saved = path.join(out, 'grid-off-saved.html');
+  await dl.saveAs(saved);
+  await page.waitForFunction(() => !document.querySelector('#tb-save').disabled);
+  assert.deepEqual(first.errors(), []);
+  await page.close();
+
+  const second = await open({ file: saved });
+  assert.equal((await state(second.page)).grid, false, 'the copy opens without the grid');
+  assert.deepEqual((await second.page.evaluate(() => window.viewer.views())).map((v) => v.name), ['No grid']);
+  await second.page.click('#grid-toggle');
+  assert.equal((await state(second.page)).grid, true);
+  assert.deepEqual(second.errors(), []);
+  await second.page.close();
 });
 
 test('phones: the colour picker fits on the screen and a tap picks a colour', async () => {

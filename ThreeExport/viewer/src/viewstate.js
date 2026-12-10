@@ -7,6 +7,7 @@
 // The saved format (README, "File format") is the features' keys together:
 //   filter     { search, combine, mode, rules: [{ name, op, value }], excluded: { facet: [values] } }
 //   ghostRest  the Ghost cube
+//   grid       true when the grid shows
 //   colour     { field, kind, colours: { value: '#rrggbb' } }, or null
 //   hidden, off, isolated   Element keys hidden by hand, in unticked legend rows, isolated (or null)
 //   cuts       { planes: [{ base, normal, offset, size }], box: { min, max, angle } or null }
@@ -140,6 +141,7 @@ export function measureIn(m, measure, byKey) {
  *   axes                   the Axes (axes.js): items [{ key, rec, on }]
  *   byKey                  Element key -> Element ({ key, model: { key } })
  *   selection              { get(): [Element], set([Element]) }: the Selection, the current one last
+ *   grid                   { get(), set(shown) }: the grid
  */
 export function viewFeatures(v) {
   const elementsOf = (list) => (Array.isArray(list) ? list.map((k) => (typeof k === 'string' ? v.byKey.get(k) : null)).filter(Boolean) : []);
@@ -190,6 +192,16 @@ export function viewFeatures(v) {
       set(s) {
         if (typeof s.ghostRest !== 'boolean') return false;
         v.look.setGhostCube(s.ghostRest);
+        return true;
+      },
+    },
+    {
+      // Whole model leaves it as it is, like the cube
+      name: 'grid',
+      save: () => ({ grid: v.grid.get() }),
+      set(s) {
+        if (typeof s.grid !== 'boolean') return false;
+        v.grid.set(s.grid);
         return true;
       },
     },

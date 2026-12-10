@@ -211,6 +211,75 @@ test('two files: both load, each element knows its file, the second sits 10 m ea
   await page.close();
 });
 
+test('two files: a long title stays inside the header, whole when opened; Hide and Isolate ▼ offer Same file', async () => {
+  const east = glbWith((x) => { x.sharedCoordinates.origin[0] += 10; x.document = 'East copy'; });
+  const names = { version: 1, models: [
+    { key: 'm1', name: '1.0 CUT 7 + 2.0 EMBANKMENT 6 + 2.1 APPROACH EMBANKMENTS (Underpass 6+439) west' },
+    { key: 'm2', name: '3.0 CUT 8 + 4.0 EMBANKMENT 7.0 + 4.1 EMBANKMENT 7.1 + 5.0 EMBANKMENT 8.0 east' }] };
+  const { page, errors } = await open(twoModelPage('two-models-long-names.html', east, names));
+  const full = `${names.models[0].name} + ${names.models[1].name}`;
+  assert.equal(await page.textContent('#doc-title'), full);
+  assert.equal(await page.getAttribute('#doc-title', 'title'), full, 'the whole name on hover');
+  const title = () => page.evaluate(() => {
+    const head = document.querySelector('#head').getBoundingClientRect();
+    const h1 = document.querySelector('#doc-title'), t = h1.getBoundingClientRect();
+    const fit = document.querySelector('#fit').getBoundingClientRect();
+    return { inside: t.left >= head.left && t.right <= head.right && fit.right <= head.right, height: t.height, cut: h1.scrollWidth > h1.clientWidth };
+  });
+  // opened (wide screens at first): the whole name, wrapped
+  let t = await title();
+  assert.ok(t.inside, 'opened: inside the header');
+  assert.ok(t.height > 40 && !t.cut, `opened: wrapped, nothing cut (${t.height}px)`);
+  // folded: one line, cut off inside the card
+  await page.click('#head-toggle');
+  t = await title();
+  assert.ok(t.inside, 'folded: inside the header');
+  assert.ok(t.height < 40 && t.cut, `folded: one line, cut off (${t.height}px)`);
+
+  // one element of the first file, picked from the filter's list
+  const all = await els(page);
+  const pickFromList = async (i) => {
+    await page.click('#tb-filter');
+    await page.fill('#f-search', String(all[3].id));
+    await page.locator('#f-search').press('Enter');
+    await page.click(`#f-list button[data-i="${i}"]`);
+    await page.fill('#f-search', '');
+    await page.locator('#f-search').press('Enter');
+    await page.click('#f-close');
+  };
+  const shownBy = async () => (await els(page)).reduce((n, e) => { if (e.shown) n[e.model]++; return n; }, { m1: 0, m2: 0 });
+  await pickFromList(3);
+  await page.click('#pick .pk-more[data-act="isolate"]');
+  assert.equal(await page.textContent('#pk-menu [data-scope="file"]'), 'Same file305');
+  assert.equal(await page.getAttribute('#pk-menu [data-scope="file"]', 'title'), `Isolate: ${names.models[0].name}`);
+  await page.click('#pk-menu [data-scope="file"]');
+  assert.deepEqual(await shownBy(), { m1: 305, m2: 0 }, 'Isolate: only the first file');
+  assert.deepEqual((await page.evaluate(() => window.viewer.state())).selection, [all[3].id], 'still selected');
+  await page.click('#vis-undo');
+  assert.deepEqual(await shownBy(), { m1: 305, m2: 305 });
+  // its copy in the second file: Hide ▼ Same file hides that file only
+  await pickFromList(308);
+  await page.click('#pick .pk-more[data-act="hide"]');
+  assert.equal(await page.getAttribute('#pk-menu [data-scope="file"]', 'title'), `Hide: ${names.models[1].name}`);
+  await page.click('#pk-menu [data-scope="file"]');
+  assert.deepEqual(await shownBy(), { m1: 305, m2: 0 }, 'Hide: the second file');
+  await page.click('#vis-all');
+  // both files selected: Same file counts all of them, naming none
+  await pickFromList(3);
+  await page.click('#tb-filter');
+  await page.fill('#f-search', String(all[3].id));
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-list button[data-i="308"]', { modifiers: ['Control'] });
+  await page.fill('#f-search', '');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  await page.click('#pick .pk-more[data-act="isolate"]');
+  assert.equal(await page.textContent('#pk-menu [data-scope="file"] .n'), '610');
+  assert.equal(await page.getAttribute('#pk-menu [data-scope="file"]', 'title'), 'Isolate');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('two files: one turned by its survey map is drawn turned, and explodes in the scene\'s directions', async () => {
   // the copy's survey map turns it 90° about the survey origin of the first one
   const turnedCopy = glbWith((x) => { x.sharedCoordinates = { ...x.sharedCoordinates, basisX: [0, 1, 0], basisY: [-1, 0, 0] }; });

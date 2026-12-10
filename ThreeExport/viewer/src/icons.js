@@ -16,6 +16,10 @@ export const ICONS = {
   measure: svg('<path d="m3.5 15.8 12.3-12.3 4.7 4.7L8.2 20.5z"/><path d="m7.3 12 1.9 1.9M10.1 9.2l1.4 1.4M12.9 6.4l1.9 1.9"/>'),
   // a table with a header row
   table: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/>'),
+  // a floppy disk: save the page
+  save: svg('<path d="M5.5 4h10.8L20 7.7v10.8a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4z"/><path d="M8 4v4.5h7V4M7.5 20v-6h9v6"/>'),
+  // a floor grid seen in perspective
+  grid: svg('<path d="M8 6h8l5 13H3z"/><path d="M6.3 10.5h11.4M4.7 14.5h14.6M10.7 6 9 19M13.3 6 15 19"/>'),
   download: svg('<path d="M12 4v11m0 0-4.5-4.5M12 15l4.5-4.5M5 19h14"/>'),
   // corners of a frame: fit to view
   fit: svg('<path d="M4 9V5.5A1.5 1.5 0 0 1 5.5 4H9M15 4h3.5A1.5 1.5 0 0 1 20 5.5V9M20 15v3.5a1.5 1.5 0 0 1-1.5 1.5H15M9 20H5.5A1.5 1.5 0 0 1 4 18.5V15"/><circle cx="12" cy="12" r="2.2"/>'),

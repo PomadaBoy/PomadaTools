@@ -11,6 +11,9 @@ version, December 2026, opens IFC files and our exports together:
 - Save file with everything in it; PB Viewer as a web app with an offline copy
 - Replace a file with a newer version (December 9, 2026), and Undo / Put back for Remove
 - Several elements selected with Ctrl+click (December 10, 2026)
+- A grid button by Fit model, Save on the toolbar, Same file in Hide and Isolate, a long title
+  kept inside the header, and the Views and Cuts cards scrolling above the details sheet on
+  phones (December 10, 2026)
 
 Decided to come after IFC, in this order unless something more urgent turns up:
 
@@ -132,9 +135,6 @@ come from others: the viewer has to open those files themselves.
 
 - Selecting with a dragged rectangle, as in Revit: dragging turns the view now, so it needs a
   key held or a button (noted December 10, 2026).
-- On a phone, a saved page that opens with the Views card and something selected shows the card
-  over the top of the details sheet, hiding its × (seen December 10, 2026; also with one
-  selected before Ctrl+click).
 - Less memory, next steps (December 9, 2026: the .glb is kept gzipped and Ghosts need no copy,
   which took a 282 MB IFC from 694 to 433 MB):
   - The shapes used for clicking and measuring could share the drawn copy's memory (about

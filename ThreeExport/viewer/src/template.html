@@ -77,6 +77,8 @@
     left: calc(var(--gap) + env(safe-area-inset-left, 0px));
     max-width: min(520px, calc(100vw - 2 * var(--gap)));
     padding: 12px 16px; display: grid; gap: 3px;
+    /* one column no wider than the card: a long title (several files) stays inside it */
+    grid-template-columns: minmax(0, 1fr);
   }
   #head .row { display: flex; align-items: center; gap: 12px; }
   #head h1 {
@@ -86,6 +88,16 @@
   #head p { margin: 0; font-size: 12.5px; color: var(--muted); line-height: 1.45; font-variant-numeric: tabular-nums; }
   #head-more { display: grid; gap: 3px; }
   #head.collapsed h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* opened: the whole title, wrapped; a very long one scrolls */
+  #head:not(.collapsed) h1 { max-height: 30vh; overflow-y: auto; overflow-wrap: anywhere; }
+  /* the grid's button by Fit model: lit while the grid shows */
+  #grid-toggle {
+    flex: none; width: 30px; height: 26px; margin-right: -6px; padding: 0; display: grid; place-items: center;
+    border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--muted);
+  }
+  #grid-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  #grid-toggle:hover { border-color: var(--accent); color: var(--accent); }
+  #grid-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
   /* the chevron that folds the model information away */
   .disclose {
     border: 0; background: none; padding: 0; width: 26px; height: 26px; margin: 0 -6px 0 -8px; flex: none;
@@ -236,7 +248,10 @@
   .tool svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   /* phones: icons only; the names stay for screen readers and as tooltips */
   @media (max-width: 640px) {
-    .tool { position: relative; padding: 8px 9px; }
+    .tool { position: relative; padding: 8px 6px; }
+    /* a count or the colour dot sits on the icon's corner: nine tools on one row of a 360 px phone */
+    .tool .badge { position: absolute; top: 0; right: 0; padding: 0 4px; font-size: 10px; line-height: 14px; }
+    .tool .cdot { position: absolute; top: 3px; right: 3px; width: 8px; height: 8px; }
     .tool svg { width: 19px; height: 19px; }
     .tool .tl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   }
@@ -437,7 +452,7 @@
   #pk-menu button:hover, #pk-menu button:focus-visible { background: var(--well); }
   #pk-menu .n { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
   /* Cuts */
-  #views { flex: none; }
+  #views { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
   #v-add .field { flex: 1; min-width: 0; }
   #v-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
   #v-list li { display: flex; align-items: center; gap: 6px; min-width: 0; border-radius: 8px; padding: 2px 2px 2px 0; }
@@ -503,9 +518,9 @@
     border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
     font: 600 18px var(--font-display); color: var(--ink);
   }
-  #cuts { flex: none; }
+  #cuts { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
   #cuts .f-head .badge { margin-left: -2px; }
-  #cut-list { list-style: none; margin: 0; padding: 6px 10px 8px 14px; display: grid; gap: 6px; font-size: 12.5px; }
+  #cut-list { list-style: none; margin: 0; padding: 6px 10px 8px 14px; display: grid; gap: 6px; font-size: 12.5px; overflow-y: auto; min-height: 0; }
   #cut-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
   #cut-list .cl { font-weight: 600; white-space: nowrap; }
   #cut-list input[type="range"] { flex: 1; min-width: 60px; accent-color: #eb6834; }
@@ -646,6 +661,7 @@
   <div class="row">
     <button id="head-toggle" class="disclose" type="button" aria-expanded="true" aria-controls="head-more" title="Show or hide the model information" data-icon="chevron"><span class="sr">Model information</span></button>
     <h1 id="doc-title">__TITLE__</h1>
+    <button id="grid-toggle" type="button" aria-pressed="true" data-icon="grid" title="Show or hide the grid"><span class="sr">Grid</span></button>
     <button id="fit" class="ghost" type="button" data-icon="fit" title="Fit the whole model in view (double-click)">Fit model</button>
   </div>
   <div id="head-more">
@@ -666,6 +682,7 @@
     <button id="tb-measure" class="tool" type="button" aria-expanded="false" aria-controls="measure" data-icon="measure" title="Measure distances and positions"><span class="tl">Measure</span></button>
     <button id="tb-qto" class="tool" type="button" aria-expanded="false" aria-controls="qto" data-icon="table" title="Quantity take-off: a table of counts and totals"><span class="tl">Quantities</span></button>
     <button id="tb-views" class="tool" type="button" aria-expanded="false" aria-controls="views" data-icon="bookmark" title="Views: save the view, filter, colours and cuts, and save the file with them"><span class="tl">Views</span><span id="tb-views-n" class="badge" hidden></span></button>
+    <button id="tb-save" class="tool" type="button" data-icon="save" title="Save a copy of this page that opens as you leave it now, with your views"><span class="tl">Save</span></button>
     <button id="tb-download" class="tool" type="button" data-icon="download" title="Download the 3D model as a .glb file" aria-label="Download .glb"><span class="tl">.glb</span></button>
   </div>
   <div id="vis" class="card" hidden>

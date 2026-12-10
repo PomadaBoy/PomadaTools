@@ -40,7 +40,7 @@ function scene() {
     measureObj: new FakeMeasure(), measuresShown: 0,
     qto: { spec: { groupBy: ['category'], columns: [{ name: 'Count' }], itemize: false, sort: null }, scope: 'visible' }, qtoOpen: false,
     axes: { items: [{ key: 'm2:Road', rec: models[1], on: true }] },
-    selected: [], fitted: 0, flown: 0, draws: [], order: [],
+    selected: [], fitted: 0, flown: 0, draws: [], order: [], grid: true,
   };
   const features = viewFeatures({
     camera, controls, explode: live.explode, filter: live.filter, facets: FACETS, look, colour: live.colour,
@@ -49,6 +49,7 @@ function scene() {
     resultMode: { get: () => live.mode, set: (m) => { live.mode = m; } },
     pickedColours: { get: () => live.picked, set: (c) => { live.picked = { ...(c ?? {}) }; } },
     qtoOpen: { get: () => live.qtoOpen, set: (open) => { live.qtoOpen = open; } },
+    grid: { get: () => live.grid, set: (on) => { live.grid = on; } },
     selection: { get: () => live.selected, set: (list) => { live.selected = list; live.order.push(list.length ? 'select' : 'deselect'); } },
     fly: (p, t) => { camera.position.copy(p); controls.target.copy(t); live.flown++; live.order.push('fly'); },
     fitAll: () => { live.fitted++; live.order.push('fit'); },
@@ -69,6 +70,7 @@ function busy(sc) {
   live.filter.excluded.category.add('Walls');
   live.mode = 'hide';
   live.look.setGhostCube(true);
+  live.grid = false;
   live.colour.field = 'Type'; live.colour.kind = 'values'; live.picked = { 'B 30': '#ff0000' };
   live.look.hide([el(sc, 'm1/e0')]);
   live.look.leaveOut([el(sc, 'm2/e1')]);
@@ -91,12 +93,14 @@ test('every feature\'s state goes into a View and comes back the same, drawn onc
   busy(a);
   const s = a.view.capture();
   assert.deepEqual(Object.keys(s).sort(), ['axes', 'camera', 'colour', 'cuts', 'explode', 'files', 'filter', 'ghostRest',
-    'hidden', 'isolated', 'measures', 'off', 'qto', 'selected']);
+    'grid', 'hidden', 'isolated', 'measures', 'off', 'qto', 'selected']);
+  assert.equal(s.grid, false);
   const b = scene();
   b.view.apply(JSON.parse(JSON.stringify(s)), { animate: false });
   assert.deepEqual(b.view.capture(), s);
+  assert.equal(b.live.grid, false, 'the grid is hidden again');
   assert.equal(b.live.draws.length, 1, 'the scene is drawn once');
-  for (const name of ['filter', 'ghost', 'colour', 'look', 'cuts', 'explode', 'measures', 'qto', 'files', 'axes']) {
+  for (const name of ['filter', 'ghost', 'grid', 'colour', 'look', 'cuts', 'explode', 'measures', 'qto', 'files', 'axes']) {
     assert.ok(b.live.draws[0].includes(name), `${name} is drawn`);
   }
   assert.equal(b.live.measuresShown, 1);
@@ -163,10 +167,11 @@ test('Whole model clears the filter, colours, hiding, cuts, explode, measurement
   assert.deepEqual(s.measures, []);
   assert.equal(s.selected, null);
   assert.equal(a.live.fitted, 1, 'the whole scene is fitted on the screen');
-  // left as they were: the Files' eyes, the axes, the Ghost cube, the filter's mode, the Quantities table
+  // left as they were: the Files' eyes, the axes, the Ghost cube, the grid, the filter's mode, the Quantities table
   assert.deepEqual(s.files.hidden, ['m2']);
   assert.deepEqual(s.axes.off, ['m2:Road']);
   assert.equal(s.ghostRest, true);
+  assert.equal(s.grid, false);
   assert.equal(s.filter.mode, 'hide');
   assert.deepEqual([s.qto.open, s.qto.scope], [true, 'all']);
 });
@@ -177,7 +182,7 @@ test('a View without a feature\'s keys leaves it as it is; one with no axes swit
   const before = a.view.capture();
   a.view.apply({ explode: { mode: 'centre', amount: 0 } });
   const s = a.view.capture();
-  for (const k of ['filter', 'ghostRest', 'colour', 'hidden', 'off', 'isolated', 'cuts', 'measures', 'qto', 'files', 'camera']) {
+  for (const k of ['filter', 'ghostRest', 'grid', 'colour', 'hidden', 'off', 'isolated', 'cuts', 'measures', 'qto', 'files', 'camera']) {
     assert.deepEqual(s[k], before[k], `${k} stays`);
   }
   assert.deepEqual(s.explode, { mode: 'centre', amount: 0 });

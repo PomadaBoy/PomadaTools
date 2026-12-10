@@ -472,6 +472,7 @@ function fillHeader(info, size) {
   const many = models.length > 1;
   const name = many ? models.map((r) => r.name).join(' + ') : (models[0]?.name ?? info.document ?? 'Revit model');
   $('#doc-title').textContent = name;
+  $('#doc-title').title = name;   // folded, a long one is cut off
   const counts = {};
   for (const e of elements) counts[e.d.category] = (counts[e.d.category] ?? 0) + 1;
   const m = (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
@@ -488,6 +489,7 @@ function fillHeader(info, size) {
 
 // grid colours follow the page theme (tokens in the template)
 let gridSpec = null;
+let gridOn = true;     // the grid's button by Fit model; views keep it
 function applyTheme() {
   if (!gridSpec) return;
   const css = getComputedStyle(document.documentElement);
@@ -498,12 +500,22 @@ function applyTheme() {
   grid.position.y = gridSpec.y;
   grid.material.transparent = true;
   grid.material.opacity = 0.85;
+  grid.visible = gridOn;
   overlay.add(grid);
   if (colour.scheme) refreshColourTheme();
   invalidate(2);
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+
+/** Shows or hides the grid: its button by Fit model, and views. */
+function showGrid(on) {
+  gridOn = !!on;
+  if (grid) grid.visible = gridOn;
+  $('#grid-toggle').setAttribute('aria-pressed', String(gridOn));
+  invalidate(2);
+}
+$('#grid-toggle').addEventListener('click', () => showGrid(!gridOn));
 
 // ---------- camera fit ----------
 /** Current bounds: for the model, the shown (not ghosted) elements where they are now. */
@@ -1269,15 +1281,16 @@ function renderVisibility() {
   $('#vis-undo').disabled = !v.undo;
 }
 
-/** Elements like e: the same element, type, family, category or level. */
+/** Elements like e: the same element, type, family, category, level or file (with several files). */
 const SCOPES = [
   { id: 'element', label: 'This element', like: (x, e) => x === e },
   { id: 'type', label: 'Same type', like: (x, e) => x.d.category === e.d.category && x.d.family === e.d.family && x.d.type === e.d.type },
   { id: 'family', label: 'Same family', like: (x, e) => x.d.category === e.d.category && x.d.family === e.d.family },
   { id: 'category', label: 'Same category', like: (x, e) => x.d.category === e.d.category },
   { id: 'level', label: 'Same level', like: (x, e) => !!e.d.level && x.d.level === e.d.level, when: (e) => !!e.d.level },
+  { id: 'file', label: 'Same file', like: (x, e) => x.model === e.model, when: () => models.length > 1 },
 ];
-/** The elements like any of list: the elements themselves, or what shares a type, family, category or level with one of them. */
+/** The elements like any of list: the elements themselves, or what shares a type, family, category, level or file with one of them. */
 function alike(list, scope) {
   if (scope === 'element') return [...list];
   const { like } = SCOPES.find((s) => s.id === scope);
@@ -1352,7 +1365,7 @@ function placePick() {
   pickBar.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px)`;
 }
 
-/** The menu of a ▼ button: the Selection, or what shares a type, family, category or level with it. */
+/** The menu of a ▼ button: the Selection, or what shares a type, family, category, level or file with it. */
 function openPickMenu(action, opener) {
   const list = selection.all;
   const verb = { hide: 'Hide', isolate: 'Isolate', cut: 'Cut' }[action];
@@ -1361,7 +1374,7 @@ function openPickMenu(action, opener) {
     : SCOPES.filter((s) => !s.when || list.some(s.when)).map((s) => {
       const n = alike(list, s.id).length;
       // the value named when they all share it
-      const values = new Set(list.map((e) => ({ type: e.d.type, family: e.d.family, category: e.d.category, level: e.d.level }[s.id])));
+      const values = new Set(list.map((e) => ({ type: e.d.type, family: e.d.family, category: e.d.category, level: e.d.level, file: e.model.name }[s.id])));
       const what = values.size === 1 ? [...values][0] : null;
       const label = s.id === 'element' && list.length > 1 ? 'These elements' : s.label;
       return `<button type="button" role="menuitem" data-scope="${s.id}" title="${esc(verb)}${what ? `: ${esc(what)}` : ''}">` +
@@ -2679,6 +2692,7 @@ const viewState = new ViewState(viewFeatures({
   measure: () => measure,
   measuresShown,
   qtoOpen: { get: () => !qtoEl.hidden, set: (open) => togglePanel($('#tb-qto'), qtoEl, open) },
+  grid: { get: () => gridOn, set: showGrid },
   // the current one last: it is current again when the view is shown
   selection: {
     get: () => (selection.current ? [...selection.all.filter((e) => e !== selection.current), selection.current] : []),
@@ -2734,6 +2748,7 @@ function renderViews() {
   else if (views.savedAt) note.textContent = `Saved at ${views.savedAt}. The file opens as you left it, with these views.`;
   else note.textContent = 'Save file writes a copy of this page that opens as you leave it now: the same view, filter, colours, cuts and measurements, with the views listed here.';
   $('#v-file').disabled = views.saving;
+  $('#tb-save').disabled = views.saving;
 }
 
 function saveView(name) {
@@ -2792,6 +2807,8 @@ async function saveWithViews() {
     $('#v-note').textContent = `Could not save the file: ${err?.message ?? err}`;
     views.saving = false;
     $('#v-file').disabled = false;
+    $('#tb-save').disabled = false;
+    togglePanel($('#tb-views'), $('#views'), true);   // where the note says why
     return;
   }
   views.saving = false;
@@ -2825,6 +2842,7 @@ function setupViews() {
   });
   $('#v-home').addEventListener('click', () => { views.current = -1; viewState.apply(viewState.home()); renderViews(); });
   $('#v-file').addEventListener('click', saveWithViews);
+  $('#tb-save').addEventListener('click', saveWithViews);
   $('#v-close').addEventListener('click', () => togglePanel($('#tb-views'), $('#views'), false));
   // the views live in the page until the file is saved
   window.addEventListener('beforeunload', (ev) => {
@@ -2832,7 +2850,7 @@ function setupViews() {
     ev.preventDefault();
     ev.returnValue = '';
   });
-  if (!pageSource) $('#v-file').hidden = true;
+  if (!pageSource) { $('#v-file').hidden = true; $('#tb-save').hidden = true; }
   renderViews();
   // the file opens as it was left, with its views listed
   if (saved?.start) viewState.apply(saved.start, { animate: false });
@@ -3735,6 +3753,7 @@ window.viewer = {
   state: () => ({
     explode: { mode: explode.mode, amount: explode.f, animating: !!explode.anim },
     filterActive: filterActive(filter), resultMode: filterMode(), ghostRest: look.ghostCube,
+    grid: !!grid?.visible,
     // the one picked last, and all of them in the order picked
     selected: selection.current ? selection.current.d.id : null,
     selection: selection.all.map((e) => e.d.id),

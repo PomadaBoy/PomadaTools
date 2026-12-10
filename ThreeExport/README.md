@@ -34,10 +34,11 @@ Colours come from the materials, not from view overrides.
 | **Files** | **Add file** (or drop files on the page): IFC files (.ifc), our exports (.html) and their .glb, one scene with all of them. Each file: show / hide, zoom to, **move and rotate** (typed metres and degrees; **Pick 1 point**: a point on this file, then the same point on another, moves it; **Pick 2 points**: two points on this file, then the same two on another, moves and rotates it), **Replace** with a newer version (any .ifc, .glb or .html: it keeps its place, move and eye, and views, hidden elements, the selection and measurements carry over to the elements still in it, matched by Element key; it asks first when fewer than half are found; a note says how many were kept, new and no longer there, with **Undo**, and **Back to the previous version** stays on the file until the page closes), remove (×: **Undo**, and a dimmed row to **Put back** the file as it was until the page closes; Save file writes only the files in the scene) |
 | **Tree** (in Files) | each file down to its elements: an IFC by its spatial structure (project, site, building, storey) then IFC class; an export by level (lowest first) then category. Ticks hide by hand (**Undo**, **Show all**); each row can **Isolate** or **Zoom to**; clicking an element in the model opens its branch; arrow keys move, open and close |
 | Click / tap | inspect an element: parameters, materials, **Copy** ID, **Zoom to**. <kbd>Ctrl</kbd>+click (on the model, in the filter's list or the model tree) adds an element or, when it is selected already, takes it out; <kbd>Shift</kbd>+click takes one out; Hide, Isolate, Cut, their keys and <kbd>F</kbd> then act on all of them, and a view keeps them. The details then list them with their total volume: click a name for its properties, × takes it out, **Copy IDs** copies their IDs for Revit's *Select by ID* (elements of linked models and IFC files are left out). On phones the details come up from the bottom: close them with ×, a swipe down on their top edge, or the phone's Back button |
-| ⌄ next to the title | folds the model information away (folded at first on phones) |
+| ⌄ next to the title | folds the model information away (folded at first on phones). Folded, a long title (several files) is cut off on one line, whole on hover; opened, it shows whole |
+| Grid (by **Fit model**) | shows or hides the grid; a view and Save file keep it |
 | Drag / right-drag / scroll | orbit / pan / zoom; double-click or **Fit model** fits the view |
 | <kbd>F</kbd> / <kbd>Esc</kbd> | fit the selection / clear it |
-| **Hide / Isolate** | the bar at the clicked element (in the inspect sheet on phones). ▼ offers this element, same type, family, category or level. **Undo** and **Show all** appear under the tools |
+| **Hide / Isolate** | the bar at the clicked element (in the inspect sheet on phones). ▼ offers this element, same type, family, category or level, and with several files **Same file**. **Undo** and **Show all** appear under the tools |
 | Cube under the tools | shows while a filter, a colour or Isolate is on. Pressed, what they leave out (outside the filter, isolated away, an unticked legend row, no value for the coloured parameter) stays as a faint transparent ghost instead of disappearing; ghosts cannot be clicked. **Hide** still hides. Remembered in the browser |
 | <kbd>H</kbd><kbd>H</kbd> <kbd>H</kbd><kbd>I</kbd> <kbd>H</kbd><kbd>C</kbd> <kbd>I</kbd><kbd>C</kbd> <kbd>H</kbd><kbd>R</kbd> | Revit's keys: hide / isolate the element, hide / isolate its category, show all. <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes |
 | **Cut** (same bar) | **Add cut**: a section plane on the clicked face, keeping what is behind it. **Box cut**: a section box around the element, turned about the vertical to fit it in plan (a skewed beam, wall or deck; a column or round pier keeps a box square to the axes). Drag the orange arrows to move a plane or resize the box, the round arrow on its top corner to turn it in whole degrees; the **Cuts** card under the tools has a slider, **Flip**, the box's turn in degrees (anticlockwise seen from above), **Zoom to** and **Remove** |
@@ -48,7 +49,7 @@ Colours come from the materials, not from view overrides.
 | **Colour** | colour by any parameter, with a legend: each value, or a number range. Click a colour in the legend to pick your own: **Palette** (72 print-ink colours, one click) or **Custom** (the browser's full colour picker, or a Hex or RGB code); **Reset colours** goes back to the viewer's. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
 | **Quantities** | a take-off table along the bottom: elements grouped by any parameters (Category and Type to start), a **Count** and the totals of any parameters (**Sum**, Average, Min or Max), **+ Formula** columns such as `[Volume] * 2400`, **Every element** for one row per element. Counts the elements **Shown** (filter, hide and isolate apply) or **All**. Click a header to sort, a row to highlight and zoom to its elements, the row's buttons to isolate or hide them. **Excel** (.xlsx) and **CSV** download the table. Drag the top edge to resize |
 | **Copy filtered IDs** | comma-separated IDs for Revit's *Select by ID* (elements of linked models are left out) |
-| **Views** | **Save view** keeps what is shown now under a name: the camera, Explode, the filter, the cube, Colour by, hide and isolate, cuts and the section box, measurements, the selected element and the Quantities table. Click a view to go back to it; **Update** replaces it with what is shown now; **Whole model** clears everything but the files and axes switched off, which stay off. **Save file** writes a copy of the page with the views in it, which opens as you leave it now: send that file and whoever opens it sees the same. Chrome and Edge ask where to save it (pick the same file to replace it); other browsers download it. Views not saved in the file yet are lost when the page is closed: the browser asks first |
+| **Views** | **Save view** keeps what is shown now under a name: the camera, Explode, the filter, the cube, the grid, Colour by, hide and isolate, cuts and the section box, measurements, the selected element and the Quantities table. Click a view to go back to it; **Update** replaces it with what is shown now; **Whole model** clears everything but the files and axes switched off, which stay off. **Save file** (also **Save** on the toolbar) writes a copy of the page with the views in it, which opens as you leave it now: send that file and whoever opens it sees the same. Chrome and Edge ask where to save it (pick the same file to replace it); other browsers download it. Views not saved in the file yet are lost when the page is closed: the browser asks first |
 | **Download .glb** | the 3D model as glTF binary, for Blender and other tools |
 
 Numeric rules read the number at the start of a value, so `Volume > 8` matches
@@ -253,7 +254,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   page's view with one; the inspect panel's list with the total volume, × and Copy IDs), measuring (corner snapping, exploded model, laser hits on element faces), quantities (exact
   totals, the filter, columns, grouping, sorting, rows that isolate or hide, formulas, the
   Excel and CSV downloads, remembered setup, resizing), the layout on desktop and phone (icons,
-  folding model information, closing the details sheet with ×, a swipe and Back), drawing only
+  folding model information, closing the details sheet with ×, a swipe and Back, a page opening
+  on a phone with the Views card and a selection), the grid's button (a view and Save keeping
+  it), drawing only
   on changes, views (saved, shown again, Whole model, Update, Delete) and Save file (the copy
   opens as it was left with its views, saving that copy again keeps them, the .glb inside is
   byte for byte the same), the batches following selection / hide / ghost (a Ghost plain grey whatever its colour),
@@ -262,7 +265,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/models.test.mjs`: placing files by survey or their own coordinates (millions of
   metres out and turned, to well under a micrometre), two files in one page (filter, colour,
   explode, Save file and reopen, each file's .glb), Add file (.glb, .html, a drop), the File
-  facet, hide, typed and two-point moves, a view and Whole model drawn in one pass, one Click mode at a time (Measure and Pick points), removing a file with its saved views kept right, Undo and
+  facet, hide, Hide and Isolate of the Same file, a long title inside the header, typed and two-point moves, a view and Whole model drawn in one pass, one Click mode at a time (Measure and Pick points), removing a file with its saved views kept right, Undo and
   Put back bringing it back as it was, and replacing a file with a newer version (kept, new and
   gone elements, what carries over, the question when most are gone, Undo).
 - `viewer/test/ifc.test.mjs`: IFC units and values, survey coordinates, the .glb writer, and
@@ -295,7 +298,7 @@ A page saved with **Save file** has its views in front of the model, in
 `<script id="rte-views" type="application/json">`: `{ version: 2, savedAt, start, views: [{ name,
 state }] }`, where `start` is the state the page opens with. A state holds the camera
 (position and target, viewer metres), explode, the filter (search, rules, unticked checkboxes,
-mode), the cube, colour by (parameter, kind, picked colours as value -> #rrggbb), hidden / legend-unticked / isolated elements, the cuts (planes, the box in its own frame and its turn),
+mode), the cube, the grid, colour by (parameter, kind, picked colours as value -> #rrggbb), hidden / legend-unticked / isolated elements, the cuts (planes, the box in its own frame and its turn),
 measurements (points as `{ k, p }`: element + point as built), the selected elements (one Element
 key, or a list of them when several are selected, the one picked last at the end) and the
 Quantities table. The model in a saved page is the same .glb, packed again.
