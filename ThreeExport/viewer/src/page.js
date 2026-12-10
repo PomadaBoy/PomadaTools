@@ -9,6 +9,7 @@
 //
 //   <script id="rte-views" type="application/json">{ version, savedAt, start, views }</script>
 //   <script id="pb-models" type="application/json">{ version, scene, models: [{ key, name, move, visible }] }</script>
+//   <script id="pb-params" type="application/json">{ version, defs, values }</script>   Own parameters (ownparams.js)
 //   <script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64" data-key="m1">…</script>
 //   <script data-model type="application/octet-stream" data-encoding="gzip-base64" data-key="m2">…</script>
 //
@@ -29,20 +30,24 @@ export const viewsTag = (data) => `<script id="rte-views" type="application/json
 /** The files' block (names, placement, scene frame), as an element's HTML. */
 export const modelsTag = (meta) => `<script id="pb-models" type="application/json">${jsonForScript(meta)}</script>`;
 
+/** The Own parameters' block, as an element's HTML. */
+export const paramsTag = (data) => `<script id="pb-params" type="application/json">${jsonForScript(data)}</script>`;
+
 /**
  * The page's source with the saved views and the models put back where the first model was.
  * source: the page without them (MARK where the models were); models: the gzipped .glb as
- * base64 (one model), or [{ base64, key }] in scene order. opts: { mark, meta } (meta: the
- * files' block), or the mark alone. Returns Blob parts, so the models' text is not copied into
+ * base64 (one model), or [{ base64, key }] in scene order. opts: { mark, meta, params } (meta:
+ * the files' block; params: the Own parameters' block, or null), or the mark alone. Returns Blob parts, so the models' text is not copied into
  * one more big string.
  */
 export function pageParts(source, data, models, opts = {}) {
-  const { mark = MARK, meta = null } = typeof opts === 'string' ? { mark: opts } : opts;
+  const { mark = MARK, meta = null, params = null } = typeof opts === 'string' ? { mark: opts } : opts;
   const at = source.indexOf(mark);
   if (at < 0) throw new Error('the page has no place for the model');
   const list = typeof models === 'string' ? [{ base64: models }] : models;
   const parts = [source.slice(0, at), viewsTag(data)];
   if (meta) parts.push(modelsTag(meta));
+  if (params) parts.push(paramsTag(params));
   list.forEach((m, i) => {
     const key = m.key ? ` data-key="${String(m.key).replace(/[^\w-]/g, '')}"` : '';
     parts.push(`<script${i === 0 ? ' id="model-glb"' : ' data-model'} type="application/octet-stream" data-encoding="gzip-base64"${key}>`,
@@ -68,6 +73,9 @@ export const savedViews = takeBlock('rte-views');
 
 /** The files' block of this page (scene frame, names, moves), or null for a plain export. */
 export const savedModels = takeBlock('pb-models');
+
+/** The Own parameters saved in this file, or null. */
+export const savedParams = takeBlock('pb-params');
 
 /** The page's model elements, in scene order: the first is #model-glb. */
 export const modelTags = () => (typeof document === 'undefined' ? []

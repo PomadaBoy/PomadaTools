@@ -2,7 +2,12 @@
 // reads, Undo, and Save file's block.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OwnParams, parseValue, valueText, formatNumber } from '../src/ownparams.js';
+import { OwnParams, parseValue, valueText, formatNumber, renameIn } from '../src/ownparams.js';
+import { emptyFilter, matches, searchText, fieldValue } from '../src/filter.js';
+import { colourScheme, valueKey } from '../src/colour.js';
+import { buildQto, VARIES } from '../src/qto.js';
+import { pageParts } from '../src/page.js';
+import { Look } from '../src/look.js';
 
 const num = (unit = '') => ({ name: 'Pour', kind: 'number', unit });
 const list = (...values) => ({ name: 'Status', kind: 'list', list: values });
@@ -197,4 +202,105 @@ test('a damaged or hand-edited block: what makes sense is kept, the rest left ou
   assert.deepEqual(p.def('Status').list, ['Poured', 'Checked'], 'a saved value missing from its list joins it');
   assert.deepEqual(p.row('m1/b'), {});
   assert.equal(new OwnParams('nonsense').save(), null);
+});
+
+// ---------- like any parameter: Filter, Colour by, Quantities ----------
+/** Three walls of one file with own values, as the viewer has them: each Element's data carries its row. */
+function walls() {
+  const p = new OwnParams();
+  p.define({ name: 'Pour', kind: 'number', unit: 'm³' });
+  p.define({ name: 'Status', kind: 'list', list: ['Planned', 'Poured', 'Checked'] });
+  p.define({ name: 'Poured on', kind: 'date' });
+  p.define({ name: 'Done', kind: 'yesno' });
+  const ds = ['a', 'b', 'c'].map((k, i) => ({ id: 100 + i, category: 'Walls', type: 'Zid 25', params: { Mark: `W${i}` }, own: p.row(`m1/${k}`) }));
+  p.set(['m1/a', 'm1/b'], 'Pour', 2.5);
+  p.set(['m1/c'], 'Pour', 4);
+  p.set(['m1/a'], 'Status', 'Checked');
+  p.set(['m1/b', 'm1/c'], 'Status', 'Poured');
+  p.set(['m1/a'], 'Poured on', '2026-12-01');
+  p.set(['m1/b'], 'Poured on', '2026-12-10');
+  p.set(['m1/c'], 'Poured on', '2027-01-05');
+  p.set(['m1/a', 'm1/c'], 'Done', true);
+  return { p, ds };
+}
+const ruleFilter = (...rules) => ({ ...emptyFilter(), rules: rules.map(([name, op, value = '']) => ({ name, op, value })) });
+const ids = (ds, state) => ds.filter((d) => matches({ d }, state)).map((d) => d.id);
+
+test('Filter reads them like any parameter: rules, numbers with their unit, dates later and earlier, search', () => {
+  const { p, ds } = walls();
+  assert.equal(fieldValue(ds[0], 'Pour'), '2.5 m³');
+  assert.equal(fieldValue(ds[0], 'Mark'), 'W0', 'the file\'s own parameters as before');
+  assert.deepEqual(ids(ds, ruleFilter(['Status', 'eq', 'poured'])), [101, 102]);
+  assert.deepEqual(ids(ds, ruleFilter(['Pour', 'gt', '3'])), [102]);
+  assert.deepEqual(ids(ds, ruleFilter(['Done', 'eq', 'yes'])), [100, 102]);
+  assert.deepEqual(ids(ds, ruleFilter(['Done', 'hasnot'])), [101]);
+  assert.deepEqual(ids(ds, ruleFilter(['Poured on', 'ge', '2026-12-10'])), [101, 102], 'on or after');
+  assert.deepEqual(ids(ds, ruleFilter(['Poured on', 'lt', '10.12.2026'])), [100], 'before, written the local way');
+  assert.deepEqual(ids(ds, ruleFilter(['Poured on', 'eq', '5.1.2027'])), [102]);
+  // search finds own values; the viewer builds each Element's search text again when they change
+  assert.deepEqual(ds.filter((d) => matches({ d, text: searchText(d) }, { ...emptyFilter(), search: 'checked' })).map((d) => d.id), [100]);
+  p.set(['m1/b'], 'Status', 'Checked');
+  assert.deepEqual(ds.filter((d) => matches({ d, text: searchText(d) }, { ...emptyFilter(), search: 'checked' })).map((d) => d.id), [100, 101]);
+});
+
+test('Colour by: a list in its own order, yes / no, dates as a range from earliest to latest', () => {
+  const { p, ds } = walls();
+  const items = (name) => ds.map((d) => valueKey(fieldValue(d, name)));
+  const list = colourScheme(items('Status'), 'auto', 'en', { order: p.def('Status').list });
+  assert.deepEqual(list.entries.map((e) => [e.label, e.tone, e.count]), [['Poured', 's1', 2], ['Checked', 's2', 1]],
+    'the list\'s order, not the most common or the alphabet');
+  const plain = colourScheme(items('Status'), 'auto', 'en');
+  assert.deepEqual(plain.entries.map((e) => e.label), ['Checked', 'Poured']);
+  const yn = colourScheme(items('Done'), 'auto', 'en', { order: ['Yes', 'No'] });
+  assert.deepEqual(yn.entries.map((e) => e.label), ['Yes', '(none)']);
+  const dates = colourScheme(items('Poured on'), 'auto', 'en-GB', { dates: true });
+  assert.equal(dates.kind, 'range', 'three dates are already a range');
+  assert.deepEqual(dates.entries.map((e) => e.label), ['01/12/2026', '10/12/2026', '05/01/2027']);
+  assert.deepEqual(dates.entries.map((e) => e.tone), ['q1', 'q3', 'q4'], 'light to dark: earliest to latest');
+  assert.equal(dates.entryOf('2027-01-05'), 2);
+});
+
+test('Quantities: group by them, sum a number with its unit', () => {
+  const { ds } = walls();
+  const t = buildQto(ds, { groupBy: ['Status'], columns: [{ name: 'Pour' }, { name: 'Done' }] });
+  assert.deepEqual(t.head.map((h) => h.label), ['Status', 'Count', 'Pour (m³)', 'Done']);
+  const rows = t.rows.map((r) => [r.kind, ...r.cells.map((v) => (v === VARIES ? 'varies' : v))]);
+  assert.deepEqual(rows, [
+    ['group', 'Checked', 1, 2.5, 'Yes'],
+    ['group', 'Poured', 2, 6.5, 'Yes'],     // an empty value does not count as different
+    ['total', 'Total', 3, 9, 'Yes'],
+  ]);
+});
+
+test('renameIn: the filter, Colour by and the Quantities table (formulas too) follow a new name', () => {
+  const state = {
+    filter: { rules: [{ name: 'status', op: 'eq', value: 'Poured' }, { name: 'Mark', op: 'has', value: '' }] },
+    colour: { field: 'Status', kind: 'auto' },
+    qto: { spec: { groupBy: ['Category', 'Status'], columns: [{ name: 'Status' }, { name: 'Twice', formula: '[Status] * 2 + [ Status ] + [Statuses]' }] } },
+  };
+  assert.equal(renameIn(state, 'Status', 'State'), true);
+  assert.deepEqual(state.filter.rules.map((r) => r.name), ['State', 'Mark']);
+  assert.equal(state.colour.field, 'State');
+  assert.deepEqual(state.qto.spec.groupBy, ['Category', 'State']);
+  assert.deepEqual(state.qto.spec.columns, [{ name: 'State' }, { name: 'Twice', formula: '[State] * 2 + [State] + [Statuses]' }]);
+  assert.equal(renameIn(state, 'Status', 'State'), false, 'nothing left to rename');
+  assert.equal(renameIn({}, 'a', 'b'), false, 'a View without these');
+});
+
+test('Save file writes the block after the views; the Look tells the viewer of each step to undo', () => {
+  const parts = pageParts('<html><!--m--></html>', { version: 2 }, 'H4sI', { mark: '<!--m-->', params: { version: 1, defs: [], values: { 'm1/a': { Note: '</script>' } } } });
+  const html = parts.join('');
+  assert.match(html, /<script id="rte-views"[^>]*>.*<\/script><script id="pb-params" type="application\/json">\{"version":1/);
+  assert.ok(!html.includes('"</script>"'), 'a value cannot end the element');
+  assert.ok(!pageParts('<html><!--m--></html>', {}, 'H4sI', { mark: '<!--m-->' }).join('').includes('pb-params'), 'none: no block');
+
+  const es = [{ meshes: [] }, { meshes: [] }];
+  const look = new Look(es);
+  let steps = 0;
+  look.onStep = () => { steps++; };
+  look.hide([es[0]]);
+  look.isolate([es[1]]);
+  assert.equal(steps, 2);
+  look.undo();
+  assert.equal(steps, 2, 'taking a step back is not a new step');
 });

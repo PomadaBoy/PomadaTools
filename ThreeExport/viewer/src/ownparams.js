@@ -116,6 +116,30 @@ export function parseValue(def, input) {
   }
 }
 
+/**
+ * Renames a parameter in a set-up shaped like a View's state: the filter's rules, Colour by's
+ * parameter and the Quantities table (grouping, columns, [names] in formulas). The viewer's
+ * live set-up and each saved View have this shape. Names are compared without case. Returns
+ * whether anything changed.
+ */
+export function renameIn(state, from, to) {
+  const same = (n) => typeof n === 'string' && fold(n) === fold(from);
+  let changed = false;
+  for (const r of state?.filter?.rules ?? []) if (same(r.name)) { r.name = to; changed = true; }
+  if (state?.colour && same(state.colour.field)) { state.colour.field = to; changed = true; }
+  const spec = state?.qto?.spec;
+  if (spec) {
+    if (Array.isArray(spec.groupBy) && spec.groupBy.some(same)) { spec.groupBy = spec.groupBy.map((n) => (same(n) ? to : n)); changed = true; }
+    for (const c of Array.isArray(spec.columns) ? spec.columns : []) {
+      if (typeof c.formula === 'string') {
+        const f = c.formula.replace(/\[([^\]]+)\]/g, (m, n) => (same(n.trim()) ? `[${to}]` : m));
+        if (f !== c.formula) { c.formula = f; changed = true; }
+      } else if (same(c.name)) { c.name = to; changed = true; }
+    }
+  }
+  return changed;
+}
+
 /** A definition from saved or typed data, cleaned; null when it cannot be one. */
 function cleanDef(x) {
   if (!x || typeof x !== 'object') return null;

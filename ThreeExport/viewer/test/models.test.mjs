@@ -959,3 +959,40 @@ test('Replace: another model asks first; Back to the previous version; from a pa
   await single.page.close();
   assert.deepEqual(errors(), []);
 });
+
+test('Own parameters and files: a newer Version keeps the values by key, the note counts those left out; a file with the same name renames the own one', async () => {
+  const kept = oldKeys[3], gone = oldKeys[296];   // the newer version keeps the first and drops the 15 before its last 10 (renamed)
+  const html = fs.readFileSync(pageWithViews('own-replace.html', { version: 2, start: {}, views: [] }), 'utf8');
+  const params = { version: 1, defs: [{ name: 'Status', kind: 'list', list: ['Poured'] }],
+    values: { [kept]: { Status: 'Poured' }, [gone]: { Status: 'Poured' } } };
+  const file = path.join(out, 'own-replace.html');
+  const at = html.indexOf('<script id="model-glb"');
+  fs.writeFileSync(file, html.slice(0, at) + `<script id="pb-params" type="application/json">${JSON.stringify(params)}</script>` + html.slice(at));
+  const { page, errors } = await open(file);
+  const ownBy = async (key) => (await els(page)).find((e) => e.key === key)?.own ?? null;
+  assert.deepEqual(await ownBy(kept), { Status: 'Poured' });
+  assert.deepEqual(await ownBy(gone), { Status: 'Poured' });
+
+  const v2 = path.join(out, 'Bridge v2.glb');
+  fs.writeFileSync(v2, newer);
+  await replaceWith(page, 'm1', v2);
+  await waitNote(page, 'Replaced');
+  assert.equal(await note(page), `Replaced “${docName}” with “Bridge v2”: 290 kept, 10 new, 15 no longer there (1 of them with own parameter values, which Save file leaves out). Undo`);
+  assert.deepEqual(await ownBy(kept), { Status: 'Poured' }, 'kept by key');
+  assert.equal(await ownBy(gone), null);
+  // back to the previous version: its values are there again
+  await page.click('#fl-note button.link');
+  await waitNote(page, 'Back to');
+  assert.deepEqual(await ownBy(gone), { Status: 'Poured' });
+
+  // a file that has a parameter "Status": the own one becomes "Status (own)"
+  const withStatus = path.join(out, 'With status.glb');
+  fs.writeFileSync(withStatus, glbEdited((json) => { elementNodes(json)[0].extras.params = { ...elementNodes(json)[0].extras.params, Status: 'Approved' }; }));
+  await page.setInputFiles('#fl-input', [withStatus]);
+  await waitNote(page, 'Added');
+  assert.match(await note(page), /A file has a parameter “Status”: your own one is now “Status \(own\)”\./);
+  assert.deepEqual((await page.evaluate(() => window.viewer.ownDefs())).map((d) => d.name), ['Status (own)']);
+  assert.deepEqual(await ownBy(kept), { 'Status (own)': 'Poured' });
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

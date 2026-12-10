@@ -83,8 +83,12 @@ export function parseNumber(v) {
 const isPlainNumber = (s) => /^\s*[-+−]?(?:\d+(?:[.,]\d+)?|[.,]\d+)\s*$/.test(String(s));
 const lower = (v) => String(v).trim().toLocaleLowerCase();
 
-/** Value of a parameter or field: instance parameters, then type parameters, then FIELDS. */
+/**
+ * Value of a parameter or field: Own parameters (d.own, the texts ownparams.js keeps; their
+ * names are never a file's), instance parameters, then type parameters, then FIELDS.
+ */
 export function fieldValue(d, name) {
+  if (d.own && Object.prototype.hasOwnProperty.call(d.own, name)) return d.own[name];
   if (d.params && Object.prototype.hasOwnProperty.call(d.params, name)) return d.params[name];
   if (d.typeParams && Object.prototype.hasOwnProperty.call(d.typeParams, name)) return d.typeParams[name];
   const f = FIELDS[name];
@@ -93,12 +97,24 @@ export function fieldValue(d, name) {
 
 const hasValue = (v) => v != null && String(v).trim() !== '';
 
+/** A date written as 2026-12-10 or 10.12.2026 as "2026-12-10" (compared as text), else null. */
+export function dateKey(v) {
+  if (v == null) return null;
+  const s = String(v).trim();
+  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) return s;
+  m = s.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?$/);
+  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
+}
+
 function testOne(v, op, value) {
   switch (op) {
     case 'has': return hasValue(v);
     case 'eq': {
       if (!hasValue(v)) return false;
       if (lower(v) === lower(value)) return true;
+      const dv = dateKey(v), dw = dateKey(value);
+      if (dv && dw) return dv === dw;
       // "8.53" equals "8.53 m³", "1.5" equals "1,5"
       if (isPlainNumber(value)) {
         const a = parseNumber(v), b = parseNumber(value);
@@ -109,6 +125,15 @@ function testOne(v, op, value) {
     case 'contains': return hasValue(v) && lower(v).includes(lower(value));
     case 'begins': return hasValue(v) && lower(v).startsWith(lower(value));
     default: {
+      // dates: later and earlier
+      const dv = dateKey(v), dw = dateKey(value);
+      if (dv && dw) {
+        if (op === 'gt') return dv > dw;
+        if (op === 'ge') return dv >= dw;
+        if (op === 'lt') return dv < dw;
+        if (op === 'le') return dv <= dw;
+        return false;
+      }
       const a = parseNumber(v), b = parseNumber(value);
       if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
       if (op === 'gt') return a > b;
@@ -142,7 +167,7 @@ export function testRule(d, rule, resolveName = (n) => n) {
 
 /** Text the search box looks in: ID, names and every parameter value, lower case. */
 export function searchText(d) {
-  const parts = [d.id, d.category, d.family, d.type, d.level, d.mark, d.comments, d.link, ...(d.materials ?? [])];
+  const parts = [d.id, d.category, d.family, d.type, d.level, d.mark, d.comments, d.link, ...(d.materials ?? []), ...Object.values(d.own ?? {})];
   for (const v of Object.values(d.params ?? {})) parts.push(v);
   for (const v of Object.values(d.typeParams ?? {})) parts.push(v);
   return parts.filter((x) => x != null && x !== '').join('\n').toLocaleLowerCase();

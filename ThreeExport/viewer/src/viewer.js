@@ -23,7 +23,8 @@ import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
-import { savedViews, savedModels, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
+import { savedViews, savedModels, savedParams, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
+import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber } from './ownparams.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
@@ -292,7 +293,14 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
   });
   rec.count = elements.length - rec.first;
   const mine = elements.slice(rec.first);
-  elementKeys(rec.key, mine.map((e) => e.d)).forEach((k, n) => { mine[n].key = k; byKey.set(k, mine[n]); });
+  elementKeys(rec.key, mine.map((e) => e.d)).forEach((k, n) => {
+    const e = mine[n];
+    e.key = k;
+    byKey.set(k, e);
+    // its Own parameters (ownparams.js): an Element of a newer Version has the values of the one it replaces
+    e.d.own = ownParams.row(k);
+    if (Object.keys(e.d.own).length) e.text = searchText(e.d);
+  });
   const meshes = [];
   root.traverse((o) => { if (o.isMesh) meshes.push(o); });
   batches ??= new Batches(scene);
@@ -822,7 +830,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.target.closest?.('input, textarea, select')) return;
   const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
   if (ev.ctrlKey || ev.metaKey || ev.altKey) {
-    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && k === 'z' && model) { ev.preventDefault(); undoVisibility(); }
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && k === 'z' && model) { ev.preventDefault(); undoLast(); }
     return;
   }
   if (chord && performance.now() - chord.t < 1500) {
@@ -936,6 +944,7 @@ function showPanel(obj) {
     ? (d.materials ?? []).map((m) => `<li data-f="Material" data-v="${esc(m)}"><span class="val">${esc(m)}</span>${ACTS}</li>`).join('')
     : swatches(obj);
   const several = selection.size > 1 ? selectionList() : '';
+  ownBeforePanel();
   panel.innerHTML = `
     <header class="p-head">
       <div class="p-grip" aria-hidden="true"></div>
@@ -951,6 +960,7 @@ function showPanel(obj) {
       <button id="zoom" class="ghost" type="button">${ICONS.zoom}<span>Zoom to</span></button>
     </div>
     ${SHEET_ACTIONS}
+    ${ownGroup()}
     <table class="key">${rows.map((r) => propRow(...r)).join('')}</table>
     ${materials ? `<h3>Materials</h3><ul class="mats">${materials}</ul>` : ''}
     ${ifc ? setFolds(d.params) + setFolds(d.typeParams, 'Type: ') : `
@@ -959,6 +969,7 @@ function showPanel(obj) {
     <p class="uid">${esc(ifc ? `${d.category} #${d.id}` : d.uniqueId)}</p>
     </div>`;
   panel.hidden = false;
+  ownShownKeys = selection.all.map((e) => e.key);
   sheetOpened();
   $('#close').onclick = () => select(null);
   $('#zoom').onclick = () => fit(obj);
@@ -977,7 +988,10 @@ function showPanel(obj) {
   };
 }
 function hidePanel() {
+  ownBeforePanel();
   panel.hidden = true;
+  ownMode = null;
+  ownShownKeys = [];
   panel.innerHTML = '';
   panel.style.transform = '';
   sheetClosed();
@@ -1067,6 +1081,43 @@ panel.addEventListener('click', async (ev) => {
   } else {
     filterOnValue(field, value);
   }
+});
+
+// Own parameters in the details panel: fields, + Add, Manage (ownparams.js)
+panel.addEventListener('keydown', (ev) => {
+  const t = ev.target;
+  if (t.matches?.('.own-in, .own-rename, .own-unit')) {
+    if (ev.key === 'Enter') { ev.preventDefault(); commitOwnInput(t); }
+    else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); t.value = t.dataset.orig ?? t.defaultValue; t.removeAttribute('aria-invalid'); t.blur(); }
+  }
+});
+panel.addEventListener('change', (ev) => {
+  const t = ev.target;
+  if (t.matches?.('.own-in, .own-rename, .own-unit, .own-values')) {
+    // typed text is taken when the field is left: the group is drawn again once focus has moved on
+    ownLater = !t.matches('select, [type="date"]');
+    try { commitOwnInput(t); } finally { ownLater = false; }
+  }
+  else if (t.matches?.('.own-add [name="kind"]')) {
+    const form = t.closest('form');
+    form.querySelector('[name="unit"]').hidden = t.value !== 'number';
+    form.querySelector('[name="list"]').hidden = t.value !== 'list';
+  }
+});
+panel.addEventListener('submit', (ev) => {
+  if (!ev.target.matches('.own-add')) return;
+  ev.preventDefault();
+  addOwn(ev.target);
+});
+panel.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-own-act]');
+  if (!b || !panel.contains(b)) return;
+  const act = b.dataset.ownAct;
+  if (act === 'add' || act === 'manage') { ownMode = act; renderOwn(); panel.querySelector(act === 'add' ? '.own-add [name="name"]' : '.own-rename')?.focus(); }
+  else if (act === 'cancel' || act === 'done') { ownMode = null; renderOwn(); }
+  else if (act === 'clear') setOwn(ownShownKeys, b.closest('tr[data-name]').dataset.name, null);
+  else if (act === 'delete') deleteOwn(b.closest('li[data-name]').dataset.name);
+  else if (b.closest('.own-note')) { const run = ownNoteRun; ownNoteRun = null; run?.(); }
 });
 
 /**
@@ -1244,8 +1295,291 @@ function revealElements(list) {
 function showAll() {
   if (look.showAll()) applyVisibility();
 }
+/** The visibility bar's Undo: the last Hide / Isolate step (Ctrl+Z takes back the last change of any kind). */
 function undoVisibility() {
+  const at = undoHistory.lastIndexOf(LOOK_STEP);
+  if (at >= 0) undoHistory.splice(at, 1);
   if (look.undo()) applyVisibility();
+}
+
+// ---------- one Undo history: Hide / Isolate (the Look's steps) and Own parameters ----------
+const LOOK_STEP = 'look';
+const undoHistory = [];
+look.onStep = () => { undoHistory.push(LOOK_STEP); if (undoHistory.length > 200) undoHistory.shift(); };
+/** Ctrl+Z: the last change, whichever it was. A Hide / Isolate step the Look has dropped is skipped. */
+function undoLast() {
+  while (undoHistory.length) {
+    const h = undoHistory.pop();
+    if (h === LOOK_STEP) { if (look.undo()) { applyVisibility(); return; } continue; }
+    undoOwn(h);
+    return;
+  }
+}
+
+// ---------- Own parameters (ownparams.js; CONTEXT.md, Own parameter) ----------
+// Made, filled in and managed in the details panel; Filter, Colour by and Quantities read them
+// from each Element's row like any parameter. Values are kept by Element key and saved by Save file.
+const ownParams = new OwnParams(savedParams);
+let ownMode = null;          // the group shows: null, its fields; 'add', the form for a new one; 'manage'
+let ownDirty = false;        // values or definitions changed since the page was opened or saved
+let fileNames = new Set();   // the files' parameter and field names, without case: never an own parameter's
+let ownRenamed = [];         // own parameters renamed because a file came with their name (for the files' note)
+let ownShownKeys = [];       // the Elements the group was drawn for: a value typed goes to them
+let ownNoteState = null;     // the line under the group: { text, error, label, act }
+let ownNoteRun = null;       // what its button does
+let ownLater = false;        // in a field's change on leaving it: draw the group once focus has moved
+let ownDrawing = false, ownTimer = 0;
+const foldName = (n) => String(n ?? '').trim().toLocaleLowerCase();
+const takenByFile = (name) => fileNames.has(foldName(name));
+
+/** The details panel's Own parameters group, for the Selection. */
+function ownGroup() {
+  const keys = selection.all.map((e) => e.key);
+  const defs = ownParams.defs;
+  const mode = ownMode === 'manage' && !defs.length ? null : ownMode;
+  let body;
+  if (mode === 'add') body = ownAddForm();
+  else if (mode === 'manage') body = ownManageList(defs);
+  else if (defs.length) body = `<table class="own-fields">${defs.map((def, i) => ownRow(def, i, keys)).join('')}</table>`;
+  else body = '<p class="note">Add parameters of your own, such as a status, a pour number or a date. Filter, Colour by and Quantities use them like any other.</p>';
+  const head = mode ? '' : '<button type="button" class="ghost" data-own-act="add">+ Add</button>' +
+    (defs.length ? '<button type="button" class="ghost" data-own-act="manage">Manage</button>' : '');
+  return `<section class="own" aria-label="Own parameters"><div class="own-head"><h3>Own parameters</h3>${head}</div>${body}` +
+    `${ownNoteHtml()}</section>`;
+}
+function ownNoteHtml() {
+  const n = ownNoteState;
+  return `<p class="own-note${n?.error ? ' error' : ''}" role="status">${n ? esc(n.text) : ''}` +
+    `${n?.label ? ` <button type="button" class="link" data-own-act="${n.act}">${esc(n.label)}</button>` : ''}</p>`;
+}
+
+/** One field: the value the selected elements share, or empty with "varies". */
+function ownRow(def, i, keys) {
+  const vals = keys.map((k) => ownParams.get(k, def.name));
+  const varies = vals.some((v) => v !== vals[0]);
+  const value = varies ? null : vals[0];
+  const set = vals.filter((v) => v != null).length;
+  const id = `own-${i}`;
+  const ph = varies ? ' placeholder="varies"' : '';
+  const text = (v) => esc(v == null ? '' : def.kind === 'number' ? formatNumber(v) : v);
+  let field;
+  if (def.kind === 'yesno') {
+    const now = value == null ? '' : value ? 'yes' : 'no';
+    field = `<select id="${id}" class="field own-in" data-orig="${now}"><option value="">${varies ? 'varies' : ''}</option>` +
+      `<option value="yes"${now === 'yes' ? ' selected' : ''}>Yes</option><option value="no"${now === 'no' ? ' selected' : ''}>No</option></select>`;
+  } else if (def.kind === 'date') {
+    field = `<input id="${id}" class="field own-in" type="date" value="${text(value)}" data-orig="${text(value)}">${varies ? '<span class="varies">varies</span>' : ''}`;
+  } else {
+    const list = def.kind === 'list' ? ` list="${id}-list"` : '';
+    const mode = def.kind === 'number' ? ' inputmode="decimal"' : '';
+    field = `<input id="${id}" class="field own-in"${list}${mode} autocomplete="off" value="${text(value)}" data-orig="${text(value)}"${ph}>` +
+      (def.kind === 'list' ? `<datalist id="${id}-list">${def.list.map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>` : '') +
+      (def.kind === 'number' && def.unit ? `<span class="unit">${esc(def.unit)}</span>` : '');
+  }
+  const clear = set ? `<button type="button" class="icon own-clear" data-own-act="clear" title="Clear" aria-label="Clear ${esc(def.name)}${keys.length > 1 ? ` on ${set} elements` : ''}">×</button>` : '';
+  return `<tr data-name="${esc(def.name)}"><th><label for="${id}">${esc(def.name)}</label></th><td><div class="own-f">${field}${clear}</div></td></tr>`;
+}
+
+const unitOptions = () => `<datalist id="own-units">${UNITS.filter(Boolean).map((u) => `<option value="${esc(u)}"></option>`).join('')}</datalist>`;
+
+function ownAddForm() {
+  return '<form class="own-add">' +
+    '<input id="own-new-name" class="field" name="name" placeholder="Name, e.g. Status" maxlength="60" autocomplete="off" aria-label="Name of the new parameter">' +
+    `<select id="own-new-kind" class="field" name="kind" aria-label="Kind">${KINDS.map((k) => `<option value="${k}">${KIND_LABELS[k]}</option>`).join('')}</select>` +
+    '<input class="field" name="unit" list="own-units" placeholder="Unit (optional), e.g. m³" maxlength="12" autocomplete="off" aria-label="Unit" hidden>' +
+    '<textarea class="field" name="list" rows="3" placeholder="Values, one per line" aria-label="Values, one per line" hidden></textarea>' +
+    `${unitOptions()}<div class="ctl-row"><button type="submit" class="ghost">Add</button>` +
+    '<button type="button" class="ghost" data-own-act="cancel">Cancel</button></div></form>';
+}
+
+function ownManageList(defs) {
+  return `<ul class="own-manage">${defs.map((def, i) => {
+    const n = ownParams.count(def.name);
+    const extra = def.kind === 'number'
+      ? `<input id="own-unit-${i}" class="field own-unit" list="own-units" value="${esc(def.unit ?? '')}" data-orig="${esc(def.unit ?? '')}" placeholder="Unit" maxlength="12" autocomplete="off" aria-label="Unit of ${esc(def.name)}">`
+      : def.kind === 'list'
+        ? `<textarea id="own-values-${i}" class="field own-values" rows="${Math.min(6, Math.max(2, def.list.length))}" aria-label="Values of ${esc(def.name)}, one per line">${esc(def.list.join('\n'))}</textarea>`
+        : '';
+    return `<li data-name="${esc(def.name)}"><div class="ctl-row">` +
+      `<input id="own-name-${i}" class="field own-rename" value="${esc(def.name)}" data-orig="${esc(def.name)}" maxlength="60" autocomplete="off" aria-label="Name of ${esc(def.name)}">` +
+      '<button type="button" class="ghost" data-own-act="delete">Delete</button></div>' +
+      `<span class="own-kind">${KIND_LABELS[def.kind]} · ${n} value${n === 1 ? '' : 's'}</span>${extra}</li>`;
+  }).join('')}</ul>${unitOptions()}<div class="ctl-row"><button type="button" class="ghost" data-own-act="done">Done</button></div>`;
+}
+
+/**
+ * Draws the group again where it is (the rest of the panel stays), focus where it was. Never
+ * inside another drawing: taking a focused field out makes it report a change.
+ */
+function renderOwn() {
+  if (ownLater) { clearTimeout(ownTimer); ownTimer = setTimeout(renderOwn, 0); return; }
+  clearTimeout(ownTimer);
+  const el = panel.querySelector('.own');
+  if (!el || ownDrawing) return;
+  const focused = el.contains(document.activeElement) ? document.activeElement.id : '';
+  ownDrawing = true;
+  try { el.outerHTML = ownGroup(); } finally { ownDrawing = false; }
+  if (focused) document.getElementById(focused)?.focus();
+}
+
+/** A field still being typed in, before the panel shows something else: its value goes to the elements it was shown for. */
+function ownBeforePanel() {
+  const a = document.activeElement;
+  if (a && panel.contains(a) && a.matches('.own-in, .own-rename, .own-unit, .own-values')) {
+    ownDrawing = true;   // the panel is about to be drawn anew: not the group alone
+    try { commitOwnInput(a); } finally { ownDrawing = false; }
+  }
+  if (selection.all.map((e) => e.key).join('\n') !== ownShownKeys.join('\n')) ownNoteState = null;
+}
+
+/**
+ * The line under the group: text, and a button { label, act (its data-own-act), run } when given;
+ * an error in red. The button works once.
+ */
+function ownNote(text, button = null, error = false) {
+  ownNoteState = { text, error, label: button?.label ?? '', act: button?.act ?? '' };
+  ownNoteRun = button?.run ?? null;
+  const el = panel.querySelector('.own-note');
+  if (el && !ownDrawing) el.outerHTML = ownNoteHtml();
+}
+
+/** A field, a name, a unit or a list in Manage was changed: takes it, or says why not. */
+function commitOwnInput(t) {
+  if (t.matches('.own-values')) {
+    const name = t.closest('li[data-name]').dataset.name;
+    const def = ownParams.def(name);
+    if (!def || t.value.split('\n').map((v) => v.trim()).filter(Boolean).join('\n') === def.list.join('\n')) return;
+    const r = ownParams.update(name, { list: t.value.split('\n') });
+    t.dataset.orig = t.value;
+    ownDone(r.step, null, true, r.cleared ? ` It was cleared on ${r.cleared} element${r.cleared === 1 ? '' : 's'}.` : '');
+    return;
+  }
+  if (t.value === t.dataset.orig) return;
+  if (t.matches('.own-unit')) {
+    const r = ownParams.update(t.closest('li[data-name]').dataset.name, { unit: t.value });
+    t.dataset.orig = t.value;
+    ownDone(r.step, null, true);
+    return;
+  }
+  if (t.matches('.own-rename')) {
+    const r = ownParams.rename(t.closest('li[data-name]').dataset.name, t.value, takenByFile);
+    if (r.error) { t.setAttribute('aria-invalid', 'true'); ownError(r, t); return; }
+    t.dataset.orig = t.value;
+    if (!r.step) return;
+    renameEverywhere(r.step.from, r.step.to);
+    ownDone(r.step, [], true);
+    return;
+  }
+  // a value
+  const name = t.closest('tr[data-name]')?.dataset.name;
+  const def = name && ownParams.def(name);
+  if (!def) return;
+  const keys = ownShownKeys;
+  const raw = def.kind === 'yesno' ? ({ yes: true, no: false }[t.value] ?? null) : t.value;
+  const r = ownParams.parse(name, raw);
+  if (r.add != null) {
+    t.dataset.orig = t.value;
+    ownNote(`“${r.add}” is not in the list of ${def.name}.`, { label: 'Add it', act: 'add-value', run: () => setOwn(keys, def.name, r.add) });
+    return;
+  }
+  if (r.error) { t.setAttribute('aria-invalid', 'true'); ownNote(`${def.name}: ${r.error}.`, null, true); return; }
+  t.dataset.orig = t.value;
+  setOwn(keys, def.name, r.value);
+}
+
+/** Says why a name cannot be taken, offering one that can. */
+function ownError(r, input) {
+  ownNote(`${r.error}.`, r.suggest ? { label: `Use “${r.suggest}”`, act: 'use-name', run: () => { input.value = r.suggest; input.focus(); } } : null, true);
+}
+
+function addOwn(form) {
+  const v = (n) => form.querySelector(`[name="${n}"]`).value;
+  const r = ownParams.define({ name: v('name'), kind: v('kind'), unit: v('unit'), list: v('list').split('\n') }, takenByFile);
+  if (r.error) { ownError(r, form.querySelector('[name="name"]')); return; }
+  ownMode = null;
+  ownDone(r.step, [], true);
+}
+
+function deleteOwn(name) {
+  const n = ownParams.count(name);
+  if (!window.confirm(n ? `Delete ${name} and its ${n} value${n === 1 ? '' : 's'}?` : `Delete ${name}?`)) return;
+  const r = ownParams.remove(name);
+  if (r.step) ownDone(r.step, null, true);
+}
+
+/** Sets a value (null clears it) on the Elements with keys. */
+function setOwn(keys, name, value) {
+  const step = ownParams.set(keys, name, value);
+  if (!step) { renderOwn(); return; }
+  ownDone(step, keys, step.added != null);
+}
+
+/** After a change: into the Undo history, everything that reads it drawn again, a note with Undo. */
+function ownDone(step, keys = null, defsChanged = false, more = '') {
+  if (!step) return;
+  undoHistory.push(step);
+  ownChanged(keys, defsChanged);
+  ownNote(`${step.text}.${more}`, { label: 'Undo', act: 'undo', run: () => {
+    const at = undoHistory.indexOf(step);
+    if (at >= 0) undoHistory.splice(at, 1);
+    undoOwn(step);
+  } });
+}
+
+/** Takes an own parameter change back. */
+function undoOwn(step) {
+  ownParams.undo(step);
+  if (step.kind === 'rename') renameEverywhere(step.to, step.from);
+  ownChanged(step.kind === 'values' ? step.before.map(([k]) => k) : null, step.kind !== 'values' || step.added != null);
+  ownNote(`Undone: ${step.text}.`);
+}
+
+/**
+ * Values or definitions changed: the search text of the Elements with keys (all: null), the
+ * names offered, what the filter matches, Colour by and Quantities, the group, the Save note.
+ */
+function ownChanged(keys = null, defsChanged = false) {
+  ownDirty = true;
+  for (const e of keys ? keys.map((k) => byKey.get(k)).filter(Boolean) : elements) e.text = searchText(e.d);
+  if (defsChanged) refreshFilterData();
+  if (filterActive(filter)) applyFilter();
+  if (colourField()) applyColour();
+  renderQtoSoon();
+  renderOwn();
+  renderViews();
+}
+
+/** A new name for an own parameter in what uses it: the filter, Colour by, Quantities, saved views. */
+function renameEverywhere(from, to) {
+  renameIn({ filter, colour, qto }, from, to);
+  for (const v of views.list) if (renameIn(v.state, from, to)) views.dirty = true;
+  const picked = Object.keys(customColours).find((k) => foldName(k) === foldName(from));
+  if (picked) { customColours[to] = customColours[picked]; delete customColours[picked]; rememberColours(); }
+  refreshFilterData();
+  renderRules();
+  $('#c-field').value = colour.field;
+  renderViews();
+}
+
+/** A file came with the name of an own parameter: the own one takes another name. Words for the files' note. */
+function resolveOwnClashes() {
+  for (const def of ownParams.defs) {
+    if (!takenByFile(def.name)) continue;
+    const { suggest } = ownParams.check(def.name, takenByFile, ownParams.def(def.name));
+    const r = ownParams.rename(def.name, suggest, takenByFile);
+    if (!r.step) continue;
+    renameEverywhere(r.step.from, r.step.to);
+    ownChanged([], true);
+    ownRenamed.push(`A file has a parameter “${r.step.from}”: your own one is now “${r.step.to}”.`);
+  }
+}
+const takeOwnRenamed = () => { const t = ownRenamed.join(' '); ownRenamed = []; return t; };
+
+/** For Colour by: a list's order, yes before no, dates as a range. */
+function ownColourOpts(name) {
+  const def = ownParams.def(name);
+  if (!def) return {};
+  return { order: def.kind === 'list' ? def.list : def.kind === 'yesno' ? ['Yes', 'No'] : null, dates: def.kind === 'date' };
 }
 
 function setGhostRest(on) {
@@ -1528,6 +1862,9 @@ function refreshFilterData() {
     for (const k of Object.keys(e.d.params ?? {})) names.add(k);
     for (const k of Object.keys(e.d.typeParams ?? {})) names.add(k);
   }
+  // an own parameter may not take a file's name (every field counts, shown here or not)
+  fileNames = new Set([...names, ...Object.keys(FIELDS)].map(foldName));
+  for (const def of ownParams.defs) names.add(def.name);
   const sorted = [...names].sort((a, b) => a.localeCompare(b));
   canonicalName.clear();
   for (const n of sorted) if (!canonicalName.has(n.toLocaleLowerCase())) canonicalName.set(n.toLocaleLowerCase(), n);
@@ -2021,7 +2358,7 @@ function colourElements() {
     const items = elements.map((e) => colour.byMesh
       ? [...new Set(e.meshes.map(meshMaterialName))]
       : valueKey(fieldValue(e.d, name)));
-    const s = colourScheme(items, colour.kind);
+    const s = colourScheme(items, colour.kind, undefined, ownColourOpts(name));
     colour.scheme = s;
     elements.forEach((e, i) => {
       if (colour.byMesh) {
@@ -2745,6 +3082,7 @@ function renderViews() {
   const note = $('#v-note');
   if (views.saving) note.textContent = 'Saving the file…';
   else if (views.dirty) note.textContent = 'These views are not in the file yet: Save file writes a copy of this page with them.';
+  else if (ownDirty) note.textContent = 'The own parameters\' values are not in the file yet: Save file writes a copy of this page with them.';
   else if (views.savedAt) note.textContent = `Saved at ${views.savedAt}. The file opens as you left it, with these views.`;
   else note.textContent = 'Save file writes a copy of this page that opens as you leave it now: the same view, filter, colours, cuts and measurements, with the views listed here.';
   $('#v-file').disabled = views.saving;
@@ -2792,7 +3130,9 @@ async function saveWithViews() {
     const list = [];
     for (const r of models) list.push({ key: r.key, base64: await base64Of(await r.packed) });
     const meta = modelsMeta();
-    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta }), { type: 'text/html' });
+    // own parameters: the values of the elements in the scene
+    const params = ownParams.save(byKey);
+    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params }), { type: 'text/html' });
     if (handle) {
       const w = await handle.createWritable();
       await w.write(blob);
@@ -2801,6 +3141,7 @@ async function saveWithViews() {
       saveFile(blob, name);
     }
     views.dirty = false;
+    ownDirty = false;
     views.savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   } catch (err) {
     console.error(err);
@@ -2846,7 +3187,7 @@ function setupViews() {
   $('#v-close').addEventListener('click', () => togglePanel($('#tb-views'), $('#views'), false));
   // the views live in the page until the file is saved
   window.addEventListener('beforeunload', (ev) => {
-    if (!views.dirty) return;
+    if (!views.dirty && !ownDirty) return;
     ev.preventDefault();
     ev.returnValue = '';
   });
@@ -3062,6 +3403,7 @@ function filesChanged(fresh = []) {
   model.updateMatrixWorld(true);
   sceneChanged();
   refreshFilterData();
+  resolveOwnClashes();
   rebuildTree();
   applyFilter();
   if (colour.field.trim()) applyColour();
@@ -3244,9 +3586,14 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null } = {
   filesChanged(elementsOf(next));
   const again = sel.map((k) => byKey.get(k)).filter((e) => e && look.of(e) === 'shown');
   if (selection.set(again)) selectionChanged();
-  const counts = `${kept} kept, ${now.length - kept} new, ${was.size - kept} no longer there`;
-  if (back) filesNote.textContent = `Back to “${name}”: ${counts}.`;
-  else noteWithUndo(`Replaced “${old.name}” with “${name}”: ${counts}.`, () => backToPrevious(next));
+  // own values on elements no longer there stay until the page closes (Back to the previous version), unsaved
+  const nowKeys = new Set(now);
+  const lost = ownParams.count(null, [...was].filter((k) => !nowKeys.has(k)));
+  const counts = `${kept} kept, ${now.length - kept} new, ${was.size - kept} no longer there` +
+    (lost ? ` (${lost} of them with own parameter values, which Save file leaves out)` : '');
+  const renamed = takeOwnRenamed();
+  if (back) filesNote.textContent = `Back to “${name}”: ${counts}.${renamed ? ` ${renamed}` : ''}`;
+  else noteWithUndo(`Replaced “${old.name}” with “${name}”: ${counts}.${renamed ? ` ${renamed}` : ''}`, () => backToPrevious(next));
 }
 
 /** Puts back the version a file replaced (what was done since goes with it, by key). */
@@ -3320,7 +3667,7 @@ async function addFiles(files) {
   }
   renderFiles();
   const ok = added.length ? `Added ${added.map((r) => `“${r.name}”`).join(', ')}.` : '';
-  filesNote.textContent = [ok, ...problems.map((p) => `Could not open ${p}.`)].filter(Boolean).join(' ');
+  filesNote.textContent = [ok, ...problems.map((p) => `Could not open ${p}.`), takeOwnRenamed()].filter(Boolean).join(' ');
 }
 
 /** Frames the given elements where they are drawn now. */
@@ -3744,6 +4091,7 @@ window.viewer = {
   },
   elements: () => elements.map((e) => ({
     id: e.d.id, key: e.key, model: e.model.key, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: look.of(e) !== 'hidden', ghost: look.of(e) === 'ghost',
+    own: { ...(e.d.own ?? {}) },
     position: e.obj.position.toArray(), original: e.orig.toArray(),
     tones: colour.scheme ? [...new Set(e.meshes.map((m) => (colour.byMesh ? meshTone.get(m) : e.tone)))] : null,
     // the colours drawn now (sRGB hex), one per mesh, before the Highlighted tint
@@ -3787,6 +4135,10 @@ window.viewer = {
   })) : []),
   /** The saved views (name, what they hold), the state as a view would save it, and the camera. */
   views: () => views.list.map((v) => ({ name: v.name, summary: viewState.describe(v.state) })),
+  /** The saved views' states, as kept. */
+  viewStates: () => JSON.parse(JSON.stringify(views.list.map((v) => v.state))),
+  /** The Own parameters' definitions. */
+  ownDefs: () => ownParams.defs,
   capture: () => JSON.parse(JSON.stringify(viewState.capture())),
   /** How many times the scene's Look was drawn (applyVisibility) since the page opened. */
   visibilityDraws: () => visibilityDraws,

@@ -42,6 +42,7 @@ export class Look {
     this._off = new Set();         // unticked in the colour legend
     this._isolated = null;         // when set, only these can show
     this._undo = [];
+    this.onStep = null;            // called for each step to undo (the viewer's one Undo history)
     this._looks = new Map();       // Element -> 'hidden' | 'ghost' | 'shown', from the last refresh()
     this._drawn = { visible: true, ghost: false, colour: null, highlighted: false };
   }
@@ -179,6 +180,7 @@ export class Look {
   _remember() {
     this._undo.push({ hidden: new Set(this._hidden), off: new Set(this._off), isolated: this._isolated && new Set(this._isolated) });
     if (this._undo.length > UNDO_STEPS) this._undo.shift();
+    this.onStep?.();
   }
 
   /**
