@@ -360,6 +360,12 @@ export class OwnParams {
         this._renameTo(def, step.from);
         return [step.to, step.from];
       }
+      case 'batch': {
+        // several changes as one (an import): the last first
+        const names = new Set();
+        for (const s of [...step.steps].reverse()) for (const n of this.undo(s)) names.add(n);
+        return [...names];
+      }
       case 'remove': {
         if (this.def(step.def.name)) return [];
         this._defs.splice(Math.min(step.at, this._defs.length), 0, copyDef(step.def));

@@ -237,7 +237,42 @@
   .own-note:empty { display: none; }
   .own-note.error { color: #c4361f; }
   /* phones: 16 px text, so a tap on a field does not zoom the page */
-  @media (pointer: coarse), (max-width: 640px) { .own .field { font-size: 16px; } }
+  #f-set { margin-left: auto; }
+  #f-set-form { display: grid; gap: 6px; padding: 8px 0 2px; }
+  #f-set-form .fs-line { flex-wrap: nowrap; }
+  #f-set-form #fs-param { width: auto; max-width: 45%; flex: none; }
+  #f-set-form .own-f { flex: 1; }
+  #f-set-form .link { justify-self: start; }
+  #own-import {
+    left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 6;
+    width: min(640px, calc(100vw - 16px)); max-height: min(82vh, 680px); display: flex; flex-direction: column; overflow: hidden;
+  }
+  #own-import .f-head #oi-file { color: var(--muted); font-size: 12.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-right: auto; }
+  #oi-body { padding: 10px 14px 12px; display: grid; gap: 8px; font-size: 13px; overflow-y: auto; min-height: 0; }
+  .oi-sum { margin: 0; }
+  .oi-scroll { overflow-x: auto; }
+  .oi-cols { width: 100%; border-collapse: collapse; }
+  .oi-cols th, .oi-cols td { text-align: left; padding: 4px 8px 4px 0; vertical-align: top; }
+  .oi-cols thead th { color: var(--muted); font-weight: 600; font-size: 12px; }
+  .oi-cols tbody th { font-weight: 500; overflow-wrap: anywhere; padding-top: 8px; }
+  .oi-cols .n { text-align: right; font-variant-numeric: tabular-nums; padding-top: 8px; }
+  .oi-f { display: grid; gap: 4px; min-width: 7em; }
+  .oi-f .field { padding: 3px 6px; }
+  .oi-why { color: var(--muted); font-size: 12px; display: block; padding-top: 4px; }
+  .oi-cols thead th { white-space: nowrap; }
+  .oi-vl { display: none; }
+  @media (max-width: 640px) {
+    /* a block for each column: its name and count, then where it goes, then its kind */
+    .oi-cols thead { display: none; }
+    .oi-cols, .oi-cols tbody { display: block; }
+    .oi-cols tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 8px; padding: 8px 0; border-top: 1px solid var(--line); }
+    .oi-cols tbody th, .oi-cols tbody td { padding: 0; border: 0; }
+    .oi-cols tbody td:nth-child(2), .oi-cols tbody td:nth-child(3) { grid-column: 1 / -1; }
+    .oi-cols tbody td.n { grid-column: 2; grid-row: 1; padding: 0; color: var(--muted); }
+    .oi-vl { display: inline; }
+    .oi-f { min-width: 0; }
+  }
+  @media (pointer: coarse), (max-width: 640px) { .own .field, #f-set-form .field, #own-import .field { font-size: 16px; } }
   .uid { margin: 14px 0 0; font: 10.5px var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }
 
   /* Tools column: under the header on the left; stops above the hint, never under the inspect panel. */
@@ -797,7 +832,12 @@
         </label>
       </div>
       <datalist id="f-names"></datalist>
-      <div class="res-head"><h3>Elements</h3><button id="f-copy" class="ghost" type="button" title="Copy the IDs of the matching elements, comma-separated, for Revit's Select by ID">Copy filtered IDs</button></div>
+      <div class="res-head"><h3>Elements</h3><button id="f-set" class="ghost" type="button" aria-expanded="false" aria-controls="f-set-form" title="Give every matching element a value of an own parameter">Set value…</button><button id="f-copy" class="ghost" type="button" title="Copy the IDs of the matching elements, comma-separated, for Revit's Select by ID">Copy filtered IDs</button></div>
+      <form id="f-set-form" aria-label="Set a value on the matching elements" hidden>
+        <div id="fs-body"></div>
+        <button id="fs-import" type="button" class="link">Import values from Excel or CSV…</button>
+        <p id="fs-note" class="own-note" role="status"></p>
+      </form>
       <ul id="f-list"></ul>
     </div>
   </section>
@@ -918,6 +958,12 @@
   <div class="cp-info" aria-live="polite"><span id="cp-sw" class="sw"></span><b id="cp-name"></b><code id="cp-code"></code></div>
 </div>
 <div id="drop" hidden>Drop files to add them to the scene</div>
+<section id="own-import" class="card" role="dialog" aria-label="Import values" hidden>
+  <header class="f-head"><h2>Import values</h2><span id="oi-file"></span>
+    <button id="oi-close" class="icon" type="button" title="Close" aria-label="Close the import">×</button></header>
+  <div id="oi-body"></div>
+</section>
+<input id="oi-input" type="file" accept=".xlsx,.csv" hidden>
 <section id="start" class="card" aria-labelledby="start-title" hidden>
   <h1 id="start-title">PB Viewer</h1>
   <p>IFC files and our Revit exports in one 3D scene: several at once, each where its coordinates put it.

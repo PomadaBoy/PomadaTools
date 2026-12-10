@@ -25,6 +25,7 @@ import { Batches, GHOST_COLOUR } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, savedParams, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber } from './ownparams.js';
+import { readTable, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
@@ -471,8 +472,12 @@ function setupDrop() {
     drop.hidden = true;
     if (dropTo) { dropTo(ev.dataTransfer.files); return; }
     if (!started) return;   // still loading the page's own models
+    const all = [...ev.dataTransfer.files];
+    const sheet = all.find(isSheetFile), rest = all.filter((f) => !isSheetFile(f));
+    if (sheet) openImport(sheet);
+    if (!rest.length) return;
     togglePanel($('#tb-files'), $('#files'), true);
-    addFiles(ev.dataTransfer.files);
+    addFiles(rest);
   });
 }
 
@@ -1117,6 +1122,7 @@ panel.addEventListener('click', (ev) => {
   else if (act === 'cancel' || act === 'done') { ownMode = null; renderOwn(); }
   else if (act === 'clear') setOwn(ownShownKeys, b.closest('tr[data-name]').dataset.name, null);
   else if (act === 'delete') deleteOwn(b.closest('li[data-name]').dataset.name);
+  else if (act === 'import') $('#oi-input').click();
   else if (b.closest('.own-note')) { const run = ownNoteRun; ownNoteRun = null; run?.(); }
 });
 
@@ -1234,6 +1240,7 @@ function countMatches() {
   const badge = $('#tb-filter-n');
   badge.hidden = !active;
   badge.textContent = String(n);
+  setCount();
 }
 function applyFilter() {
   countMatches();
@@ -1343,7 +1350,8 @@ function ownGroup() {
   else if (defs.length) body = `<table class="own-fields">${defs.map((def, i) => ownRow(def, i, keys)).join('')}</table>`;
   else body = '<p class="note">Add parameters of your own, such as a status, a pour number or a date. Filter, Colour by and Quantities use them like any other.</p>';
   const head = mode ? '' : '<button type="button" class="ghost" data-own-act="add">+ Add</button>' +
-    (defs.length ? '<button type="button" class="ghost" data-own-act="manage">Manage</button>' : '');
+    (defs.length ? '<button type="button" class="ghost" data-own-act="manage">Manage</button>' : '') +
+    '<button type="button" class="ghost" data-own-act="import" title="Values from an Excel or CSV table">Import…</button>';
   return `<section class="own" aria-label="Own parameters"><div class="own-head"><h3>Own parameters</h3>${head}</div>${body}` +
     `${ownNoteHtml()}</section>`;
 }
@@ -1514,12 +1522,18 @@ function setOwn(keys, name, value) {
   ownDone(step, keys, step.added != null);
 }
 
-/** After a change: into the Undo history, everything that reads it drawn again, a note with Undo. */
-function ownDone(step, keys = null, defsChanged = false, more = '') {
+/**
+ * After a change: into the Undo history, everything that reads it drawn again, a note with Undo.
+ * say(text, button, error) writes the note where the change was made (the details panel's group,
+ * the filter's Set value, the import); Ctrl+Z's note goes there too.
+ */
+const stepSay = new WeakMap();
+function ownDone(step, keys = null, defsChanged = false, more = '', say = ownNote) {
   if (!step) return;
   undoHistory.push(step);
+  stepSay.set(step, say);
   ownChanged(keys, defsChanged);
-  ownNote(`${step.text}.${more}`, { label: 'Undo', act: 'undo', run: () => {
+  say(`${step.text}.${more}`, { label: 'Undo', act: 'undo', run: () => {
     const at = undoHistory.indexOf(step);
     if (at >= 0) undoHistory.splice(at, 1);
     undoOwn(step);
@@ -1531,8 +1545,223 @@ function undoOwn(step) {
   ownParams.undo(step);
   if (step.kind === 'rename') renameEverywhere(step.to, step.from);
   ownChanged(step.kind === 'values' ? step.before.map(([k]) => k) : null, step.kind !== 'values' || step.added != null);
-  ownNote(`Undone: ${step.text}.`);
+  (stepSay.get(step) ?? ownNote)(`Undone: ${step.text}.`);
 }
+
+/** A note in a <p> (the filter's, the import's): text, a button { label, run } working once, red for an error. */
+function noteIn(el, text, button = null, error = false) {
+  el.textContent = text;
+  el.classList.toggle('error', error);
+  if (!button) return;
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.className = 'link';
+  b.textContent = button.label;
+  b.addEventListener('click', () => button.run(), { once: true });
+  el.append(' ', b);
+}
+
+/** A field for a value of def, empty: text, a number (with its unit), yes / no, one of a list, a date. */
+function ownField(def, id) {
+  if (def.kind === 'yesno') return `<select id="${id}" class="field"><option value=""></option><option value="yes">Yes</option><option value="no">No</option></select>`;
+  if (def.kind === 'date') return `<input id="${id}" class="field" type="date">`;
+  const list = def.kind === 'list' ? ` list="${id}-list"` : '';
+  const mode = def.kind === 'number' ? ' inputmode="decimal"' : '';
+  return `<input id="${id}" class="field"${list}${mode} autocomplete="off" placeholder="Value">` +
+    (def.kind === 'list' ? `<datalist id="${id}-list">${def.list.map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>` : '') +
+    (def.kind === 'number' && def.unit ? `<span class="unit">${esc(def.unit)}</span>` : '');
+}
+
+// ---------- the filter's Set value: one value on every matching Element ----------
+const setForm = $('#f-set-form');
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const matchingKeys = () => elements.filter((e) => e.match).map((e) => e.key);
+
+/** The form's parameter and value field (kept as they were when only the count changes). */
+function renderSetForm() {
+  const defs = ownParams.defs;
+  const was = $('#fs-param')?.value;
+  if (!defs.length) {
+    $('#fs-body').innerHTML = '<p class="note">No own parameters yet: add one with + Add in the details of an element, or import a table.</p>';
+  } else {
+    const name = defs.some((d) => d.name === was) ? was : defs[0].name;
+    $('#fs-body').innerHTML = '<div class="ctl-row fs-line">' +
+      `<select id="fs-param" class="field" aria-label="Own parameter">${defs.map((d) => `<option${d.name === name ? ' selected' : ''}>${esc(d.name)}</option>`).join('')}</select>` +
+      `<span class="own-f">${ownField(ownParams.def(name), 'fs-in')}</span></div>` +
+      '<div class="ctl-row"><button id="fs-go" type="submit" class="ghost"></button><button id="fs-clear" type="button" class="ghost"></button></div>';
+  }
+  setCount();
+}
+/** The count on the buttons: the elements the filter matches now. */
+function setCount() {
+  if (setForm.hidden) return;
+  const n = elements.reduce((k, e) => k + (e.match ? 1 : 0), 0);
+  const go = $('#fs-go'), clear = $('#fs-clear');
+  if (go) { go.textContent = `Set on ${plural(n, 'element')}`; go.disabled = !n; }
+  if (clear) { clear.textContent = `Clear on ${plural(n, 'element')}`; clear.disabled = !n; }
+}
+$('#f-set').addEventListener('click', (ev) => {
+  const open = setForm.hidden;
+  setForm.hidden = !open;
+  ev.currentTarget.setAttribute('aria-expanded', String(open));
+  if (open) { renderSetForm(); $('#fs-in')?.focus(); }
+});
+setForm.addEventListener('change', (ev) => {
+  if (ev.target.id !== 'fs-param') return;
+  renderSetForm();
+  $('#fs-note').textContent = '';
+});
+setForm.addEventListener('submit', (ev) => {
+  ev.preventDefault();
+  const def = ownParams.def($('#fs-param')?.value ?? '');
+  const input = $('#fs-in');
+  if (!def || !input) return;
+  const keys = matchingKeys();
+  const say = (...a) => noteIn($('#fs-note'), ...a);
+  const raw = def.kind === 'yesno' ? ({ yes: true, no: false }[input.value] ?? null) : input.value;
+  if (raw == null || raw === '') { say('Give a value (or Clear).', null, true); input.focus(); return; }
+  const r = ownParams.parse(def.name, raw);
+  if (r.add != null) {
+    say(`“${r.add}” is not in the list of ${def.name}.`, { label: 'Add it', run: () => setOwnOn(keys, def.name, r.add, say) });
+    return;
+  }
+  if (r.error) { say(`${def.name}: ${r.error}.`, null, true); input.focus(); return; }
+  setOwnOn(keys, def.name, r.value, say);
+});
+setForm.addEventListener('click', (ev) => {
+  if (ev.target.closest('#fs-clear')) {
+    const def = ownParams.def($('#fs-param')?.value ?? '');
+    if (def) setOwnOn(matchingKeys(), def.name, null, (...a) => noteIn($('#fs-note'), ...a));
+  } else if (ev.target.closest('#fs-import')) $('#oi-input').click();
+});
+function setOwnOn(keys, name, value, say) {
+  const step = ownParams.set(keys, name, value);
+  if (!step) { say(value == null ? `None of them has ${name}.` : `They all have this value already.`); return; }
+  ownDone(step, keys, step.added != null, '', say);
+}
+
+// ---------- import: values from an Excel or CSV table (ownimport.js), a preview first ----------
+const importCard = $('#own-import');
+let importing = null;   // { name, plan, choices, done }
+const isSheetFile = (f) => /\.(xlsx|csv)$/i.test(f.name);
+$('#oi-input').addEventListener('change', (ev) => {
+  const f = ev.target.files?.[0];
+  ev.target.value = '';
+  if (f) openImport(f);
+});
+
+async function openImport(file) {
+  importing = null;
+  importCard.hidden = false;
+  $('#oi-file').textContent = file.name;
+  $('#oi-body').innerHTML = `<p class="note">Reading ${esc(file.name)}…</p>`;
+  let plan;
+  try {
+    const rows = await readTable(file.name, new Uint8Array(await file.arrayBuffer()));
+    plan = planImport(rows, sceneIndex(elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }))), ownParams, takenByFile);
+  } catch (err) {
+    console.warn(err);
+    plan = { error: err?.message ?? String(err) };
+  }
+  if (plan.error) {
+    $('#oi-body').innerHTML = `<p class="own-note error">${esc(plan.error)}.</p><div class="ctl-row"><button type="button" class="ghost" data-oi="close">Close</button></div>`;
+    return;
+  }
+  importing = { name: file.name, plan, choices: plan.columns.map((c) => ({ ...c })), done: false };
+  renderImport();
+}
+
+function renderImport() {
+  const { plan, choices, done } = importing;
+  const m = plan.matched.length;
+  let sum = `${plural(m, 'row')} ${m === 1 ? 'matches an element' : 'match elements'}.`;
+  if (plan.notFound) sum += ` ${plural(plan.notFound, 'row')} ${plan.notFound === 1 ? 'matches' : 'match'} none.`;
+  if (plan.unclear) sum += ` ${plural(plan.unclear, 'row')} ${plan.unclear === 1 ? 'has' : 'have'} an Element ID that more than one element has (two files): give ${plan.unclear === 1 ? 'it' : 'them'} a Unique ID.`;
+  if (done) {
+    $('#oi-body').innerHTML = `<p class="oi-sum">${esc(sum)}</p><p id="oi-note" class="own-note" role="status"></p>` +
+      '<div class="ctl-row"><button type="button" class="ghost" data-oi="close">Close</button></div>';
+    return;
+  }
+  if (!m) {
+    $('#oi-body').innerHTML = `<p class="oi-sum">${esc(sum)}</p><p class="note">The table needs the elements' Element key, Unique ID (GlobalId) or Element ID, as the Quantities file of every element has them.</p>` +
+      '<div class="ctl-row"><button type="button" class="ghost" data-oi="close">Close</button></div>';
+    return;
+  }
+  const defs = ownParams.defs;
+  const rows = choices.map((c, i) => {
+    const into = `<select class="field oi-into" aria-label="Into">` +
+      `<option value="new"${c.action === 'new' ? ' selected' : ''}>New parameter</option>` +
+      defs.map((d) => `<option value="=${esc(d.name)}"${c.action === 'existing' && c.name === d.name ? ' selected' : ''}>${esc(d.name)}</option>`).join('') +
+      `<option value="skip"${c.action === 'skip' ? ' selected' : ''}>Leave out</option></select>`;
+    let kind = '';
+    if (c.action === 'new') {
+      kind = `<select class="field oi-kind" aria-label="Kind">${KINDS.map((k) => `<option value="${k}"${k === c.kind ? ' selected' : ''}>${KIND_LABELS[k]}</option>`).join('')}</select>` +
+        (c.kind === 'number' ? `<input class="field oi-unit" list="own-units" value="${esc(c.unit ?? '')}" placeholder="Unit" maxlength="12" autocomplete="off" aria-label="Unit">` : '');
+    } else if (c.action === 'existing') {
+      const d = ownParams.def(c.name);
+      kind = `<span class="oi-why">${esc(KIND_LABELS[d.kind])}${d.unit ? `, ${esc(d.unit)}` : ''}</span>`;
+    } else kind = `<span class="oi-why">${esc(c.reason ?? '')}</span>`;
+    const name = c.action === 'new' ? `<input class="field oi-name" value="${esc(c.name)}" maxlength="60" autocomplete="off" aria-label="Name of the new parameter">` : '';
+    return `<tr data-i="${i}"><th scope="row">${esc(c.header)}</th><td><div class="oi-f">${into}${name}</div></td><td><div class="oi-f">${kind}</div></td><td class="n"><span class="oi-num">${c.values}</span><span class="oi-vl"> ${c.values === 1 ? 'value' : 'values'}</span></td></tr>`;
+  }).join('');
+  const n = choices.reduce((k, c) => k + (c.action === 'skip' ? 0 : c.values), 0);
+  $('#oi-body').innerHTML = `<p class="oi-sum">${esc(sum)} Empty cells leave values as they are.</p>` +
+    (choices.length
+      ? `<div class="oi-scroll"><table class="oi-cols"><thead><tr><th>Column</th><th>Into</th><th>Kind</th><th class="n">Values</th></tr></thead><tbody>${rows}</tbody></table></div>`
+      : '<p class="note">The table has no other columns to take values from.</p>') +
+    `${unitOptions()}<p id="oi-note" class="own-note" role="status"></p>` +
+    `<div class="ctl-row"><button type="button" class="ghost" data-oi="go"${n ? '' : ' disabled'}>Import ${plural(n, 'value')}</button>` +
+    '<button type="button" class="ghost" data-oi="close">Cancel</button></div>';
+}
+
+importCard.addEventListener('change', (ev) => {
+  const t = ev.target, i = Number(t.closest('tr[data-i]')?.dataset.i);
+  const c = importing?.choices[i];
+  if (!c) return;
+  if (t.matches('.oi-into')) {
+    if (t.value === 'skip') c.action = 'skip';
+    else if (t.value === 'new') {
+      const guess = importing.plan.columns[i];
+      Object.assign(c, { action: 'new', kind: guess.action === 'new' ? guess.kind : 'text', unit: guess.action === 'new' ? guess.unit : '' });
+      const free = ownParams.check(c.name, takenByFile);
+      if (free.error) c.name = free.suggest ?? `${c.name} (own)`;
+    } else {
+      const d = ownParams.def(t.value.slice(1));
+      Object.assign(c, { action: 'existing', name: d.name, kind: d.kind, unit: d.unit ?? '' });
+    }
+  } else if (t.matches('.oi-kind')) c.kind = t.value;
+  else if (t.matches('.oi-unit')) { c.unit = t.value.trim(); return; }
+  else if (t.matches('.oi-name')) { c.name = t.value.trim(); return; }
+  renderImport();
+});
+importCard.addEventListener('click', (ev) => {
+  const b = ev.target.closest('[data-oi]');
+  if (!b) return;
+  if (b.dataset.oi === 'close') { importCard.hidden = true; importing = null; return; }
+  if (b.dataset.oi !== 'go' || !importing) return;
+  // the names typed but not yet left
+  for (const el of importCard.querySelectorAll('.oi-name, .oi-unit')) {
+    const c = importing.choices[Number(el.closest('tr[data-i]').dataset.i)];
+    c[el.matches('.oi-name') ? 'name' : 'unit'] = el.value.trim();
+  }
+  const { plan, choices, name } = importing;
+  const r = applyImport(plan, choices, ownParams, takenByFile, name);
+  const said = (...a) => noteIn($('#oi-note'), ...a);
+  let more = '';
+  for (const c of r.columns) if (c.unread) more += ` ${plural(c.unread, 'value')} in ${c.name} could not be read: left out.`;
+  for (const e of r.errors) more += ` ${e}.`;
+  if (!r.step) {
+    if (r.errors.length) { said(more.trim(), null, true); return; }
+    importing.done = true;
+    renderImport();
+    said(`Nothing changed: the elements have these values already.${more}`);
+    return;
+  }
+  importing.done = true;
+  renderImport();
+  ownDone(r.step, null, true, more, said);
+});
+$('#oi-close').addEventListener('click', () => { importCard.hidden = true; importing = null; });
 
 /**
  * Values or definitions changed: the search text of the Elements with keys (all: null), the
@@ -1541,7 +1770,7 @@ function undoOwn(step) {
 function ownChanged(keys = null, defsChanged = false) {
   ownDirty = true;
   for (const e of keys ? keys.map((k) => byKey.get(k)).filter(Boolean) : elements) e.text = searchText(e.d);
-  if (defsChanged) refreshFilterData();
+  if (defsChanged) { refreshFilterData(); if (!setForm.hidden) renderSetForm(); }
   if (filterActive(filter)) applyFilter();
   if (colourField()) applyColour();
   renderQtoSoon();

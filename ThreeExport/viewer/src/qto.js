@@ -7,6 +7,8 @@ import { valueKey, numberOf } from './colour.js';
 
 export const COUNT = 'Count';
 export const ELEMENT_ID = 'Element ID';
+/** In the files only (CSV, Excel): each element's Revit UniqueId or IFC GlobalId, so a table can come back (ownimport.js). */
+export const UNIQUE_ID = 'Unique ID';
 export const AGGREGATES = [
   { id: 'sum', label: 'Sum' },
   { id: 'avg', label: 'Average' },
@@ -173,7 +175,7 @@ function aggregate(values, agg) {
  * The take-off table.
  *   ds    element metadata (three.js userData) of the elements to count
  *   spec  { groupBy: [names], columns: [{ name, agg, formula? }], itemize, sort: { by, dir } | null }
- *         itemize: one row per element (with its Element ID) instead of one per group;
+ *         itemize: one row per element (with its Element ID; its Unique ID as the row's uid, for the files) instead of one per group;
  *         sort.by: a head key ('k0', 'count', 'c2' ...), dir 1 or -1
  *   opts  { resolve(name) -> the name as written in the model }
  * Returns {
@@ -241,7 +243,10 @@ export function buildQto(ds, spec, opts = {}) {
     g.members.push(i);
   });
   const leafKind = spec.itemize ? 'item' : 'group';
-  const leafRows = [...leaves.values()].map((g) => ({ kind: leafKind, keys: g.keys, members: g.members, cells: [...g.keys, ...cellsOf(g.members)] }));
+  const leafRows = [...leaves.values()].map((g) => ({
+    kind: leafKind, keys: g.keys, members: g.members, cells: [...g.keys, ...cellsOf(g.members)],
+    ...(spec.itemize ? { uid: String(ds[g.members[0]].uniqueId ?? '') } : {}),
+  }));
 
   // order: by the keys (natural, "(none)" last), or by the column the reader clicked
   const byKeys = (a, b) => {
@@ -305,6 +310,20 @@ export function cellText(v, h, locale) {
   return String(v);
 }
 
+/**
+ * The table as it goes into a file: one row per element gets a Unique ID column after Element ID,
+ * so the file can come back with values for Own parameters (ownimport.js).
+ */
+export function forFile(table) {
+  const at = table.head.findIndex((h) => h.kind === 'key' && h.name === ELEMENT_ID);
+  if (at < 0 || !table.rows.some((r) => r.uid != null)) return table;
+  const put = (list, v) => [...list.slice(0, at + 1), v, ...list.slice(at + 1)];
+  return {
+    head: put(table.head, { key: 'uid', kind: 'key', name: UNIQUE_ID, label: UNIQUE_ID }),
+    rows: table.rows.map((r) => ({ ...r, cells: put(r.cells, r.uid ?? null) })),
+  };
+}
+
 /** The decimal separator of a locale ("," in most of Europe). */
 export const decimalSeparator = (locale) => (1.5).toLocaleString(locale).replace(/\d/g, '')[0] ?? '.';
 
@@ -313,6 +332,7 @@ export const decimalSeparator = (locale) => (1.5).toLocaleString(locale).replace
  * separator is a comma, else ","; numbers without digit grouping; UTF-8 with a BOM.
  */
 export function toCsv(table, locale) {
+  table = forFile(table);
   const decimal = decimalSeparator(locale);
   const sep = decimal === ',' ? ';' : ',';
   const quote = (s) => (/[",;\n\r]/.test(s) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
@@ -332,6 +352,7 @@ export function toCsv(table, locale) {
  *   meta: [[label, value], ...] lines above the table (model, view, date, which elements)
  */
 export function toSheet(table, title, meta = []) {
+  table = forFile(table);
   const rows = [[{ v: title, style: 'title' }]];
   for (const [k, v] of meta) rows.push([{ v: k, style: 'muted' }, { v }]);
   rows.push([]);

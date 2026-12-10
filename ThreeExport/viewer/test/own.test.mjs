@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { readXlsx } from '../src/ownimport.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -297,4 +298,173 @@ test('phones: own parameters are filled in from the details sheet', async () => 
   assert.ok(fontSize >= 16, `no zoom on focus on phones: ${fontSize}px`);
   assert.deepEqual(errors(), []);
   await page.close();
+});
+
+/** The synthetic page with own parameters saved in it (Save file's block). */
+function pageWithParams(name, params) {
+  const html = fs.readFileSync(synthetic, 'utf8');
+  const at = html.indexOf('<script id="model-glb"');
+  const file = path.join(out, name);
+  fs.writeFileSync(file, html.slice(0, at) + `<script id="pb-params" type="application/json">${JSON.stringify(params)}</script>` + html.slice(at));
+  return file;
+}
+const blur = (page) => page.evaluate(() => document.activeElement?.blur());
+
+test('Filter: Set value on every matching element, the count on its buttons; a list value added on the way; Clear; Ctrl+Z says so there', async () => {
+  const file = pageWithParams('own-set.html', {
+    version: 1, defs: [{ name: 'Status', kind: 'list', list: ['To do', 'Done'] }, { name: 'Pour', kind: 'number', unit: 'm³' }], values: {},
+  });
+  const { page, errors } = await open({ file });
+  const all = await els(page);
+  const walls = all.filter((e) => e.category === 'Walls').map((e) => e.id).sort();
+  const n = walls.length;
+  await page.click('#tb-filter');
+  await page.click('#f-add');
+  await page.fill('#f-rules .rule .r-name', 'Category');
+  await page.selectOption('#f-rules .rule .r-op', 'eq');
+  await page.fill('#f-rules .rule .r-val', 'Walls');
+  await page.locator('#f-search').press('Enter');
+  assert.deepEqual((await els(page)).filter((e) => e.match).map((e) => e.id).sort(), walls);
+  await page.click('#f-set');
+  assert.equal(await page.getAttribute('#f-set', 'aria-expanded'), 'true');
+  assert.equal(await page.textContent('#fs-go'), `Set on ${n} elements`);
+  assert.equal(await page.textContent('#fs-clear'), `Clear on ${n} elements`);
+  assert.equal(await page.inputValue('#fs-param'), 'Status');
+
+  // a value not in the list: asked first
+  await page.fill('#fs-in', 'poured');
+  await page.click('#fs-go');
+  assert.equal(await page.textContent('#fs-note'), '“poured” is not in the list of Status. Add it');
+  await page.click('#fs-note button');
+  assert.equal(await page.textContent('#fs-note'), `Status = poured on ${n} elements. Undo`);
+  const statusOf = async () => (await els(page)).filter((e) => e.own.Status).map((e) => e.id).sort();
+  assert.deepEqual(await statusOf(), walls);
+  assert.deepEqual((await page.evaluate(() => window.viewer.ownDefs())).find((d) => d.name === 'Status').list, ['To do', 'Done', 'poured']);
+
+  // a number: a wrong one, then one with a decimal comma; Ctrl+Z
+  await page.selectOption('#fs-param', 'Pour');
+  assert.equal(await page.getAttribute('#fs-in', 'inputmode'), 'decimal');
+  await page.fill('#fs-in', 'lots');
+  await page.click('#fs-go');
+  assert.equal(await page.textContent('#fs-note'), 'Pour: Not a number.');
+  assert.ok(await page.$eval('#fs-note', (p) => p.classList.contains('error')));
+  await page.fill('#fs-in', '2,5');
+  await page.locator('#fs-in').press('Enter');
+  assert.equal(await page.textContent('#fs-note'), `Pour = 2.5 m³ on ${n} elements. Undo`);
+  assert.equal((await els(page)).find((e) => e.id === walls[0]).own.Pour, '2.5 m³');
+  await blur(page);
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.textContent('#fs-note'), `Undone: Pour = 2.5 m³ on ${n} elements.`);
+  assert.equal((await els(page)).find((e) => e.id === walls[0]).own.Pour, undefined);
+
+  // Clear; a narrower filter: the count follows
+  await page.selectOption('#fs-param', 'Status');
+  await page.click('#fs-clear');
+  assert.equal(await page.textContent('#fs-note'), `Cleared Status on ${n} elements. Undo`);
+  assert.deepEqual(await statusOf(), []);
+  await page.fill('#f-search', String(walls[0]));
+  await page.locator('#f-search').press('Enter');
+  assert.equal(await page.textContent('#fs-go'), 'Set on 1 element');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Import: the Excel file of every element comes back with columns filled in; a preview first; one Undo; a dropped CSV goes to the import', async () => {
+  const { page, errors } = await open();
+  const all = await els(page);
+  // Quantities, every element, to Excel: a Unique ID column after Element ID
+  await page.click('#tb-qto');
+  await page.check('#q-itemize');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#q-xlsx')]);
+  const xfile = path.join(out, 'own-every.xlsx');
+  await dl.saveAs(xfile);
+  await page.click('#q-close');
+  const rows = await readXlsx(new Uint8Array(fs.readFileSync(xfile)));
+  const at = rows.findIndex((r) => r.includes('Unique ID'));
+  const head = rows[at];
+  assert.equal(head.indexOf('Unique ID'), head.indexOf('Element ID') + 1);
+  const [iId, iU] = [head.indexOf('Element ID'), head.indexOf('Unique ID')];
+  const items = rows.slice(at + 1).filter((r) => r[iU]);
+  // a key is "m1/<UniqueId>", with "L<link>/" for an element of a linked model and "#2" for a second one
+  const uidOf = (e) => e.key.split('/').pop().replace(/#\d+$/, '');
+  assert.deepEqual(items.map((r) => r[iU]).sort(), all.map(uidOf).sort());
+  const once = (list) => { const c = new Map(); for (const v of list) c.set(String(v), (c.get(String(v)) ?? 0) + 1); return (v) => c.get(String(v)) === 1; };
+  const uidOnce = once(all.map(uidOf)), idOnce = once(all.map((e) => e.id));
+  const pick = items.filter((r) => uidOnce(r[iU]) && idOnce(r[iId])).slice(0, 4);
+  const idOf = (r) => all.find((e) => uidOf(e) === r[iU]).id;
+
+  // filled in, as a European Excel saves CSV: four rows of the scene (one by its Element ID only), one of none, a total
+  const csv = path.join(out, 'own-import.csv');
+  fs.writeFileSync(csv, '﻿' + [
+    'Element ID;Unique ID;Pour (m³);Status;Checked',
+    `${pick[0][iId]};${pick[0][iU]};1,5;Done;yes`,
+    `${pick[1][iId]};${pick[1][iU]};2;Done;no`,
+    `${pick[2][iId]};${pick[2][iU]};;To do;yes`,
+    `${pick[3][iId]};;;;no`,
+    '777;nope;9;Done;yes',
+    'Total;;3,5;;',
+  ].join('\r\n') + '\r\n');
+  await page.setInputFiles('#oi-input', csv);
+  await page.waitForSelector('#own-import:not([hidden]) .oi-cols');
+  assert.equal(await page.textContent('#oi-file'), 'own-import.csv');
+  assert.equal(await page.textContent('#own-import .oi-sum'), '4 rows match elements. 1 row matches none. Empty cells leave values as they are.');
+  const cols = () => page.$$eval('#own-import .oi-cols tbody tr', (trs) => trs.map((tr) => [
+    tr.querySelector('th').textContent, tr.querySelector('.oi-into').value, tr.querySelector('.oi-kind')?.value ?? '', tr.querySelector('.n .oi-num').textContent]));
+  assert.deepEqual(await cols(), [['Pour (m³)', 'new', 'number', '2'], ['Status', 'new', 'text', '3'], ['Checked', 'new', 'yesno', '4']]);
+  assert.equal(await page.inputValue('#own-import tr[data-i="0"] .oi-name'), 'Pour');
+  assert.equal(await page.inputValue('#own-import tr[data-i="0"] .oi-unit'), 'm³');
+  await page.selectOption('#own-import tr[data-i="1"] .oi-kind', 'list');
+  await page.selectOption('#own-import tr[data-i="2"] .oi-into', 'skip');
+  assert.deepEqual((await cols()).map((c) => c.slice(1, 3)), [['new', 'number'], ['new', 'list'], ['skip', '']]);
+  assert.equal(await page.textContent('#own-import [data-oi="go"]'), 'Import 5 values');
+  await page.click('#own-import [data-oi="go"]');
+  assert.equal(await page.textContent('#oi-note'), 'Imported 5 values into Pour, Status from own-import.csv. Undo');
+  assert.deepEqual((await page.evaluate(() => window.viewer.ownDefs())).map((d) => [d.name, d.kind, d.unit ?? d.list?.join('|')]),
+    [['Pour', 'number', 'm³'], ['Status', 'list', 'Done|To do']]);
+  assert.deepEqual(await ownOf(page, pick.map(idOf)),
+    [{ Pour: '1.5 m³', Status: 'Done' }, { Pour: '2 m³', Status: 'Done' }, { Status: 'To do' }, {}]);
+  // the details panel's group has them now
+  await page.click('#tb-filter');
+  await page.fill('#f-search', String(idOf(pick[0])));
+  await page.locator('#f-search').press('Enter');
+  await page.click(`#f-list button[data-i="${all.findIndex((e) => e.id === idOf(pick[0]))}"]`);
+  await page.waitForSelector('#panel:not([hidden])');
+  assert.equal(await field(page, 'Pour').inputValue(), '1.5');
+
+  // one Undo: values and both parameters; its note in the import
+  await blur(page);
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.textContent('#oi-note'), 'Undone: Imported 5 values into Pour, Status from own-import.csv.');
+  assert.deepEqual(await page.evaluate(() => window.viewer.ownDefs()), []);
+  await page.click('#own-import [data-oi="close"]');
+  assert.ok(await page.isHidden('#own-import'));
+
+  // a CSV dropped on the page: the import, not the files
+  await page.evaluate((text) => {
+    const dt = new DataTransfer();
+    dt.items.add(new File([text], 'dropped.csv', { type: 'text/csv' }));
+    window.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt }));
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, cancelable: true }));
+  }, fs.readFileSync(csv, 'utf8'));
+  await page.waitForSelector('#own-import:not([hidden]) .oi-cols');
+  assert.equal(await page.textContent('#oi-file'), 'dropped.csv');
+  assert.equal((await page.evaluate(() => window.viewer.models())).length, 1);
+  assert.ok(await page.isHidden('#files'));
+  // a table with no ID column
+  fs.writeFileSync(path.join(out, 'own-noid.csv'), 'Name;Pour\nx;1\n');
+  await page.setInputFiles('#oi-input', path.join(out, 'own-noid.csv'));
+  await page.waitForSelector('#oi-body .own-note.error');
+  assert.match(await page.textContent('#oi-body'), /The table needs an ID column: Element key, Unique ID \(or GlobalId\), or Element ID\./);
+  assert.deepEqual(errors(), []);
+  await page.close();
+
+  // on a phone: the preview fits the screen
+  const phone = await open({ viewport: { width: 375, height: 740 } });
+  await phone.page.setInputFiles('#oi-input', csv);
+  await phone.page.waitForSelector('#own-import:not([hidden]) .oi-cols');
+  const box = await phone.page.locator('#own-import').boundingBox();
+  assert.ok(box.x >= 0 && box.y >= 0 && box.x + box.width <= 375 && box.y + box.height <= 740, JSON.stringify(box));
+  assert.ok(await phone.page.$eval('#own-import .oi-name', (i) => parseFloat(getComputedStyle(i).fontSize) >= 16));
+  assert.deepEqual(phone.errors(), []);
+  await phone.page.close();
 });

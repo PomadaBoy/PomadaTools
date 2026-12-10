@@ -14,9 +14,10 @@ version, December 2026, opens IFC files and our exports together:
 - A grid button by Fit model, Save on the toolbar, Same file in Hide and Isolate, a long title
   kept inside the header, and the Views and Cuts cards scrolling above the details sheet on
   phones (December 10, 2026)
+- Own parameters: made in the viewer, filled in on elements, set on everything a filter
+  matches, imported from Excel or CSV, saved in the file (December 10, 2026)
 
-Decided to come after IFC, in this order unless something more urgent turns up (own
-parameters first, chosen on December 10, 2026):
+Decided to come after IFC, in this order unless something more urgent turns up:
 
 ## Done: replace a file with a newer version
 
@@ -58,7 +59,7 @@ parameters first, chosen on December 10, 2026):
     properties, × takes one out, Copy IDs copies them for Revit's Select by ID.
   - A view keeps them all; views saved before, with one, open as they did.
 
-## Now: own parameters
+## Done: own parameters
 
 - Parameters added in the viewer (CONTEXT.md, Own parameter): text, a number with an optional
   unit, yes/no, one of a list of values, or a date. Every element of every file has each one,
@@ -83,9 +84,11 @@ parameters first, chosen on December 10, 2026):
     where it is unique in the scene; a preview first; empty cells leave values as they are.
     Quantities' Every element export gets a Unique ID column, so a table can go to Excel and
     back.
-- Steps: 1. the module (`viewer/src/ownparams.js`) and its tests; 2. the details panel,
-  Filter, Colour by, Quantities, search, Save file and Undo; 3. Set value in Filter, import,
-  the Unique ID column.
+- Built in three steps: 1. the module (`viewer/src/ownparams.js`) and its tests; 2. the
+  details panel, Filter, Colour by, Quantities, search, Save file and Undo; 3. Set value in
+  Filter, import (`viewer/src/ownimport.js`, with its own .xlsx and CSV reader), the Unique ID
+  column. Import is also in the Own parameters group (**Import…**), and a spreadsheet dropped
+  on the page goes to it.
 - Later: a PBTools button that writes the values back into the Revit model from the Every
   element export; taking values from another copy of the file (two people filling in their
   own copies), with BCF; setting a value on a Quantities row (its group).
