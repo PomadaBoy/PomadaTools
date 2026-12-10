@@ -95,6 +95,8 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   keep 2026-12-10. Filter, Colour by and Quantities put them in time order.
 - Then: Add to Quantities next to Copy, Colour by and Filter on value on every property row (a
   number as a column, the rest to Group by), and all four on an own parameter's name.
+- Then: Export to Excel in Manage, the definitions with or without the values, and Import… of
+  such a file in another model through a preview (new, there already, skipped, renamed).
 - Later: a PBTools button that writes the values back into the Revit model from the Every
   element export; taking values from another copy of the file (two people filling in their
   own copies), with BCF; setting a value on a Quantities row (its group).

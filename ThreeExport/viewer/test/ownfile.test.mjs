@@ -1,0 +1,130 @@
+// Own parameters as an Excel file (src/ownfile.js): exported from one model, their definitions
+// and, if chosen, their values; imported into another through a preview (planParams), one Undo.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from '../src/ownfile.js';
+import { OwnParams } from '../src/ownparams.js';
+import { readXlsxBook, sceneIndex } from '../src/ownimport.js';
+import { xlsx } from '../src/xlsx.js';
+
+/** The model the parameters were made in: four elements, three in the scene. */
+function source() {
+  const p = new OwnParams();
+  p.define({ name: 'Status', kind: 'list', list: ['To do', 'Done; checked'] });
+  p.define({ name: 'Pour', kind: 'number', unit: 'm³' });
+  p.define({ name: 'Poured in', kind: 'date', format: 'mm.yyyy' });
+  p.define({ name: 'Checked', kind: 'yesno' });
+  p.define({ name: 'Note', kind: 'text' });
+  p.set(['m1/a', 'm1/b'], 'Status', 'To do');
+  p.set(['m1/a'], 'Pour', 12.25);
+  p.set(['m1/a'], 'Poured in', '2026-12');
+  p.set(['m1/b'], 'Checked', false);
+  p.set(['m1/gone'], 'Note', 'not in the scene');
+  const elements = [
+    { key: 'm1/a', id: 1001, uniqueId: 'a' }, { key: 'm1/b', id: 1002, uniqueId: 'b' }, { key: 'm1/c', id: 1003, uniqueId: 'c' },
+  ];
+  return { p, elements };
+}
+const book = async (sheets) => readXlsxBook(xlsx({ sheets }));
+/** Rows as read are as long as their last cell: padded to n for comparing. */
+const pad = (rows, n) => rows.map((r) => Array.from({ length: n }, (_, i) => r[i] ?? null));
+
+test('export: a sheet of definitions; with values, a second sheet of the elements in the scene that have one', async () => {
+  const { p, elements } = source();
+  const defsOnly = await book(paramsBook(p, { title: 'Most', elements }));
+  assert.deepEqual(defsOnly.map((s) => s.name), ['Own parameters']);
+  const rows = defsOnly[0].rows;
+  const at = rows.findIndex((r) => r[0] === 'Name');
+  assert.deepEqual(rows[at], ['Name', 'Kind', 'Unit', 'Values', 'Format']);
+  assert.deepEqual(pad(rows.slice(at + 1), 5), [
+    ['Status', 'List of values', null, 'To do\nDone; checked', null],
+    ['Pour', 'Number', 'm³', null, null],
+    ['Poured in', 'Date', null, null, 'mm.yyyy'],
+    ['Checked', 'Yes / No', null, null, null],
+    ['Note', 'Text', null, null, null],
+  ], 'a list with a ";" in a value: one per line');
+  assert.match(rows[0][0], /Own parameters – Most/);
+
+  const withValues = await book(paramsBook(p, { title: 'Most', elements, values: true }));
+  assert.deepEqual(withValues.map((s) => s.name), ['Own parameters', 'Values']);
+  const v = withValues[1].rows;
+  const h = v.findIndex((r) => r[0] === 'Element key');
+  assert.deepEqual(v[h], ['Element key', 'Unique ID', 'Element ID', 'Status', 'Pour (m³)', 'Poured in', 'Checked', 'Note']);
+  assert.deepEqual(pad(v.slice(h + 1), 8), [
+    ['m1/a', 'a', '1001', 'To do', 12.25, '12.2026', null, null],
+    ['m1/b', 'b', '1002', 'To do', null, null, 'No', null],
+  ], 'numbers stay numbers, dates in their format; only elements in the scene with a value');
+});
+
+test('reading: the definitions as written, or typed by hand (kinds in words, a list with ";", a format as an example); problems named', async () => {
+  const { p, elements } = source();
+  const read = readParamsBook(await book(paramsBook(p, { elements, values: true })));
+  assert.deepEqual(read.defs, p.defs);
+  assert.equal(read.values.length > 2, true);
+  assert.deepEqual(read.problems, []);
+
+  const hand = readParamsBook([{ name: 'Sheet1', rows: [
+    ['My parameters'], [],
+    ['name', 'KIND', 'Values', 'Format', 'Unit'],
+    ['Phase', 'list', 'A; B ;C', null, null],
+    ['Ok', 'yes/no', null, null, null],
+    ['On', 'date', null, '12.2026', null],
+    ['Day', 'Date', null, '2026-12-10', null],
+    ['Len', 'number', null, null, 'm'],
+    ['Odd', 'colour', null, null, null],
+    [null, 'Text', null, null, null],
+  ] }]);
+  assert.deepEqual(hand.defs, [
+    { name: 'Phase', kind: 'list', list: ['A', 'B', 'C'] },
+    { name: 'Ok', kind: 'yesno' },
+    { name: 'On', kind: 'date', format: 'mm.yyyy' },
+    { name: 'Day', kind: 'date', format: 'yyyy-mm-dd' },
+    { name: 'Len', kind: 'number', unit: 'm' },
+  ]);
+  assert.deepEqual(hand.problems, ['Odd: “colour” is not a kind (Text, Number, Yes / No, List of values, Date)']);
+  assert.equal(hand.values, null);
+  assert.equal(readParamsBook([{ name: 'Sheet1', rows: [['Unique ID', 'Pour'], ['a', 1]] }]), null, 'a table of values: not a parameters file');
+});
+
+test('the preview against this model: new, there already (a list gains values), another kind skipped, a file\'s name renamed; then one Undo', async () => {
+  const { p, elements } = source();
+  const file = readParamsBook(await book(paramsBook(p, { elements, values: true })));
+  // another model: Status is a list with other values, Pour a text, a file has "Checked"
+  const here = new OwnParams();
+  here.define({ name: 'status', kind: 'list', list: ['Done; checked', 'Late'] });
+  here.define({ name: 'Pour', kind: 'text' });
+  const fileHas = (n) => ['checked', 'category'].includes(n.toLocaleLowerCase());
+  const plan = planParams(file, here, fileHas);
+  assert.deepEqual(plan.defs.map((d) => [d.file.name, d.action, d.name, d.text]), [
+    ['Status', 'merge', 'status', 'There already: adds 1 list value (To do)'],
+    ['Pour', 'skip', 'Pour', 'Skipped: here it is Text'],
+    ['Poured in', 'new', 'Poured in', 'New'],
+    ['Checked', 'new', 'Checked (own)', 'A file has “Checked”: becomes “Checked (own)”'],
+    ['Note', 'new', 'Note', 'New'],
+  ]);
+  // this model's elements: a and b are here, c is not (another model shares two keys)
+  const index = sceneIndex([{ key: 'm1/a', id: 1001, uniqueId: 'a' }, { key: 'm1/b', id: 1002, uniqueId: 'b' }]);
+  const values = previewValues(plan, index, here);
+  assert.deepEqual([values.matched, values.notFound, values.unclear], [2, 0, 0]);
+
+  const take = plan.defs.map((d) => d.file.name !== 'Note');
+  const r = applyParams(plan, take, { index, values: true }, here, fileHas, 'params.xlsx');
+  assert.equal(r.step.text, 'Imported 3 own parameters (status, Poured in, Checked (own)) and 4 values from params.xlsx');
+  assert.deepEqual(here.defs.map((d) => d.name), ['status', 'Pour', 'Poured in', 'Checked (own)']);
+  assert.deepEqual(here.def('status').list, ['Done; checked', 'Late', 'To do']);
+  assert.deepEqual(here.row('m1/a'), { status: 'To do', 'Poured in': '12.2026' });
+  assert.deepEqual(here.row('m1/b'), { status: 'To do', 'Checked (own)': 'No' });
+  assert.equal(here.get('m1/a', 'Pour'), null, 'skipped: its values too');
+  here.undo(r.step);
+  assert.deepEqual(here.defs.map((d) => [d.name, d.list ?? null]), [['status', ['Done; checked', 'Late']], ['Pour', null]]);
+  assert.deepEqual(here.row('m1/a'), {});
+
+  // definitions only, from a file with values
+  const r2 = applyParams(plan, plan.defs.map(() => true), { index, values: false }, here, fileHas, 'params.xlsx');
+  assert.equal(r2.step.text, 'Imported 4 own parameters (status, Poured in, Checked (own), Note) from params.xlsx');
+  assert.deepEqual(here.row('m1/a'), {});
+  // nothing new to do
+  const again = planParams(readParamsBook(await book(paramsBook(here, { elements }))), here, fileHas);
+  assert.deepEqual(again.defs.map((d) => d.action), ['same', 'same', 'same', 'same', 'same']);
+  assert.equal(applyParams(again, again.defs.map(() => true), { index, values: false }, here, fileHas).step, null);
+});

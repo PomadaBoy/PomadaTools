@@ -43,7 +43,7 @@ Colours come from the materials, not from view overrides.
 | <kbd>H</kbd><kbd>H</kbd> <kbd>H</kbd><kbd>I</kbd> <kbd>H</kbd><kbd>C</kbd> <kbd>I</kbd><kbd>C</kbd> <kbd>H</kbd><kbd>R</kbd> | Revit's keys: hide / isolate the element, hide / isolate its category, show all. <kbd>Ctrl</kbd>+<kbd>Z</kbd> undoes the last change: a hide or isolate, or an own parameter's |
 | **Cut** (same bar) | **Add cut**: a section plane on the clicked face, keeping what is behind it. **Box cut**: a section box around the element, turned about the vertical to fit it in plan (a skewed beam, wall or deck; a column or round pier keeps a box square to the axes). Drag the orange arrows to move a plane or resize the box, the round arrow on its top corner to turn it in whole degrees; the **Cuts** card under the tools has a slider, **Flip**, the box's turn in degrees (anticlockwise seen from above), **Zoom to** and **Remove** |
 | **Measure** | **Point to point** (corners within 12 px snap; shows the distance and ΔX ΔY ΔZ), **3-axis laser** (click a surface: its **length** and **width** on a floor, deck or footing, along the nearest edge of the clicked face and square to it, so skewed elements are measured along their own sides; **length** and **height** on a wall; its **thickness** through the element; the **clear** distance straight out to the next surface), **Position** (survey coordinates East, North and elevation, or Revit's internal ones when the model has no shared coordinates). <kbd>Esc</kbd> drops a first point, then stops measuring |
-| **Own parameters** (at the top of the details) | **+ Add** a parameter of your own: text, a number with a unit, yes/no, one of a list of values, or a date (a name a file already uses is refused, with "Status (own)" offered). A date is written the way you choose: a day as 2026-12-10, 10.12.2026 or 2026/12/10, or only a month and year as 2026-12, 12.2026 or 2026/12; it is typed any of these ways, or picked with the calendar button. Fill it in for the selected elements: Enter or leaving the field takes it, Esc puts it back; with several selected, "varies" when they differ, a value typed goes on all of them, × clears them; a value not in a list can be added to it. **Manage**: rename (the filter, colours, Quantities and saved views follow), change the unit, the list or how a date is written (to a month the days go, Undo brings them back), delete (it asks first). Filter (rules, and dates later or earlier with >, <), search, Colour by (a list in its own order, dates from earliest to latest) and Quantities use them like any parameter. Each change has an **Undo**; Save file keeps them, by element. A newer version keeps the values of the elements still in it; a file added with a parameter of the same name renames the own one, to "Status (own)". **Import…** takes values from an Excel (.xlsx) or CSV table (or drop the file on the page): rows are matched by Element key, Unique ID / GlobalId, or Element ID where only one element has it; a preview shows the rows matched and not, and each column goes into a new own parameter (its kind guessed) or an existing one, or is left out; empty cells leave values as they are; one Undo takes it all back |
+| **Own parameters** (at the top of the details) | **+ Add** a parameter of your own: text, a number with a unit, yes/no, one of a list of values, or a date (a name a file already uses is refused, with "Status (own)" offered). A date is written the way you choose: a day as 2026-12-10, 10.12.2026 or 2026/12/10, or only a month and year as 2026-12, 12.2026 or 2026/12; it is typed any of these ways, or picked with the calendar button. Fill it in for the selected elements: Enter or leaving the field takes it, Esc puts it back; with several selected, "varies" when they differ, a value typed goes on all of them, × clears them; a value not in a list can be added to it. **Manage**: rename (the filter, colours, Quantities and saved views follow), change the unit, the list or how a date is written (to a month the days go, Undo brings them back), delete (it asks first). Filter (rules, and dates later or earlier with >, <), search, Colour by (a list in its own order, dates from earliest to latest) and Quantities use them like any parameter. Each change has an **Undo**; Save file keeps them, by element. A newer version keeps the values of the elements still in it; a file added with a parameter of the same name renames the own one, to "Status (own)". **Import…** takes values from an Excel (.xlsx) or CSV table (or drop the file on the page): rows are matched by Element key, Unique ID / GlobalId, or Element ID where only one element has it; a preview shows the rows matched and not, and each column goes into a new own parameter (its kind guessed) or an existing one, or is left out; empty cells leave values as they are; one Undo takes it all back. **Export to Excel** (in Manage) writes the parameters to a workbook, **with the values** of the elements or without, to use them in another model: **Import…** there shows each one as new, there already (a list gains the values it lacks), skipped (another kind there) or renamed (a file has the name), each with a tick, and the values to take or not; one Undo |
 | Filter: **Set value…** | one value of an own parameter on every element the filter matches (the count on the button), or **Clear** it on them |
 | Property row (hover, or tap on phones) | **Copy** the value, **Colour by** this parameter, **Filter on value**, **Add to Quantities** (a number as a column, its sum; anything else to Group by; already there: the table opens). An own parameter has them on its name (hover it, or tap it on a phone), so they never cover its field; with several selected whose values differ, Filter on value finds the elements that have one |
 | **Explode** | From centre, Vertical or By category, 0–100 %, **Reset** |
@@ -245,6 +245,11 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   to the start, and Save file's block (only the elements in the scene; a damaged one); read like
   any parameter by Filter (dates later and earlier), search, Colour by (a list's order, dates as a
   range) and Quantities; a rename followed in a filter, colours and a Quantities table.
+- `viewer/test/ownfile.test.mjs`: own parameters as an Excel file (`src/ownfile.js`): the sheet
+  of definitions, and the values of the elements in the scene when asked; read back, or typed by
+  hand (columns in any order, kinds in words, a list with ";", a format as an example, a wrong
+  kind named); the preview against another model (new, a list gaining values, another kind
+  skipped, a file's name renamed), values only where Element keys match, one Undo.
 - `viewer/test/ownimport.test.mjs`: importing own parameter values (`src/ownimport.js`): CSV as
   Excel writes it (";" or ",", quotes), an .xlsx with shared strings, date cells and booleans
   (deflated, as Excel saves it), rows matched by Element key, Unique ID / GlobalId or Element ID
@@ -261,7 +266,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   the import, a table with no ID column, the preview on a phone; date formats (made with + Add,
   typed any way, the calendar's day or month picker, changed in Manage with Undo, in Set value
   and Colour by); the row buttons on an own parameter's name (hidden while its field is typed
-  in; Copy, Filter on value, "has value" when the selected differ, Colour by, Add to Quantities).
+  in; Copy, Filter on value, "has value" when the selected differ, Colour by, Add to Quantities);
+  Export to Excel from Manage with and without values, and Import… of it in another page (the
+  preview's ticks and states, the values, Ctrl+Z, definitions only, the preview on a phone).
 - `viewer/test/viewstate.test.mjs`: what a View remembers (`src/viewstate.js`, words in
   `CONTEXT.md`): every feature saved and taken back the same in one pass (the scene drawn once,
   then the camera and the selection, one element or several), Whole model (the files and axes switched off stay off),
@@ -341,6 +348,16 @@ with kind `text`, `number` (and its `unit`), `yesno`, `list` (and its values in 
 `yyyy/mm`; `yyyy-mm-dd` when missing, as in files saved before formats), and each value a
 string, a number, true or false, or a date as `"2026-12-10"` (a month: `"2026-12"`). Only the
 elements in the scene are written. Views do not hold own values: every view shows the same ones.
+
+Export to Excel (`viewer/src/ownfile.js`) writes a workbook with the sheet **Own parameters**: a
+title, a line on how to fill it in, then `Name | Kind | Unit | Values | Format`, one row per
+parameter (Kind as Text, Number, Yes / No, List of values or Date; a list's values separated by
+`;`, or one per line when a value has a `;`; a date's format as `dd.mm.yyyy` and so on). It can be
+written by hand too: the columns in any order, kinds and formats in words or examples. With values,
+the sheet **Values** has `Element key | Unique ID | Element ID | <parameter> ...` (a number's header
+with its unit, `Pour (m³)`), one row per element in the scene with a value: numbers as numbers,
+dates in their format, yes/no as Yes or No. A workbook with a sheet that has Name and Kind columns
+is taken as own parameters; any other as a table of values.
 
 Elements are named by their **Element key** (`viewer/src/keys.js`): the file's entry in the page
 and the element's own ID, `m1/<UniqueId>` for a Revit element, `m1/L<link instance id>/<UniqueId>`

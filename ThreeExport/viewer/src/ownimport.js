@@ -94,20 +94,30 @@ const attr = (tag, name) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?
 const runs = (xml) => [...xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => xmlText(m[1])).join('');
 const DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
 
-/** Excel's day number (1900 system) as "YYYY-MM-DD". */
-
 /** The first sheet of an .xlsx as rows of cells; a date cell becomes "YYYY-MM-DD". */
 export async function readXlsx(bytes) {
+  return (await readXlsxBook(bytes))[0].rows;
+}
+
+/** A file's sheets, [{ name, rows }]: every sheet of an .xlsx in its order, a CSV as one. */
+export async function readBook(name, bytes) {
+  const ext = String(name).split('.').pop().toLowerCase();
+  if (ext === 'xlsx') return readXlsxBook(bytes);
+  return [{ name: String(name), rows: await readTable(name, bytes) }];
+}
+
+/** Every sheet of an .xlsx, in the workbook's order: [{ name, rows }]. */
+export async function readXlsxBook(bytes) {
   const z = await unzip(bytes);
   const workbook = await z.text('xl/workbook.xml');
   if (workbook == null) throw new Error('This is not an Excel workbook (.xlsx)');
-  const rid = attr(workbook.match(/<sheet\b[^>]*>/)?.[0] ?? '', 'r:id');
-  const rels = (await z.text('xl/_rels/workbook.xml.rels')) ?? '';
-  const rel = [...rels.matchAll(/<Relationship\b[^>]*>/g)].map((m) => m[0]).find((t) => attr(t, 'Id') === rid);
-  const target = rel ? attr(rel, 'Target') : 'worksheets/sheet1.xml';
-  const sheetPath = target.startsWith('/') ? target.slice(1) : `xl/${target}`;
-  const sheet = await z.text(sheetPath);
-  if (sheet == null) throw new Error('The workbook has no sheet');
+  const rels = [...((await z.text('xl/_rels/workbook.xml.rels')) ?? '').matchAll(/<Relationship\b[^>]*>/g)].map((m) => m[0]);
+  const list = [...workbook.matchAll(/<sheet\b[^>]*>/g)].map((m, i) => {
+    const rel = rels.find((t) => attr(t, 'Id') === attr(m[0], 'r:id'));
+    const target = rel ? attr(rel, 'Target') : `worksheets/sheet${i + 1}.xml`;
+    return { name: xmlText(attr(m[0], 'name') ?? `Sheet${i + 1}`), path: target.startsWith('/') ? target.slice(1) : `xl/${target}` };
+  });
+  if (!list.length) throw new Error('The workbook has no sheet');
   const shared = [...((await z.text('xl/sharedStrings.xml')) ?? '').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => runs(m[1]));
   // which cell styles are dates: built-in date formats, or own ones with d, m or y outside quotes
   const styles = (await z.text('xl/styles.xml')) ?? '';
@@ -116,6 +126,17 @@ export async function readXlsx(bytes) {
   const xfs = (styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] ?? '').match(/<xf\b[^>]*>/g) ?? [];
   const dateStyle = xfs.map((x) => isDateFormat(Number(attr(x, 'numFmtId') ?? 0)));
 
+  const book = [];
+  for (const { name, path } of list) {
+    const sheet = await z.text(path);
+    if (sheet != null) book.push({ name, rows: sheetRows(sheet, shared, dateStyle) });
+  }
+  if (!book.length) throw new Error('The workbook has no sheet');
+  return book;
+}
+
+/** A sheet's XML as rows of cells. */
+function sheetRows(sheet, shared, dateStyle) {
   const rows = [];
   for (const rm of sheet.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
     const r = Number(attr(rm[1], 'r') ?? rows.length + 1) - 1;

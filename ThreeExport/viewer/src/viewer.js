@@ -26,7 +26,8 @@ import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, savedParams, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
 import { readDate, dateFormat } from './dates.js';
-import { readTable, sceneIndex, planImport, applyImport } from './ownimport.js';
+import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
+import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
@@ -1130,6 +1131,7 @@ panel.addEventListener('click', (ev) => {
   else if (act === 'clear') setOwn(ownShownKeys, b.closest('tr[data-name]').dataset.name, null);
   else if (act === 'delete') deleteOwn(b.closest('li[data-name]').dataset.name);
   else if (act === 'import') $('#oi-input').click();
+  else if (act === 'export') exportOwn(!!panel.querySelector('#own-exp-values')?.checked);
   else if (b.closest('.own-note')) { const run = ownNoteRun; ownNoteRun = null; run?.(); }
 });
 
@@ -1358,7 +1360,7 @@ function ownGroup() {
   else body = '<p class="note">Add parameters of your own, such as a status, a pour number or a date. Filter, Colour by and Quantities use them like any other.</p>';
   const head = mode ? '' : '<button type="button" class="ghost" data-own-act="add">+ Add</button>' +
     (defs.length ? '<button type="button" class="ghost" data-own-act="manage">Manage</button>' : '') +
-    '<button type="button" class="ghost" data-own-act="import" title="Values from an Excel or CSV table">Import…</button>';
+    '<button type="button" class="ghost" data-own-act="import" title="Values from an Excel or CSV table, or own parameters exported from another model">Import…</button>';
   return `<section class="own" aria-label="Own parameters"><div class="own-head"><h3>Own parameters</h3>${head}</div>${body}` +
     `${ownNoteHtml()}</section>`;
 }
@@ -1427,7 +1429,8 @@ function ownManageList(defs) {
       `<input id="own-name-${i}" class="field own-rename" value="${esc(def.name)}" data-orig="${esc(def.name)}" maxlength="60" autocomplete="off" aria-label="Name of ${esc(def.name)}">` +
       '<button type="button" class="ghost" data-own-act="delete">Delete</button></div>' +
       `<span class="own-kind">${KIND_LABELS[def.kind]} · ${n} value${n === 1 ? '' : 's'}</span>${extra}</li>`;
-  }).join('')}</ul>${unitOptions()}<div class="ctl-row"><button type="button" class="ghost" data-own-act="done">Done</button></div>`;
+  }).join('')}</ul>${unitOptions()}<div class="ctl-row"><button type="button" class="ghost" data-own-act="done">Done</button></div>` +
+    `<div class="ctl-row own-export"><button type="button" class="ghost" data-own-act="export" title="An Excel file of these parameters, to use them in another model">Export to Excel</button>${exportValuesBox()}</div>`;
 }
 
 /**
@@ -1706,15 +1709,77 @@ $('#oi-input').addEventListener('change', (ev) => {
   if (f) openImport(f);
 });
 
+// ---------- own parameters to another model: an Excel file (ownfile.js) ----------
+const sceneNow = () => elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }));
+/** How many Elements in the scene have an own value. */
+const valuedNow = () => ownParams.count(null, elements.map((e) => e.key));
+
+function exportValuesBox() {
+  const n = valuedNow();
+  return `<label class="own-exp-v"><input type="checkbox" id="own-exp-values"${n ? '' : ' disabled'}>with the values of ${plural(n, 'element')}</label>`;
+}
+
+/** Manage's Export to Excel: the definitions, and the values of the elements in the scene when asked. */
+function exportOwn(values) {
+  const n = ownParams.defs.length, k = values ? valuedNow() : 0;
+  const sheets = paramsBook(ownParams, { title: frames.info.document ?? '', elements: sceneNow(), values });
+  const name = `${fileBase()}_own parameters.xlsx`;
+  saveFile(new Blob([xlsx({ sheets })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name);
+  ownNote(`Exported ${plural(n, 'own parameter')}${k ? ` and the values of ${plural(k, 'element')}` : ''} to ${name}.`);
+}
+
+function renderParamsImport() {
+  const { plan, take, values, takeValues, done } = importing;
+  let sum = `${plural(plan.defs.length, 'own parameter')} in the file.`;
+  if (values) {
+    sum += ` Values: ${plural(values.matched, 'row')} ${values.matched === 1 ? 'matches an element' : 'match elements'} of this model` +
+      (values.notFound ? `, ${values.notFound} match none` : '') + (values.unclear ? `, ${values.unclear} unclear (an Element ID two files share)` : '') + '.';
+  }
+  if (done) {
+    $('#oi-body').innerHTML = `<p class="oi-sum">${esc(sum)}</p><p id="oi-note" class="own-note" role="status"></p>` +
+      '<div class="ctl-row"><button type="button" class="ghost" data-oi="close">Close</button></div>';
+    return;
+  }
+  const kindText = (d) => KIND_LABELS[d.kind] + (d.kind === 'number' && d.unit ? `, ${d.unit}` : '') +
+    (d.kind === 'list' ? `, ${plural(d.list.length, 'value')}` : '') + (d.kind === 'date' ? `, ${dateFormat(d.format).label}` : '');
+  const rows = plan.defs.map((d, i) => `<tr data-i="${i}"><td class="oi-c"><input type="checkbox" class="oi-take" aria-label="Take ${esc(d.file.name)}"` +
+    `${take[i] ? ' checked' : ''}${d.action === 'skip' ? ' disabled' : ''}></td><th scope="row">${esc(d.file.name)}</th>` +
+    `<td class="oi-kind">${esc(kindText(d.file))}</td><td class="oi-here">${esc(d.text)}</td></tr>`).join('');
+  const taking = (i) => take[i] && plan.defs[i].action !== 'skip';
+  const np = plan.defs.filter((d, i) => taking(i) && (d.action === 'new' || d.action === 'merge')).length;
+  const nv = values && takeValues ? values.counts.reduce((n, c, i) => n + (taking(i) ? c : 0), 0) : 0;
+  const go = np || nv ? `Import ${[np ? plural(np, 'parameter') : '', nv ? plural(nv, 'value') : ''].filter(Boolean).join(' and ')}` : 'Import';
+  $('#oi-body').innerHTML = `<p class="oi-sum">${esc(sum)}</p>` +
+    (plan.problems.length ? `<p class="own-note error">Left out: ${esc(plan.problems.join('; '))}.</p>` : '') +
+    `<div class="oi-scroll"><table class="oi-cols oi-params"><thead><tr><th></th><th>Parameter</th><th>Kind</th><th>Here</th></tr></thead><tbody>${rows}</tbody></table></div>` +
+    (values?.matched ? `<label class="oi-vals"><input type="checkbox" class="oi-values"${takeValues ? ' checked' : ''}>Take the values</label>` : '') +
+    '<p id="oi-note" class="own-note" role="status"></p>' +
+    `<div class="ctl-row"><button type="button" class="ghost" data-oi="go"${np || nv ? '' : ' disabled'}>${go}</button>` +
+    '<button type="button" class="ghost" data-oi="close">Cancel</button></div>';
+}
+
+function goParams() {
+  const { plan, take, takeValues, name } = importing;
+  const r = applyParams(plan, take, { index: sceneIndex(sceneNow()), values: takeValues }, ownParams, takenByFile, name);
+  const said = (...a) => noteIn($('#oi-note'), ...a);
+  const more = r.errors.map((e) => ` ${e}.`).join('');
+  importing.done = true;
+  renderImport();
+  if (!r.step) { said(`Nothing changed: this model has these already.${more}`); return; }
+  ownDone(r.step, null, true, more, said);
+}
+
 async function openImport(file) {
   importing = null;
   importCard.hidden = false;
   $('#oi-file').textContent = file.name;
   $('#oi-body').innerHTML = `<p class="note">Reading ${esc(file.name)}…</p>`;
-  let plan;
+  let plan, params = null;
   try {
-    const rows = await readTable(file.name, new Uint8Array(await file.arrayBuffer()));
-    plan = planImport(rows, sceneIndex(elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }))), ownParams, takenByFile);
+    const book = await readBook(file.name, new Uint8Array(await file.arrayBuffer()));
+    // own parameters exported from a model, or a table of values
+    params = readParamsBook(book);
+    plan = params ? planParams(params, ownParams, takenByFile) : planImport(book[0].rows, sceneIndex(sceneNow()), ownParams, takenByFile);
   } catch (err) {
     console.warn(err);
     plan = { error: err?.message ?? String(err) };
@@ -1723,11 +1788,15 @@ async function openImport(file) {
     $('#oi-body').innerHTML = `<p class="own-note error">${esc(plan.error)}.</p><div class="ctl-row"><button type="button" class="ghost" data-oi="close">Close</button></div>`;
     return;
   }
-  importing = { name: file.name, plan, choices: plan.columns.map((c) => ({ ...c })), done: false };
+  if (params) {
+    const values = previewValues(plan, sceneIndex(sceneNow()), ownParams);
+    importing = { mode: 'params', name: file.name, plan, take: plan.defs.map((d) => d.action !== 'skip'), values, takeValues: !!values?.matched, done: false };
+  } else importing = { name: file.name, plan, choices: plan.columns.map((c) => ({ ...c })), done: false };
   renderImport();
 }
 
 function renderImport() {
+  if (importing.mode === 'params') { renderParamsImport(); return; }
   const { plan, choices, done } = importing;
   const m = plan.matched.length;
   let sum = `${plural(m, 'row')} ${m === 1 ? 'matches an element' : 'match elements'}.`;
@@ -1773,6 +1842,12 @@ function renderImport() {
 
 importCard.addEventListener('change', (ev) => {
   const t = ev.target, i = Number(t.closest('tr[data-i]')?.dataset.i);
+  if (importing?.mode === 'params') {
+    if (t.matches('.oi-take')) importing.take[i] = t.checked;
+    else if (t.matches('.oi-values')) importing.takeValues = t.checked;
+    renderImport();
+    return;
+  }
   const c = importing?.choices[i];
   if (!c) return;
   if (t.matches('.oi-into')) {
@@ -1797,6 +1872,7 @@ importCard.addEventListener('click', (ev) => {
   if (!b) return;
   if (b.dataset.oi === 'close') { importCard.hidden = true; importing = null; return; }
   if (b.dataset.oi !== 'go' || !importing) return;
+  if (importing.mode === 'params') { goParams(); return; }
   // the names typed but not yet left
   for (const el of importCard.querySelectorAll('.oi-name, .oi-unit')) {
     const c = importing.choices[Number(el.closest('tr[data-i]').dataset.i)];

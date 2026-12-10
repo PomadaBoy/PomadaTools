@@ -269,6 +269,13 @@
   .oi-f .field { padding: 3px 6px; }
   .oi-why { color: var(--muted); font-size: 12px; display: block; padding-top: 4px; }
   .oi-cols thead th { white-space: nowrap; }
+  .oi-params td.oi-c { width: 1%; padding-top: 6px; }
+  .oi-params th { width: auto; }
+  .oi-params .oi-kind { width: 30%; }
+  .oi-params .oi-here { width: 38%; }
+  .oi-params .oi-kind, .oi-params .oi-here { color: var(--muted); font-size: 12px; padding-top: 6px; }
+  .oi-vals, .own-exp-v { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); }
+  .own-export { flex-wrap: wrap; }
   .oi-vl { display: none; }
   @media (max-width: 640px) {
     /* a block for each column: its name and count, then where it goes, then its kind */
@@ -280,6 +287,11 @@
     .oi-cols tbody td.n { grid-column: 2; grid-row: 1; padding: 0; color: var(--muted); }
     .oi-vl { display: inline; }
     .oi-f { min-width: 0; }
+    /* the parameters of a file: the tick and the name, then its kind and what it is here */
+    .oi-params tbody tr { grid-template-columns: auto minmax(0, 1fr); }
+    .oi-params tbody td.oi-c { grid-column: 1; grid-row: 1; padding: 0; }
+    .oi-params tbody th { grid-column: 2; grid-row: 1; padding: 0; }
+    .oi-params tbody td.oi-kind, .oi-params tbody td.oi-here { grid-column: 2; padding: 0; }
   }
   @media (pointer: coarse), (max-width: 640px) { .own .field, #f-set-form .field, #own-import .field { font-size: 16px; } }
   .uid { margin: 14px 0 0; font: 10.5px var(--font-mono); color: var(--muted); overflow-wrap: anywhere; }

@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { readXlsx } from '../src/ownimport.js';
+import { readXlsx, readXlsxBook } from '../src/ownimport.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -603,4 +603,96 @@ test('own parameter rows have the row buttons on their name: Copy, Colour by, Fi
   assert.deepEqual((await els(page)).filter((e) => e.match).map((e) => e.id), [a.id]);
   assert.deepEqual(errors(), []);
   await page.close();
+});
+
+test('own parameters to another model: Export to Excel in Manage, with values or not; Import… shows a preview; one Undo', async () => {
+  const src = pageWithParams('own-export.html', {
+    version: 1, values: {},
+    defs: [{ name: 'Status', kind: 'list', list: ['To do', 'Done'] }, { name: 'Pour', kind: 'number', unit: 'm³' }, { name: 'Poured in', kind: 'date', format: 'mm.yyyy' }],
+  });
+  const one = await open({ file: src });
+  let page = one.page;
+  const all = await els(page);
+  const walls = all.filter((e) => e.category === 'Walls').map((e) => e.id).sort();
+  // values on the walls: Set value from a filter
+  await page.click('#tb-filter');
+  await page.click('#f-add');
+  await page.fill('#f-rules .rule .r-name', 'Category');
+  await page.selectOption('#f-rules .rule .r-op', 'eq');
+  await page.fill('#f-rules .rule .r-val', 'Walls');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-set');
+  await page.fill('#fs-in', 'Done');
+  await page.click('#fs-go');
+  await page.click('#f-clear');
+  await page.click('#f-close');
+  // Manage: Export to Excel, the values or not
+  const [a] = await spots(page, 1);
+  await clickAt(page, a);
+  await page.waitForSelector('#panel:not([hidden])');
+  await page.click('#panel .own [data-own-act="manage"]');
+  assert.equal(await page.textContent('#panel .own label.own-exp-v'), `with the values of ${walls.length} elements`);
+  const exported = async (withValues) => {
+    if (withValues) await page.check('#own-exp-values'); else await page.uncheck('#own-exp-values');
+    const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#panel .own [data-own-act="export"]')]);
+    assert.equal(dl.suggestedFilename(), 'Sintetički model_Export_own parameters.xlsx');
+    const f = path.join(out, `own-params-${withValues ? 'values' : 'defs'}.xlsx`);
+    await dl.saveAs(f);
+    return f;
+  };
+  const defsFile = await exported(false);
+  assert.equal(await note(page), 'Exported 3 own parameters to Sintetički model_Export_own parameters.xlsx.');
+  assert.deepEqual((await readXlsxBook(new Uint8Array(fs.readFileSync(defsFile)))).map((sh) => sh.name), ['Own parameters']);
+  const valuesFile = await exported(true);
+  assert.equal(await note(page), `Exported 3 own parameters and the values of ${walls.length} elements to Sintetički model_Export_own parameters.xlsx.`);
+  const sheets = await readXlsxBook(new Uint8Array(fs.readFileSync(valuesFile)));
+  assert.deepEqual(sheets.map((sh) => sh.name), ['Own parameters', 'Values']);
+  assert.equal(sheets[1].rows.filter((r) => r[3] === 'Done').length, walls.length);
+  assert.deepEqual(one.errors(), []);
+  await page.close();
+
+  // another page of the model, where Pour is text and Status is not there yet
+  const two = await open({ file: pageWithParams('own-target.html', { version: 1, values: {}, defs: [{ name: 'Pour', kind: 'text' }] }) });
+  page = two.page;
+  await page.setInputFiles('#oi-input', valuesFile);
+  await page.waitForSelector('#own-import:not([hidden]) .oi-params');
+  assert.equal(await page.textContent('#own-import .oi-sum'), `3 own parameters in the file. Values: ${walls.length} rows match elements of this model.`);
+  const rows = () => page.$$eval('#own-import .oi-params tbody tr', (trs) => trs.map((tr) => [
+    tr.querySelector('th').textContent, tr.querySelector('.oi-kind').textContent, tr.querySelector('.oi-here').textContent,
+    tr.querySelector('.oi-take').checked, tr.querySelector('.oi-take').disabled]));
+  assert.deepEqual(await rows(), [
+    ['Status', 'List of values, 2 values', 'New', true, false],
+    ['Pour', 'Number, m³', 'Skipped: here it is Text', false, true],
+    ['Poured in', 'Date, 12.2026', 'New', true, false],
+  ]);
+  assert.ok(await page.isChecked('#own-import .oi-values'));
+  assert.equal(await page.textContent('#own-import [data-oi="go"]'), `Import 2 parameters and ${walls.length} values`);
+  await page.uncheck('#own-import tr[data-i="2"] .oi-take');
+  assert.equal(await page.textContent('#own-import [data-oi="go"]'), `Import 1 parameter and ${walls.length} values`);
+  await page.click('#own-import [data-oi="go"]');
+  assert.equal(await page.textContent('#oi-note'), `Imported 1 own parameter (Status) and ${walls.length} values from own-params-values.xlsx. Undo`);
+  assert.deepEqual((await page.evaluate(() => window.viewer.ownDefs())).map((d) => d.name), ['Pour', 'Status']);
+  assert.deepEqual((await els(page)).filter((e) => e.own.Status === 'Done').map((e) => e.id).sort(), walls);
+  await blur(page);
+  await page.keyboard.press('Control+z');
+  assert.equal(await page.textContent('#oi-note'), `Undone: Imported 1 own parameter (Status) and ${walls.length} values from own-params-values.xlsx.`);
+  assert.deepEqual((await page.evaluate(() => window.viewer.ownDefs())).map((d) => d.name), ['Pour']);
+  await page.click('#own-import [data-oi="close"]');
+  // definitions only: no values to take
+  await page.setInputFiles('#oi-input', defsFile);
+  await page.waitForSelector('#own-import:not([hidden]) .oi-params');
+  assert.equal(await page.textContent('#own-import .oi-sum'), '3 own parameters in the file.');
+  assert.equal(await page.locator('#own-import .oi-values').count(), 0);
+  await page.click('#own-import [data-oi="go"]');
+  assert.deepEqual((await page.evaluate(() => window.viewer.ownDefs())).map((d) => [d.name, d.format ?? '']), [['Pour', ''], ['Status', ''], ['Poured in', 'mm.yyyy']]);
+  assert.deepEqual(two.errors(), []);
+  await page.close();
+
+  // on a phone: the preview fits
+  const phone = await open({ viewport: { width: 375, height: 740 } });
+  await phone.page.setInputFiles('#oi-input', valuesFile);
+  await phone.page.waitForSelector('#own-import:not([hidden]) .oi-params');
+  const box = await phone.page.locator('#own-import').boundingBox();
+  assert.ok(box.x >= 0 && box.x + box.width <= 375 && box.y + box.height <= 740, JSON.stringify(box));
+  await phone.page.close();
 });

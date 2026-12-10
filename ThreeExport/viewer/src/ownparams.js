@@ -134,7 +134,7 @@ export function renameIn(state, from, to) {
 }
 
 /** A definition from saved or typed data, cleaned; null when it cannot be one. */
-function cleanDef(x) {
+export function cleanDef(x) {
   if (!x || typeof x !== 'object') return null;
   const name = String(x.name ?? '').trim();
   if (!name || name.length > MAX_NAME || !KINDS.includes(x.kind)) return null;
