@@ -61,17 +61,21 @@ test('where each was clicked is kept; clicking the one selected Element again mo
   assert.deepEqual([names(s), s.at(a), s.at(b)], ['a', 'a3', null]);
 });
 
-test('focus makes a selected one current (where it was clicked stays); drop takes one out', () => {
+test('focus makes a selected one current, the order and where it was clicked stay; drop takes one out', () => {
   const s = new Selection();
   s.click(a, 'only', 'a1'); s.click(b, 'toggle', 'b1'); s.click(c, 'toggle');
   assert.equal(s.focus(a), true);
-  assert.deepEqual([names(s), s.current, s.at(a)], ['bca', a, 'a1']);
+  assert.deepEqual([names(s), s.current, s.at(a)], ['abc', a, 'a1']);
   assert.equal(s.focus(a), false, 'already current');
   assert.equal(s.focus({}), false, 'not selected');
-  assert.equal(s.drop(c), true);
-  assert.deepEqual([names(s), s.current], ['ba', a], 'not the current one: the current one stays');
-  assert.equal(s.drop(c), false);
+  assert.equal(s.drop(b), true);
+  assert.deepEqual([names(s), s.current], ['ac', a], 'not the current one: the current one stays');
+  assert.equal(s.drop(b), false);
   assert.equal(s.drop(a), true);
+  assert.deepEqual([names(s), s.current], ['c', c], 'the current one: the one picked last of the rest');
+  s.click(b, 'toggle');
+  s.focus(c);
+  assert.equal(s.keep((e) => e !== c), true);
   assert.deepEqual([names(s), s.current], ['b', b]);
 });
 

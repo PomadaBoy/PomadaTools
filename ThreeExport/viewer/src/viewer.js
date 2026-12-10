@@ -879,6 +879,28 @@ function setFolds(params, label = '') {
       .map((k) => propRow(k.slice(g.length + 1) || k, k, params[k])).join('')}</table></details>`).join('');
 }
 
+/** What the inspect panel calls an element: an IFC one by its name, a Revit one by its type. */
+const elementName = (e) => (/^ifc$/i.test(e.model.source) ? e.d.name || e.d.type : e.d.type || e.d.family) || 'Element';
+
+/** Several selected: their names (one: its properties below; ×: out of the Selection), their total volume, Copy IDs. */
+function selectionList() {
+  const list = selection.all;
+  const measured = list.filter((e) => e.d.volume_m3);
+  const total = measured.reduce((t, e) => t + e.d.volume_m3, 0);
+  const vol = measured.length
+    ? ` · ${total.toLocaleString(undefined, { maximumFractionDigits: 3 })} m³${measured.length < list.length ? ` (${measured.length} of them have a volume)` : ''}`
+    : '';
+  return '<section class="msel" aria-label="Selected elements">' +
+    `<div class="msel-head"><strong>${list.length} elements selected</strong><span class="vol">${vol}</span>` +
+    `<button id="copy-ids" class="ghost" type="button" title="Their IDs, for Revit's Select by ID">${ICONS.copy}<span>Copy IDs</span></button></div>` +
+    `<ul class="msel-list">${list.map((e) => {
+      const name = esc(elementName(e));
+      return `<li data-id="${esc(e.d.id)}" data-i="${e.i}"${e === selection.current ? ' aria-current="true"' : ''}>` +
+        `<button type="button" class="msel-pick" title="Show its properties"><span class="cat">${esc(e.d.category)}</span><span class="nm">${name}</span><code>${esc(e.d.id)}</code></button>` +
+        `<button type="button" class="icon msel-drop" title="Take it out of the selection" aria-label="Take ${name} out of the selection">×</button></li>`;
+    }).join('')}</ul></section>`;
+}
+
 const volumeText = (d) => (d.volume_m3 ? `${d.volume_m3.toLocaleString(undefined, { maximumFractionDigits: 3 })} m³${d.volumeSource === 'computed' ? ' (computed)' : ''}` : null);
 
 function showPanel(obj) {
@@ -901,6 +923,7 @@ function showPanel(obj) {
   const materials = ifc
     ? (d.materials ?? []).map((m) => `<li data-f="Material" data-v="${esc(m)}"><span class="val">${esc(m)}</span>${ACTS}</li>`).join('')
     : swatches(obj);
+  const several = selection.size > 1 ? selectionList() : '';
   panel.innerHTML = `
     <header class="p-head">
       <div class="p-grip" aria-hidden="true"></div>
@@ -908,6 +931,7 @@ function showPanel(obj) {
       <button class="icon p-close" id="close" type="button" title="Close (Esc)" aria-label="Close">×</button>
     </header>
     <div class="p-body">
+    ${several}
     <h2>${esc((ifc ? d.name || d.type : d.type || d.family) || 'Element')}</h2>
     <div class="idrow">
       <span>${idLabel}</span><code>${esc(idValue)}</code>
@@ -926,6 +950,8 @@ function showPanel(obj) {
   sheetOpened();
   $('#close').onclick = () => select(null);
   $('#zoom').onclick = () => fit(obj);
+  const copyIds = $('#copy-ids');
+  if (copyIds) copyIds.onclick = () => copyRevitIds(copyIds, copyIds.querySelector('span'), selection.all, 'Copy IDs');
   $('#copy').onclick = async (ev) => {
     const label = ev.currentTarget.querySelector('span');
     if (await copyText(String(idValue))) label.textContent = 'Copied';
@@ -996,6 +1022,18 @@ panel.addEventListener('pointercancel', endSheetDrag);
 
 // row actions; on touch screens a tap on the row shows them
 panel.addEventListener('click', async (ev) => {
+  // several selected: a name shows its properties, × takes it out
+  const row = ev.target.closest('.msel-list li');
+  if (row) {
+    const b = ev.target.closest('button');
+    const e = elements[Number(row.dataset.i)];
+    if (!b || !(b.classList.contains('msel-drop') ? selection.drop(e) : selection.focus(e))) return;
+    const keys = b === document.activeElement;
+    selectionChanged();
+    // the keyboard stays in the list: on this row, or on the first when it went
+    if (keys) (panel.querySelector(`.msel-list li[data-i="${e.i}"] .msel-pick`) ?? panel.querySelector('.msel-pick') ?? $('#close'))?.focus();
+    return;
+  }
   const item = ev.target.closest('[data-f]');
   const b = ev.target.closest('.acts button');
   if (!item) return;
@@ -1018,6 +1056,23 @@ panel.addEventListener('click', async (ev) => {
     filterOnValue(field, value);
   }
 });
+
+/**
+ * Copies the Revit IDs of list, comma-separated, for Revit's Select by ID: elements of linked
+ * models (their IDs are the link's) and of IFC files (none of Revit's) are left out. label shows
+ * how it went for a moment, then text again.
+ */
+async function copyRevitIds(btn, label, list, text) {
+  const ids = list.filter((e) => !e.d.link && !/^ifc$/i.test(e.model.source)).map((e) => e.d.id);
+  const skipped = list.length - ids.length;
+  const ok = ids.length > 0 && await copyText(ids.join(','));
+  label.textContent = !ids.length ? 'No IDs to copy' : ok ? `Copied ${ids.length} ID${ids.length === 1 ? '' : 's'}` : 'Copy failed';
+  if (skipped) {
+    btn.title = skipped === 1 ? '1 element from a linked model or an IFC file was left out'
+      : `${skipped} elements from linked models or IFC files were left out`;
+  }
+  setTimeout(() => { label.textContent = text; }, 1800);
+}
 
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* try the old way */ }
@@ -1519,17 +1574,9 @@ function setupFilter() {
     select(e.obj, null, null, how);
     if (how === 'only') fit(e.obj);
   });
-  $('#f-copy').addEventListener('click', async (ev) => {
+  $('#f-copy').addEventListener('click', (ev) => {
     const btn = ev.currentTarget;
-    const chosen = elements.filter((e) => e.match);
-    // elements of linked models have IDs of the link document, IFC ones have none of Revit's:
-    // Revit's Select by ID can't use them
-    const ids = chosen.filter((e) => !e.d.link && !/^ifc$/i.test(e.model.source)).map((e) => e.d.id);
-    const skipped = chosen.length - ids.length;
-    const ok = ids.length > 0 && await copyText(ids.join(','));
-    btn.textContent = !ids.length ? 'No IDs to copy' : ok ? `Copied ${ids.length} IDs` : 'Copy failed';
-    btn.title = skipped ? `${skipped} elements from linked models or IFC files were left out` : btn.title;
-    setTimeout(() => { btn.textContent = 'Copy filtered IDs'; }, 1800);
+    copyRevitIds(btn, btn, elements.filter((e) => e.match), 'Copy filtered IDs');
   });
   applyFilter();
 }
@@ -2632,7 +2679,11 @@ const viewState = new ViewState(viewFeatures({
   measure: () => measure,
   measuresShown,
   qtoOpen: { get: () => !qtoEl.hidden, set: (open) => togglePanel($('#tb-qto'), qtoEl, open) },
-  selection: { get: () => selection.all, set: (list) => { if (selection.set(list)) selectionChanged(); } },
+  // the current one last: it is current again when the view is shown
+  selection: {
+    get: () => (selection.current ? [...selection.all.filter((e) => e !== selection.current), selection.current] : []),
+    set: (list) => { if (selection.set(list)) selectionChanged(); },
+  },
 }), { draw: drawView });
 
 /** The measurements were replaced: a half-made one ends, the list shows them. */

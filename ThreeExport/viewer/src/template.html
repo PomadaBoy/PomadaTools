@@ -167,6 +167,22 @@
   .idrow { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: var(--well); border-radius: 8px; margin-bottom: 10px; flex-wrap: wrap; }
   .idrow span { color: var(--muted); font-size: 12px; }
   .idrow code { font: 600 14px var(--font-mono); margin-right: auto; }
+  /* several selected: their names above the current one's properties */
+  .msel { padding: 8px 10px; background: var(--well); border-radius: 8px; margin-bottom: 10px; }
+  .msel-head { display: flex; align-items: center; gap: 4px 8px; flex-wrap: wrap; font-size: 13px; }
+  .msel-head .vol { color: var(--muted); margin-right: auto; }
+  .msel-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 1px; max-height: 30vh; overflow-y: auto; }
+  .msel-list li { display: flex; align-items: center; border-radius: 6px; }
+  .msel-list li[aria-current="true"] { background: var(--accent-soft); }
+  .msel-pick {
+    flex: 1; min-width: 0; text-align: left; border: 0; background: none; padding: 4px 6px; border-radius: 6px;
+    display: flex; gap: 7px; align-items: baseline; font-size: 12.5px;
+  }
+  .msel-pick:hover { background: var(--card); }
+  .msel-pick .cat { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .msel-pick .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+  .msel-pick code { margin-left: auto; font: 11.5px var(--font-mono); color: var(--muted); padding-left: 6px; }
+  .msel-drop { font-size: 18px; padding: 0 6px; }
   button { font: inherit; cursor: pointer; color: var(--ink); }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   button.ghost {

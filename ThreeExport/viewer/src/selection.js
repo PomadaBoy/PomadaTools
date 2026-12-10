@@ -1,7 +1,8 @@
 // The Selection (CONTEXT.md): the Elements selected, one or several. A click selects one;
 // Ctrl+click (Cmd on a Mac) adds an Element or, when it is selected already, takes it out;
-// Shift+click takes one out, as in Revit. The one picked last is the current one: the inspect
-// panel shows its properties and the Hide / Isolate / Cut bar stands where it was clicked.
+// Shift+click takes one out, as in Revit. The current one is the one picked last, or the one
+// chosen in the inspect panel's list: the panel shows its properties and the Hide / Isolate /
+// Cut bar stands where it was clicked.
 
 /** What a click does with the modifier keys held: 'only' (none), 'toggle' (Ctrl or Cmd), 'remove' (Shift). */
 export const clickHow = (ev) => (ev?.shiftKey ? 'remove' : ev?.ctrlKey || ev?.metaKey ? 'toggle' : 'only');
@@ -12,9 +13,9 @@ export class Selection {
 
   /** How many are selected. */
   get size() { return this.#at.size; }
-  /** The selected Elements, in the order they were picked; the current one last. */
+  /** The selected Elements, in the order they were picked. */
   get all() { return [...this.#at.keys()]; }
-  /** The one picked last, or null. */
+  /** The one picked last (or chosen with focus), or null. */
   get current() { return this.#current; }
   has(e) { return this.#at.has(e); }
   /** Where e was clicked when it was picked, or null (picked from a list, or by a View). */
@@ -44,16 +45,14 @@ export class Selection {
     return true;
   }
 
-  /** Makes a selected Element the current one (the inspect panel's list). True when it changed. */
+  /** Makes a selected Element the current one (the inspect panel's list); the order stays. True when it changed. */
   focus(e) {
     if (!this.#at.has(e) || this.#current === e) return false;
-    const at = this.#at.get(e);
-    this.#at.delete(e);
-    this.#add(e, at);
+    this.#current = e;
     return true;
   }
 
-  /** Takes e out; the one picked before it becomes current. True when it was selected. */
+  /** Takes e out; when it was the current one, the one picked last of the rest is. True when it was selected. */
   drop(e) {
     if (!this.#at.delete(e)) return false;
     if (this.#current === e) this.#current = this.#last();

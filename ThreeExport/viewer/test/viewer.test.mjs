@@ -1416,6 +1416,60 @@ test('several selected: a view keeps them, Save file too; a view with one select
   await third.page.close();
 });
 
+test('several selected: the inspect panel lists them with their total volume; a name shows its properties, × takes one out; Copy IDs', async () => {
+  const { page, errors } = await open({
+    init: () => {
+      window.__copied = [];
+      Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied.push(t); } } });
+    },
+  });
+  const [a, b, c] = await spots(page, 3);
+  await clickAt(page, a);
+  assert.ok(await page.isHidden('#panel .msel'), 'one selected: no list');
+  await clickAt(page, b, 'Control');
+  await clickAt(page, c, 'Control');
+  assert.match(await page.textContent('#panel .msel-head'), /^3 elements selected/);
+  const total = [a, b, c].reduce((t, x) => t + (byId(x.id).volume_m3 ?? 0), 0);
+  const shownTotal = Number((await page.textContent('#panel .msel-head .vol')).match(/([\d,.]+) m³/)[1].replace(/,/g, ''));
+  assert.ok(Math.abs(shownTotal - total) < 0.0006, `total volume ${shownTotal} vs ${total}`);
+  const rows = async () => page.$$eval('#panel .msel-list li', (l) => l.map((li) => [Number(li.dataset.id), li.getAttribute('aria-current') === 'true']));
+  assert.deepEqual(await rows(), [[a.id, false], [b.id, false], [c.id, true]], 'in the order picked, the current one marked');
+  assert.equal(await page.textContent('#panel .idrow code'), String(c.id));
+  // a name: its properties below; the rows stay where they are
+  await page.click(`#panel .msel-list li[data-id="${a.id}"] .msel-pick`);
+  assert.deepEqual(await rows(), [[a.id, true], [b.id, false], [c.id, false]]);
+  assert.equal(await page.textContent('#panel .idrow code'), String(a.id));
+  assert.equal((await state(page)).selected, a.id);
+  assert.deepEqual(await selection(page), [a.id, b.id, c.id]);
+  const keyOf = (id) => `m1/${byId(id).uniqueId}`;
+  assert.deepEqual((await page.evaluate(() => window.viewer.capture())).selected, [b.id, c.id, a.id].map(keyOf),
+    'a view saves the current one last: it is current again');
+  // ×: out of the Selection; the last one left gets the usual panel
+  await page.click(`#panel .msel-list li[data-id="${b.id}"] .msel-drop`);
+  assert.deepEqual(await selection(page), [a.id, c.id]);
+  assert.equal((await state(page)).selected, a.id, 'the current one stays');
+  await page.click(`#panel .msel-list li[data-id="${a.id}"] .msel-drop`);
+  assert.deepEqual(await selection(page), [c.id]);
+  assert.ok(await page.isHidden('#panel .msel'));
+  assert.equal(await page.textContent('#panel .idrow code'), String(c.id));
+
+  // Copy IDs: for Revit's Select by ID, elements of linked models left out
+  const all = await els(page);
+  await page.click('#tb-filter');
+  const listed = await page.$$eval('#f-list button[data-i]', (l) => l.map((x) => Number(x.dataset.i)));
+  const linked = listed.find((i) => all[i].link);
+  const [p, q] = listed.filter((i) => !all[i].link);
+  await page.click(`#f-list button[data-i="${p}"]`);
+  await page.click(`#f-list button[data-i="${linked}"]`, { modifiers: ['Control'] });
+  await page.click(`#f-list button[data-i="${q}"]`, { modifiers: ['Control'] });
+  await page.click('#copy-ids');
+  assert.equal((await page.evaluate(() => window.__copied)).at(-1), `${all[p].id},${all[q].id}`);
+  assert.equal(await page.textContent('#copy-ids span'), 'Copied 2 IDs');
+  assert.match(await page.getAttribute('#copy-ids', 'title'), /^1 element from a linked model or an IFC file was left out/);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 // ---------- measure ----------
 /** Screen point a few pixels inside a corner of an element's top face, towards the face centre. */
 async function nearCorner(page, corner, centre) {
