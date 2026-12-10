@@ -84,6 +84,32 @@ separate converter is not needed now. If a file is too big for the browser, a po
 `PBConvert.exe file.ifc` (the same converter on Node, reading the file in pieces) would write
 the saved page directly.
 
+## 6. DWG and DWF files from Civil 3D
+
+Asked for on December 10, 2026 (much of the work is in Civil 3D); its place in this order is
+still to be decided.
+
+- Open .dwg, .dwf and .dwfx files like an IFC: added to the scene, placed by their
+  coordinates, with what they carry about each object.
+- What was found (December 10, 2026), to check again before building:
+  - DWG has no free reader whose licence fits. LibreDWG (a GNU project) reads DWG in the
+    browser when built to WebAssembly (libredwg-web), but some drawings fail to open, and its
+    GPL licence would cover the whole page. The Open Design Alliance's reader is paid.
+    Autodesk's own translation runs in their cloud, so the file would leave the computer.
+  - Civil 3D objects (corridors, surfaces, alignments, pipes) are its own kinds of objects:
+    other programs see at most the shapes saved with them (proxy graphics), without their
+    data.
+  - DWFx is built on Microsoft's XPS, so its 2D sheets can be read. 3D in DWF and DWFx is
+    Autodesk's W3D stream; the DWF Toolkit that reads it is under Autodesk's own licence, and
+    no open reader for it turned up.
+  - What already works: Civil 3D's IFC 4.3 extension (2024 and later) exports corridors
+    (shapes as solids, links as surfaces), TIN surfaces, alignments, bridges and pipe
+    networks, and PB Viewer opens IFC 4.3 with its alignments.
+- To decide when we get to it: which Civil 3D objects are needed (surfaces, corridors,
+  alignments, pipes, 2D linework), and which way: a reader inside the page, an export button
+  in Civil 3D like Export 3D HTML in Revit (writing our .glb with each object's data), or the
+  IFC 4.3 export.
+
 ## Smaller things noted on the way
 
 - Less memory, next steps (December 9, 2026: the .glb is kept gzipped and Ghosts need no copy,
