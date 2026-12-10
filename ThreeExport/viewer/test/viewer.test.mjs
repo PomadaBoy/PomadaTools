@@ -1199,6 +1199,223 @@ test('Views: Save file writes a page that opens as it was left, with its views; 
   await third.page.close();
 });
 
+// ---------- several selected: the Selection ----------
+/**
+ * Spots on one row across the middle of the canvas, each over a different element, found with
+ * plain clicks: [{ x, y, id }]. One row: the Hide / Isolate bar stands above the clicked point,
+ * so it never covers another spot. Esc after.
+ */
+async function spots(page, n) {
+  const box = await page.locator('#viewport canvas').boundingBox();
+  const y = box.y + box.height / 2;
+  const found = [];
+  for (let fx = 0.3; fx <= 0.68 && found.length < n; fx += 0.02) {
+    const x = box.x + box.width * fx;
+    await page.mouse.click(x, y);
+    const id = (await state(page)).selected;
+    if (id != null && !found.some((s) => s.id === id)) found.push({ x, y, id });
+  }
+  await page.keyboard.press('Escape');
+  assert.equal(found.length, n, `${n} elements across the canvas`);
+  return found;
+}
+/** A spot on the canvas with nothing under it. */
+async function emptySpot(page) {
+  const box = await page.locator('#viewport canvas').boundingBox();
+  const x = box.x + box.width * 0.5, y = box.y + box.height - 12;
+  assert.ok(await page.evaluate(([px, py]) => document.elementFromPoint(px, py)?.tagName === 'CANVAS', [x, y]));
+  return { x, y, id: null };
+}
+/** A click at spot s, with a modifier key held ('Control', 'Shift') or none. */
+async function clickAt(page, s, key) {
+  if (key) await page.keyboard.down(key);
+  await page.mouse.click(s.x, s.y);
+  if (key) await page.keyboard.up(key);
+}
+const selection = async (page) => (await state(page)).selection;
+
+test('several selected: Ctrl+click adds, again or Shift+click takes out, a click selects one; Ctrl+click on nothing keeps them, Esc clears', async () => {
+  const { page, errors } = await open();
+  const [a, b, c] = await spots(page, 3);
+  const empty = await emptySpot(page);
+  await clickAt(page, a);
+  await clickAt(page, b, 'Control');
+  await clickAt(page, c, 'Control');
+  assert.deepEqual(await selection(page), [a.id, b.id, c.id]);
+  assert.equal((await state(page)).selected, c.id, 'the one picked last is current');
+  assert.equal(await page.textContent('#panel .idrow code'), String(c.id), 'the inspect panel shows it');
+  assert.ok(await page.isVisible('#pick'));
+  await clickAt(page, empty, 'Control');
+  await clickAt(page, empty, 'Shift');
+  assert.deepEqual(await selection(page), [a.id, b.id, c.id], 'Ctrl+click or Shift+click on nothing keeps them');
+  await clickAt(page, b, 'Shift');
+  assert.deepEqual(await selection(page), [a.id, c.id]);
+  await clickAt(page, b, 'Shift');
+  assert.deepEqual(await selection(page), [a.id, c.id], 'Shift+click on one not selected does nothing');
+  await clickAt(page, c, 'Control');
+  assert.deepEqual(await selection(page), [a.id], 'Ctrl+click on a selected one takes it out');
+  assert.equal(await page.textContent('#panel .idrow code'), String(a.id), 'the one picked before it is current');
+  await clickAt(page, b, 'Control');
+  await clickAt(page, c);
+  assert.deepEqual(await selection(page), [c.id], 'a plain click selects only that one');
+  await clickAt(page, a, 'Control');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await selection(page), [], 'Esc clears them all');
+  assert.ok(await page.isHidden('#panel'));
+  await clickAt(page, a);
+  await clickAt(page, b, 'Control');
+  await clickAt(page, empty);
+  assert.deepEqual(await selection(page), [], 'a click on nothing clears them all');
+
+  // the filter's list: Ctrl+click adds a row, Shift+click takes one out; every selected row is marked
+  await page.click('#tb-filter');
+  const rows = page.locator('#f-list button[data-i]');
+  const ids = [];
+  for (const k of [0, 2, 4]) ids.push(Number(await rows.nth(k).locator('code').textContent()));
+  await rows.nth(0).click();
+  await rows.nth(2).click({ modifiers: ['Control'] });
+  await rows.nth(4).click({ modifiers: ['Control'] });
+  assert.deepEqual(await selection(page), ids);
+  assert.deepEqual(await page.$$eval('#f-list button[aria-current="true"] code', (l) => l.map((x) => Number(x.textContent))), ids);
+  await rows.nth(2).click({ modifiers: ['Shift'] });
+  assert.deepEqual(await selection(page), [ids[0], ids[2]]);
+  assert.equal(await page.locator('#f-list button[aria-current="true"]').count(), 2);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and F act on all of them', async () => {
+  const { page, errors } = await open();
+  const [a, b, c] = await spots(page, 3);
+  const three = [a.id, b.id, c.id];
+  const pickThree = async () => {
+    await clickAt(page, a);
+    await clickAt(page, b, 'Control');
+    await clickAt(page, c, 'Control');
+    assert.deepEqual(await selection(page), three);
+  };
+  const shownIds = async () => (await els(page)).filter((e) => e.shown).map((e) => e.id).sort();
+
+  await pickThree();
+  await page.click('#pk-hide');
+  let s = await state(page);
+  assert.equal(s.hidden, 3);
+  assert.deepEqual(s.selection, [], 'hidden: no longer selected');
+  const shownNow = new Map((await els(page)).map((e) => [e.id, e.shown]));
+  assert.ok(three.every((id) => shownNow.get(id) === false), 'all three hidden');
+  assert.equal(await shownCount(page), stats.elements - 3);
+  await page.click('#vis-undo');
+
+  // ▼ Isolate: these elements, or what shares a category with any of them
+  await pickThree();
+  await page.click('#pick .pk-more[data-act="isolate"]');
+  assert.match(await page.textContent('#pk-menu [data-scope="element"]'), /^These elements3$/);
+  const cats = new Set(three.map((id) => byId(id).category));
+  const inCats = data.filter((d) => cats.has(d.category)).length;
+  assert.equal(await page.textContent('#pk-menu [data-scope="category"] .n'), String(inCats));
+  await page.click('#pk-menu [data-scope="category"]');
+  s = await state(page);
+  assert.equal(s.isolated, inCats);
+  assert.deepEqual(s.selection, three, 'isolated: still selected');
+  await page.click('#vis-all');
+  // Isolate on the bar, then HH and HI
+  await page.click('#pk-isolate');
+  assert.deepEqual(await shownIds(), [...three].sort());
+  await page.keyboard.press('h'); await page.keyboard.press('r');
+  await page.keyboard.press('h'); await page.keyboard.press('i');
+  assert.deepEqual(await shownIds(), [...three].sort(), 'HI isolates all three');
+  await page.keyboard.press('h'); await page.keyboard.press('h');
+  assert.equal(await shownCount(page), 0, 'HH hides all three');
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.equal(await shownCount(page), stats.elements);
+
+  // two columns from the list: Box cut is one box around both; F fits both
+  const all = await els(page);
+  await page.click('#tb-filter');
+  const listed = await page.$$eval('#f-list button[data-i]', (l) => l.map((x) => Number(x.dataset.i)));
+  const [p, q] = listed.filter((i) => all[i].category === 'Structural Columns' && all[i].shown)
+    .sort((i, j) => all[i].box[0][0] - all[j].box[0][0]).filter((_, k, l) => k === 0 || k === l.length - 1);
+  await page.click(`#f-list button[data-i="${p}"]`);
+  await page.click(`#f-list button[data-i="${q}"]`, { modifiers: ['Control'] });
+  assert.deepEqual(await selection(page), [all[p].id, all[q].id]);
+  await page.click('#tb-filter');
+  // F: both in view, nearer than the whole model
+  await page.evaluate(() => window.viewer.fitBox([500, 500, 500], [501, 501, 501]));
+  await page.keyboard.press('f');
+  const canvas = await page.locator('#viewport canvas').boundingBox();
+  for (const i of [p, q]) {
+    const [x, y] = await page.evaluate((id) => window.viewer.screenPoint(id), all[i].id);
+    assert.ok(x >= canvas.x && x <= canvas.x + canvas.width && y >= canvas.y && y <= canvas.y + canvas.height, `column ${all[i].id} in view`);
+  }
+  const dist = (cam) => Math.hypot(...cam.position.map((v, k) => v - cam.target[k]));
+  const near = dist(await page.evaluate(() => window.viewer.camera()));
+  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  // every corner of both columns (square to the axes: their box corners are corners of the
+  // columns) is in the box, in its own frame: turned back about the vertical by its angle
+  const cut = (await state(page)).cuts;
+  const t = (cut.boxAngle * Math.PI) / 180, cos = Math.cos(t), sin = Math.sin(t);
+  for (const i of [p, q]) {
+    const [lo, hi] = all[i].box;
+    for (const x of [lo[0], hi[0]]) for (const y of [lo[1], hi[1]]) for (const z of [lo[2], hi[2]]) {
+      const v = [x * cos - z * sin, y, x * sin + z * cos];
+      for (let k = 0; k < 3; k++) assert.ok(v[k] > cut.box[0][k] && v[k] < cut.box[1][k], `column ${all[i].id}: corner in the box on axis ${k}`);
+    }
+  }
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('f');
+  assert.ok(dist(await page.evaluate(() => window.viewer.camera())) > near, 'F with nothing selected fits the whole model');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('several selected: a view keeps them, Save file too; a view with one selected (as saved before) still opens', async () => {
+  const first = await open({ init: noPicker });
+  const [a, b, c] = await spots(first.page, 3);
+  const three = [a.id, b.id, c.id];
+  await clickAt(first.page, a);
+  await clickAt(first.page, b, 'Control');
+  await clickAt(first.page, c, 'Control');
+  await first.page.click('#tb-views');
+  await first.page.fill('#v-name', 'Three');
+  await first.page.press('#v-name', 'Enter');
+  await first.page.evaluate(() => document.activeElement.blur());
+  await first.page.keyboard.press('Escape');
+  assert.deepEqual(await selection(first.page), []);
+  await first.page.click('#v-list [data-a="go"]');
+  assert.deepEqual(await selection(first.page), three, 'the view selects all three, the last current');
+  assert.equal((await state(first.page)).selected, c.id);
+  const [dl] = await Promise.all([first.page.waitForEvent('download'), first.page.click('#v-file')]);
+  const saved = path.join(out, 'views-three-selected.html');
+  await dl.saveAs(saved);
+  assert.deepEqual(first.errors(), []);
+  await first.page.close();
+
+  const text = fs.readFileSync(saved, 'utf8');
+  const open1 = '<script id="rte-views" type="application/json">';
+  const at = text.indexOf(`${open1}{`) + open1.length;
+  const end = text.indexOf('</script>', at);
+  const block = JSON.parse(text.slice(at, end));
+  const keyOf = (id) => `m1/${byId(id).uniqueId}`;
+  assert.deepEqual(block.start.selected, three.map(keyOf), 'saved as their Element keys');
+  const second = await open({ file: saved });
+  assert.deepEqual(await selection(second.page), three, 'the copy opens with all three selected');
+  await second.page.close();
+
+  // a page saved before several could be selected names one element
+  block.start.selected = keyOf(b.id);
+  block.views[0].state.selected = keyOf(a.id);
+  const older = path.join(out, 'views-one-selected.html');
+  fs.writeFileSync(older, text.slice(0, at) + JSON.stringify(block) + text.slice(end));
+  const third = await open({ file: older });
+  assert.deepEqual(await selection(third.page), [b.id]);
+  await third.page.click('#v-list [data-a="go"]');
+  assert.deepEqual(await selection(third.page), [a.id]);
+  assert.deepEqual(third.errors(), []);
+  await third.page.close();
+});
+
 // ---------- measure ----------
 /** Screen point a few pixels inside a corner of an element's top face, towards the face centre. */
 async function nearCorner(page, corner, centre) {

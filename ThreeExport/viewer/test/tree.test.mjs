@@ -183,6 +183,13 @@ test('Tree tab: picking in the model opens the branch; picking in the tree inspe
   await page.waitForFunction((k) => document.querySelector('#tree li[aria-current="true"]')?.dataset.k === k, other);
   assert.equal(`e:m1:${(await state(page)).selected}`, other);
   assert.match(await page.textContent('#panel'), new RegExp(String((await state(page)).selected)));
+  // Ctrl+click a row adds its element, Shift+click takes one out; every selected row is marked
+  const third = await page.$eval('#tree li.t-element:not([aria-current])', (li) => li.dataset.k);
+  await page.click(`${row(third)} .t-name`, { modifiers: ['Control'] });
+  assert.deepEqual((await state(page)).selection.map((id) => `e:m1:${id}`), [other, third]);
+  assert.deepEqual(await page.$$eval('#tree li[aria-current="true"]', (l) => l.map((li) => li.dataset.k).sort()), [other, third].sort());
+  await page.click(`${row(other)} .t-name`, { modifiers: ['Shift'] });
+  assert.deepEqual((await state(page)).selection.map((id) => `e:m1:${id}`), [third]);
 
   // keys: down to the next row, left closes, right opens
   await page.focus(`${row('f:m1')} .t-name`);

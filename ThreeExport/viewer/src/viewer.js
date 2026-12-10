@@ -31,6 +31,7 @@ import { Look } from './look.js';
 import { elementKeys, fileOfKey, newKey } from './keys.js';
 import { ViewState, viewFeatures, measureOut, measureIn } from './viewstate.js';
 import { ClickModes } from './clickmode.js';
+import { Selection, clickHow } from './selection.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -559,10 +560,10 @@ function flyTo(toPos, toTgt, animate = true) {
   }
 }
 
-/** Highlighted (look.js): the selected element and the elements of the take-off row clicked last. */
+/** Highlighted (look.js): the Selection and the elements of the take-off row clicked last. */
 function highlight() {
   const list = [...marked].map((i) => elements[i]);
-  if (selected) list.push(byObject.get(selected));
+  list.push(...selection.all);
   look.setHighlighted(list);
 }
 
@@ -631,7 +632,7 @@ async function buildLods(list = elements) {
 
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
-let selected = null;
+const selection = new Selection();   // the elements selected, one or several (selection.js)
 const marked = new Set();     // elements of the take-off row clicked last, highlighted like a selection
 
 function rayFrom(ev) {
@@ -692,26 +693,40 @@ function surfaceAt(ev) {
   return { ...hit, hit: hit.point, point, snapped, anchor: { e: hit.e, local: frames.built(hit.e, point) } };
 }
 
-/** Selects an element (or nothing). point, normal: where it was clicked, for the Hide / Isolate / Cut bar. */
-function select(obj, point = null, normal = null) {
-  if (obj !== selected) clearMarks();
-  if (selected === obj) {
-    if (obj && point) showPick(byObject.get(obj), point, normal);
-    return;
-  }
-  selected = obj;
+/**
+ * A click on an element, or on nothing (obj null), given to the Selection (selection.js): how is
+ * 'only' (a plain click), 'toggle' (Ctrl) or 'remove' (Shift). point, normal: where it was
+ * clicked, for the Hide / Isolate / Cut bar.
+ */
+function select(obj, point = null, normal = null, how = 'only') {
+  const e = obj ? byObject.get(obj) : null;
+  const at = e && point ? { point: frames.built(e, point), normal: normal ? normal.clone() : null } : null;
+  if (selection.click(e, how, at)) selectionChanged();
+  else if (at && selection.current === e) showPick(e);   // the selected element clicked again: the bar moves there
+}
+
+/** The Selection changed: the highlight, the inspect panel, the bar, the list and the tree show it. */
+function selectionChanged() {
+  clearMarks();
   highlight();
-  if (obj) {
-    const e = byObject.get(obj);
-    showPanel(obj);
-    showPick(e, point, normal);
+  const e = selection.current;
+  if (e) {
+    showPanel(e.obj);
+    showPick(e);
   } else {
     hidePanel();
     hidePick();
   }
-  document.body.classList.toggle('inspecting', !!obj);
+  document.body.classList.toggle('inspecting', !!e);
   markListSelection();
   markTreeSelection();
+}
+
+/** The box around the Selection where it is drawn now. */
+function selectionBox() {
+  const box = new THREE.Box3();
+  for (const e of selection.all) box.union(drawnBox(e));
+  return box;
 }
 
 // Cut handles: grabbed before OrbitControls sees the pointer (capture on the parent)
@@ -781,7 +796,7 @@ const selectMode = {
     // a finger tap is followed by a click at the same spot: it must not land on the panel or
     // buttons this tap is about to show there (on phones it hid or isolated the element)
     if (ev.pointerType !== 'mouse') swallowClicksUntil = performance.now() + 500;
-    select(hit?.obj ?? null, hit?.point, hit?.normal);
+    select(hit?.obj ?? null, hit?.point, hit?.normal, clickHow(ev));
   },
   escape() { clearMarks(); select(null); },
 };
@@ -798,12 +813,11 @@ window.addEventListener('keydown', (ev) => {
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && k === 'z' && model) { ev.preventDefault(); undoVisibility(); }
     return;
   }
-  const e = selected && byObject.get(selected);
   if (chord && performance.now() - chord.t < 1500) {
     const pair = chord.key + k;
     chord = null;
     const act = { hh: ['hide', 'element'], hi: ['isolate', 'element'], hc: ['hide', 'category'], ic: ['isolate', 'category'] }[pair];
-    if (act && e) { runScope(act[0], act[1], e); return; }
+    if (act && selection.size) { runScope(act[0], act[1], selection.all); return; }
     if (pair === 'hr') { showAll(); return; }
   }
   chord = null;
@@ -813,7 +827,7 @@ window.addEventListener('keydown', (ev) => {
     else if (!pickMenu.hidden) closePickMenu(true);
     else clickModes.escape();
   }
-  if (k === 'f' && model) fit(selected ?? model);
+  if (k === 'f' && model) fit(selection.size ? selectionBox() : model);
 });
 
 // ---------- inspect panel ----------
@@ -1132,10 +1146,7 @@ function applyVisibility({ follow = true } = {}) {
   visibilityDraws++;
   look.setFilter({ active: filterActive(filter), mode: resultMode });
   look.refresh();
-  if (selected) {
-    const s = byObject.get(selected);
-    if (look.of(s) !== 'shown') select(null);
-  }
+  if (selection.keep((e) => look.of(e) === 'shown')) selectionChanged();   // hidden: no longer selected
   axes.update();
   renderList();
   renderVisibility();
@@ -1211,15 +1222,22 @@ const SCOPES = [
   { id: 'category', label: 'Same category', like: (x, e) => x.d.category === e.d.category },
   { id: 'level', label: 'Same level', like: (x, e) => !!e.d.level && x.d.level === e.d.level, when: (e) => !!e.d.level },
 ];
-const alike = (e, scope) => elements.filter((x) => SCOPES.find((s) => s.id === scope).like(x, e));
+/** The elements like any of list: the elements themselves, or what shares a type, family, category or level with one of them. */
+function alike(list, scope) {
+  if (scope === 'element') return [...list];
+  const { like } = SCOPES.find((s) => s.id === scope);
+  return elements.filter((x) => list.some((e) => like(x, e)));
+}
 const CUT_OPTIONS = [
   { id: 'plane', label: 'Add cut', title: 'A section plane on the clicked face; drag the arrow to move it' },
   { id: 'box', label: 'Box cut', title: 'A section box around this element, turned to fit it in plan; drag the arrows to resize it, the round arrow to turn it' },
 ];
-function runScope(action, scope, e) {
-  if (action === 'cut') { if (scope === 'box') boxCut(e); else planeCut(e); return; }
-  const list = alike(e, scope);
-  if (action === 'hide') hideElements(list); else isolateElements(list);
+/** Hide, Isolate or Cut on list (the Selection): Add cut on the face clicked last, Box cut around them all. */
+function runScope(action, scope, list) {
+  if (!list.length) return;
+  if (action === 'cut') { if (scope === 'box') boxCut(list); else planeCut(selection.current ?? list[list.length - 1]); return; }
+  const chosen = alike(list, scope);
+  if (action === 'hide') hideElements(chosen); else isolateElements(chosen);
 }
 
 // ---------- Hide / Isolate: a bar at the clicked point (in the inspect sheet on phones) ----------
@@ -1229,9 +1247,11 @@ const pickNdc = new THREE.Vector3();
 let pickSize = null;
 
 let pickNormal = null;                  // the clicked face's normal, towards the viewer
-function showPick(e, point, normal = null) {
-  pickAt.copy(point ? frames.built(e, point) : e.center0);
-  pickNormal = point && normal ? normal.clone() : null;
+/** The bar at where element e (of the Selection) was clicked, or at its middle. */
+function showPick(e) {
+  const at = selection.at(e);
+  pickAt.copy(at ? at.point : e.center0);
+  pickNormal = at?.normal ?? null;
   closePickMenu();
   pickBar.hidden = false;
   pickDot.hidden = false;
@@ -1258,8 +1278,8 @@ function freeArea() {
 
 /** Keeps the bar beside the clicked point as the camera moves; the dot only while the point is in view. */
 function placePick() {
-  if (pickBar.hidden || !selected) return;
-  const e = byObject.get(selected);
+  const e = selection.current;
+  if (pickBar.hidden || !e) return;
   pickNdc.copy(frames.drawn(e, pickAt)).project(camera);
   const W = viewport.clientWidth, H = viewport.clientHeight;
   const x = ((pickNdc.x + 1) / 2) * W, y = ((1 - pickNdc.y) / 2) * H;
@@ -1277,17 +1297,20 @@ function placePick() {
   pickBar.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px)`;
 }
 
-/** The menu of a ▼ button: this element, same type, family, category or level. */
+/** The menu of a ▼ button: the Selection, or what shares a type, family, category or level with it. */
 function openPickMenu(action, opener) {
-  const e = byObject.get(selected);
+  const list = selection.all;
   const verb = { hide: 'Hide', isolate: 'Isolate', cut: 'Cut' }[action];
   pickMenu.innerHTML = action === 'cut'
     ? CUT_OPTIONS.map((o) => `<button type="button" role="menuitem" data-scope="${o.id}" title="${esc(o.title)}"><span>${esc(o.label)}</span></button>`).join('')
-    : SCOPES.filter((s) => !s.when || s.when(e)).map((s) => {
-      const n = s.id === 'element' ? 1 : alike(e, s.id).length;
-      const what = { type: e.d.type, family: e.d.family, category: e.d.category, level: e.d.level }[s.id];
+    : SCOPES.filter((s) => !s.when || list.some(s.when)).map((s) => {
+      const n = alike(list, s.id).length;
+      // the value named when they all share it
+      const values = new Set(list.map((e) => ({ type: e.d.type, family: e.d.family, category: e.d.category, level: e.d.level }[s.id])));
+      const what = values.size === 1 ? [...values][0] : null;
+      const label = s.id === 'element' && list.length > 1 ? 'These elements' : s.label;
       return `<button type="button" role="menuitem" data-scope="${s.id}" title="${esc(verb)}${what ? `: ${esc(what)}` : ''}">` +
-        `<span>${esc(s.label)}</span><span class="n">${n}</span></button>`;
+        `<span>${esc(label)}</span><span class="n">${n}</span></button>`;
     }).join('');
   pickMenu.dataset.action = action;
   pickMenu.setAttribute('aria-label', `${verb}…`);
@@ -1313,18 +1336,18 @@ function setupPick() {
   // the floating bar and the row in the inspect sheet share these handlers
   document.addEventListener('click', (ev) => {
     const b = ev.target.closest('.pk-main[data-act], .pk-more[data-act]');
-    if (!b || !selected) return;
-    if (b.classList.contains('pk-main')) runScope(b.dataset.act, b.dataset.act === 'cut' ? 'plane' : 'element', byObject.get(selected));
+    if (!b || !selection.size) return;
+    if (b.classList.contains('pk-main')) runScope(b.dataset.act, b.dataset.act === 'cut' ? 'plane' : 'element', selection.all);
     else if (!pickMenu.hidden && b.getAttribute('aria-expanded') === 'true') closePickMenu();
     else openPickMenu(b.dataset.act, b);
   });
   $('#pk-close').addEventListener('click', () => select(null));
   pickMenu.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-scope]');
-    if (!b || !selected) return;
+    if (!b || !selection.size) return;
     const action = pickMenu.dataset.action;
     closePickMenu();
-    runScope(action, b.dataset.scope, byObject.get(selected));
+    runScope(action, b.dataset.scope, selection.all);
   });
   pickMenu.addEventListener('keydown', (ev) => {
     if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
@@ -1347,7 +1370,7 @@ function renderList() {
   const list = $('#f-list');
   const shownItems = listOrder.filter((e) => e.match);
   const items = shownItems.slice(0, LIST_LIMIT).map((e) =>
-    `<li><button type="button" data-i="${e.i}"${selected === e.obj ? ' aria-current="true"' : ''}${look.handHidden(e) ? ' class="off"' : ''}>` +
+    `<li><button type="button" data-i="${e.i}"${selection.has(e) ? ' aria-current="true"' : ''}${look.handHidden(e) ? ' class="off"' : ''}>` +
     `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(e.d.type || e.d.family || '')}</span>` +
     `<code>${esc(e.d.id)}</code></button></li>`);
   if (shownItems.length > LIST_LIMIT) {
@@ -1358,10 +1381,10 @@ function renderList() {
 }
 
 function markListSelection() {
-  for (const b of document.querySelectorAll('#f-list button[aria-current]')) b.removeAttribute('aria-current');
-  if (!selected) return;
-  const e = byObject.get(selected);
-  document.querySelector(`#f-list button[data-i="${e.i}"]`)?.setAttribute('aria-current', 'true');
+  for (const b of document.querySelectorAll('#f-list button[data-i]')) {
+    if (selection.has(elements[Number(b.dataset.i)])) b.setAttribute('aria-current', 'true');
+    else b.removeAttribute('aria-current');
+  }
 }
 
 function buildFacets() {
@@ -1491,9 +1514,10 @@ function setupFilter() {
     const b = ev.target.closest('button[data-i]');
     if (!b) return;
     const e = elements[Number(b.dataset.i)];
-    if (look.handHidden(e)) revealElements([e]);   // picked from the list: show it again
-    select(e.obj);
-    fit(e.obj);
+    const how = clickHow(ev);   // Ctrl+click adds, Shift+click takes out: the camera stays
+    if (how !== 'remove' && look.handHidden(e)) revealElements([e]);   // picked from the list: show it again
+    select(e.obj, null, null, how);
+    if (how === 'only') fit(e.obj);
   });
   $('#f-copy').addEventListener('click', async (ev) => {
     const btn = ev.currentTarget;
@@ -1544,29 +1568,31 @@ function planeCut(e) {
   }
 }
 
-/** Box cut: a section box a little bigger than the element, and the view fitted to it. */
-function boxCut(e) {
-  const { box, angle } = fittedBox(e);
+/** Box cut: a section box a little bigger than the elements, and the view fitted to it. */
+function boxCut(list) {
+  const { box, angle } = fittedBox(list);
   box.expandByScalar(Math.max(box.getSize(new THREE.Vector3()).length() * 0.05, 0.05));
   cuts.setBox(box, angle);
   fit(cuts.boxBounds());
 }
 
 /**
- * The box around an element where it is drawn now, turned about the vertical to fit it the
- * tightest in plan (a skewed beam or wall, a bridge deck). An element that a box square to the
- * axes fits nearly as well (a column, a round pier) gets that one: { box (in the turned frame), angle }.
+ * The box around elements where they are drawn now, turned about the vertical to fit them the
+ * tightest in plan (a skewed beam or wall, a bridge deck). Elements that a box square to the
+ * axes fits nearly as well (a column, a round pier) get that one: { box (in the turned frame), angle }.
  */
 const TURN_GAIN = 0.97;   // turn only when the box's plan gets at least 3% smaller
-function fittedBox(e) {
-  const square = { box: drawnBox(e), angle: 0 };
+function fittedBox(list) {
+  const square = { box: new THREE.Box3(), angle: 0 };
+  for (const e of list) square.box.union(drawnBox(e));
+  const meshes = list.flatMap((e) => e.meshes);
   let n = 0;
-  for (const m of e.meshes) n += m.geometry.attributes.position.count;
+  for (const m of meshes) n += m.geometry.attributes.position.count;
   if (n < 3) return square;
   const world = new Float64Array(n * 3), plan = new Float64Array(n * 2);
   const v = new THREE.Vector3();
   let k = 0;
-  for (const m of e.meshes) {
+  for (const m of meshes) {
     m.updateWorldMatrix(true, false);
     const pos = m.geometry.attributes.position;
     for (let i = 0; i < pos.count; i++, k++) {
@@ -2606,7 +2632,7 @@ const viewState = new ViewState(viewFeatures({
   measure: () => measure,
   measuresShown,
   qtoOpen: { get: () => !qtoEl.hidden, set: (open) => togglePanel($('#tb-qto'), qtoEl, open) },
-  selection: { get: () => (selected ? byObject.get(selected) : null), set: (e) => select(e ? e.obj : null) },
+  selection: { get: () => selection.all, set: (list) => { if (selection.set(list)) selectionChanged(); } },
 }), { draw: drawView });
 
 /** The measurements were replaced: a half-made one ends, the list shows them. */
@@ -3129,7 +3155,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null } = {
     filesNote.textContent = `“${rec.name}” was not replaced.`;
     return;
   }
-  const sel = selected ? byObject.get(selected)?.key : null;
+  const sel = selection.all.map((e) => e.key);
   select(null);
   clearMarks();
   const share = viewState.take(rec.key);
@@ -3147,8 +3173,8 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null } = {
   const off = filter.excluded.file;
   if (off?.delete(old.name)) off.add(name);
   filesChanged(elementsOf(next));
-  const e = sel && byKey.get(sel);
-  if (e && look.of(e) === 'shown') select(e.obj);
+  const again = sel.map((k) => byKey.get(k)).filter((e) => e && look.of(e) === 'shown');
+  if (selection.set(again)) selectionChanged();
   const counts = `${kept} kept, ${now.length - kept} new, ${was.size - kept} no longer there`;
   if (back) filesNote.textContent = `Back to “${name}”: ${counts}.`;
   else noteWithUndo(`Replaced “${old.name}” with “${name}”: ${counts}.`, () => backToPrevious(next));
@@ -3278,7 +3304,7 @@ function treeRow(n, level) {
   const what = n.kind === 'element' ? 'this element' : n.kind === 'file' ? 'this file' : 'these elements';
   const cls = [`t-${n.kind}`, state === 'off' || fileOff ? 'off' : dim ? 'dim' : ''].filter(Boolean).join(' ');
   const label = esc(n.label);
-  return `<li data-k="${esc(n.key)}" class="${cls}" style="--lv:${level}"${n.e && selected === n.e.obj ? ' aria-current="true"' : ''}>` +
+  return `<li data-k="${esc(n.key)}" class="${cls}" style="--lv:${level}"${n.e && selection.has(n.e) ? ' aria-current="true"' : ''}>` +
     (n.kids.length
       ? `<button type="button" class="t-tw" data-a="open" tabindex="-1" aria-expanded="${open}" aria-label="${open ? 'Close' : 'Open'} ${label}">${ICONS.chevron}</button>`
       : '<span class="t-tw"></span>') +
@@ -3312,9 +3338,12 @@ function zoomToAxis(n) {
 
 function renderTree() {
   if (!treeShown()) return;
-  // the selected element's branch always shows, even past the limit
-  const sel = selected && treeIdx.ofElement.get(byObject.get(selected));
-  const keep = new Set(sel ? [...pathTo(treeIdx, sel), sel.key] : []);
+  // the selected elements' branches always show, even past the limit
+  const keep = new Set();
+  for (const e of selection.all) {
+    const n = treeIdx.ofElement.get(e);
+    if (n) for (const k of [...pathTo(treeIdx, n), n.key]) keep.add(k);
+  }
   const rows = [];
   const walk = (nodes, level) => {
     const list = nodes.length > TREE_LIMIT ? [...nodes.slice(0, TREE_LIMIT), ...nodes.slice(TREE_LIMIT).filter((n) => keep.has(n.key))] : nodes;
@@ -3335,10 +3364,10 @@ function renderTree() {
   if (back?.[0]) treeEl.querySelector(`li[data-k="${CSS.escape(back[0])}"] [data-a="${back[1]}"]`)?.focus({ preventScroll: true });
 }
 
-/** The selected element's branch opens and its row comes into view. */
+/** The branch of the element picked last opens and its row comes into view. */
 function markTreeSelection() {
   if (!treeShown()) return;
-  const n = selected && treeIdx.ofElement.get(byObject.get(selected));
+  const n = selection.current && treeIdx.ofElement.get(selection.current);
   if (n) for (const k of pathTo(treeIdx, n)) treeOpen.add(k);
   renderTree();
   if (n) treeEl.querySelector(`li[data-k="${CSS.escape(n.key)}"]`)?.scrollIntoView({ block: 'nearest' });
@@ -3369,7 +3398,7 @@ function setupTree() {
     else if (a === 'pick') {
       // an element: inspect it (when it shows); a branch: open or close it
       if (!n.e) toggleBranch(n);
-      else if (look.of(n.e) === 'shown') select(n.e.obj);
+      else if (look.of(n.e) === 'shown') select(n.e.obj, null, null, clickHow(ev));
       else filesNote.textContent = `${n.label} is hidden. Tick it to show it.`;
     } else if (a === 'isolate') {
       for (const r of new Set(n.els.map((e) => e.model))) r.hidden = false;
@@ -3655,7 +3684,9 @@ window.viewer = {
   state: () => ({
     explode: { mode: explode.mode, amount: explode.f, animating: !!explode.anim },
     filterActive: filterActive(filter), resultMode: filterMode(), ghostRest: look.ghostCube,
-    selected: selected ? selected.userData.id : null,
+    // the one picked last, and all of them in the order picked
+    selected: selection.current ? selection.current.d.id : null,
+    selection: selection.all.map((e) => e.d.id),
     // hidden: by Hide or in an unticked legend row (counted once)
     hidden: look.summary().hidden + look.summary().offOnly, off: look.summary().off,
     isolated: look.summary().isolated, undo: look.summary().undo,

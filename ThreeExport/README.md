@@ -33,7 +33,7 @@ Colours come from the materials, not from view overrides.
 |---|---|
 | **Files** | **Add file** (or drop files on the page): IFC files (.ifc), our exports (.html) and their .glb, one scene with all of them. Each file: show / hide, zoom to, **move and rotate** (typed metres and degrees; **Pick 1 point**: a point on this file, then the same point on another, moves it; **Pick 2 points**: two points on this file, then the same two on another, moves and rotates it), **Replace** with a newer version (any .ifc, .glb or .html: it keeps its place, move and eye, and views, hidden elements, the selection and measurements carry over to the elements still in it, matched by Element key; it asks first when fewer than half are found; a note says how many were kept, new and no longer there, with **Undo**, and **Back to the previous version** stays on the file until the page closes), remove (×: **Undo**, and a dimmed row to **Put back** the file as it was until the page closes; Save file writes only the files in the scene) |
 | **Tree** (in Files) | each file down to its elements: an IFC by its spatial structure (project, site, building, storey) then IFC class; an export by level (lowest first) then category. Ticks hide by hand (**Undo**, **Show all**); each row can **Isolate** or **Zoom to**; clicking an element in the model opens its branch; arrow keys move, open and close |
-| Click / tap | inspect an element: parameters, materials, **Copy** ID, **Zoom to**. On phones the details come up from the bottom: close them with ×, a swipe down on their top edge, or the phone's Back button |
+| Click / tap | inspect an element: parameters, materials, **Copy** ID, **Zoom to**. <kbd>Ctrl</kbd>+click (on the model, in the filter's list or the model tree) adds an element or, when it is selected already, takes it out; <kbd>Shift</kbd>+click takes one out; Hide, Isolate, Cut, their keys and <kbd>F</kbd> then act on all of them, and a view keeps them. On phones the details come up from the bottom: close them with ×, a swipe down on their top edge, or the phone's Back button |
 | ⌄ next to the title | folds the model information away (folded at first on phones) |
 | Drag / right-drag / scroll | orbit / pan / zoom; double-click or **Fit model** fits the view |
 | <kbd>F</kbd> / <kbd>Esc</kbd> | fit the selection / clear it |
@@ -235,7 +235,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   clicked, and a View's list.
 - `viewer/test/viewstate.test.mjs`: what a View remembers (`src/viewstate.js`, words in
   `CONTEXT.md`): every feature saved and taken back the same in one pass (the scene drawn once,
-  then the camera and the selection), Whole model (the files and axes switched off stay off),
+  then the camera and the selection, one element or several), Whole model (the files and axes switched off stay off),
   a View without a feature's state, the words in the list, Save file leaving out the files not in
   the scene, and a file's share taken when it goes and given back when it comes back.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
@@ -248,7 +248,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   picked colours drawn, remembered, kept in a view, reset), the cube (ghosts from the filter, Isolate, the legend and
   missing colour values; Hide still hides), cuts (picking through them, dragging the arrows,
   turning the box with its field and its round arrow, Box cut fitted to skewed elements),
-  measuring (corner snapping, exploded model, laser hits on element faces), quantities (exact
+  several selected (Ctrl+click and Shift+click on the model and in the list; Hide, Isolate, their
+  menus, the keys, Box cut and F on all of them; a view and Save file keeping them, and an older
+  page's view with one), measuring (corner snapping, exploded model, laser hits on element faces), quantities (exact
   totals, the filter, columns, grouping, sorting, rows that isolate or hide, formulas, the
   Excel and CSV downloads, remembered setup, resizing), the layout on desktop and phone (icons,
   folding model information, closing the details sheet with ×, a swipe and Back), drawing only
@@ -285,7 +287,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   keeps the newest.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file), and the Tree tab (ticks, Undo, a file's tick,
-  Isolate, picking in the model and in the tree, arrow keys).
+  Isolate, picking in the model and in the tree, Ctrl+click and Shift+click on rows, arrow keys).
 
 ## File format
 
@@ -294,7 +296,8 @@ A page saved with **Save file** has its views in front of the model, in
 state }] }`, where `start` is the state the page opens with. A state holds the camera
 (position and target, viewer metres), explode, the filter (search, rules, unticked checkboxes,
 mode), the cube, colour by (parameter, kind, picked colours as value -> #rrggbb), hidden / legend-unticked / isolated elements, the cuts (planes, the box in its own frame and its turn),
-measurements (points as `{ k, p }`: element + point as built), the selected element and the
+measurements (points as `{ k, p }`: element + point as built), the selected elements (one Element
+key, or a list of them when several are selected, the one picked last at the end) and the
 Quantities table. The model in a saved page is the same .glb, packed again.
 
 Elements are named by their **Element key** (`viewer/src/keys.js`): the file's entry in the page

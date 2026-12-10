@@ -16,7 +16,7 @@
 //   files      { hidden: [File entries] }   (only with more than one File)
 //   axes       { off: [axis keys] }         (only when some are switched off)
 //   camera     { position, target }, viewer metres (null in Whole model: fitted)
-//   selected   an Element key, or null
+//   selected   an Element key, a list of them when several are selected (the current one last), or null
 // A View without a feature's keys leaves that feature as it is, except the axes: a View with
 // none switched off turns them all on.
 
@@ -139,7 +139,7 @@ export function measureIn(m, measure, byKey) {
  *   models                 the Files in the scene, in order ({ key, hidden })
  *   axes                   the Axes (axes.js): items [{ key, rec, on }]
  *   byKey                  Element key -> Element ({ key, model: { key } })
- *   selection              { get(): Element or null, set(Element or null) }
+ *   selection              { get(): [Element], set([Element]) }: the Selection, the current one last
  */
 export function viewFeatures(v) {
   const elementsOf = (list) => (Array.isArray(list) ? list.map((k) => (typeof k === 'string' ? v.byKey.get(k) : null)).filter(Boolean) : []);
@@ -372,16 +372,21 @@ export function viewFeatures(v) {
     },
     {
       name: 'selected',
-      save: () => ({ selected: v.selection.get()?.key ?? null }),
-      set() { v.selection.set(null); return false; },
+      // one Element as its key (as Views saved before several could be selected), several as a list
+      save() {
+        const list = v.selection.get();
+        return { selected: list.length > 1 ? keys(list) : list[0]?.key ?? null };
+      },
+      set() { v.selection.set([]); return false; },
       home: () => ({ selected: null }),
-      // selected again only when it is shown
+      // selected again when they are shown
       show(s) {
-        const e = typeof s.selected === 'string' ? v.byKey.get(s.selected) : null;
-        if (e && v.look.of(e) === 'shown') v.selection.set(e);
+        const list = elementsOf(Array.isArray(s.selected) ? s.selected : [s.selected]).filter((e) => v.look.of(e) === 'shown');
+        if (list.length) v.selection.set(list);
       },
       only(s, present) {
-        if (absent(s.selected, present)) s.selected = null;
+        if (Array.isArray(s.selected)) s.selected = onlyIn(s.selected, present);
+        else if (absent(s.selected, present)) s.selected = null;
       },
     },
   ];

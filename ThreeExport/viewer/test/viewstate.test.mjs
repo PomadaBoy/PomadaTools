@@ -40,7 +40,7 @@ function scene() {
     measureObj: new FakeMeasure(), measuresShown: 0,
     qto: { spec: { groupBy: ['category'], columns: [{ name: 'Count' }], itemize: false, sort: null }, scope: 'visible' }, qtoOpen: false,
     axes: { items: [{ key: 'm2:Road', rec: models[1], on: true }] },
-    selected: null, fitted: 0, flown: 0, draws: [], order: [],
+    selected: [], fitted: 0, flown: 0, draws: [], order: [],
   };
   const features = viewFeatures({
     camera, controls, explode: live.explode, filter: live.filter, facets: FACETS, look, colour: live.colour,
@@ -49,7 +49,7 @@ function scene() {
     resultMode: { get: () => live.mode, set: (m) => { live.mode = m; } },
     pickedColours: { get: () => live.picked, set: (c) => { live.picked = { ...(c ?? {}) }; } },
     qtoOpen: { get: () => live.qtoOpen, set: (open) => { live.qtoOpen = open; } },
-    selection: { get: () => live.selected, set: (e) => { live.selected = e; live.order.push(e ? 'select' : 'deselect'); } },
+    selection: { get: () => live.selected, set: (list) => { live.selected = list; live.order.push(list.length ? 'select' : 'deselect'); } },
     fly: (p, t) => { camera.position.copy(p); controls.target.copy(t); live.flown++; live.order.push('fly'); },
     fitAll: () => { live.fitted++; live.order.push('fit'); },
   });
@@ -82,7 +82,7 @@ function busy(sc) {
   live.models[1].hidden = true;
   live.axes.items[0].on = false;
   live.camera.position.set(10, 20, 30); live.controls.target.set(1, 2, 3);
-  live.selected = el(sc, 'm1/e2');
+  live.selected = [el(sc, 'm1/e2')];
   live.look.refresh();
 }
 
@@ -116,14 +116,36 @@ test('the selection is cleared first and comes back after the scene is drawn and
   busy(a);
   const s = a.view.capture();
   const b = scene();
-  b.live.selected = el(b, 'm2/e0');
+  b.live.selected = [el(b, 'm2/e0')];
   b.view.apply(s);
   assert.deepEqual(b.live.order, ['deselect', 'draw', 'fly', 'select']);
-  assert.equal(b.live.selected, el(b, 'm1/e2'));
+  assert.deepEqual(b.live.selected, [el(b, 'm1/e2')]);
   assert.equal(b.live.flown, 1);
   const c = scene();
   c.view.apply({ ...s, hidden: ['m1/e2'] });
-  assert.equal(c.live.selected, null, 'a hidden element is not selected');
+  assert.deepEqual(c.live.selected, [], 'a hidden element is not selected');
+});
+
+test('several selected: saved as a list of keys (the current one last) and taken back in that order; one is saved as its key, as before', () => {
+  const a = scene();
+  a.live.selected = [el(a, 'm2/e1'), el(a, 'm1/e0'), el(a, 'm1/e2')];
+  const s = a.view.capture();
+  assert.deepEqual(s.selected, ['m2/e1', 'm1/e0', 'm1/e2']);
+  const b = scene();
+  b.view.apply(JSON.parse(JSON.stringify(s)));
+  assert.deepEqual(b.live.selected.map((e) => e.key), ['m2/e1', 'm1/e0', 'm1/e2']);
+  assert.ok(b.live.selected.every((e) => e === el(b, e.key)));
+  const c = scene();
+  c.view.apply({ ...s, hidden: ['m1/e0'] });
+  assert.deepEqual(c.live.selected.map((e) => e.key), ['m2/e1', 'm1/e2'], 'only the shown ones');
+  // a View saved before several could be selected names one
+  const d = scene();
+  d.view.apply({ selected: 'm1/e1' });
+  assert.deepEqual(d.live.selected.map((e) => e.key), ['m1/e1']);
+  assert.equal(d.view.capture().selected, 'm1/e1', 'one is saved as its key');
+  // Save file leaves out the elements of Files not in the scene
+  assert.deepEqual(a.view.only(s, new Set(['m1'])).selected, ['m1/e0', 'm1/e2']);
+  assert.deepEqual(a.view.only(s, new Set([])).selected, []);
 });
 
 test('Whole model clears the filter, colours, hiding, cuts, explode, measurements and the selection; Files\' eyes and axes stay', () => {
