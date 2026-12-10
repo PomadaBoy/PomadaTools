@@ -75,7 +75,7 @@ _Avoid_: transparent (glass is transparent too), halftone
 The switch that draws Left out Elements as Ghosts instead of hiding them. It also turns Elements with no value for the colour from grey into Ghosts.
 
 **Highlighted**:
-Tinted blue over whatever colour the Element has: the selected Element, or the Elements of the take-off row clicked last.
+Tinted blue over whatever colour the Element has: the Selection, or the Elements of the take-off row clicked last.
 _Avoid_: marked
 
 **Look order**:
@@ -87,10 +87,14 @@ When several things decide an Element's Look, the first one in this list wins: H
 What a click on the model does: Select (the default), Measure, or Pick points (to place a File). One at a time: starting one ends the other, Escape goes to the one that is on, and Select comes back when it ends. Dragging a cut arrow works in every Click mode.
 _Avoid_: tool (the toolbar's Filter, Colour… are tools that do not change what a click does), input mode
 
+**Selection**:
+The Elements selected: one with a click, or several with Ctrl+click (Shift+click takes one out). The one picked last is the current one: the inspect panel shows its properties and the Hide / Isolate / Cut bar stands where it was clicked. Hide, Isolate and Cut act on the whole Selection, and a View keeps it.
+_Avoid_: picked elements, selection set
+
 ### Views
 
 **View**:
-A named way of looking at the scene that the viewer remembers: the camera, Explode, the filter, the Ghost cube, colour by parameter, the Elements hidden and isolated by hand, the cuts, the measurements, the selected Element, the Files and axes switched off, and the Quantities table. Save file writes the Views and opens on what was shown when it was saved.
+A named way of looking at the scene that the viewer remembers: the camera, Explode, the filter, the Ghost cube, colour by parameter, the Elements hidden and isolated by hand, the cuts, the measurements, the Selection, the Files and axes switched off, and the Quantities table. Save file writes the Views and opens on what was shown when it was saved.
 _Avoid_: viewpoint (BCF's word, for an issue's view), bookmark, scene
 
 **Whole model**:

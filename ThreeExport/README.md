@@ -229,6 +229,10 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/clickmode.test.mjs`: Click modes (`src/clickmode.js`, words in `CONTEXT.md`):
   one at a time, starting one ends the other, the pointer and Escape going to the one that is
   on, and Select back when it ends.
+- `viewer/test/selection.test.mjs`: the Selection (`src/selection.js`, words in `CONTEXT.md`):
+  a click selects one, Ctrl+click adds or takes out, Shift+click takes out, a click on nothing
+  clears (with Ctrl or Shift held it keeps), the one picked last is current, where each was
+  clicked, and a View's list.
 - `viewer/test/viewstate.test.mjs`: what a View remembers (`src/viewstate.js`, words in
   `CONTEXT.md`): every feature saved and taken back the same in one pass (the scene drawn once,
   then the camera and the selection), Whole model (the files and axes switched off stay off),
