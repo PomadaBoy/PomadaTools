@@ -24,7 +24,8 @@ import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, savedParams, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
-import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber } from './ownparams.js';
+import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
+import { readDate, dateFormat } from './dates.js';
 import { readTable, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
@@ -1098,7 +1099,8 @@ panel.addEventListener('keydown', (ev) => {
 });
 panel.addEventListener('change', (ev) => {
   const t = ev.target;
-  if (t.matches?.('.own-in, .own-rename, .own-unit, .own-values')) {
+  if (t.matches?.('.own-pick')) pickedDate(t);
+  else if (t.matches?.('.own-in, .own-rename, .own-unit, .own-values, .own-format')) {
     // typed text is taken when the field is left: the group is drawn again once focus has moved on
     ownLater = !t.matches('select, [type="date"]');
     try { commitOwnInput(t); } finally { ownLater = false; }
@@ -1107,6 +1109,7 @@ panel.addEventListener('change', (ev) => {
     const form = t.closest('form');
     form.querySelector('[name="unit"]').hidden = t.value !== 'number';
     form.querySelector('[name="list"]').hidden = t.value !== 'list';
+    form.querySelector('[name="format"]').hidden = t.value !== 'date';
   }
 });
 panel.addEventListener('submit', (ev) => {
@@ -1376,7 +1379,9 @@ function ownRow(def, i, keys) {
     field = `<select id="${id}" class="field own-in" data-orig="${now}"><option value="">${varies ? 'varies' : ''}</option>` +
       `<option value="yes"${now === 'yes' ? ' selected' : ''}>Yes</option><option value="no"${now === 'no' ? ' selected' : ''}>No</option></select>`;
   } else if (def.kind === 'date') {
-    field = `<input id="${id}" class="field own-in" type="date" value="${text(value)}" data-orig="${text(value)}">${varies ? '<span class="varies">varies</span>' : ''}`;
+    const shown = value == null ? '' : esc(valueText(def, value));
+    field = `<input id="${id}" class="field own-in" autocomplete="off" value="${shown}" data-orig="${shown}" placeholder="${varies ? 'varies' : esc(dateFormat(def.format).id)}">` +
+      calendar(def, id);
   } else {
     const list = def.kind === 'list' ? ` list="${id}-list"` : '';
     const mode = def.kind === 'number' ? ' inputmode="decimal"' : '';
@@ -1396,6 +1401,7 @@ function ownAddForm() {
     `<select id="own-new-kind" class="field" name="kind" aria-label="Kind">${KINDS.map((k) => `<option value="${k}">${KIND_LABELS[k]}</option>`).join('')}</select>` +
     '<input class="field" name="unit" list="own-units" placeholder="Unit (optional), e.g. m³" maxlength="12" autocomplete="off" aria-label="Unit" hidden>' +
     '<textarea class="field" name="list" rows="3" placeholder="Values, one per line" aria-label="Values, one per line" hidden></textarea>' +
+    `<select class="field" name="format" aria-label="Written as" hidden>${formatOptions()}</select>` +
     `${unitOptions()}<div class="ctl-row"><button type="submit" class="ghost">Add</button>` +
     '<button type="button" class="ghost" data-own-act="cancel">Cancel</button></div></form>';
 }
@@ -1405,6 +1411,8 @@ function ownManageList(defs) {
     const n = ownParams.count(def.name);
     const extra = def.kind === 'number'
       ? `<input id="own-unit-${i}" class="field own-unit" list="own-units" value="${esc(def.unit ?? '')}" data-orig="${esc(def.unit ?? '')}" placeholder="Unit" maxlength="12" autocomplete="off" aria-label="Unit of ${esc(def.name)}">`
+      : def.kind === 'date'
+        ? `<select id="own-format-${i}" class="field own-format" data-orig="${def.format}" aria-label="${esc(def.name)} written as">${formatOptions(def.format)}</select>`
       : def.kind === 'list'
         ? `<textarea id="own-values-${i}" class="field own-values" rows="${Math.min(6, Math.max(2, def.list.length))}" aria-label="Values of ${esc(def.name)}, one per line">${esc(def.list.join('\n'))}</textarea>`
         : '';
@@ -1463,6 +1471,13 @@ function commitOwnInput(t) {
     return;
   }
   if (t.value === t.dataset.orig) return;
+  if (t.matches('.own-format')) {
+    const r = ownParams.update(t.closest('li[data-name]').dataset.name, { format: t.value });
+    if (r.error) { t.value = t.dataset.orig; ownNote(`${r.error}.`, null, true); return; }
+    t.dataset.orig = t.value;
+    ownDone(r.step, null, true, r.dropped ? ` The day was dropped from ${r.dropped} value${r.dropped === 1 ? '' : 's'}.` : '');
+    return;
+  }
   if (t.matches('.own-unit')) {
     const r = ownParams.update(t.closest('li[data-name]').dataset.name, { unit: t.value });
     t.dataset.orig = t.value;
@@ -1502,7 +1517,7 @@ function ownError(r, input) {
 
 function addOwn(form) {
   const v = (n) => form.querySelector(`[name="${n}"]`).value;
-  const r = ownParams.define({ name: v('name'), kind: v('kind'), unit: v('unit'), list: v('list').split('\n') }, takenByFile);
+  const r = ownParams.define({ name: v('name'), kind: v('kind'), unit: v('unit'), list: v('list').split('\n'), format: v('format') }, takenByFile);
   if (r.error) { ownError(r, form.querySelector('[name="name"]')); return; }
   ownMode = null;
   ownDone(r.step, [], true);
@@ -1564,12 +1579,45 @@ function noteIn(el, text, button = null, error = false) {
 /** A field for a value of def, empty: text, a number (with its unit), yes / no, one of a list, a date. */
 function ownField(def, id) {
   if (def.kind === 'yesno') return `<select id="${id}" class="field"><option value=""></option><option value="yes">Yes</option><option value="no">No</option></select>`;
-  if (def.kind === 'date') return `<input id="${id}" class="field" type="date">`;
+  if (def.kind === 'date') return `<input id="${id}" class="field" autocomplete="off" placeholder="${esc(dateFormat(def.format).id)}">${calendar(def, id)}`;
   const list = def.kind === 'list' ? ` list="${id}-list"` : '';
   const mode = def.kind === 'number' ? ' inputmode="decimal"' : '';
   return `<input id="${id}" class="field"${list}${mode} autocomplete="off" placeholder="Value">` +
     (def.kind === 'list' ? `<datalist id="${id}-list">${def.list.map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>` : '') +
     (def.kind === 'number' && def.unit ? `<span class="unit">${esc(def.unit)}</span>` : '');
+}
+
+// ---------- dates: written in the parameter's format (dates.js), or picked ----------
+const formatOptions = (now = DATE_FORMATS[0].id) => DATE_FORMATS.map((f) =>
+  `<option value="${f.id}"${f.id === now ? ' selected' : ''}>${f.label}${f.month ? ' (month)' : ''}</option>`).join('');
+/** Whether the browser has a month picker (Firefox and Safari on a computer have none: the field is typed in). */
+const MONTH_PICKER = (() => { const i = document.createElement('input'); i.setAttribute('type', 'month'); return i.type === 'month'; })();
+
+/** The calendar button of the date field id: the browser's day or month picker, hidden under it. */
+function calendar(def, id) {
+  const month = dateFormat(def.format).month;
+  if (month && !MONTH_PICKER) return '';
+  return `<span class="own-cal"><input type="${month ? 'month' : 'date'}" class="own-pick" data-for="${id}" tabindex="-1" aria-hidden="true">` +
+    `<button type="button" class="icon own-cal-b" title="Pick a ${month ? 'month' : 'day'}" aria-label="Pick a ${month ? 'month' : 'day'} for ${esc(def.name)}">${ICONS.calendar}</button></span>`;
+}
+document.addEventListener('click', (ev) => {
+  const b = ev.target.closest?.('.own-cal-b');
+  if (!b) return;
+  const pick = b.parentElement.querySelector('.own-pick');
+  // the picker opens on the value in the field
+  const typed = readDate(document.getElementById(pick.dataset.for)?.value ?? '')?.key ?? '';
+  pick.value = pick.type === 'month' ? typed.slice(0, 7) : typed.length === 10 ? typed : '';
+  try { pick.showPicker(); } catch { pick.focus(); }
+});
+/** A day or month picked: written into its field in the format; in the details, taken at once. */
+function pickedDate(pick) {
+  const field = document.getElementById(pick.dataset.for);
+  if (!field || !pick.value) return;
+  const def = ownParams.def(field.closest('tr[data-name]')?.dataset.name ?? $('#fs-param')?.value ?? '');
+  if (!def) return;
+  field.value = valueText(def, pick.value);
+  if (panel.contains(field)) commitOwnInput(field);
+  else field.focus();
 }
 
 // ---------- the filter's Set value: one value on every matching Element ----------
@@ -1607,6 +1655,7 @@ $('#f-set').addEventListener('click', (ev) => {
   if (open) { renderSetForm(); $('#fs-in')?.focus(); }
 });
 setForm.addEventListener('change', (ev) => {
+  if (ev.target.matches('.own-pick')) { pickedDate(ev.target); return; }
   if (ev.target.id !== 'fs-param') return;
   renderSetForm();
   $('#fs-note').textContent = '';
@@ -1696,10 +1745,11 @@ function renderImport() {
     let kind = '';
     if (c.action === 'new') {
       kind = `<select class="field oi-kind" aria-label="Kind">${KINDS.map((k) => `<option value="${k}"${k === c.kind ? ' selected' : ''}>${KIND_LABELS[k]}</option>`).join('')}</select>` +
-        (c.kind === 'number' ? `<input class="field oi-unit" list="own-units" value="${esc(c.unit ?? '')}" placeholder="Unit" maxlength="12" autocomplete="off" aria-label="Unit">` : '');
+        (c.kind === 'number' ? `<input class="field oi-unit" list="own-units" value="${esc(c.unit ?? '')}" placeholder="Unit" maxlength="12" autocomplete="off" aria-label="Unit">` : '') +
+        (c.kind === 'date' ? `<select class="field oi-format" aria-label="Written as">${formatOptions(c.format)}</select>` : '');
     } else if (c.action === 'existing') {
       const d = ownParams.def(c.name);
-      kind = `<span class="oi-why">${esc(KIND_LABELS[d.kind])}${d.unit ? `, ${esc(d.unit)}` : ''}</span>`;
+      kind = `<span class="oi-why">${esc(KIND_LABELS[d.kind])}${d.unit ? `, ${esc(d.unit)}` : ''}${d.kind === 'date' ? `, ${esc(dateFormat(d.format).label)}` : ''}</span>`;
     } else kind = `<span class="oi-why">${esc(c.reason ?? '')}</span>`;
     const name = c.action === 'new' ? `<input class="field oi-name" value="${esc(c.name)}" maxlength="60" autocomplete="off" aria-label="Name of the new parameter">` : '';
     return `<tr data-i="${i}"><th scope="row">${esc(c.header)}</th><td><div class="oi-f">${into}${name}</div></td><td><div class="oi-f">${kind}</div></td><td class="n"><span class="oi-num">${c.values}</span><span class="oi-vl"> ${c.values === 1 ? 'value' : 'values'}</span></td></tr>`;
@@ -1722,7 +1772,7 @@ importCard.addEventListener('change', (ev) => {
     if (t.value === 'skip') c.action = 'skip';
     else if (t.value === 'new') {
       const guess = importing.plan.columns[i];
-      Object.assign(c, { action: 'new', kind: guess.action === 'new' ? guess.kind : 'text', unit: guess.action === 'new' ? guess.unit : '' });
+      Object.assign(c, { action: 'new', kind: guess.action === 'new' ? guess.kind : 'text', unit: guess.action === 'new' ? guess.unit : '', format: guess.format });
       const free = ownParams.check(c.name, takenByFile);
       if (free.error) c.name = free.suggest ?? `${c.name} (own)`;
     } else {
@@ -1730,6 +1780,7 @@ importCard.addEventListener('change', (ev) => {
       Object.assign(c, { action: 'existing', name: d.name, kind: d.kind, unit: d.unit ?? '' });
     }
   } else if (t.matches('.oi-kind')) c.kind = t.value;
+  else if (t.matches('.oi-format')) { c.format = t.value; return; }
   else if (t.matches('.oi-unit')) { c.unit = t.value.trim(); return; }
   else if (t.matches('.oi-name')) { c.name = t.value.trim(); return; }
   renderImport();
@@ -1808,7 +1859,7 @@ const takeOwnRenamed = () => { const t = ownRenamed.join(' '); ownRenamed = []; 
 function ownColourOpts(name) {
   const def = ownParams.def(name);
   if (!def) return {};
-  return { order: def.kind === 'list' ? def.list : def.kind === 'yesno' ? ['Yes', 'No'] : null, dates: def.kind === 'date' };
+  return { order: def.kind === 'list' ? def.list : def.kind === 'yesno' ? ['Yes', 'No'] : null, dates: def.kind === 'date' ? dateScale(def) : null };
 }
 
 function setGhostRest(on) {

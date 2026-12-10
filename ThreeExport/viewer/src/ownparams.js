@@ -4,14 +4,15 @@
 // follow an Element into a newer Version; Save file writes them (README, "File format"):
 //
 //   <script id="pb-params" type="application/json">{ version: 1,
-//     defs: [{ name, kind, unit?, list? }],
+//     defs: [{ name, kind, unit?, list?, format? }],
 //     values: { "<Element key>": { "<name>": value } } }</script>
 //
-//   value   text, list: a string; number: a number; yes/no: true or false; date: "YYYY-MM-DD"
+//   value   text, list: a string; number: a number; yes/no: true or false; date: "YYYY-MM-DD",
+//           or "YYYY-MM" when its format is a month (dates.js)
 //
 // The viewer reads values the way it reads a File's parameters: each Element's data gets a row
 // (row(key), the same object for good) holding the display text of every value set, which
-// Filter, Colour by and Quantities read like any parameter ("12.5 m³", "Yes", "2026-12-10").
+// Filter, Colour by and Quantities read like any parameter ("12.5 m³", "Yes", "10.12.2026").
 // Values on Elements not in the scene (a File taken out, or gone from a newer Version) are
 // kept, so putting the File back or going back to the previous Version brings them back;
 // Save file writes only those on the Elements in the scene.
@@ -20,6 +21,9 @@
 // with Hide and Isolate.
 
 import { parseNumber } from './filter.js';
+import { DATE_FORMATS, DEFAULT_DATE_FORMAT, dateFormat, isDateFormat, readDate, formatDate, excelDay, isoDay, dayNumber, dayOfNumber } from './dates.js';
+
+export { DATE_FORMATS };
 
 export const KINDS = ['text', 'number', 'yesno', 'list', 'date'];
 export const KIND_LABELS = { text: 'Text', number: 'Number', yesno: 'Yes / No', list: 'List of values', date: 'Date' };
@@ -36,21 +40,6 @@ const hasOwn = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const NUMBER = /^[-+−]?(?:\d+(?:[.,]\d+)?|[.,]\d+|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$/;
 const YES = new Set(['yes', 'y', 'true', '1', 'da', 'x', '✓']);
 const NO = new Set(['no', 'n', 'false', '0', 'ne']);
-const ISO = /^(\d{4})-(\d{2})-(\d{2})$/;
-const DOTTED = /^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?$/;      // 10.12.2026 or 10. 12. 2026.
-
-const pad = (n) => String(n).padStart(2, '0');
-/** "YYYY-MM-DD" when y-m-d is a real date, else null. */
-function isoDate(y, m, d) {
-  const t = new Date(Date.UTC(y, m - 1, d));
-  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? `${y}-${pad(m)}-${pad(d)}` : null;
-}
-/** Excel's day number (1900 system): 46000 -> 2025-12-09. */
-function excelDate(n) {
-  if (!Number.isFinite(n) || n < 1 || n > 2958465) return null;
-  const t = new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86400000);
-  return isoDate(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
-}
 
 /** A number as it is shown and read back: up to 10 significant digits, a point, no grouping. */
 export function formatNumber(n) {
@@ -64,6 +53,7 @@ export function valueText(def, value) {
   switch (def.kind) {
     case 'number': return `${formatNumber(value)}${def.unit ? ` ${def.unit}` : ''}`;
     case 'yesno': return value ? 'Yes' : 'No';
+    case 'date': return formatDate(value, def.format ?? DEFAULT_DATE_FORMAT);
     default: return String(value);
   }
 }
@@ -101,16 +91,19 @@ export function parseValue(def, input) {
       return found != null ? { value: found } : { error: `"${s}" is not in the list`, add: s };
     }
     case 'date': {
-      // a spreadsheet's date cell is a day number
-      if (typeof input === 'number') { const d = excelDate(input); return d ? { value: d } : { error: 'Not a date' }; }
-      if (input instanceof Date && !Number.isNaN(input.getTime())) {
-        return { value: isoDate(input.getFullYear(), input.getMonth() + 1, input.getDate()) };
-      }
-      const s = String(input).trim();
-      let m = s.match(ISO), d = null;
-      if (m) d = isoDate(+m[1], +m[2], +m[3]);
-      else if ((m = s.match(DOTTED))) d = isoDate(+m[3], +m[2], +m[1]);
-      return d ? { value: d } : { error: 'Not a date: write it as 2026-12-10 or 10.12.2026' };
+      // a day ("YYYY-MM-DD"), or a month ("YYYY-MM") when the format is one: typed any of the six
+      // ways (dates.js); a day typed for a month is taken as its month
+      const f = dateFormat(def.format ?? DEFAULT_DATE_FORMAT);
+      let key = null;
+      if (typeof input === 'number') {
+        // a spreadsheet's date cell is a day number; 12.2026 is a month Excel left a number
+        key = Number.isInteger(input) || input >= 1000 ? excelDay(input) : readDate(String(input))?.key ?? null;
+      } else if (input instanceof Date) {
+        key = Number.isNaN(input.getTime()) ? null : isoDay(input.getFullYear(), input.getMonth() + 1, input.getDate());
+      } else key = readDate(input)?.key ?? null;
+      if (!key) return { error: `Not a date: write it as ${f.label}` };
+      if (f.month) return { value: key.slice(0, 7) };
+      return key.length === 10 ? { value: key } : { error: `Give the day too, as in ${f.label}` };
     }
     default: return { error: 'Unknown kind' };
   }
@@ -148,6 +141,7 @@ function cleanDef(x) {
   const def = { name, kind: x.kind };
   if (x.kind === 'number') def.unit = String(x.unit ?? '').trim().slice(0, MAX_UNIT);
   if (x.kind === 'list') def.list = cleanList(x.list);
+  if (x.kind === 'date') def.format = isDateFormat(x.format) ? x.format : DEFAULT_DATE_FORMAT;
   return def;
 }
 function cleanList(list) {
@@ -192,7 +186,7 @@ export class OwnParams {
     }
   }
 
-  /** The definitions, in the order made: [{ name, kind, unit?, list? }] (copies). */
+  /** The definitions, in the order made: [{ name, kind, unit?, list?, format? }] (copies). */
   get defs() { return this._defs.map(copyDef); }
   /** The definition named name (any case), or null. The object itself: do not change it. */
   def(name) { return this._defs.find((d) => fold(d.name) === fold(name)) ?? null; }
@@ -254,14 +248,26 @@ export class OwnParams {
   }
 
   /**
-   * Changes a number's unit or a list's values (in their order): { step }. Values no longer in
-   * the list are cleared; the step says how many (cleared).
+   * Changes a number's unit, a list's values (in their order) or a date's format: { step }, or
+   * { error } for a format it cannot take. Values no longer in the list are cleared (cleared:
+   * how many); a date written as a month from now on loses its day (dropped: how many). A
+   * month cannot become a day: a format with the day only while there are no values.
    */
-  update(name, { unit, list } = {}) {
+  update(name, { unit, list, format } = {}) {
     const def = this.def(name);
     if (!def) return { error: `No own parameter "${name}"` };
+    let to = null;
+    if (def.kind === 'date' && format != null && format !== def.format) {
+      if (!isDateFormat(format)) return { error: 'Choose a format' };
+      to = dateFormat(format);
+      const n = this.count(def.name);
+      if (!to.month && dateFormat(def.format).month && n) {
+        return { error: `${n === 1 ? 'Its value has' : `Its ${n} values have`} no day: clear ${n === 1 ? 'it' : 'them'} first, or keep a month format` };
+      }
+    }
     const before = copyDef(def);
-    const cleared = [];
+    const cleared = [];   // [key, value before] of the values changed, for Undo
+    let dropped = 0;
     if (def.kind === 'number' && unit != null) def.unit = String(unit).trim().slice(0, MAX_UNIT);
     if (def.kind === 'list' && list != null) {
       def.list = cleanList(list);
@@ -273,8 +279,18 @@ export class OwnParams {
         else if (now !== v) this._put(key, def.name, now);
       }
     }
+    if (to) {
+      def.format = to.id;
+      if (to.month) {
+        for (const [key, m] of this._values) {
+          const v = m.get(def.name);
+          if (typeof v === 'string' && v.length > 7) { cleared.push([key, v]); this._put(key, def.name, v.slice(0, 7)); dropped++; }
+        }
+      }
+    }
     this._retext(def);
-    return { step: { kind: 'update', name: def.name, before, cleared, text: `Changed ${def.name}` }, cleared: cleared.length };
+    const text = to ? `${def.name} written as ${to.label}` : `Changed ${def.name}`;
+    return { step: { kind: 'update', name: def.name, before, cleared, text }, cleared: to ? 0 : cleared.length, dropped };
   }
 
   /** Renames name to `to`, keeping its values: { step } or { error, suggest? }. */
@@ -423,4 +439,15 @@ export class OwnParams {
       r[to] = valueText(def, v);
     }
   }
+}
+
+/**
+ * How Colour by reads and labels the values of a date parameter (colour.js, opts.dates): the
+ * day number of a value as shown, and a day number written in the parameter's format.
+ */
+export function dateScale(def) {
+  return {
+    day: (text) => dayNumber(readDate(text)?.key),
+    label: (n) => formatDate(dayOfNumber(n), def.format ?? DEFAULT_DATE_FORMAT),
+  };
 }

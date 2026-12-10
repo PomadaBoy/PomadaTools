@@ -2,7 +2,8 @@
 // (Category, Type ...) and totals the number parameters of each group, like a Revit
 // schedule. Totals use the exporter's exact values (paramNumbers / typeParamNumbers):
 // Revit's display text is rounded ("86 m²"), so summing it would drift from Revit.
-import { fieldValue, NONE } from './filter.js';
+import { fieldValue, NONE, dateKey } from './filter.js';
+import { compareDates } from './dates.js';
 import { valueKey, numberOf } from './colour.js';
 
 export const COUNT = 'Count';
@@ -23,7 +24,9 @@ const TEXT_FIELDS = new Set([ELEMENT_ID, 'Unique ID', 'Mark', 'Type Mark', 'Type
 const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 /** Natural order with "(none)" last. */
-const byKey = (a, b) => (a === NONE) - (b === NONE) || natural(a, b);
+// dates in time ("10.12.2026" before "05.01.2027"), the rest in natural order
+const byTime = (a, b) => { const x = dateKey(a), y = x && dateKey(b); return y ? compareDates(x, y) : 0; };
+const byKey = (a, b) => (a === NONE) - (b === NONE) || byTime(a, b) || natural(a, b);
 // a number as Revit writes one, with digit grouping: the unit is what follows it
 // ("13.8000" is not 13 800 and a 0: a group is exactly three digits)
 const LEADING_NUMBER = /^\s*[-+−]?(?:\d{1,3}(?:[,. ' ]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[.,]\d+)/;

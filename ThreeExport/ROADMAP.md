@@ -89,6 +89,10 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   Filter, import (`viewer/src/ownimport.js`, with its own .xlsx and CSV reader), the Unique ID
   column. Import is also in the Own parameters group (**Import…**), and a spreadsheet dropped
   on the page goes to it.
+- Then (asked for on December 10, 2026): each date parameter has a format, a day (2026-12-10,
+  10.12.2026, 2026/12/10) or only a month and year (2026-12, 12.2026, 2026/12); typed any of
+  these ways or picked with a calendar button; changed in Manage. Date parameters made before
+  keep 2026-12-10. Filter, Colour by and Quantities put them in time order.
 - Later: a PBTools button that writes the values back into the Revit model from the Every
   element export; taking values from another copy of the file (two people filling in their
   own copies), with BCF; setting a value on a Quantities row (its group).

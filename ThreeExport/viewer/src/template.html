@@ -230,6 +230,12 @@
   .own-f .varies { font-style: italic; }
   .own .field[aria-invalid="true"] { border-color: #c4361f; }
   .own-clear { font-size: 18px; flex: none; }
+  /* the calendar: the browser's picker hidden under the button, so it opens there */
+  .own-cal { position: relative; display: inline-flex; flex: none; }
+  .own-cal .own-pick { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; padding: 0; border: 0; opacity: 0; pointer-events: none; }
+  .own-cal-b { color: var(--muted); }
+  .own-cal-b:hover { color: var(--accent); }
+  .own-cal-b svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   .own-add { display: grid; gap: 6px; }
   .own-manage { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
   .own-manage li { display: grid; gap: 4px; }

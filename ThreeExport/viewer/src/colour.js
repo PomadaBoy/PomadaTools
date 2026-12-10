@@ -8,6 +8,7 @@
 //   ramp, light (low) to dark (high). Equal-width steps would put nearly everything in
 //   the first step whenever one element is much bigger than the rest.
 import { parseNumber, NONE } from './filter.js';
+import { readDate, dayNumber } from './dates.js';
 
 export const SLOTS = 8;
 export const BINS = 4;          // the light-theme ramp has four steps that stay distinct
@@ -26,10 +27,9 @@ export function numberOf(key) {
   return NUMBER_VALUE.test(key) ? parseNumber(key.replace(/(\d)[ ' ](?=\d{3}\b)/g, '$1')) : NaN;
 }
 
-/** A date "2026-12-10" as its day number (days since 1970), else NaN. */
+/** A date written any of the ways dates.js reads as its day number (days since 1970; a month: its first day), else NaN. */
 export function dayOf(key) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
-  return m ? Date.UTC(+m[1], +m[2] - 1, +m[3]) / 86400000 : NaN;
+  return dayNumber(readDate(key)?.key);
 }
 /** A day number as a date in the reader's way of writing dates. */
 export const dateLabel = (day, locale) => new Date(day * 86400000).toLocaleDateString(locale, { timeZone: 'UTC' });
@@ -67,8 +67,10 @@ export function formatBound(x, step, locale) {
  * materials); null and '' are NONE. Counts are elements: a value counts once per item.
  * mode: 'auto' (range for numbers with more than SLOTS values), 'values' or 'range'.
  * opts: { order, dates } for an Own parameter: order, a list's values, which take the
- *   palette and are shown in that order; dates: the values are dates ("2026-12-10"), a range
- *   from earliest to latest even with few of them, labelled as dates.
+ *   palette and are shown in that order; dates: the values are dates, a range from earliest to
+ *   latest even with few of them, values in time order: true ("2026-12-10", labelled the
+ *   reader's way) or { day(value) -> day number, label(day number) -> text } (ownparams.js
+ *   dateScale: the parameter's format).
  *
  * Returns {
  *   kind: 'values' | 'range', canRange,
@@ -86,9 +88,10 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined, { orde
     for (const k of new Set(Array.isArray(it) ? (it.length ? it : [NONE]) : [it])) counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   const keys = [...counts.keys()].filter((k) => k !== NONE);
+  const scale = dates === true ? { day: dayOf, label: (x) => dateLabel(x, locale) } : dates || null;
   const nums = new Map();
   for (const k of keys) {
-    const n = dates ? dayOf(k) : numberOf(k);
+    const n = scale ? scale.day(k) : numberOf(k);
     if (Number.isFinite(n)) nums.set(k, n);
   }
   const distinctNums = new Set(nums.values()).size;
@@ -96,7 +99,7 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined, { orde
   const canRange = distinctNums >= 2;
   const allNumeric = keys.length > 0 && nums.size === keys.length;
   const kind = mode === 'range' && canRange ? 'range'
-    : mode === 'auto' && canRange && allNumeric && (dates || keys.length > SLOTS) ? 'range' : 'values';
+    : mode === 'auto' && canRange && allNumeric && (scale || keys.length > SLOTS) ? 'range' : 'values';
 
   const entries = [];
   const index = new Map();
@@ -109,8 +112,9 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined, { orde
     // the most common values get the palette, the next ones generated colours, each group in
     // natural order; all are shown in natural order. A list's values: in the list's order.
     const rank = order ? new Map(order.map((v, i) => [valueKey(v), i])) : null;
-    const sorter = rank ? (a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity) || natural(a, b) : natural;
-    const byCount = rank ? [...keys].sort(sorter) : [...keys].sort((a, b) => counts.get(b) - counts.get(a) || natural(a, b));
+    const inOrder = scale ? (a, b) => ((nums.get(a) ?? Infinity) - (nums.get(b) ?? Infinity)) || natural(a, b) : natural;   // dates: in time
+    const sorter = rank ? (a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity) || natural(a, b) : inOrder;
+    const byCount = rank ? [...keys].sort(sorter) : [...keys].sort((a, b) => counts.get(b) - counts.get(a) || inOrder(a, b));
     const tone = new Map();
     byCount.slice(0, SLOTS).sort(sorter).forEach((k, i) => tone.set(k, `s${i + 1}`));
     byCount.slice(SLOTS, MAX_VALUES).sort(sorter).forEach((k, i) => tone.set(k, `x${i + 1}`));
@@ -151,10 +155,10 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined, { orde
       bin.hi = Math.max(bin.hi, n);
     }
     // labels: the smallest and largest number in each step
-    const bound = dates ? (x) => dateLabel(x, locale) : (x) => formatBound(x, step, locale);
+    const bound = scale ? scale.label : (x) => formatBound(x, step, locale);
     for (const bin of bins) {
       const lo = bound(bin.lo), hi = bound(bin.hi);
-      bin.label = (lo === hi ? lo : `${lo} – ${hi}`) + (dates ? '' : suffix);
+      bin.label = (lo === hi ? lo : `${lo} – ${hi}`) + (scale ? '' : suffix);
     }
     for (const bin of bins) {
       const ks = bin.keys;

@@ -468,3 +468,91 @@ test('Import: the Excel file of every element comes back with columns filled in;
   assert.deepEqual(phone.errors(), []);
   await phone.page.close();
 });
+
+test('dates: a format for each date parameter, a day or only a month and year; typed any way, a calendar; Manage changes it; Set value and Colour by use it', async () => {
+  const { page, errors } = await open();
+  const [a, b] = await spots(page, 2);
+  await clickAt(page, a);
+  await page.waitForSelector('#panel:not([hidden])');
+  // + Add: the format is offered for a date only
+  await page.click('#panel .own [data-own-act="add"]');
+  assert.ok(await page.isHidden('#panel .own-add [name="format"]'));
+  await page.selectOption('#panel .own-add [name="kind"]', 'date');
+  assert.deepEqual(await page.$$eval('#panel .own-add [name="format"] option', (l) => l.map((o) => o.textContent)),
+    ['2026-12-10', '10.12.2026', '2026/12/10', '2026-12 (month)', '12.2026 (month)', '2026/12 (month)']);
+  await page.fill('#panel .own-add [name="name"]', 'Poured in');
+  await page.selectOption('#panel .own-add [name="format"]', 'mm.yyyy');
+  await page.click('#panel .own-add [type="submit"]');
+  await page.click('#panel .own [data-own-act="add"]');
+  await page.fill('#panel .own-add [name="name"]', 'Checked on');
+  await page.selectOption('#panel .own-add [name="kind"]', 'date');
+  await page.selectOption('#panel .own-add [name="format"]', 'yyyy/mm/dd');
+  await page.click('#panel .own-add [type="submit"]');
+  assert.deepEqual((await page.evaluate(() => window.viewer.ownDefs())).map((d) => [d.name, d.format]), [['Poured in', 'mm.yyyy'], ['Checked on', 'yyyy/mm/dd']]);
+
+  // a text field in the format: typed any of the ways
+  assert.equal(await field(page, 'Poured in').getAttribute('type'), null);
+  assert.equal(await field(page, 'Poured in').getAttribute('placeholder'), 'mm.yyyy');
+  await typeIn(page, 'Poured in', '2026/12');
+  assert.equal((await ownOf(page, [a.id]))[0]['Poured in'], '12.2026');
+  assert.equal(await field(page, 'Poured in').inputValue(), '12.2026');
+  await typeIn(page, 'Poured in', '10.1.2027');
+  assert.equal((await ownOf(page, [a.id]))[0]['Poured in'], '01.2027', 'a day typed: its month');
+  await typeIn(page, 'Checked on', '10.12.2026');
+  assert.equal((await ownOf(page, [a.id]))[0]['Checked on'], '2026/12/10');
+  await typeIn(page, 'Checked on', '12.2026');
+  assert.match(await note(page), /Checked on: Give the day too, as in 2026\/12\/10\./);
+  await field(page, 'Checked on').press('Escape');
+
+  // the calendar: a month picker for a month, filled with the value; picking writes it in the format
+  const pick = (name) => page.locator(`#panel .own tr[data-name="${name}"] .own-pick`);
+  assert.equal(await pick('Poured in').getAttribute('type'), 'month');
+  assert.equal(await pick('Checked on').getAttribute('type'), 'date');
+  await page.click('#panel .own tr[data-name="Poured in"] .own-cal-b');
+  assert.equal(await pick('Poured in').inputValue(), '2027-01');
+  await pick('Poured in').evaluate((i) => { i.value = '2027-03'; i.dispatchEvent(new Event('change', { bubbles: true })); });
+  assert.equal((await ownOf(page, [a.id]))[0]['Poured in'], '03.2027');
+  assert.match(await note(page), /^Poured in = 03\.2027 on 1 element\. Undo$/);
+
+  // Manage: the format; to a month the day goes (Undo brings it back); back to a day only with no values
+  await page.click('#panel .own [data-own-act="manage"]');
+  const fmt = (name) => `#panel .own-manage li[data-name="${name}"] .own-format`;
+  assert.equal(await page.inputValue(fmt('Checked on')), 'yyyy/mm/dd');
+  await page.selectOption(fmt('Checked on'), 'yyyy-mm');
+  assert.equal(await note(page), 'Checked on written as 2026-12. The day was dropped from 1 value. Undo');
+  assert.equal((await ownOf(page, [a.id]))[0]['Checked on'], '2026-12');
+  await page.selectOption(fmt('Checked on'), 'dd.mm.yyyy');
+  assert.equal(await note(page), 'Its value has no day: clear it first, or keep a month format.');
+  assert.equal(await page.inputValue(fmt('Checked on')), 'yyyy-mm', 'left as it was');
+  await blur(page);
+  await page.keyboard.press('Control+z');
+  assert.equal((await ownOf(page, [a.id]))[0]['Checked on'], '2026/12/10');
+  assert.equal(await page.inputValue(fmt('Checked on')), 'yyyy/mm/dd');
+  await page.click('#panel .own [data-own-act="done"]');
+
+  // Set value in the filter: the same field and calendar
+  await page.keyboard.press('Escape');
+  await page.click('#tb-filter');
+  await page.fill('#f-search', String(b.id));
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-set');
+  await page.selectOption('#fs-param', 'Poured in');
+  assert.equal(await page.getAttribute('#fs-in', 'placeholder'), 'mm.yyyy');
+  assert.equal(await page.getAttribute('#f-set-form .own-pick', 'type'), 'month');
+  await page.fill('#fs-in', '2026-11');
+  await page.click('#fs-go');
+  assert.equal(await page.textContent('#fs-note'), 'Poured in = 11.2026 on 1 element. Undo');
+  await page.fill('#f-search', '');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+
+  // Colour by: earliest to latest, in the format
+  await page.click('#tb-colour');
+  await page.fill('#c-field', 'Poured in');
+  await page.locator('#c-field').press('Enter');
+  const legend = await page.$$eval('#c-legend li', (l) => l.map((x) => x.textContent));
+  assert.match(legend[0], /11\.2026/);
+  assert.match(legend[1], /03\.2027/);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

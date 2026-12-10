@@ -2,8 +2,8 @@
 // reads, Undo, and Save file's block.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OwnParams, parseValue, valueText, formatNumber, renameIn } from '../src/ownparams.js';
-import { emptyFilter, matches, searchText, fieldValue } from '../src/filter.js';
+import { OwnParams, parseValue, valueText, formatNumber, renameIn, DATE_FORMATS, dateScale } from '../src/ownparams.js';
+import { emptyFilter, matches, searchText, fieldValue, dateKey } from '../src/filter.js';
 import { colourScheme, valueKey } from '../src/colour.js';
 import { buildQto, VARIES } from '../src/qto.js';
 import { pageParts } from '../src/page.js';
@@ -303,4 +303,99 @@ test('Save file writes the block after the views; the Look tells the viewer of e
   assert.equal(steps, 2);
   look.undo();
   assert.equal(steps, 2, 'taking a step back is not a new step');
+});
+
+// ---------- dates: a day, or only a month and year, each date parameter written its own way ----------
+const dateDef = (format) => ({ kind: 'date', format });
+
+test('dates: each date parameter has a format, a day (10.12.2026, 2026-12-10, 2026/12/10) or a month (12.2026, 2026-12, 2026/12)', () => {
+  assert.deepEqual(DATE_FORMATS.map((f) => [f.id, f.label, f.month]), [
+    ['yyyy-mm-dd', '2026-12-10', false], ['dd.mm.yyyy', '10.12.2026', false], ['yyyy/mm/dd', '2026/12/10', false],
+    ['yyyy-mm', '2026-12', true], ['mm.yyyy', '12.2026', true], ['yyyy/mm', '2026/12', true],
+  ]);
+  const ok = (r) => { assert.equal(r.error, undefined, r.error); return r.value; };
+  const [iso, dots, slash] = ['yyyy-mm-dd', 'dd.mm.yyyy', 'yyyy/mm/dd'].map(dateDef);
+  const [mIso, mDots, mSlash] = ['yyyy-mm', 'mm.yyyy', 'yyyy/mm'].map(dateDef);
+  // a day: typed any of the three ways, kept as YYYY-MM-DD, shown in the parameter's format
+  for (const typed of ['2026-12-10', '10.12.2026', '10. 12. 2026.', '2026/12/10']) assert.equal(ok(parseValue(dots, typed)), '2026-12-10', typed);
+  assert.equal(ok(parseValue(slash, '2026/1/5')), '2026-01-05');
+  assert.deepEqual([iso, dots, slash].map((d) => valueText(d, '2026-01-05')), ['2026-01-05', '05.01.2026', '2026/01/05']);
+  assert.equal(valueText({ kind: 'date' }, '2026-01-05'), '2026-01-05', 'made before formats: as it was');
+  assert.equal(parseValue(dots, '12.2026').error, 'Give the day too, as in 10.12.2026');
+  assert.equal(parseValue(slash, 'soon').error, 'Not a date: write it as 2026/12/10');
+  assert.ok(parseValue(dots, '2026/02/30').error, 'no such day');
+  // a month: a day typed is taken as its month; kept as YYYY-MM
+  for (const typed of ['12.2026', '12.2026.', '2026-12', '2026/12', '2026/12/10', '10.12.2026']) assert.equal(ok(parseValue(mDots, typed)), '2026-12', typed);
+  assert.equal(ok(parseValue(mDots, '3.2027')), '2027-03');
+  assert.equal(ok(parseValue(mDots, 46366)), '2026-12', 'an Excel date cell');
+  assert.equal(ok(parseValue(mDots, 12.2026)), '2026-12', 'an Excel cell that made 12.2026 a number');
+  assert.deepEqual([mIso, mDots, mSlash].map((d) => valueText(d, '2026-03')), ['2026-03', '03.2026', '2026/03']);
+  assert.equal(parseValue(mDots, '13.2026').error, 'Not a date: write it as 12.2026');
+});
+
+test('a date parameter\'s format can change: to a month the days are dropped (Undo brings them back); back to a day only with no values; saved', () => {
+  const p = new OwnParams();
+  p.define({ name: 'Poured on', kind: 'date', format: 'dd.mm.yyyy' });
+  p.define({ name: 'Old', kind: 'date' });
+  assert.equal(p.def('Old').format, 'yyyy-mm-dd', 'made before formats: as it was');
+  p.set(['m1/a'], 'Poured on', '2026-12-10');
+  p.set(['m1/b'], 'Poured on', '2026-11-03');
+  assert.equal(p.row('m1/a')['Poured on'], '10.12.2026');
+  let r = p.update('Poured on', { format: 'yyyy/mm/dd' });
+  assert.equal(r.dropped, 0);
+  assert.equal(p.row('m1/a')['Poured on'], '2026/12/10');
+  r = p.update('Poured on', { format: 'mm.yyyy' });
+  assert.equal(r.dropped, 2);
+  assert.equal(r.step.text, 'Poured on written as 12.2026');
+  assert.equal(p.get('m1/a', 'Poured on'), '2026-12');
+  assert.equal(p.row('m1/b')['Poured on'], '11.2026');
+  assert.equal(p.update('Poured on', { format: 'dd.mm.yyyy' }).error, 'Its 2 values have no day: clear them first, or keep a month format');
+  p.undo(r.step);
+  assert.equal(p.def('Poured on').format, 'yyyy/mm/dd');
+  assert.equal(p.get('m1/a', 'Poured on'), '2026-12-10');
+  assert.equal(p.row('m1/a')['Poured on'], '2026/12/10');
+  assert.equal(p.update('Old', { format: 'nonsense' }).error, 'Choose a format');
+  // saved with its format, read back
+  p.update('Poured on', { format: 'yyyy-mm' });
+  const saved = JSON.parse(JSON.stringify(p.save()));
+  assert.deepEqual(saved.defs, [{ name: 'Poured on', kind: 'date', format: 'yyyy-mm' }, { name: 'Old', kind: 'date', format: 'yyyy-mm-dd' }]);
+  assert.deepEqual(saved.values['m1/a'], { 'Poured on': '2026-12' });
+  const q = new OwnParams(saved);
+  assert.equal(q.row('m1/a')['Poured on'], '2026-12');
+  assert.equal(new OwnParams({ defs: [{ name: 'X', kind: 'date', format: 'nonsense' }] }).def('X').format, 'yyyy-mm-dd');
+  const old = new OwnParams({ defs: [{ name: 'X', kind: 'date' }], values: { k: { X: '2026-12-10' } } });
+  assert.equal(old.row('k').X, '2026-12-10', 'a file saved before formats opens as it was');
+});
+
+test('dates in other formats and months: Filter compares them in time, Colour by labels them in the format, Quantities sorts them in time', () => {
+  const p = new OwnParams();
+  p.define({ name: 'Day', kind: 'date', format: 'dd.mm.yyyy' });
+  p.define({ name: 'Month', kind: 'date', format: 'mm.yyyy' });
+  const ds = ['a', 'b', 'c'].map((k, i) => ({ id: 100 + i, params: {}, own: p.row(`m1/${k}`) }));
+  p.set(['m1/a'], 'Day', '2026-12-10');
+  p.set(['m1/b'], 'Day', '2027-01-05');
+  p.set(['m1/c'], 'Day', '2026-02-28');
+  p.set(['m1/a'], 'Month', '2026-12');
+  p.set(['m1/b'], 'Month', '2027-01');
+  p.set(['m1/c'], 'Month', '2026-02');
+  assert.deepEqual(ids(ds, ruleFilter(['Day', 'gt', '2026/12/31'])), [101]);
+  assert.deepEqual(ids(ds, ruleFilter(['Month', 'ge', '12.2026'])), [100, 101]);
+  assert.deepEqual(ids(ds, ruleFilter(['Month', 'lt', '2026/12'])), [102]);
+  assert.deepEqual(ids(ds, ruleFilter(['Month', 'eq', '2026-12-15'])), [100], 'a day in that month');
+  assert.deepEqual(ids(ds, ruleFilter(['Day', 'eq', '12.2026'])), [100], 'the days of a month');
+  assert.deepEqual(ids(ds, ruleFilter(['Month', 'lt', '1.2027'])), [100, 102], 'a month typed with one digit');
+  // a number with four decimals is no date
+  assert.deepEqual(['3.1415', '1.2026', '12.2026', '2026/12', '2026/12/10'].map((v) => dateKey(v)), [null, null, '2026-12', '2026-12', '2026-12-10']);
+  // Colour by: earliest to latest, labelled in the format; values in time order too
+  const items = (name) => ds.map((d) => valueKey(fieldValue(d, name)));
+  const day = colourScheme(items('Day'), 'auto', 'en', { dates: dateScale(p.def('Day')) });
+  assert.equal(day.kind, 'range');
+  assert.deepEqual(day.entries.map((e) => e.label), ['28.02.2026', '10.12.2026', '05.01.2027']);
+  const month = colourScheme(items('Month'), 'auto', 'en', { dates: dateScale(p.def('Month')) });
+  assert.deepEqual(month.entries.map((e) => e.label), ['02.2026', '12.2026', '01.2027']);
+  const values = colourScheme(items('Day'), 'values', 'en', { dates: dateScale(p.def('Day')) });
+  assert.deepEqual(values.entries.map((e) => e.label), ['28.02.2026', '10.12.2026', '05.01.2027']);
+  // Quantities: groups in time order
+  assert.deepEqual(buildQto(ds, { groupBy: ['Day'], columns: [] }).rows.map((r) => r.keys[0]), ['28.02.2026', '10.12.2026', '05.01.2027', 'Total']);
+  assert.deepEqual(buildQto(ds, { groupBy: ['Month'], columns: [] }).rows.map((r) => r.keys[0]), ['02.2026', '12.2026', '01.2027', 'Total']);
 });

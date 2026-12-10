@@ -11,6 +11,7 @@
 // guessed from the values. Empty cells leave values as they are. All of it is one Undo step.
 
 import { parseValue } from './ownparams.js';
+import { readDate, excelDay, DEFAULT_DATE_FORMAT } from './dates.js';
 
 // ---------- reading the file ----------
 const td = new TextDecoder();
@@ -94,10 +95,6 @@ const runs = (xml) => [...xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').matchAll(/<t
 const DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
 
 /** Excel's day number (1900 system) as "YYYY-MM-DD". */
-function excelDay(n) {
-  const t = new Date(Date.UTC(1899, 11, 30) + Math.floor(n) * 86400000);
-  return `${t.getUTCFullYear()}-${String(t.getUTCMonth() + 1).padStart(2, '0')}-${String(t.getUTCDate()).padStart(2, '0')}`;
-}
 
 /** The first sheet of an .xlsx as rows of cells; a date cell becomes "YYYY-MM-DD". */
 export async function readXlsx(bytes) {
@@ -212,7 +209,9 @@ export function planImport(rows, index, own, taken = () => false) {
     const base = withUnit ? withUnit[1] : null;
     const col = { header, col: c, values: values.length };
     const existing = own.def(header) ?? (base ? own.def(base) : null);
-    if (existing) Object.assign(col, { action: 'existing', name: existing.name, kind: existing.kind, unit: existing.unit ?? '' });
+    // a date column's format: as the table writes its dates (kept for a column made a date in the preview)
+    col.format = guessDateFormat(values);
+    if (existing) Object.assign(col, { action: 'existing', name: existing.name, kind: existing.kind, unit: existing.unit ?? '', format: existing.format ?? col.format });
     else if (taken(header) || (base && taken(base))) Object.assign(col, { action: 'skip', name: header, kind: 'text', unit: '', reason: 'a file has this parameter' });
     else {
       const kind = guessKind(values);
@@ -227,15 +226,26 @@ export function planImport(rows, index, own, taken = () => false) {
 }
 
 const YESNO = new Set(['yes', 'no', 'y', 'n', 'true', 'false', 'da', 'ne']);
-/** The kind a new parameter would have from its values: number, yes / no, date, else text. */
+/** The kind a new parameter would have from its values: yes / no, date (12.2026 too), number, else text. */
 export function guessKind(values) {
   const vs = values.filter((v) => v != null && v !== '');
   if (!vs.length) return 'text';
   if (vs.every((v) => typeof v === 'boolean' || (typeof v === 'string' && YESNO.has(fold(v))))) return 'yesno';
-  const num = { kind: 'number', unit: '' }, day = { kind: 'date' };
+  if (vs.every((v) => typeof v === 'string' && readDate(v, true))) return 'date';
+  const num = { kind: 'number', unit: '' };
   if (vs.every((v) => typeof v === 'number' || parseValue(num, v).value != null)) return 'number';
-  if (vs.every((v) => typeof v === 'string' && parseValue(day, v).value != null)) return 'date';
   return 'text';
+}
+
+/**
+ * The format a date column is written in (dates.js): only months, the way the first is written;
+ * else a day, the way the first day is written (a date cell of Excel: 2026-12-10).
+ */
+export function guessDateFormat(values) {
+  const read = values.map((v) => (typeof v === 'string' ? readDate(v) : null)).filter(Boolean);
+  if (!read.length) return DEFAULT_DATE_FORMAT;
+  if (read.every((r) => r.key.length === 7)) return read[0].format;
+  return read.find((r) => r.key.length === 10).format;
 }
 
 /**
@@ -250,7 +260,7 @@ export function applyImport(plan, choices, own, taken = () => false, source = 't
     if (ch.action === 'skip') return;
     if (ch.action === 'new' && !own.def(ch.name)) {
       const list = ch.kind === 'list' ? [...new Set(plan.matched.map((m) => m.row[ch.col]).filter((v) => v != null && v !== '').map((v) => String(v).trim()))] : [];
-      const r = own.define({ name: ch.name, kind: ch.kind, unit: ch.unit, list }, taken);
+      const r = own.define({ name: ch.name, kind: ch.kind, unit: ch.unit, list, format: ch.format }, taken);
       if (r.error) { errors.push(`${ch.header}: ${r.error}`); return; }
       steps.push(r.step);
     }

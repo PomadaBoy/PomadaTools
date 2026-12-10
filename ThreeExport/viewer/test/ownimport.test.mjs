@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { parseCsv, readXlsx, readTable, sceneIndex, planImport, applyImport, guessKind } from '../src/ownimport.js';
+import { parseCsv, readXlsx, readTable, sceneIndex, planImport, applyImport, guessKind, guessDateFormat } from '../src/ownimport.js';
 import { OwnParams } from '../src/ownparams.js';
 import { buildQto, toCsv, toSheet } from '../src/qto.js';
 import { xlsx, crc32 } from '../src/xlsx.js';
@@ -181,4 +181,22 @@ test('Quantities files of every element carry a Unique ID column after Element I
   assert.deepEqual(plan.matched.map((m) => m.key), ['m1/abc-3', 'm1/abc-1', 'm1/abc-2']);
   assert.deepEqual([plan.notFound, plan.unclear], [0, 0]);
   assert.deepEqual(plan.columns.map((c) => [c.header, c.action]), [['Category', 'skip']]);
+});
+
+test('dates: a column of months becomes a month parameter written the way the table writes it; a day column too', () => {
+  assert.equal(guessKind(['12.2026', '01.2027']), 'date', 'months, not numbers');
+  assert.equal(guessKind(['1.5', '12.25']), 'number');
+  assert.deepEqual([['12.2026'], ['2026/12'], ['2026-12'], ['2026/12/10'], ['10.12.2026', '2026-12'], ['2026-12-10']].map(guessDateFormat),
+    ['mm.yyyy', 'yyyy/mm', 'yyyy-mm', 'yyyy/mm/dd', 'dd.mm.yyyy', 'yyyy-mm-dd']);
+  const own = new OwnParams();
+  own.define({ name: 'Checked on', kind: 'date', format: 'yyyy/mm/dd' });
+  const rows = [['Unique ID', 'Poured in', 'Checked on'], ['abc-1', '12.2026', '10.12.2026'], ['abc-2', '01.2027', null]];
+  const plan = planImport(rows, sceneIndex(scene), own);
+  assert.deepEqual(plan.columns.map((c) => [c.header, c.action, c.kind, c.format]),
+    [['Poured in', 'new', 'date', 'mm.yyyy'], ['Checked on', 'existing', 'date', 'yyyy/mm/dd']]);
+  const r = applyImport(plan, plan.columns, own);
+  assert.deepEqual(r.errors, []);
+  assert.equal(own.def('Poured in').format, 'mm.yyyy');
+  assert.deepEqual(own.row('m1/abc-2'), { 'Poured in': '01.2027' });
+  assert.deepEqual(own.row('m1/abc-1'), { 'Poured in': '12.2026', 'Checked on': '2026/12/10' });
 });

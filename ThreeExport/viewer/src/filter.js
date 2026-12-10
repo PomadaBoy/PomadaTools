@@ -2,6 +2,8 @@
 // it can be tested in Node. An element matches when it passes the search, every
 // facet and the rules (combined with AND or OR).
 
+import { readDate, compareDates } from './dates.js';
+
 export const OPERATORS = [
   { id: 'eq', label: 'equals' },
   { id: 'ne', label: 'does not equal' },
@@ -97,15 +99,15 @@ export function fieldValue(d, name) {
 
 const hasValue = (v) => v != null && String(v).trim() !== '';
 
-/** A date written as 2026-12-10 or 10.12.2026 as "2026-12-10" (compared as text), else null. */
+/**
+ * A parameter's value as a date, if it is one ("YYYY-MM-DD", or "YYYY-MM" for a month: dates.js),
+ * else null. Strict: "1.2026" and "3.1415" are numbers.
+ */
 export function dateKey(v) {
-  if (v == null) return null;
-  const s = String(v).trim();
-  let m = s.match(/^(\d{4})-(\d{2})-(\d{2})$/);
-  if (m) return s;
-  m = s.match(/^(\d{1,2})\.\s*(\d{1,2})\.\s*(\d{4})\.?$/);
-  return m ? `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}` : null;
+  return v == null ? null : readDate(v, true)?.key ?? null;
 }
+/** A rule's value against a value that is a date: read the way it was typed ("1.2027" too). */
+const typedDate = (dv, value) => (dv ? readDate(value)?.key ?? null : null);
 
 function testOne(v, op, value) {
   switch (op) {
@@ -113,8 +115,8 @@ function testOne(v, op, value) {
     case 'eq': {
       if (!hasValue(v)) return false;
       if (lower(v) === lower(value)) return true;
-      const dv = dateKey(v), dw = dateKey(value);
-      if (dv && dw) return dv === dw;
+      const dv = dateKey(v), dw = typedDate(dv, value);
+      if (dv && dw) return compareDates(dv, dw) === 0;   // a day and a month: the days of that month
       // "8.53" equals "8.53 m³", "1.5" equals "1,5"
       if (isPlainNumber(value)) {
         const a = parseNumber(v), b = parseNumber(value);
@@ -126,12 +128,13 @@ function testOne(v, op, value) {
     case 'begins': return hasValue(v) && lower(v).startsWith(lower(value));
     default: {
       // dates: later and earlier
-      const dv = dateKey(v), dw = dateKey(value);
+      const dv = dateKey(v), dw = typedDate(dv, value);
       if (dv && dw) {
-        if (op === 'gt') return dv > dw;
-        if (op === 'ge') return dv >= dw;
-        if (op === 'lt') return dv < dw;
-        if (op === 'le') return dv <= dw;
+        const c = compareDates(dv, dw);
+        if (op === 'gt') return c > 0;
+        if (op === 'ge') return c >= 0;
+        if (op === 'lt') return c < 0;
+        if (op === 'le') return c <= 0;
         return false;
       }
       const a = parseNumber(v), b = parseNumber(value);
