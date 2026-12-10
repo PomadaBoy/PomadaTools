@@ -473,6 +473,40 @@ test('property rows: Filter on value, Colour by and Copy value', async () => {
   await page.close();
 });
 
+test('property rows: Add to Quantities, a number as a column (its sum), anything else to Group by; there already: only opened', async () => {
+  const { page, errors } = await open();
+  await selectById(page, 843064);
+  const rowAction = async (field, action) => {
+    const r = page.locator(`#panel [data-f="${field}"]`).first();
+    await r.hover();
+    await r.locator(`[data-a="${action}"]`).click();
+  };
+  const r = page.locator('#panel [data-f="Level"]').first();
+  await r.hover();
+  assert.deepEqual(await r.locator('.acts button').evaluateAll((l) => l.map((b) => b.dataset.a)), ['copy', 'colour', 'filter', 'qto']);
+  assert.equal(await r.locator('[data-a="qto"]').getAttribute('title'), 'Add to Quantities');
+  assert.ok(await page.isHidden('#qto'));
+  const spec = async () => (await qtoOf(page)).spec;
+  const before = await spec();
+  await rowAction('Level', 'qto');
+  assert.ok(await page.isVisible('#qto'), 'the table opens');
+  assert.deepEqual((await spec()).groupBy, [...before.groupBy, 'Level']);
+  assert.ok((await qtoOf(page)).head.includes('Level'));
+  await rowAction('Type', 'qto');
+  assert.deepEqual((await spec()).groupBy, [...before.groupBy, 'Level'], 'there already: not twice');
+  await page.locator('#panel details summary', { hasText: 'Instance parameters' }).click();
+  await rowAction('Volume', 'qto');
+  assert.deepEqual((await spec()).columns.filter((c) => c.name === 'Volume').map((c) => c.agg), ['sum'], 'a number: a column, summed');
+  await page.click('#q-close');
+  await rowAction('Volume', 'qto');
+  assert.ok(await page.isVisible('#qto'), 'closed: opened again');
+  assert.equal((await spec()).columns.filter((c) => c.name === 'Volume').length, 1, 'there already: not twice');
+  await rowAction('Material', 'qto');
+  assert.ok((await spec()).groupBy.includes('Material'));
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('Colour by: values, every one coloured, number range, material per part, legend, theme and Off', async () => {
   const { page, errors } = await open();
   const original = await els(page);

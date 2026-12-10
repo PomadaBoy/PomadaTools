@@ -222,7 +222,10 @@
   .own-head { display: flex; align-items: center; gap: 6px; }
   #panel .own-head h3 { margin: 4px auto 4px 0; }
   .own-fields { width: 100%; border-collapse: collapse; }
-  .own-fields th { text-align: left; font-weight: 500; color: var(--muted); padding: 3px 8px 3px 0; width: 38%; overflow-wrap: anywhere; }
+  .own-fields th { text-align: left; font-weight: 500; color: var(--muted); padding: 3px 8px 3px 0; width: 38%; overflow-wrap: anywhere; position: relative; cursor: default; }
+  /* an own parameter's row buttons: on its name, so they never cover the field being typed in */
+  #panel .own-fields tr:hover .acts, #panel .own-fields tr:focus-within .acts { opacity: 0; pointer-events: none; }
+  #panel .own-fields th:hover .acts, #panel .own-fields th:focus-within .acts, #panel .own-fields th.open .acts { opacity: 1; pointer-events: auto; }
   .own-fields td { padding: 2px 0; }
   .own-f { display: flex; align-items: center; gap: 4px; min-width: 0; }
   .own-f .field { flex: 1; padding: 4px 6px; }

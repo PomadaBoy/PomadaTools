@@ -45,7 +45,7 @@ Colours come from the materials, not from view overrides.
 | **Measure** | **Point to point** (corners within 12 px snap; shows the distance and ΔX ΔY ΔZ), **3-axis laser** (click a surface: its **length** and **width** on a floor, deck or footing, along the nearest edge of the clicked face and square to it, so skewed elements are measured along their own sides; **length** and **height** on a wall; its **thickness** through the element; the **clear** distance straight out to the next surface), **Position** (survey coordinates East, North and elevation, or Revit's internal ones when the model has no shared coordinates). <kbd>Esc</kbd> drops a first point, then stops measuring |
 | **Own parameters** (at the top of the details) | **+ Add** a parameter of your own: text, a number with a unit, yes/no, one of a list of values, or a date (a name a file already uses is refused, with "Status (own)" offered). A date is written the way you choose: a day as 2026-12-10, 10.12.2026 or 2026/12/10, or only a month and year as 2026-12, 12.2026 or 2026/12; it is typed any of these ways, or picked with the calendar button. Fill it in for the selected elements: Enter or leaving the field takes it, Esc puts it back; with several selected, "varies" when they differ, a value typed goes on all of them, × clears them; a value not in a list can be added to it. **Manage**: rename (the filter, colours, Quantities and saved views follow), change the unit, the list or how a date is written (to a month the days go, Undo brings them back), delete (it asks first). Filter (rules, and dates later or earlier with >, <), search, Colour by (a list in its own order, dates from earliest to latest) and Quantities use them like any parameter. Each change has an **Undo**; Save file keeps them, by element. A newer version keeps the values of the elements still in it; a file added with a parameter of the same name renames the own one, to "Status (own)". **Import…** takes values from an Excel (.xlsx) or CSV table (or drop the file on the page): rows are matched by Element key, Unique ID / GlobalId, or Element ID where only one element has it; a preview shows the rows matched and not, and each column goes into a new own parameter (its kind guessed) or an existing one, or is left out; empty cells leave values as they are; one Undo takes it all back |
 | Filter: **Set value…** | one value of an own parameter on every element the filter matches (the count on the button), or **Clear** it on them |
-| Property row (hover, or tap on phones) | **Copy** the value, **Colour by** this parameter, **Filter on value** |
+| Property row (hover, or tap on phones) | **Copy** the value, **Colour by** this parameter, **Filter on value**, **Add to Quantities** (a number as a column, its sum; anything else to Group by; already there: the table opens). An own parameter has them on its name (hover it, or tap it on a phone), so they never cover its field; with several selected whose values differ, Filter on value finds the elements that have one |
 | **Explode** | From centre, Vertical or By category, 0–100 %, **Reset** |
 | **Filter** | search, Category/Family/Type/Level/Material checkboxes, rules (equals, contains, >, ≥, has value …, combined with all/any), **Isolate / Ghost / Hide matching** (Ghost is Isolate with the cube pressed), a list of the matching elements |
 | **Colour** | colour by any parameter, with a legend: each value, or a number range. Click a colour in the legend to pick your own: **Palette** (72 print-ink colours, one click) or **Custom** (the browser's full colour picker, or a Hex or RGB code); **Reset colours** goes back to the viewer's. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
@@ -260,7 +260,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   element filled in and imported back through the preview, one Undo, a dropped CSV going to
   the import, a table with no ID column, the preview on a phone; date formats (made with + Add,
   typed any way, the calendar's day or month picker, changed in Manage with Undo, in Set value
-  and Colour by).
+  and Colour by); the row buttons on an own parameter's name (hidden while its field is typed
+  in; Copy, Filter on value, "has value" when the selected differ, Colour by, Add to Quantities).
 - `viewer/test/viewstate.test.mjs`: what a View remembers (`src/viewstate.js`, words in
   `CONTEXT.md`): every feature saved and taken back the same in one pass (the scene drawn once,
   then the camera and the selection, one element or several), Whole model (the files and axes switched off stay off),
@@ -271,7 +272,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   and their errors), CSV for comma and point regions, and the .xlsx zip (CRCs, parts, cells).
 - `viewer/test/viewer.test.mjs` (Playwright, headless Chromium, `file://`): loading, picking,
   explode and exact Reset, every operator, Isolate/Ghost/Hide, search, facets, the list,
-  Copy IDs, Download .glb, hide/isolate from the bar and the keys, property row actions,
+  Copy IDs, Download .glb, hide/isolate from the bar and the keys, property row actions
+  (Add to Quantities: a number as a column, the rest to Group by, never twice),
   colour by (theme change included; the picker's Palette and Custom tabs, keys, Esc, phones;
   picked colours drawn, remembered, kept in a view, reset), the cube (ghosts from the filter, Isolate, the legend and
   missing colour values; Hide still hides), cuts (picking through them, dragging the arrows,

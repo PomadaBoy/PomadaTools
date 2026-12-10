@@ -18,7 +18,7 @@ import { Cuts } from './cuts.js';
 import { Measure } from './measure.js';
 import { snapNormal, nearestWithin, metres, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
 import { Frames, REVIT_AXES, hasSurvey, sceneFrame, normDeg, alignTwoPoints, drawnBox } from './frames.js';
-import { buildQto, cellText, toCsv, toSheet, compileFormula, AGGREGATES, VARIES } from './qto.js';
+import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
@@ -869,7 +869,8 @@ const SHEET_ACTIONS = '<div class="pactions">' + ['hide', 'isolate', 'cut'].map(
 const ACTS = '<span class="acts">' +
   `<button type="button" data-a="copy" title="Copy value" aria-label="Copy value">${ICONS.copy}</button>` +
   `<button type="button" data-a="colour" title="Colour by this parameter" aria-label="Colour by this parameter">${ICONS.colour}</button>` +
-  `<button type="button" data-a="filter" title="Filter on value" aria-label="Filter on value">${ICONS.filter}</button></span>`;
+  `<button type="button" data-a="filter" title="Filter on value" aria-label="Filter on value">${ICONS.filter}</button>` +
+  `<button type="button" data-a="qto" title="Add to Quantities" aria-label="Add to Quantities">${ICONS.table}</button></span>`;
 
 /** A property row. field: the name Filter and Colour use; raw: the value a filter rule compares. */
 const propRow = (label, field, shown, raw = shown) =>
@@ -1077,15 +1078,18 @@ panel.addEventListener('click', async (ev) => {
   }
   const field = item.dataset.f, value = item.dataset.v;
   if (b.dataset.a === 'copy') {
-    const ok = await copyText(item.querySelector('.val').textContent);
+    const ok = await copyText(item.querySelector('.val')?.textContent ?? value);
     const icon = b.innerHTML;
     b.innerHTML = ok ? ICONS.check : icon;
     b.title = ok ? 'Copied' : 'Copy failed';
     setTimeout(() => { b.innerHTML = icon; b.title = 'Copy value'; }, 1400);
   } else if (b.dataset.a === 'colour') {
     colourBy(field);
+  } else if (b.dataset.a === 'qto') {
+    addToQto(field);
   } else {
-    filterOnValue(field, value);
+    // an own parameter whose values differ on the Selection: the elements that have one
+    filterOnValue(field, value, item.hasAttribute('data-varies'));
   }
 });
 
@@ -1390,7 +1394,10 @@ function ownRow(def, i, keys) {
       (def.kind === 'number' && def.unit ? `<span class="unit">${esc(def.unit)}</span>` : '');
   }
   const clear = set ? `<button type="button" class="icon own-clear" data-own-act="clear" title="Clear" aria-label="Clear ${esc(def.name)}${keys.length > 1 ? ` on ${set} elements` : ''}">×</button>` : '';
-  return `<tr data-name="${esc(def.name)}"><th><label for="${id}">${esc(def.name)}</label></th><td><div class="own-f">${field}${clear}</div></td></tr>`;
+  field = field.replace(`id="${id}"`, `id="${id}" aria-label="${esc(def.name)}"`);
+  const shared = value == null ? '' : valueText(def, value);
+  return `<tr data-name="${esc(def.name)}"><th data-f="${esc(def.name)}" data-v="${esc(shared)}"${varies ? ' data-varies=""' : ''}>` +
+    `<span class="own-name">${esc(def.name)}</span>${ACTS}</th><td><div class="own-f">${field}${clear}</div></td></tr>`;
 }
 
 const unitOptions = () => `<datalist id="own-units">${UNITS.filter(Boolean).map((u) => `<option value="${esc(u)}"></option>`).join('')}</datalist>`;
@@ -2928,12 +2935,12 @@ function setupColourPicker() {
 }
 
 /** "Filter on value" in the inspect panel: one rule, field = value, in place of an earlier one for the field. */
-function filterOnValue(field, value) {
-  const rule = String(value ?? '').trim() === ''
-    ? { name: field, op: 'hasnot', value: '' }
-    : { name: field, op: 'eq', value: String(value) };
+function filterOnValue(field, value, any = false) {
+  const rule = any ? { name: field, op: 'has', value: '' }
+    : String(value ?? '').trim() === '' ? { name: field, op: 'hasnot', value: '' }
+      : { name: field, op: 'eq', value: String(value) };
   const key = field.toLocaleLowerCase();
-  const i = filter.rules.findIndex((r) => r.name.trim().toLocaleLowerCase() === key && (r.op === 'eq' || r.op === 'hasnot'));
+  const i = filter.rules.findIndex((r) => r.name.trim().toLocaleLowerCase() === key && (r.op === 'eq' || r.op === 'hasnot' || r.op === 'has'));
   if (i >= 0) filter.rules[i] = rule; else filter.rules.push(rule);
   renderRules();
   togglePanel($('#tb-filter'), $('#filter'), true);
@@ -3068,6 +3075,24 @@ function markQtoRows() {
   for (const tr of qtoEl.querySelectorAll('tr[data-r]')) {
     tr.classList.toggle('on', !!qto.table && rowKey(qto.table.rows[Number(tr.dataset.r)]) === qto.markedKey);
   }
+}
+
+/**
+ * Add to Quantities from a property row: a number becomes a column (its sum), anything else a
+ * grouping. There already: the table is only opened.
+ */
+function addToQto(field) {
+  const name = resolveName(field);
+  const def = ownParams.def(name);
+  const numeric = def ? def.kind === 'number' : describeColumn(elements.map((e) => e.d), name).numeric;
+  const same = (n) => resolveName(n).toLocaleLowerCase() === name.toLocaleLowerCase();
+  let changed = false;
+  if (numeric) {
+    if (!qto.spec.columns.some((c) => c.formula == null && same(c.name))) { qto.spec.columns.push({ name, agg: 'sum' }); changed = true; }
+  } else if (!qto.spec.groupBy.some(same)) { qto.spec.groupBy.push(name); changed = true; }
+  if (changed) { qto.spec.sort = null; saveQto(); }
+  if (qtoEl.hidden) togglePanel($('#tb-qto'), qtoEl, true);
+  else if (changed) renderQto();
 }
 
 function qtoOpened(open) {

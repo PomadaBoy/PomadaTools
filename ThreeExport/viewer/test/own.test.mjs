@@ -556,3 +556,51 @@ test('dates: a format for each date parameter, a day or only a month and year; t
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+test('own parameter rows have the row buttons on their name: Copy, Colour by, Filter on value (varies: has a value), Add to Quantities', async () => {
+  const file = pageWithParams('own-acts.html', {
+    version: 1, defs: [{ name: 'Status', kind: 'list', list: ['To do', 'Done'] }, { name: 'Pour', kind: 'number', unit: 'm³' }], values: {},
+  });
+  const { page, errors } = await open({ file });
+  await page.evaluate(() => {
+    window.__copied = [];
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { window.__copied.push(t); } } });
+  });
+  const [a, b] = await spots(page, 2);
+  await clickAt(page, a);
+  await page.waitForSelector('#panel:not([hidden])');
+  await typeIn(page, 'Status', 'Done');
+  await typeIn(page, 'Pour', '2,5');
+  const name = (n) => page.locator(`#panel .own tr[data-name="${n}"] th`);
+  const act = async (n, a) => { await name(n).hover(); await name(n).locator(`[data-a="${a}"]`).click(); };
+  // on the name, not over the field: typing leaves them hidden
+  await field(page, 'Status').focus();
+  assert.equal(await name('Status').locator('.acts').evaluate((x) => getComputedStyle(x).opacity), '0');
+  await name('Status').hover();
+  assert.deepEqual(await name('Status').locator('.acts button').evaluateAll((l) => l.map((x) => x.dataset.a)), ['copy', 'colour', 'filter', 'qto']);
+  assert.equal(await name('Status').locator('.acts').evaluate((x) => getComputedStyle(x).opacity), '1');
+
+  await act('Status', 'copy');
+  assert.deepEqual(await page.evaluate(() => window.__copied), ['Done']);
+  await act('Status', 'filter');
+  assert.ok(await page.isVisible('#filter'));
+  assert.deepEqual([await page.inputValue('#f-rules .rule .r-name'), await page.inputValue('#f-rules .rule .r-op'), await page.inputValue('#f-rules .rule .r-val')], ['Status', 'eq', 'Done']);
+  assert.deepEqual((await els(page)).filter((e) => e.match).map((e) => e.id), [a.id]);
+  await page.click('#f-clear');
+  await act('Status', 'colour');
+  assert.equal(await page.inputValue('#c-field'), 'Status');
+  await act('Status', 'qto');
+  await act('Pour', 'qto');
+  const spec = (await page.evaluate(() => window.viewer.qto())).spec;
+  assert.ok(spec.groupBy.includes('Status'), 'a list: Group by');
+  assert.deepEqual(spec.columns.filter((c) => c.name === 'Pour'), [{ name: 'Pour', agg: 'sum' }], 'a number: a column');
+
+  // two selected, the values differ: Filter on value finds the elements that have one
+  await clickAt(page, b, 'Control');
+  assert.equal(await field(page, 'Status').getAttribute('placeholder'), 'varies');
+  await act('Status', 'filter');
+  assert.equal(await page.inputValue('#f-rules .rule .r-op'), 'has');
+  assert.deepEqual((await els(page)).filter((e) => e.match).map((e) => e.id), [a.id]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
