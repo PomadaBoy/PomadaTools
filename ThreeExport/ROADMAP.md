@@ -120,7 +120,37 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   which the IFC exporter turns into the same GlobalId.
 - A clash (1.) can become an issue.
 
-## 3. Cutting elements into zones (like Revit Parts)
+## 3. Zones and Parts (like Revit Parts): being built
+
+Decided (grilling, December 10, 2026), built in this order, each step tested and published:
+
+1. The cut: closed solids split exactly by planes, the cut faces closed, volumes that add up.
+2. Zones in the scene, made three ways: a box (from the Box cut), a band between two heights,
+   or a split along a line picked by two points (every N m, or at listed distances). Parts
+   drawn, selected and inspected, each with its own Look; Show Parts / Original / Both; Undo;
+   Save file keeps the Zones and cuts again when it opens.
+3. Parts everywhere else: Filter, Colour by and Quantities by Zone; Own parameter values on
+   Parts and on Zones; Export to Excel.
+4. Lines drawn on a face of an Element, as Revit's Divide Parts: straight lines from edge to
+   edge or closing a shape (a short end is carried on to the edge), cutting square to that
+   face; each piece between them is a Zone.
+5. Stations of an IFC 4.3 alignment axis for the split along a line.
+
+The rules:
+
+- A Zone divides every Element it crosses, or only its own Elements (selected or matched by
+  the filter when it was made, kept by Element key). An Element wholly inside a Zone is not
+  cut but counts for it; what is outside every Zone is one Part with no Zone; where Zones
+  overlap, the one higher in the list wins.
+- A Part: Zone, an exact Volume, the Element's other numbers shared by its share of the volume
+  (marked "shared"), the Element's texts. An Element that is not a closed solid is cut too,
+  its numbers shared by surface area, and marked.
+- Values: a Part's own, else its Zone's, else its Element's. An Element wholly inside a Zone
+  shows the Zone's value when it has none of its own.
+- A Zones button by Cuts opens the list of Zones (rename, reorder, delete, show its box) with
+  the Parts visibility switch. Quantities can group by Zone.
+
+As first written:
 
 - Zones drawn as boxes or between planes (a pour sequence, a segment of a deck, a level band),
   cutting the elements they cross into parts.

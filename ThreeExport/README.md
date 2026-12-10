@@ -245,6 +245,11 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   to the start, and Save file's block (only the elements in the scene; a damaged one); read like
   any parameter by Filter (dates later and earlier), search, Colour by (a list's order, dates as a
   range) and Quantities; a rename followed in a filter, colours and a Quantities table.
+- `viewer/test/split.test.mjs`: the cut behind Zones and Parts (`src/split.js`): boxes, an L
+  cut along its step, a ring (a cut face with a hole), a turned smooth cylinder; planes through
+  vertices and along faces (no slivers); cracks and T-junctions under 2 mm as in Revit's
+  triangles; clip by a box; divide by Zones in order, the rest one piece, tiny pieces to their
+  neighbour; closed pieces whose volumes add up to the whole.
 - `viewer/test/ownfile.test.mjs`: own parameters as an Excel file (`src/ownfile.js`): the sheet
   of definitions, and the values of the elements in the scene when asked; read back, or typed by
   hand (columns in any order, kinds in words, a list with ";", a format as an example, a wrong

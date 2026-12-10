@@ -1,0 +1,564 @@
+// The cut behind Zones and Parts (CONTEXT.md): an Element's shape split by planes, exactly.
+// Each piece is closed again by a cut face (as Revit shows a Part's cut), so every piece of a
+// closed solid is a closed solid and the pieces' volumes add up to the whole's.
+//
+// A solid here is one Element's triangles in one frame, in doubles:
+//   p    Float64Array, x y z of each vertex; vertices are welded (one id per position), so
+//        neighbouring triangles share ids and a closed mesh has every edge twice
+//   t    Uint32Array, three vertex ids per triangle, anticlockwise seen from outside
+//   n    Float32Array, a normal for each corner of each triangle (9 per triangle), so curved
+//        faces stay smooth and cut faces are flat
+//   cut  Uint8Array, 1 for a triangle of a cut face
+// A plane is { n: unit normal, d }; its "below" side is where n·p < d. A cell (a convex piece of
+// space) is a list of planes, inside below all of them. A Zone is { cells }, the cells' union.
+// Pure: testable in Node.
+import { ShapeUtils, Vector2 } from 'three';
+
+/** Points closer to a plane than this (metres) are on it: a plane along a face does not cut. */
+export const ON_PLANE = 1e-6;
+/** A piece smaller than this share of the whole is no Part of its own: it goes to its neighbour. */
+export const TINY_SHARE = 1e-6;
+/** Open edges closer than this (metres) to edges going the other way are cracks, not holes. */
+export const CRACK = 0.002;
+const WELD = 1e6;   // positions are welded on a micrometre grid
+
+/** The plane through point with that normal (any length). */
+export function plane(normal, point) {
+  const l = Math.hypot(normal[0], normal[1], normal[2]);
+  const n = [normal[0] / l, normal[1] / l, normal[2] / l];
+  return { n, d: n[0] * point[0] + n[1] * point[1] + n[2] * point[2] };
+}
+
+// ---------- making a solid ----------
+/**
+ * One solid from meshes: [{ positions, index (or none: triangles in order), normals (or none:
+ * flat), matrix (column-major 4×4 into the solid's frame, or null) }]. Vertices at the same
+ * place are welded, across the meshes too.
+ */
+export function solidOf(meshes) {
+  const ids = new Map(), p = [], t = [], n = [];
+  for (const m of meshes) {
+    const pos = m.positions, nor = m.normals ?? null, M = m.matrix ?? null;
+    const count = pos.length / 3;
+    const local = new Int32Array(count);
+    const at = new Float64Array(3);
+    for (let i = 0; i < count; i++) {
+      const x = pos[3 * i], y = pos[3 * i + 1], z = pos[3 * i + 2];
+      if (M) {
+        at[0] = M[0] * x + M[4] * y + M[8] * z + M[12];
+        at[1] = M[1] * x + M[5] * y + M[9] * z + M[13];
+        at[2] = M[2] * x + M[6] * y + M[10] * z + M[14];
+      } else { at[0] = x; at[1] = y; at[2] = z; }
+      const key = `${Math.round(at[0] * WELD)},${Math.round(at[1] * WELD)},${Math.round(at[2] * WELD)}`;
+      let id = ids.get(key);
+      if (id === undefined) { id = p.length / 3; ids.set(key, id); p.push(at[0], at[1], at[2]); }
+      local[i] = id;
+    }
+    // normals: by the inverse transpose of the matrix, so a stretched mesh keeps them square
+    const N = M ? normalMatrix(M) : null;
+    const index = m.index ?? Uint32Array.from({ length: count }, (_, i) => i);
+    for (let k = 0; k + 2 < index.length; k += 3) {
+      const a = local[index[k]], b = local[index[k + 1]], c = local[index[k + 2]];
+      if (a === b || b === c || a === c) continue;
+      t.push(a, b, c);
+      if (nor) {
+        for (const v of [index[k], index[k + 1], index[k + 2]]) n.push(...unit(turn(N, nor[3 * v], nor[3 * v + 1], nor[3 * v + 2])));
+      } else {
+        const f = faceNormal(p, a, b, c);
+        n.push(...f, ...f, ...f);
+      }
+    }
+  }
+  return { p: Float64Array.from(p), t: Uint32Array.from(t), n: Float32Array.from(n), cut: new Uint8Array(t.length / 3) };
+}
+
+function normalMatrix(M) {
+  // the inverse transpose of the 3×3 part, row-major as [r0, r1, r2]
+  const a = M[0], b = M[4], c = M[8], d = M[1], e = M[5], f = M[9], g = M[2], h = M[6], i = M[10];
+  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
+  const D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
+  const G = b * f - c * e, H = -(a * f - c * d), I = a * e - b * d;
+  return [A, B, C, D, E, F, G, H, I];
+}
+const turn = (N, x, y, z) => (N ? [N[0] * x + N[1] * y + N[2] * z, N[3] * x + N[4] * y + N[5] * z, N[6] * x + N[7] * y + N[8] * z] : [x, y, z]);
+function unit(v) {
+  const l = Math.hypot(v[0], v[1], v[2]) || 1;
+  return [v[0] / l, v[1] / l, v[2] / l];
+}
+function faceNormal(p, a, b, c) {
+  const ux = p[3 * b] - p[3 * a], uy = p[3 * b + 1] - p[3 * a + 1], uz = p[3 * b + 2] - p[3 * a + 2];
+  const vx = p[3 * c] - p[3 * a], vy = p[3 * c + 1] - p[3 * a + 1], vz = p[3 * c + 2] - p[3 * a + 2];
+  return unit([uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx]);
+}
+
+// ---------- measuring ----------
+/**
+ * The volume, m³ (for a closed solid; anything for an open one), measured from point `from`
+ * (default: its first vertex, for small numbers and little rounding). A solid with cracks gives
+ * a hair different volumes from different points: pieces measured from the same point as their
+ * whole add up to it exactly.
+ */
+export function volume(s, from = null) {
+  const { p, t } = s;
+  if (!t.length) return 0;
+  const [cx, cy, cz] = from ?? [p[0], p[1], p[2]];
+  let v = 0;
+  for (let k = 0; k < t.length; k += 3) {
+    const a = 3 * t[k], b = 3 * t[k + 1], c = 3 * t[k + 2];
+    const ax = p[a] - cx, ay = p[a + 1] - cy, az = p[a + 2] - cz;
+    const bx = p[b] - cx, by = p[b + 1] - cy, bz = p[b + 2] - cz;
+    const qx = p[c] - cx, qy = p[c + 1] - cy, qz = p[c + 2] - cz;
+    v += ax * (by * qz - bz * qy) - ay * (bx * qz - bz * qx) + az * (bx * qy - by * qx);
+  }
+  return v / 6;
+}
+
+/** The surface area, m²; cut: false leaves out the cut faces. */
+export function area(s, { cut = true } = {}) {
+  const { p, t } = s;
+  let A = 0;
+  for (let k = 0, f = 0; k < t.length; k += 3, f++) {
+    if (!cut && s.cut[f]) continue;
+    const a = 3 * t[k], b = 3 * t[k + 1], c = 3 * t[k + 2];
+    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+    const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    A += Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx);
+  }
+  return A / 2;
+}
+
+/** The edges with no neighbour going the other way: [[a, b], ...], once for each one missing. */
+function openEdges(p, t) {
+  const N = p.length / 3, count = new Map();
+  for (let k = 0; k < t.length; k += 3) {
+    for (let j = 0; j < 3; j++) {
+      const key = t[k + j] * N + t[k + (j + 1) % 3];
+      count.set(key, (count.get(key) ?? 0) + 1);
+    }
+  }
+  const open = [];
+  for (const [key, c] of count) {
+    const a = Math.floor(key / N), b = key - a * N;
+    for (let i = (count.get(b * N + a) ?? 0); i < c; i++) open.push([a, b]);
+  }
+  return open;
+}
+
+/**
+ * Whether the surface is closed: every edge has a neighbour going the other way, or open edges
+ * run along each other closer than tol. Revit's triangles leave such cracks (faces off by a
+ * fraction of a millimetre) and T-junctions (a face's corner on the middle of its neighbour's
+ * edge) in shapes that are solid all the same.
+ */
+export function isClosed(s, tol = CRACK) {
+  const open = openEdges(s.p, s.t);
+  if (!open.length) return true;
+  if (!(tol > 0)) return false;
+  return openLeft(s.p, open, tol) <= tol;
+}
+
+/** How long the open edges are once those running along each other within tol cancel out. */
+function openLeft(p, open, tol) {
+  const P = (i) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]];
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  // the ends, gathered into points within tol of each other
+  const pts = [], near = new Map(), of = new Map();
+  const cellKey = (x, y, z) => `${x},${y},${z}`;
+  for (const v of new Set(open.flat())) {
+    const q = P(v), c = q.map((x) => Math.floor(x / tol));
+    let found = -1;
+    for (let dx = -1; dx <= 1 && found < 0; dx++) for (let dy = -1; dy <= 1 && found < 0; dy++) for (let dz = -1; dz <= 1 && found < 0; dz++) {
+      for (const k of near.get(cellKey(c[0] + dx, c[1] + dy, c[2] + dz)) ?? []) if (dist(pts[k], q) <= tol) { found = k; break; }
+    }
+    if (found < 0) {
+      found = pts.length;
+      pts.push(q);
+      const key = cellKey(...c);
+      if (!near.has(key)) near.set(key, []);
+      near.get(key).push(found);
+    }
+    of.set(v, found);
+  }
+  // the edges cut at the points lying along them, then each piece cancels one going the other way
+  const G = 0.5, coarse = new Map();
+  pts.forEach((q, k) => {
+    const key = cellKey(...q.map((x) => Math.floor(x / G)));
+    if (!coarse.has(key)) coarse.set(key, []);
+    coarse.get(key).push(k);
+  });
+  const left = new Map(), M = pts.length;
+  const add = (a, b) => {
+    if (a === b) return;
+    const back = b * M + a;
+    if (left.get(back) > 0) left.set(back, left.get(back) - 1);
+    else left.set(a * M + b, (left.get(a * M + b) ?? 0) + 1);
+  };
+  for (const [v, w] of open) {
+    const A = of.get(v), B = of.get(w);
+    if (A === B) continue;
+    const pa = pts[A], pb = pts[B], ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
+    const L2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
+    const lo = [0, 1, 2].map((i) => Math.floor((Math.min(pa[i], pb[i]) - tol) / G));
+    const hi = [0, 1, 2].map((i) => Math.floor((Math.max(pa[i], pb[i]) + tol) / G));
+    const along = [];
+    for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) {
+      for (const k of coarse.get(cellKey(x, y, z)) ?? []) {
+        if (k === A || k === B) continue;
+        const q = pts[k];
+        const f = (ab[0] * (q[0] - pa[0]) + ab[1] * (q[1] - pa[1]) + ab[2] * (q[2] - pa[2])) / L2;
+        if (f <= 0 || f >= 1) continue;
+        if (dist(q, [pa[0] + f * ab[0], pa[1] + f * ab[1], pa[2] + f * ab[2]]) <= tol) along.push([f, k]);
+      }
+    }
+    along.sort((x, y) => x[0] - y[0]);
+    let prev = A;
+    for (const [, k] of along) { add(prev, k); prev = k; }
+    add(prev, B);
+  }
+  let length = 0;
+  for (const [key, c] of left) {
+    if (c <= 0) continue;
+    const a = Math.floor(key / M);
+    length += c * dist(pts[a], pts[key - a * M]);
+  }
+  return length;
+}
+
+// ---------- cutting ----------
+/**
+ * The solid split by a plane: { below, above }, each closed by its cut face, or null when
+ * nothing of the solid is on that side. A solid that only touches the plane is not cut.
+ */
+export function splitByPlane(s, pl, eps = ON_PLANE) {
+  const { p, t } = s;
+  const nv = p.length / 3, [nx, ny, nz] = pl.n;
+  const dist = new Float64Array(nv);
+  let below = false, above = false;
+  for (let i = 0; i < nv; i++) {
+    let v = nx * p[3 * i] + ny * p[3 * i + 1] + nz * p[3 * i + 2] - pl.d;
+    if (Math.abs(v) <= eps) v = 0;
+    dist[i] = v;
+    if (v < 0) below = true; else if (v > 0) above = true;
+  }
+  if (!above) return { below: s, above: null };
+  if (!below) return { below: null, above: s };
+
+  const P = Array.from(p);                 // grows by the points where edges cross the plane
+  const on = new Uint8Array(nv);           // vertices on the plane (the crossing points are too)
+  for (let i = 0; i < nv; i++) if (dist[i] === 0) on[i] = 1;
+  const onNew = [];
+  const crossing = new Map();
+  const cross = (u, w) => {
+    const key = u < w ? u * nv + w : w * nv + u;
+    let id = crossing.get(key);
+    if (id === undefined) {
+      const a = u < w ? u : w, b = u < w ? w : u;
+      const f = dist[a] / (dist[a] - dist[b]);
+      id = P.length / 3;
+      P.push(p[3 * a] + f * (p[3 * b] - p[3 * a]), p[3 * a + 1] + f * (p[3 * b + 1] - p[3 * a + 1]), p[3 * a + 2] + f * (p[3 * b + 2] - p[3 * a + 2]));
+      onNew.push(id);
+      crossing.set(key, id);
+    }
+    return id;
+  };
+  const sides = [{ t: [], n: [], cut: [] }, { t: [], n: [], cut: [] }];   // below, above
+  const put = (side, ids, nrm, isCut) => {
+    // a convex polygon (3 or 4 corners) as a fan
+    for (let j = 1; j + 1 < ids.length; j++) {
+      side.t.push(ids[0], ids[j], ids[j + 1]);
+      side.n.push(...nrm[0], ...nrm[j], ...nrm[j + 1]);
+      side.cut.push(isCut);
+    }
+  };
+  const cornerN = (f, j) => [s.n[9 * f + 3 * j], s.n[9 * f + 3 * j + 1], s.n[9 * f + 3 * j + 2]];
+  for (let k = 0, f = 0; k < t.length; k += 3, f++) {
+    const v = [t[k], t[k + 1], t[k + 2]], d = v.map((i) => dist[i]);
+    const neg = d.some((x) => x < 0), pos = d.some((x) => x > 0);
+    const corners = [cornerN(f, 0), cornerN(f, 1), cornerN(f, 2)];
+    if (!neg || !pos) {
+      // on one side; a triangle lying in the plane goes to the side its face is on top of
+      let side = neg ? 0 : 1;
+      if (!neg && !pos) {
+        const fn = faceNormal(P, v[0], v[1], v[2]);
+        side = fn[0] * nx + fn[1] * ny + fn[2] * nz > 0 ? 0 : 1;
+      }
+      put(sides[side], v, corners, s.cut[f]);
+      continue;
+    }
+    // crosses: clip the triangle into its part below and its part above
+    const lo = [], loN = [], hi = [], hiN = [];
+    for (let j = 0; j < 3; j++) {
+      const j2 = (j + 1) % 3;
+      if (d[j] <= 0) { lo.push(v[j]); loN.push(corners[j]); }
+      if (d[j] >= 0) { hi.push(v[j]); hiN.push(corners[j]); }
+      if ((d[j] < 0 && d[j2] > 0) || (d[j] > 0 && d[j2] < 0)) {
+        const x = cross(v[j], v[j2]);
+        const w = d[j] / (d[j] - d[j2]);
+        const nn = unit([0, 1, 2].map((c) => corners[j][c] + w * (corners[j2][c] - corners[j][c])));
+        lo.push(x); loN.push(nn);
+        hi.push(x); hiN.push(nn);
+      }
+    }
+    put(sides[0], lo, loN, s.cut[f]);
+    put(sides[1], hi, hiN, s.cut[f]);
+  }
+  const onAll = new Uint8Array(P.length / 3);
+  onAll.set(on);
+  for (const id of onNew) onAll[id] = 1;
+  // one cut face for both pieces, turned over for the one above: they cannot differ, so the
+  // pieces add up even where cracks in the shape had to be bridged
+  for (const [a, b, c] of cutFace(P, sides[0], onAll, [nx, ny, nz])) {
+    sides[0].t.push(a, b, c);
+    sides[0].n.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
+    sides[0].cut.push(1);
+    sides[1].t.push(a, c, b);
+    sides[1].n.push(-nx, -ny, -nz, -nx, -ny, -nz, -nx, -ny, -nz);
+    sides[1].cut.push(1);
+  }
+  return { below: compact(P, sides[0]), above: compact(P, sides[1]) };
+}
+
+/**
+ * The cut face of a piece, as triangles [[a, b, c], ...]: its edges left without a neighbour on
+ * the plane form loops, which are filled (with holes where loops lie inside others). facing:
+ * the cut face's normal, out of the piece.
+ */
+function cutFace(P, side, onAll, facing) {
+  const nv = P.length / 3, count = new Map();
+  const { t } = side;
+  for (let k = 0; k < t.length; k += 3) {
+    for (let j = 0; j < 3; j++) {
+      const a = t[k + j], b = t[k + (j + 1) % 3];
+      count.set(a * nv + b, (count.get(a * nv + b) ?? 0) + 1);
+    }
+  }
+  // the cut face runs along those edges the other way round
+  const out = new Map();   // vertex -> [vertices the cut face goes on to]
+  const extra = new Map(); // vertex -> how many more edges leave it than come in
+  let edges = 0;
+  for (const [key, c] of count) {
+    const a = Math.floor(key / nv), b = key - a * nv;
+    let open = c - (count.get(b * nv + a) ?? 0);
+    if (open <= 0 || !onAll[a] || !onAll[b]) continue;
+    while (open-- > 0) {
+      if (!out.has(b)) out.set(b, []);
+      out.get(b).push(a);
+      extra.set(b, (extra.get(b) ?? 0) + 1);
+      extra.set(a, (extra.get(a) ?? 0) - 1);
+      edges++;
+    }
+  }
+  if (!edges) return [];
+  // a frame on the plane: u, v with u × v = facing, so the face's outer loops go anticlockwise
+  const [fx, fy, fz] = facing;
+  const u = unit(Math.abs(fx) < 0.9 ? [0, -fz, fy] : [-fy, fx, 0]);
+  const v = [fy * u[2] - fz * u[1], fz * u[0] - fx * u[2], fx * u[1] - fy * u[0]];
+  const uv = (i) => [P[3 * i] * u[0] + P[3 * i + 1] * u[1] + P[3 * i + 2] * u[2], P[3 * i] * v[0] + P[3 * i + 1] * v[1] + P[3 * i + 2] * v[2]];
+  /** Follows edges from start until it comes back (a loop) or cannot go on (a chain). */
+  const walk = (start) => {
+    const ids = [start];
+    let prev = null, at = start;
+    for (let guard = 0; guard <= edges; guard++) {
+      const next = out.get(at);
+      if (!next?.length) return { ids, closed: false };
+      let pick = 0;
+      if (next.length > 1 && prev !== null) {
+        // where several go on (two loops touching at a point), take the sharpest left turn
+        const [ax, ay] = uv(prev), [bx, by] = uv(at);
+        const dx = bx - ax, dy = by - ay;
+        let best = -Infinity;
+        next.forEach((w, i) => {
+          const [cx, cy] = uv(w);
+          const ex = cx - bx, ey = cy - by;
+          const ang = Math.atan2(dx * ey - dy * ex, dx * ex + dy * ey);
+          if (ang > best) { best = ang; pick = i; }
+        });
+      }
+      const w = next.splice(pick, 1)[0];
+      prev = at;
+      at = w;
+      if (at === start) return { ids, closed: true };
+      ids.push(at);
+    }
+    return { ids, closed: false };
+  };
+  const loops = [], chains = [];
+  const keep = (r) => (r.closed ? loops : chains).push(r.ids);
+  // chains first: they start where more edges leave than come in (a crack breaks the outline)
+  for (const [start, n] of extra) for (let i = 0; i < n; i++) if (out.get(start)?.length) keep(walk(start));
+  for (const start of [...out.keys()]) while (out.get(start)?.length) keep(walk(start));
+  // a chain's end is joined to the nearest chain start within CRACK: over cracks and T-junctions
+  const at3 = (i) => [P[3 * i], P[3 * i + 1], P[3 * i + 2]];
+  const gap = (a, b) => { const x = at3(a), y = at3(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]); };
+  while (chains.length) {
+    const c = chains.pop();
+    const end = c[c.length - 1];
+    let best = -1, bestGap = CRACK;
+    if (gap(end, c[0]) <= bestGap) { best = chains.length; bestGap = gap(end, c[0]); }
+    chains.forEach((d, i) => { const g = gap(end, d[0]); if (g < bestGap) { best = i; bestGap = g; } });
+    if (best < 0) continue;                       // a real hole: this part of the cut face stays open
+    if (best === chains.length) { if (c.length >= 3) loops.push(c); continue; }
+    const d = chains.splice(best, 1)[0];
+    chains.push(gap(end, d[0]) === 0 ? [...c, ...d.slice(1)] : [...c, ...d]);
+  }
+  // outer loops go anticlockwise, holes clockwise; each hole belongs to the smallest outer loop around it
+  const shapes = loops.map((ring) => unspike(ring, uv)).filter((ids) => ids.length >= 3).map((ids) => {
+    const pts = ids.map((i) => new Vector2(...uv(i)));
+    return { ids, pts, area: ShapeUtils.area(pts) };
+  });
+  const outers = shapes.filter((s) => s.area > 0).sort((a, b) => a.area - b.area);
+  const holes = new Map(outers.map((o) => [o, []]));
+  for (const h of shapes.filter((s) => s.area < 0)) {
+    const o = outers.find((x) => inside(h.pts[0], x.pts));
+    if (o) holes.get(o).push(h);
+  }
+  const face = [];
+  for (const o of outers) {
+    const hs = holes.get(o);
+    const ids = [...o.ids, ...hs.flatMap((h) => h.ids)];
+    const pts = [...o.pts, ...hs.flatMap((h) => h.pts)];
+    const tris = ShapeUtils.triangulateShape(o.pts.map((q) => q.clone()), hs.map((h) => h.pts.map((q) => q.clone())));
+    // the fill turns one way throughout; its triangles of no area (along points in a row) are
+    // kept, as they join edges, so the piece stays closed
+    const s2 = ([a, b, c]) => (pts[b].x - pts[a].x) * (pts[c].y - pts[a].y) - (pts[b].y - pts[a].y) * (pts[c].x - pts[a].x);
+    const flip = tris.reduce((n, tri) => n + s2(tri), 0) < 0;
+    for (const tri of tris) {
+      let [a, b, c] = tri;
+      if (flip) [b, c] = [c, b];
+      face.push([ids[a], ids[b], ids[c]]);
+    }
+  }
+  return face;
+}
+
+/**
+ * A loop without points in the same place as the one before, and without needles: where a crack
+ * is bridged, the outline can run a fraction of a millimetre along a line and straight back,
+ * which the fill would get wrong.
+ */
+function unspike(ids, uv) {
+  const out = [...ids];
+  let changed = true;
+  while (changed && out.length >= 3) {
+    changed = false;
+    for (let i = 0; i < out.length && out.length >= 3; i++) {
+      const [ax, ay] = uv(out[(i + out.length - 1) % out.length]), [bx, by] = uv(out[i]), [cx, cy] = uv(out[(i + 1) % out.length]);
+      const ux = bx - ax, uy = by - ay, wx = cx - bx, wy = cy - by;
+      const lu = Math.hypot(ux, uy), lw = Math.hypot(wx, wy);
+      const same = lu <= 1e-12;
+      // turning straight back: going on would retrace the line just drawn
+      const back = !same && lw > 1e-12 && ux * wx + uy * wy < 0 && Math.abs(ux * wy - uy * wx) <= 1e-9 * Math.max(lu, lw);
+      if (same || back) { out.splice(i, 1); changed = true; i--; }
+    }
+  }
+  return out;
+}
+
+/** Whether q is inside the polygon pts (even-odd). */
+function inside(q, pts) {
+  let r = false;
+  for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+    const a = pts[i], b = pts[j];
+    if ((a.y > q.y) !== (b.y > q.y) && q.x < ((b.x - a.x) * (q.y - a.y)) / (b.y - a.y) + a.x) r = !r;
+  }
+  return r;
+}
+
+/** A side's triangles as a solid of its own, with only the vertices it uses. */
+function compact(P, side) {
+  const map = new Map(), p = [];
+  const t = new Uint32Array(side.t.length);
+  side.t.forEach((id, k) => {
+    let m = map.get(id);
+    if (m === undefined) { m = p.length / 3; map.set(id, m); p.push(P[3 * id], P[3 * id + 1], P[3 * id + 2]); }
+    t[k] = m;
+  });
+  return { p: Float64Array.from(p), t, n: Float32Array.from(side.n), cut: Uint8Array.from(side.cut) };
+}
+
+/** Solids side by side as one (each stays closed, so the whole does). */
+export function merge(solids) {
+  if (solids.length === 1) return solids[0];
+  let np = 0, nt = 0;
+  for (const s of solids) { np += s.p.length; nt += s.t.length; }
+  const p = new Float64Array(np), t = new Uint32Array(nt), n = new Float32Array(nt * 3), cut = new Uint8Array(nt / 3);
+  let op = 0, ot = 0;
+  for (const s of solids) {
+    p.set(s.p, op);
+    for (let k = 0; k < s.t.length; k++) t[ot + k] = s.t[k] + op / 3;
+    n.set(s.n, ot * 3);
+    cut.set(s.cut, ot / 3);
+    op += s.p.length;
+    ot += s.t.length;
+  }
+  return { p, t, n, cut };
+}
+
+/** The solid inside a cell (below all its planes), and what is outside as closed pieces. */
+export function clip(s, cell, eps = ON_PLANE) {
+  let inside = s;
+  const outside = [];
+  for (const pl of cell) {
+    if (!inside) break;
+    const r = splitByPlane(inside, pl, eps);
+    if (r.above) outside.push(r.above);
+    inside = r.below;
+  }
+  return { inside, outside };
+}
+
+/**
+ * An Element's solid divided by Zones, in their order (the first wins where they overlap):
+ *   { whole: i }   not cut: wholly in Zone i, or in none (-1)
+ *   { parts: [{ zone (-1: in no Zone), solid, volume }] }   in the Zones' order, the rest last;
+ *                  volume measured from the Element's first vertex, so the Parts add up to
+ *                  volume(s) exactly; null when the Element is not closed
+ * A piece smaller than TINY_SHARE of the whole goes to the biggest Part. For a solid that is
+ * not closed, sizes are compared by surface area.
+ */
+export function divide(s, zones, eps = ON_PLANE) {
+  const closed = isClosed(s);
+  const from = [s.p[0], s.p[1], s.p[2]];
+  const size = (x) => (closed ? volume(x, from) : area(x, { cut: false }));
+  let rest = [s];
+  const got = zones.map(() => []);
+  zones.forEach((z, zi) => {
+    for (const cell of z.cells) {
+      const next = [];
+      for (const piece of rest) {
+        const { inside, outside } = clip(piece, cell, eps);
+        if (inside) got[zi].push(inside);
+        next.push(...outside);
+      }
+      rest = next;
+    }
+  });
+  const groups = got.map((pieces, zone) => ({ zone, pieces })).filter((g) => g.pieces.length);
+  if (rest.length) groups.push({ zone: -1, pieces: rest });
+  for (const g of groups) g.size = g.pieces.reduce((n, x) => n + size(x), 0);
+  const total = groups.reduce((n, g) => n + g.size, 0);
+  const kept = groups.filter((g) => Math.abs(g.size) >= TINY_SHARE * Math.abs(total));
+  if (kept.length <= 1) return { whole: kept.length ? kept[0].zone : groups.reduce((a, b) => (b.size > a.size ? b : a)).zone };
+  const biggest = kept.reduce((a, b) => (b.size > a.size ? b : a));
+  for (const g of groups) if (!kept.includes(g)) { biggest.pieces.push(...g.pieces); biggest.size += g.size; }
+  kept.sort((a, b) => (a.zone < 0) - (b.zone < 0) || a.zone - b.zone);
+  return {
+    parts: kept.map((g) => {
+      const solid = merge(g.pieces);
+      return { zone: g.zone, solid, volume: closed ? volume(solid, from) : null };
+    }),
+  };
+}
+
+/** A solid for drawing: positions (Float32, from origin) and normals, three per triangle corner. */
+export function renderable(s, origin = [0, 0, 0]) {
+  const { p, t } = s;
+  const positions = new Float32Array(t.length * 3);
+  for (let k = 0; k < t.length; k++) {
+    const i = 3 * t[k];
+    positions[3 * k] = p[i] - origin[0];
+    positions[3 * k + 1] = p[i + 1] - origin[1];
+    positions[3 * k + 2] = p[i + 2] - origin[2];
+  }
+  return { positions, normals: Float32Array.from(s.n) };
+}

@@ -27,10 +27,10 @@ The name that saved views and other saved data use for an Element. It is the Fil
 _Avoid_: index, element number, id
 
 **Zone**:
-A box, or a band between planes, that divides the Elements it crosses into Parts, like Revit's Parts.
+A piece of space that divides Elements into Parts, like Revit's Parts: a box, a band between two heights, a segment between planes along a line, or a piece cut out by lines drawn on an Element. It divides every Element it crosses, or only its own Elements: those selected or matched by the filter when it was made. An Element wholly inside a Zone is not cut, but counts for it. Where Zones overlap, the one higher in the list wins. A Zone can have values of Own parameters, which its Parts take.
 
 **Part**:
-The piece of an Element inside one Zone. Like a Revit Part, it has its own Look and its own quantity parameters.
+The piece of an Element inside one Zone, or what is left of a cut Element outside every Zone (a Part with no Zone). Like a Revit Part, it has its own Look and its own values. A value set on the Part wins; without one it shows its Zone's value, then its Element's. Its volume is exact; the Element's other numbers are shared by its share of the volume, and its texts are the Element's.
 _Avoid_: piece, fragment
 
 **Parts visibility**:
@@ -38,7 +38,7 @@ The switch that shows the Parts, the original Elements, or both, as in Revit.
 _Avoid_: part mode
 
 **Own parameter**:
-A parameter added in the viewer, not in any File: text, a number with an optional unit, yes/no, one of a list of values, or a date (a day, or only a month and year). Every Element of every File has it, empty until a value is set. Its name differs from every parameter the Files carry. Values belong to Elements, not to Views: every View shows the same values. Save file keeps them by Element key, so they follow an Element into a newer Version.
+A parameter added in the viewer, not in any File: text, a number with an optional unit, yes/no, one of a list of values, or a date (a day, or only a month and year). Every Element of every File has it, empty until a value is set. Its name differs from every parameter the Files carry. Values belong to Elements, Parts and Zones, not to Views: every View shows the same values. An Element wholly inside a Zone shows the Zone's value when it has none of its own. Save file keeps them by Element key, so they follow an Element into a newer Version.
 _Avoid_: custom parameter, user parameter, added parameter
 
 ### Where things are
