@@ -56,13 +56,16 @@ export function solidOf(meshes) {
     }
     // normals: by the inverse transpose of the matrix, so a stretched mesh keeps them square
     const N = M ? normalMatrix(M) : null;
+    // a mirrored instance (Revit's stand as they are) turns its triangles inside out: turn them back
+    const flip = M ? M[0] * (M[5] * M[10] - M[9] * M[6]) - M[4] * (M[1] * M[10] - M[9] * M[2]) + M[8] * (M[1] * M[6] - M[5] * M[2]) < 0 : false;
     const index = m.index ?? Uint32Array.from({ length: count }, (_, i) => i);
     for (let k = 0; k + 2 < index.length; k += 3) {
-      const a = local[index[k]], b = local[index[k + 1]], c = local[index[k + 2]];
+      const corners = flip ? [index[k], index[k + 2], index[k + 1]] : [index[k], index[k + 1], index[k + 2]];
+      const a = local[corners[0]], b = local[corners[1]], c = local[corners[2]];
       if (a === b || b === c || a === c) continue;
       t.push(a, b, c);
       if (nor) {
-        for (const v of [index[k], index[k + 1], index[k + 2]]) n.push(...unit(turn(N, nor[3 * v], nor[3 * v + 1], nor[3 * v + 2])));
+        for (const v of corners) n.push(...unit(turn(N, nor[3 * v], nor[3 * v + 1], nor[3 * v + 2])));
       } else {
         const f = faceNormal(p, a, b, c);
         n.push(...f, ...f, ...f);

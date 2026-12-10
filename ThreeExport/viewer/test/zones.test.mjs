@@ -1,0 +1,116 @@
+// Zones (src/zones.js): the three kinds as planes in Scene coordinates, which Zones each Element
+// needs, the list kept with one Undo per change and saved, and what a Part carries.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Zones, zoneCells, boxAgainst, zonesFor, splitAlong, partData, partKey } from '../src/zones.js';
+import { solidOf, divide, volume } from '../src/split.js';
+
+const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
+const inside = (cells, p) => cells.some((cell) => cell.every(({ n, d }) => n[0] * p[0] + n[1] * p[1] + n[2] * p[2] <= d + 1e-12));
+const box = (min, max) => ({ min, max });
+
+test('the kinds as planes: a turned box (as the Box cut turns), a band between heights, a segment along a line', () => {
+  const b = zoneCells({ kind: 'box', min: [0, 0, 0], max: [4, 2, 1], angle: Math.PI / 2 });
+  // turned a quarter anticlockwise seen from above (about +Y, as three.js turns): local +x goes to -z
+  assert.ok(inside(b, [0.5, 1, -3.5]));
+  assert.ok(!inside(b, [3.5, 1, 0.5]));
+  assert.ok(!inside(b, [0.5, 2.5, -3.5]));
+  const h = zoneCells({ kind: 'heights', from: 10, to: 12.5 });
+  assert.ok(inside(h, [1e6, 11, -1e6]) && !inside(h, [0, 12.6, 0]) && !inside(h, [0, 9.9, 0]));
+  const s = zoneCells({ kind: 'segment', origin: [100, 50], dir: [0.6, 0.8], from: 10, to: 20 });
+  assert.ok(inside(s, [100 + 0.6 * 15, -40, 50 + 0.8 * 15]));
+  assert.ok(!inside(s, [100 + 0.6 * 25, 0, 50 + 0.8 * 25]));
+  // open ends: the first and the last of a split reach as far as anything goes
+  assert.ok(inside(zoneCells({ kind: 'segment', origin: [0, 0], dir: [1, 0], from: null, to: 5 }), [-1e5, 0, 7]));
+  assert.ok(inside(zoneCells({ kind: 'segment', origin: [0, 0], dir: [1, 0], from: 5, to: null }), [1e5, 0, 7]));
+});
+
+test('split along a line: every N m between the two points, or at distances; the ends open, the line level', () => {
+  const zs = splitAlong([0, 3, 0], [25, 9, 0], { every: 10 });
+  assert.deepEqual(zs.map((z) => [z.from, z.to]), [[null, 10], [10, 20], [20, null]]);
+  assert.deepEqual(zs[0].dir, [1, 0]);
+  assert.deepEqual(splitAlong([0, 0, 0], [0, 0, -30], { at: [12.5, 5, 40, 5] }).map((z) => [z.from, z.to]), [[null, 5], [5, 12.5], [12.5, 40], [40, null]]);
+  assert.deepEqual(splitAlong([0, 0, 0], [0, 0, -30], { at: [12.5] })[0].dir, [0, -1]);
+  assert.throws(() => splitAlong([1, 0, 1], [1, 5, 1], { every: 2 }), /apart in plan/);
+  assert.throws(() => splitAlong([0, 0, 0], [10, 0, 0], { every: 0 }), /every/);
+});
+
+test('which Zones an Element needs: out, wholly in, or crossing; the first wins; a Zone of its own Elements', () => {
+  const zones = [
+    { id: 'z1', cells: zoneCells({ kind: 'heights', from: 0, to: 3 }), only: null },
+    { id: 'z2', cells: zoneCells({ kind: 'heights', from: 2, to: 6 }), only: null },
+    { id: 'z3', cells: zoneCells({ kind: 'heights', from: 6, to: 9 }), only: new Set(['m1/b']) },
+  ];
+  assert.equal(boxAgainst(zones[0].cells, box([0, 0.5, 0], [1, 2, 1])), 'in');
+  assert.equal(boxAgainst(zones[0].cells, box([0, 3, 0], [1, 4, 1])), 'out', 'touching is not crossing');
+  assert.equal(boxAgainst(zones[0].cells, box([0, 2, 0], [1, 4, 1])), 'cross');
+  assert.deepEqual(zonesFor(zones, box([0, 0.5, 0], [1, 2.5, 1]), 'm1/a'), { whole: 'z1' }, 'the overlap goes to the first');
+  assert.deepEqual(zonesFor(zones, box([0, 4, 0], [1, 5, 1]), 'm1/a'), { whole: 'z2' });
+  assert.deepEqual(zonesFor(zones, box([0, 1, 0], [1, 8, 1]), 'm1/a'), { zones: ['z1', 'z2'] }, 'z3 is not for m1/a');
+  assert.deepEqual(zonesFor(zones, box([0, 1, 0], [1, 8, 1]), 'm1/b'), { zones: ['z1', 'z2', 'z3'] });
+  assert.deepEqual(zonesFor(zones, box([0, 2.5, 0], [1, 5, 1]), 'm1/a'), { zones: ['z1', 'z2'] }, 'wholly in z2 after z1 took its share');
+  assert.deepEqual(zonesFor(zones, box([0, 20, 0], [1, 21, 1]), 'm1/a'), { whole: null });
+});
+
+test('the list: added with names, renamed, moved, its Elements chosen, removed; each one Undo; saved and read', () => {
+  const zones = new Zones();
+  const a = zones.add([{ kind: 'heights', from: 0, to: 3 }]);
+  assert.equal(a.step.text, 'Added Zone 1');
+  const b = zones.add(splitAlong([0, 0, 0], [30, 0, 0], { every: 10 }));
+  assert.equal(b.step.text, 'Added Zones 2 to 4');
+  assert.deepEqual(zones.list.map((z) => [z.id, z.name]), [['z1', 'Zone 1'], ['z2', 'Zone 2'], ['z3', 'Zone 3'], ['z4', 'Zone 4']]);
+  assert.equal(zones.rename('z2', ' zone 3 ').error, 'Another Zone is called that');
+  assert.equal(zones.rename('z2', '').error, 'Give it a name');
+  const r = zones.rename('z2', 'Pour 1');
+  assert.equal(r.step.text, 'Renamed Zone 2 to Pour 1');
+  const m = zones.move('z4', -3);
+  assert.deepEqual(zones.list.map((z) => z.id), ['z4', 'z1', 'z2', 'z3']);
+  assert.equal(m.step.text, 'Moved Zone 4 up');
+  const o = zones.setOnly('z1', ['m1/a', 'm1/b']);
+  assert.equal(o.step.text, 'Zone 1 divides only its 2 elements');
+  const x = zones.remove('z3');
+  assert.equal(x.step.text, 'Removed Zone 3');
+  assert.equal(zones.nextName(), 'Zone 5', 'numbers are not used twice');
+  const saved = JSON.parse(JSON.stringify(zones.save()));
+  assert.deepEqual(new Zones(saved).save(), saved);
+  assert.equal(saved.show, 'parts');
+  for (const step of [x, o, m, r, b, a].map((y) => y.step)) zones.undo(step);
+  assert.deepEqual(zones.list, []);
+  // what a page saves with odd or damaged zones: skipped, not thrown
+  const read = new Zones({ version: 1, show: 'both', zones: [{ id: 'z9', name: 'A', kind: 'heights', from: 1, to: 2 }, { id: 'zz', kind: 'nonsense' }, { name: 'B', kind: 'box', min: [0, 0, 0], max: [1, 1, 1] }] });
+  assert.deepEqual(read.list.map((z) => [z.id, z.name]), [['z9', 'A'], ['z10', 'B']]);
+  assert.equal(read.show, 'both');
+});
+
+test('what a Part carries: its Zone, its share of the volume, the numbers that add up shared, the rest as they are', () => {
+  const d = {
+    id: 7, category: 'Floors', type: 'Deck 30', volume_m3: 12,
+    params: { Area: '40 m²', Volume: '12.000 m³', Thickness: '300 mm', 'Cut Length': '10,00 m', Elevation: '24.30 m', Mass: '30 t', Comments: 'x' },
+    paramNumbers: { Area: 40, Volume: 12, Thickness: 300, 'Cut Length': 10, Elevation: 24.3, Mass: 30 },
+  };
+  const p = partData(d, { zone: 'Pour 1', share: 0.25 });
+  assert.equal(p.zone, 'Pour 1');
+  near(p.volume_m3, 3);
+  assert.equal(p.volumeSource, 'shared');
+  assert.deepEqual(p.paramNumbers, { Area: 10, Volume: 3, Thickness: 300, 'Cut Length': 2.5, Elevation: 24.3, Mass: 7.5 });
+  assert.deepEqual(p.params, { Area: '10 m²', Volume: '3.000 m³', Thickness: '300 mm', 'Cut Length': '2,50 m', Elevation: '24.30 m', Mass: '7.5 t', Comments: 'x' });
+  assert.deepEqual(p.shared, ['Area', 'Volume', 'Cut Length', 'Mass']);
+  assert.equal(d.paramNumbers.Area, 40, 'the Element keeps its own');
+  // an element without a volume of its own: the Part's own volume; open shapes share by area
+  assert.equal(partData({ params: {}, paramNumbers: {} }, { zone: '', share: 0.4, volume: 2.5 }).volume_m3, 2.5);
+  assert.equal(partData({ volume_m3: 5 }, { zone: 'A', share: 0.5, by: 'area' }).volumeSource, 'shared by area');
+  assert.equal(partKey('m1/abc#2', 'z3'), 'm1/abc#2~z3');
+  assert.equal(partKey('m1/abc', null), 'm1/abc~');
+});
+
+test('together with the cut: a deck crossing two pours is divided as zonesFor says, and the Parts add up', () => {
+  const positions = new Float32Array([0, 0, 0, 30, 0, 0, 30, 1, 0, 0, 1, 0, 0, 0, -10, 30, 0, -10, 30, 1, -10, 0, 1, -10]);
+  const index = new Uint32Array([0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7, 1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0]);
+  const s = solidOf([{ positions, index }]);
+  near(volume(s), 300);
+  const list = splitAlong([0, 0, 0], [30, 0, 0], { at: [12] }).map((z, i) => ({ id: `z${i + 1}`, cells: zoneCells(z), only: null }));
+  const need = zonesFor(list, box([0, 0, -10], [30, 1, 0]), 'm1/deck');
+  assert.deepEqual(need, { zones: ['z1', 'z2'] });
+  const r = divide(s, need.zones.map((id) => list.find((z) => z.id === id)));
+  assert.deepEqual(r.parts.map((p) => [p.zone, Math.round(p.volume)]), [[0, 120], [1, 180]]);
+});

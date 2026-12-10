@@ -1,0 +1,307 @@
+// Zones (CONTEXT.md): pieces of space that divide Elements into Parts, like Revit's Parts. They
+// are kept in Scene coordinates (Y up, metres), as the cuts are, in one list: where they
+// overlap, the one higher in the list wins. Three kinds:
+//   box       { min, max, angle }: a box in its own frame, turned by angle (radians,
+//             anticlockwise seen from above) about the vertical through the viewer's origin,
+//             as the Box cut turns (cuts.js): world = R(angle) * local
+//   heights   { from, to }: everything between two heights
+//   segment   { origin: [x, z], dir: [x, z] (level, unit), from, to }: between two planes square
+//             to a line, at distances along it from origin; null: open on that side
+// Each Zone also has { id, name, only }: only null divides every Element it crosses, or a list
+// of Element keys (its own Elements). The cut itself is split.js; this is the list, which
+// Zones each Element needs, and what a Part carries. Pure: testable in Node.
+import { ON_PLANE } from './split.js';
+
+export const SHOW_MODES = ['parts', 'original', 'both'];
+export const SHOW_LABELS = { parts: 'Show Parts', original: 'Show Original', both: 'Show Both' };
+const KINDS = ['box', 'heights', 'segment'];
+const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
+const finite = (x) => typeof x === 'number' && Number.isFinite(x);
+const point3 = (p) => Array.isArray(p) && p.length === 3 && p.every(finite);
+
+// ---------- the kinds as planes ----------
+/** A Zone's cells: lists of planes { n, d } in Scene coordinates, inside where n·p <= d for all. */
+export function zoneCells(z) {
+  if (z.kind === 'box') {
+    const c = Math.cos(z.angle ?? 0), s = Math.sin(z.angle ?? 0);
+    const R = ([x, y, w]) => [x * c + w * s, y, -x * s + w * c];   // about +Y, as three.js turns
+    const { min, max } = z;
+    return [[
+      { n: R([1, 0, 0]), d: max[0] }, { n: R([-1, 0, 0]), d: -min[0] },
+      { n: [0, 1, 0], d: max[1] }, { n: [0, -1, 0], d: -min[1] },
+      { n: R([0, 0, 1]), d: max[2] }, { n: R([0, 0, -1]), d: -min[2] },
+    ]];
+  }
+  if (z.kind === 'heights') return [[{ n: [0, 1, 0], d: z.to }, { n: [0, -1, 0], d: -z.from }]];
+  if (z.kind === 'segment') {
+    const [ox, oz] = z.origin, [ux, uz] = z.dir;
+    const at = ux * ox + uz * oz;
+    const cell = [];
+    if (z.to != null) cell.push({ n: [ux, 0, uz], d: at + z.to });
+    if (z.from != null) cell.push({ n: [-ux, 0, -uz], d: -(at + z.from) });
+    return [cell];
+  }
+  return [];
+}
+
+/**
+ * Segments along the level line from point a to point b (Scene coordinates): cut every `every`
+ * metres from a while short of b, or at the distances `at` from a. The first and the last are
+ * open, so nothing past the ends is left out.
+ */
+export function splitAlong(a, b, { every = null, at = null } = {}) {
+  const dx = b[0] - a[0], dz = b[2] - a[2], length = Math.hypot(dx, dz);
+  if (!(length > 1e-6)) throw new Error('Pick two points apart in plan');
+  const dir = [dx / length, dz / length];
+  let cuts;
+  if (at) cuts = [...new Set(at.filter((x) => finite(x) && x > 0))].sort((p, q) => p - q);
+  else {
+    if (!(every > 0)) throw new Error('Cut every how many metres?');
+    cuts = [];
+    for (let k = 1; k * every < length - 1e-9 && cuts.length < 1000; k++) cuts.push(k * every);
+  }
+  const ends = [null, ...cuts, null];
+  return ends.slice(0, -1).map((from, i) => ({ kind: 'segment', origin: [a[0], a[2]], dir, from, to: ends[i + 1] }));
+}
+
+// ---------- which Zones an Element needs ----------
+/** Where a box ({ min, max }, Scene coordinates as built) is against cells: 'out', 'in' or 'cross'. */
+export function boxAgainst(cells, { min, max }) {
+  let crossing = false;
+  for (const cell of cells) {
+    let state = 'in';
+    for (const { n, d } of cell) {
+      // the box's corners nearest and furthest along n
+      const lo = (n[0] >= 0 ? min[0] : max[0]) * n[0] + (n[1] >= 0 ? min[1] : max[1]) * n[1] + (n[2] >= 0 ? min[2] : max[2]) * n[2] - d;
+      const hi = (n[0] >= 0 ? max[0] : min[0]) * n[0] + (n[1] >= 0 ? max[1] : min[1]) * n[1] + (n[2] >= 0 ? max[2] : min[2]) * n[2] - d;
+      if (lo >= -ON_PLANE) { state = 'out'; break; }
+      if (hi > ON_PLANE) state = 'cross';
+    }
+    if (state === 'in') return 'in';
+    if (state === 'cross') crossing = true;
+  }
+  return crossing ? 'cross' : 'out';
+}
+
+/**
+ * The Zones an Element needs, from its box: { whole: id } when it lies wholly in one Zone
+ * (null: in none), or { zones: [id, ...] } to cut it by, in order. zones: [{ id, cells, only
+ * (a Set of keys, or null) }], in the list's order.
+ */
+export function zonesFor(zones, box, key) {
+  const cutBy = [];
+  for (const z of zones) {
+    if (z.only && !z.only.has(key)) continue;
+    const where = boxAgainst(z.cells, box);
+    if (where === 'out') continue;
+    if (where === 'in') {
+      if (!cutBy.length) return { whole: z.id };
+      cutBy.push(z.id);   // what the Zones before it leave is all in this one
+      break;
+    }
+    cutBy.push(z.id);
+  }
+  return cutBy.length ? { zones: cutBy } : { whole: null };
+}
+
+// ---------- the list ----------
+/** A Zone as a page saved it, checked; null when it cannot be one. */
+function cleanZone(z) {
+  if (!z || !KINDS.includes(z.kind)) return null;
+  const out = { id: typeof z.id === 'string' && /^z\d+$/.test(z.id) ? z.id : null, name: String(z.name ?? '').trim(), kind: z.kind };
+  if (z.kind === 'box') {
+    if (!point3(z.min) || !point3(z.max)) return null;
+    Object.assign(out, { min: [...z.min], max: [...z.max], angle: finite(z.angle) ? z.angle : 0 });
+  } else if (z.kind === 'heights') {
+    if (!finite(z.from) || !finite(z.to)) return null;
+    Object.assign(out, { from: Math.min(z.from, z.to), to: Math.max(z.from, z.to) });
+  } else {
+    const ok = Array.isArray(z.origin) && z.origin.length === 2 && z.origin.every(finite) && Array.isArray(z.dir) && z.dir.length === 2 && z.dir.every(finite);
+    const l = ok ? Math.hypot(...z.dir) : 0;
+    if (!(l > 0) || (z.from != null && !finite(z.from)) || (z.to != null && !finite(z.to))) return null;
+    Object.assign(out, { origin: [...z.origin], dir: [z.dir[0] / l, z.dir[1] / l], from: z.from ?? null, to: z.to ?? null });
+  }
+  out.only = Array.isArray(z.only) ? z.only.filter((k) => typeof k === 'string') : null;
+  return out;
+}
+
+const idNumber = (id) => Number(String(id).slice(1)) || 0;
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** The Zones of the scene, in order, and the Parts visibility switch. Every change is one step for Undo. */
+export class Zones {
+  constructor(saved = null) {
+    this.list = [];
+    this.show = 'parts';
+    this._next = 1;
+    if (!saved) return;
+    if (SHOW_MODES.includes(saved.show)) this.show = saved.show;
+    const zones = (Array.isArray(saved.zones) ? saved.zones : []).map(cleanZone).filter(Boolean);
+    this._next = Math.max(0, ...zones.map((z) => (z.id ? idNumber(z.id) : 0))) + 1;
+    for (const z of zones) {
+      if (!z.id || this.get(z.id)) z.id = `z${this._next++}`;
+      if (!z.name || this.list.some((x) => fold(x.name) === fold(z.name))) z.name = this.nextName();
+      this.list.push(z);
+    }
+  }
+
+  get(id) { return this.list.find((z) => z.id === id) ?? null; }
+
+  /** The name a new Zone gets: Zone and the number its id gets, or more when that is taken. */
+  nextName() {
+    let n = this._next;
+    while (this.list.some((z) => fold(z.name) === fold(`Zone ${n}`))) n++;
+    return `Zone ${n}`;
+  }
+
+  /** Adds Zones (kind and shape; id and name are given) at the end of the list. */
+  add(specs) {
+    const added = [];
+    for (const spec of specs) {
+      const z = cleanZone({ ...spec, id: null, name: '' });
+      if (!z) continue;
+      z.name = this.nextName();
+      z.id = `z${this._next++}`;
+      this.list.push(z);
+      added.push(z);
+    }
+    if (!added.length) return { step: null, added };
+    const text = added.length === 1 ? `Added ${added[0].name}` : `Added ${added[0].name.replace(/^Zone /, 'Zones ')} to ${added.at(-1).name.replace(/^Zone /, '')}`;
+    return { step: { kind: 'add', ids: added.map((z) => z.id), text }, added };
+  }
+
+  rename(id, name) {
+    const z = this.get(id), next = String(name ?? '').trim();
+    if (!z) return { error: 'No such Zone' };
+    if (!next) return { error: 'Give it a name' };
+    if (this.list.some((x) => x !== z && fold(x.name) === fold(next))) return { error: 'Another Zone is called that' };
+    if (next === z.name) return { step: null };
+    const before = z.name;
+    z.name = next;
+    return { step: { kind: 'rename', id, before, after: next, text: `Renamed ${before} to ${next}` } };
+  }
+
+  /** Moves a Zone by places in the list (negative: up, so it wins over those it passes). */
+  move(id, by) {
+    const i = this.list.findIndex((z) => z.id === id);
+    if (i < 0) return { step: null };
+    const j = Math.max(0, Math.min(this.list.length - 1, i + by));
+    if (j === i) return { step: null };
+    const [z] = this.list.splice(i, 1);
+    this.list.splice(j, 0, z);
+    return { step: { kind: 'move', id, from: i, to: j, text: `Moved ${z.name} ${j < i ? 'up' : 'down'}` } };
+  }
+
+  /** Which Elements a Zone divides: a list of Element keys, or null for every one it crosses. */
+  setOnly(id, keys) {
+    const z = this.get(id);
+    if (!z) return { step: null };
+    const before = z.only;
+    z.only = keys ? [...new Set(keys)] : null;
+    const text = z.only ? `${z.name} divides only its ${plural(z.only.length, 'element')}` : `${z.name} divides every element it crosses`;
+    return { step: { kind: 'only', id, before, after: z.only, text } };
+  }
+
+  remove(id) {
+    const i = this.list.findIndex((z) => z.id === id);
+    if (i < 0) return { step: null };
+    const [z] = this.list.splice(i, 1);
+    return { step: { kind: 'remove', zone: z, at: i, text: `Removed ${z.name}` } };
+  }
+
+  /** The Parts visibility switch: 'parts', 'original' or 'both'. Part of a View, not an Undo step. */
+  setShow(mode) {
+    if (!SHOW_MODES.includes(mode) || mode === this.show) return false;
+    this.show = mode;
+    return true;
+  }
+
+  /** Takes a step back. */
+  undo(step) {
+    if (!step) return;
+    if (step.kind === 'add') this.list = this.list.filter((z) => !step.ids.includes(z.id));
+    else if (step.kind === 'rename') { const z = this.get(step.id); if (z) z.name = step.before; }
+    else if (step.kind === 'move') {
+      const i = this.list.findIndex((z) => z.id === step.id);
+      if (i >= 0) { const [z] = this.list.splice(i, 1); this.list.splice(step.from, 0, z); }
+    } else if (step.kind === 'only') { const z = this.get(step.id); if (z) z.only = step.before; }
+    else if (step.kind === 'remove') this.list.splice(Math.min(step.at, this.list.length), 0, step.zone);
+  }
+
+  /** For Save file: { version, show, zones }. */
+  save() {
+    return { version: 1, show: this.show, zones: this.list.map((z) => ({ ...z, only: z.only ? [...z.only] : null })) };
+  }
+}
+
+// ---------- what a Part carries ----------
+/** A Part's key: its Element's key and its Zone's id (nothing after the ~ for the rest, in no Zone). */
+export const partKey = (elementKey, zoneId) => `${elementKey}~${zoneId ?? ''}`;
+
+const VOLUME_UNITS = /^(m³|m3|cm³|mm³|dm³|l|L)$/;
+const AREA_UNITS = /^(m²|m2|cm²|mm²|dm²|ha)$/;
+const MASS_UNITS = /^(kg|t|g|tonnes?|kN)$/;
+const LENGTH_UNITS = /^(m|cm|mm|dm|km)$/;
+const ADDING_LENGTH = /length|perimeter|duljina|dužina|obim/i;
+
+/**
+ * "12,50 m²" -> { unit: "m²", comma: true, decimals: 2 }; null when it is no number. Which of
+ * "." and "," is the decimal point: the reading nearer the exact value v ("12.000 m³" next to 12
+ * is twelve, next to 12000 twelve thousand).
+ */
+function splitText(text, v = null) {
+  const m = /^\s*(-?[\d.,\s']*\d)\s*(\S.*)?$/.exec(String(text ?? ''));
+  if (!m) return null;
+  const num = m[1].replace(/[\s']/g, '');
+  const read = (point) => {
+    const at = num.lastIndexOf(point);
+    const other = point === '.' ? ',' : '.';
+    if (at >= 0 && num.indexOf(other, at) > at) return null;   // a decimal point is the last separator
+    const whole = (at >= 0 ? num.slice(0, at) : num).split(other).join('');
+    const frac = at >= 0 ? num.slice(at + 1) : '';
+    if (at >= 0 && num.indexOf(point) !== at) return null;        // two decimal points
+    return { value: Number(`${whole}.${frac || 0}`), decimals: frac.length, comma: point === ',' };
+  };
+  const ways = [read('.'), read(',')].filter((w) => w && Number.isFinite(w.value));
+  if (!ways.length) return null;
+  const best = finite(v) ? ways.reduce((a, b) => (Math.abs(b.value - v) < Math.abs(a.value - v) ? b : a)) : ways[0];
+  return { unit: (m[2] ?? '').trim(), comma: best.comma, decimals: best.decimals };
+}
+
+/** Whether a number parameter adds up over Parts: a volume, an area, a mass or weight, or a length that is one (Length, Perimeter). */
+function adds(name, text) {
+  const t = splitText(text);
+  if (!t) return false;
+  if (VOLUME_UNITS.test(t.unit) || AREA_UNITS.test(t.unit) || MASS_UNITS.test(t.unit)) return true;
+  return LENGTH_UNITS.test(t.unit) && ADDING_LENGTH.test(name);
+}
+
+/** x written as text was: its decimals (more when they would round it off by more than 0.5 %), its separator and unit. */
+function sharedText(text, v, x) {
+  const t = splitText(text, v);
+  let k = t.decimals;
+  while (k < t.decimals + 3 && Math.abs(Number(x.toFixed(k)) - x) > 0.005 * Math.abs(x)) k++;
+  const s = x.toFixed(k);
+  return `${t.comma ? s.replace('.', ',') : s}${t.unit ? ` ${t.unit}` : ''}`;
+}
+
+/**
+ * A Part's data from its Element's (d): its Zone's name, its share of the Element (of the
+ * volume; by: 'area' for a shape that is not closed), and the numbers that add up (volume,
+ * area, mass, lengths that add up) shared; everything else as the Element has it. volume: the
+ * Part's own, used when the Element has no volume of its own.
+ */
+export function partData(d, { zone, share, volume = null, by = 'volume' }) {
+  const params = { ...(d.params ?? {}) }, paramNumbers = { ...(d.paramNumbers ?? {}) }, shared = [];
+  for (const [name, v] of Object.entries(d.paramNumbers ?? {})) {
+    if (!finite(v) || !adds(name, d.params?.[name])) continue;
+    paramNumbers[name] = v * share;
+    params[name] = sharedText(d.params[name], v, v * share);
+    shared.push(name);
+  }
+  const own = finite(d.volume_m3) && d.volume_m3 > 0 ? d.volume_m3 * share : volume;
+  return {
+    ...d, params, paramNumbers, zone, share, shared,
+    volume_m3: own, volumeSource: by === 'area' ? 'shared by area' : 'shared',
+  };
+}

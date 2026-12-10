@@ -155,6 +155,21 @@ test('turned and moved meshes, a smooth cylinder: exact, and the normals stay sm
   assert.equal(bad, 0, 'side normals point out from the axis');
 });
 
+test('a mirrored instance (as Revit exports stand): its triangles turned back, so it is a solid like any other', () => {
+  const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1];   // x -> -x, moved
+  const s = one(box([0, 0, 0], [2, 1, 1]), mirrored);
+  assert.ok(isClosed(s));
+  near(volume(s), 2);
+  const { below, above } = splitByPlane(s, plane([1, 0, 0], [4, 0, 0]));
+  near(volume(below), 1);
+  near(volume(above), 1);
+  // its normals still point out: the +x face of the box now faces -x
+  const g = renderable(s);
+  let out = 0;
+  for (let i = 0; i < g.normals.length; i += 3) if (g.normals[i] < -0.5 && g.positions[i] < 3.5) out++;
+  assert.equal(out, 6, 'the face at x = 3 faces -x');
+});
+
 test('clip by a box: the inside, and the outside as closed pieces; all of it adds up', () => {
   const s = one(box([0, 0, 0], [10, 1, 1]));
   const cell = [plane([1, 0, 0], [6, 0, 0]), plane([-1, 0, 0], [2, 0, 0]), plane([0, 0, 1], [0, 0, 5])];
