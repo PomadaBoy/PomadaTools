@@ -184,7 +184,10 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
       the next point at that length. Done, with: the grid white on a dark element; a length typed
       and a click puts the point at it the way clicked; a rectangle's size typed as 3 × 2.
    3. Pick edge: an edge of the face (a curved edge taken whole) or a line drawn, and an offset
-      typed (positive into the face), for a line along it at that distance.
+      typed (positive into the face), for a line along it at that distance. Done, with: from a
+      line drawn the side pointed at; the offset kept for the next; a line off the face none,
+      one partly off it kept to the face; a curve's chords taken whole while each turns less
+      than 25° (a circle in 16).
    4. Lines moved before Finish: a line clicked shows its distance to the nearest parallel edge
       or line; dragged, or that distance typed, it moves parallel; an end point dragged; Delete
       removes it; Ctrl+Z and Ctrl+Y step through the sketch.

@@ -33,6 +33,7 @@ import { Parts, asBuiltSolid } from './partscene.js';
 import {
   faceOf, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
+  edgeChain, offsetLine, trimToFace,
 } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
@@ -4035,9 +4036,10 @@ const zonePickMode = {
 // zoneForm { kind: 'sketch', e: the Element drawn on, face: sketch.js faceOf (its plane as
 // built), axes: the face's own axes (faceAxes), lines: [{ points, closed }] ended, at: the points
 // of the line being drawn (a rectangle: its first corner), result: sketchPieces of them all,
-// tool: 'line' or 'rect', rectX: the way a rectangle's sides run, snapGrid, step: the grid's
-// step drawn (m), ref: the edge or line the pointer passed over last ({ a, b, kind }), aim: the
-// pointer's sketchPoint }; e and face are null until a face is clicked.
+// tool: 'line', 'rect' or 'edge' (Pick edge), rectX: the way a rectangle's sides run,
+// offsetText: Pick edge's offset as typed, snapGrid, step: the grid's step drawn (m), ref: the
+// edge or line the pointer passed over last ({ a, b, kind }), aim: the pointer's sketchPoint
+// (Pick edge: its edgeAt) }; e and face are null until a face is clicked.
 let sketchDraw = null;          // the drawing in the overlay
 let sketchGrid = null;          // the face's grid in the overlay: { group, step, around }
 let sketchAim = null;           // the guide and the rectangle being drawn, in the overlay
@@ -4078,12 +4080,60 @@ function planeHit(ev) {
   return to2(pl, ray.origin.clone().addScaledVector(ray.direction, t).sub(f.e.offset).toArray());
 }
 
-/** The face's edges and the sketch's stretches: [{ a, b, kind: 'edge' | 'line' }]. */
+/** The face's edges and the sketch's stretches: [{ a, b, kind: 'edge' | 'line', i: the edge's index | line: the line's (-1: the one being drawn) }]. */
 function sketchSegments(f) {
   return [
-    ...f.face.edges.map((e) => ({ a: [e[0], e[1]], b: [e[2], e[3]], kind: 'edge' })),
-    ...[...f.lines.flatMap((l) => sketchPairs(l.points, l.closed)), ...sketchPairs(f.at)].map(([a, b]) => ({ a, b, kind: 'line' })),
+    ...f.face.edges.map((e, i) => ({ a: [e[0], e[1]], b: [e[2], e[3]], kind: 'edge', i })),
+    ...f.lines.flatMap((l, k) => sketchPairs(l.points, l.closed).map(([a, b]) => ({ a, b, kind: 'line', line: k }))),
+    ...sketchPairs(f.at).map(([a, b]) => ({ a, b, kind: 'line', line: -1 })),
   ];
+}
+
+/** Pick edge: the edge of the face (taken whole) or the line drawn under the pointer, and which side of it the offset goes: { q, on, chain: { points, closed }, side } ({ q, on: null } when none is near); null off the plane. */
+function edgeAt(ev) {
+  const f = zoneForm;
+  const q = planeHit(ev);
+  if (!q) return null;
+  const r = renderer.domElement.getBoundingClientRect();
+  const at = [ev.clientX - r.left, ev.clientY - r.top];
+  const px = (p) => { const [x, y] = sketchScreen(p); return Math.hypot(x - at[0], y - at[1]); };
+  let on = null, bestD = 2 * SKETCH_LINE;
+  for (const sg of sketchSegments(f)) {
+    if (sg.line === -1) continue;
+    const d = px(nearestOn(q, sg.a, sg.b).at);
+    if (d <= bestD) { bestD = d; on = sg; }
+  }
+  if (!on) return { q, on: null };
+  const chain = on.kind === 'edge' ? edgeChain(f.face, on.i) : { points: f.lines[on.line].points, closed: f.lines[on.line].closed };
+  // an edge's offset goes into the face; a line's, to the pointer's side of it
+  const side = on.kind === 'edge' || (on.b[0] - on.a[0]) * (q[1] - on.a[1]) - (on.b[1] - on.a[1]) * (q[0] - on.a[0]) >= 0 ? 1 : -1;
+  return { q, on, chain, side };
+}
+
+/** Pick edge's offset as typed, in metres: null when nothing or no number is typed. */
+const offsetTyped = () => numberOf(zoneForm?.offsetText ?? '');
+
+/** The line Pick edge would add for pick at the offset typed: { points, closed }; null when there is none (no offset, or off the face). */
+function pickLine(f, pick) {
+  const d = offsetTyped();
+  if (!pick?.on || !d) return null;
+  const pts = offsetLine(pick.chain.points, pick.side * d, pick.chain.closed);
+  if (pick.chain.closed) return { points: pts, closed: true };
+  const kept = trimToFace(f.face, pts);
+  return kept ? { points: kept, closed: false } : null;
+}
+
+/** A click (or Enter) with Pick edge: the line along the edge or line picked, at the offset typed. */
+function pickEdge(pick) {
+  const f = zoneForm;
+  if (!pick?.on) { zoneNote('Click an edge of the face, or a line drawn.', null, true); return; }
+  const d = offsetTyped();
+  if (!d) { zoneNote('Type the offset first, in metres (into the face).', null, true); $('#z-sk-len')?.focus(); return; }
+  const line = pickLine(f, pick);
+  if (!line) { zoneNote('At that offset the line is off the face.', null, true); return; }
+  f.lines.push(line);
+  sketchChanged();
+  drawSketchAim(pick);
 }
 
 /** The way a segment runs, as a ref for snapDirection: { d, kind }; null when it has no length. */
@@ -4168,6 +4218,12 @@ function sketchGridFollow() {
   drawSketchGrid(f, step, c, reach);
 }
 
+/** Whether the Element drawn on is dark: the grid and the aids are drawn white on it. */
+function darkFace(f) {
+  const own = f.e.meshes[0]?.material?.color;
+  return own ? 0.2126 * own.r + 0.7152 * own.g + 0.0722 * own.b < 0.2 : false;
+}
+
 /** The grid drawn: its lines faint, every tenth stronger, over the pieces' shading and under the lines; white on a dark element. f null: none. */
 function drawSketchGrid(f, step = null, around = null, reach = Infinity) {
   if (sketchGrid) {
@@ -4180,8 +4236,7 @@ function drawSketchGrid(f, step = null, around = null, reach = Infinity) {
   group.position.copy(f.e.offset);
   const g = step ? gridLines(f.face, f.axes, step, { around, reach }) : null;
   if (g) {
-    const own = f.e.meshes[0]?.material?.color;
-    const dark = own ? 0.2126 * own.r + 0.7152 * own.g + 0.0722 * own.b < 0.2 : false;
+    const dark = darkFace(f);
     for (const [segs, opacity] of dark ? [[g.minor, 0.22], [g.major, 0.5]] : [[g.minor, 0.2], [g.major, 0.45]]) {
       if (!segs.length) continue;
       const geo = new THREE.BufferGeometry();
@@ -4200,6 +4255,11 @@ function drawSketchGrid(f, step = null, around = null, reach = Infinity) {
 
 /** The label by the pointer: the way's angle from the face's x and what it snaps to, a rectangle's size, what is typed. */
 function sketchTipText(f, p) {
+  if (f.tool === 'edge') {
+    if (!p?.on) return '';
+    const d = offsetTyped();
+    return !d ? 'type the offset' : `offset ${metres(d)} m${pickLine(f, p) ? '' : ': off the face'}`;
+  }
   const typed = $('#z-sk-len')?.value.trim() ?? '';
   const from = f.at.at(-1);
   let text = '';
@@ -4239,6 +4299,28 @@ function drawSketchAim(p, ev = null) {
   if (!p || !f?.face) { invalidate(); return; }
   const pl = f.face.plane, from = f.at.at(-1);
   let pts = null, dashed = false;
+  if (f.tool === 'edge') {
+    if (!p.on) { invalidate(); return; }
+    const group = new THREE.Group();
+    group.position.copy(f.e.offset);
+    const add = (ring, closed, material) => {
+      const pairs = sketchPairs(ring, closed);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pairs.flatMap(([a, b]) => [...to3(pl, a), ...to3(pl, b)]), 3));
+      const m = new THREE.LineSegments(g, material);
+      if (material.isLineDashedMaterial) m.computeLineDistances();
+      m.renderOrder = 12;
+      group.add(m);
+    };
+    add(p.chain.points, p.chain.closed, new THREE.LineBasicMaterial({ color: 0xeb6834, depthTest: false, transparent: true, opacity: 1 }));
+    const line = pickLine(f, p);
+    const size = Math.sqrt(Math.max(f.face.area, 1e-4));
+    if (line) add(line.points, line.closed, new THREE.LineDashedMaterial({ color: darkFace(f) ? 0xffffff : ZONE_LINE, depthTest: false, transparent: true, opacity: 0.9, dashSize: size / 80, gapSize: size / 80 }));
+    overlay.add(group);
+    sketchAim = group;
+    invalidate();
+    return;
+  }
   if (f.tool === 'rect' && from) {
     const ring = rectangle(from, p.q, f.rectX);
     pts = ring.flatMap((q, i) => [q, ring[(i + 1) % 4]]);
@@ -4252,7 +4334,7 @@ function drawSketchAim(p, ev = null) {
   if (!pts) { invalidate(); return; }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pts.flatMap((q) => to3(pl, q)), 3));
-  const ink = { color: ZONE_LINE, depthTest: false, transparent: true, opacity: 0.85 };
+  const ink = { color: darkFace(f) ? 0xffffff : ZONE_LINE, depthTest: false, transparent: true, opacity: 0.85 };
   const size = Math.sqrt(Math.max(f.face.area, 1e-4));
   const m = new THREE.LineSegments(g, dashed ? new THREE.LineDashedMaterial({ ...ink, dashSize: size / 80, gapSize: size / 80 }) : new THREE.LineBasicMaterial(ink));
   if (dashed) m.computeLineDistances();
@@ -4314,19 +4396,22 @@ function renderSketchForm(form) {
       '<div class="ctl-row"><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
     return;
   }
-  const n = f.result.pieces.length, rect = f.tool === 'rect';
+  const n = f.result.pieces.length, rect = f.tool === 'rect', edge = f.tool === 'edge';
   const tool = (t, label) => `<button type="button" data-tool="${t}" aria-pressed="${f.tool === t}">${label}</button>`;
-  form.innerHTML = `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}</div>` +
-    `<label>${rect ? 'Size' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? '3 × 2' : 'm'}"` +
-    ` aria-label="${rect ? 'The rectangle\'s size in metres, as 3 × 2' : 'The next stretch\'s length in metres'}"></label></div>` +
+  form.innerHTML = `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}${tool('edge', 'Pick edge')}</div>` +
+    `<label>${rect ? 'Size' : edge ? 'Offset' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? '3 × 2' : 'm'}"` +
+    ` aria-label="${rect ? 'The rectangle\'s size in metres, as 3 × 2' : edge ? 'The offset from the edge picked, in metres' : 'The next stretch\'s length in metres'}"></label></div>` +
     `<p class="note">${rect
       ? 'Click a corner, then the one across; its sides run along the edge it starts on, else the face\'s axes. Or type its size (3 × 2), then Enter or click the way to go. '
-      : 'Click points; double-click or Enter ends a line, its first point again closes a shape. It snaps along or square to edges, lines and the face\'s axes (Shift: only those). Type a length, then Enter or click the way to go. '}` +
+      : edge
+        ? 'Type the offset, then click an edge of the face (a curve is taken whole) or a line drawn: a line along it that far into the face (from a line drawn: on the side clicked). '
+        : 'Click points; double-click or Enter ends a line, its first point again closes a shape. It snaps along or square to edges, lines and the face\'s axes (Shift: only those). Type a length, then Enter or click the way to go. '}` +
     'A line short of an edge is carried on to it (dashed). Backspace takes back a point; Esc drops the line, then the sketch.</p>' +
     `<div class="ctl-row"><label><input type="checkbox" id="z-sk-grid"${f.snapGrid ? ' checked' : ''}> Snap to the grid</label> <span class="note" id="z-sk-step">${f.step ? `grid ${f.step} m` : ''}</span></div>` +
     `<p class="note" id="z-sketch-n">${n > 1 ? `${n} pieces: each becomes a zone.` : 'Draw a line across the face, or a closed shape on it.'}</p>` +
     `<div class="ctl-row"><button type="button" class="ghost" data-za="finish"${n > 1 ? '' : ' disabled'}>Finish</button>` +
     '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+  if (edge) $('#z-sk-len').value = f.offsetText ?? '';
 }
 
 /** The lines or the face changed: the pieces again, drawn, the form. */
@@ -4449,6 +4534,7 @@ const sketchMode = {
     const f = zoneForm;
     if (f?.kind !== 'sketch') return;
     if (!f.face) { pickSketchFace(ev); return; }
+    if (f.tool === 'edge') { pickEdge(edgeAt(ev)); return; }
     const p = sketchPoint(ev);
     if (!p) return;
     if (placeTyped(p)) return;   // a length typed: the point at it, the way clicked
@@ -4471,6 +4557,11 @@ const sketchMode = {
       const s = onHandle ? null : surfaceAt(ev);
       measure?.preview(s?.anchor ?? null, s?.snapped);
       if (f.face) { f.aim = null; drawSketchAim(null); }
+    } else if (f.tool === 'edge') {
+      const p = edgeAt(ev);
+      f.aim = p;
+      measure?.preview(null);
+      drawSketchAim(p, ev);
     } else {
       const p = sketchPoint(ev), last = f.at.at(-1);
       f.aim = p;
@@ -4489,10 +4580,14 @@ const sketchMode = {
       const field = $('#z-sk-len');
       field.focus();
       field.value += ev.key;
-      if (f.aim) drawSketchAim(f.aim);
+      field.dispatchEvent(new Event('input', { bubbles: true }));   // the label, Pick edge's offset
       return true;
     }
-    if (ev.key === 'Enter') { if (f.tool === 'line') endSketchLine(); return true; }
+    if (ev.key === 'Enter') {
+      if (f.tool === 'line') endSketchLine();
+      else if (f.tool === 'edge') pickEdge(f.aim);
+      return true;
+    }
     if (ev.key === 'Backspace') {
       if (f.at.length) f.at.pop();
       else if (f.lines.length) f.lines.pop();
@@ -4546,7 +4641,7 @@ function setupZones() {
   });
   $('#z-sketch').addEventListener('click', () => {
     clickModes.end(sketchMode);
-    zoneForm = { kind: 'sketch', e: null, face: null, axes: null, lines: [], at: [], result: null, tool: 'line', rectX: null, snapGrid: false, step: null, ref: null, aim: null };
+    zoneForm = { kind: 'sketch', e: null, face: null, axes: null, lines: [], at: [], result: null, tool: 'line', rectX: null, offsetText: '', snapGrid: false, step: null, ref: null, aim: null };
     renderZoneForm();
     clickModes.start(sketchMode);
   });
@@ -4585,16 +4680,20 @@ function setupZones() {
     if (ev.target.id === 'z-sk-grid' && zoneForm?.kind === 'sketch') zoneForm.snapGrid = ev.target.checked;
   });
   $('#z-form').addEventListener('input', (ev) => {
-    if (ev.target.id === 'z-sk-len' && zoneForm?.kind === 'sketch' && zoneForm.aim) drawSketchAim(zoneForm.aim);
+    if (ev.target.id !== 'z-sk-len' || zoneForm?.kind !== 'sketch') return;
+    if (zoneForm.tool === 'edge') zoneForm.offsetText = ev.target.value;
+    if (zoneForm.aim) drawSketchAim(zoneForm.aim);
   });
   $('#z-form').addEventListener('keydown', (ev) => {
     if (ev.target.id !== 'z-sk-len' || zoneForm?.kind !== 'sketch') return;
     if (ev.key === 'Enter') {
       ev.preventDefault();
-      if (!placeTyped(zoneForm.aim)) zoneNote('Click the first point on the face, then type the length.', null, true);
+      if (zoneForm.tool === 'edge') { ev.target.blur(); if (zoneForm.aim?.on) pickEdge(zoneForm.aim); }
+      else if (!placeTyped(zoneForm.aim)) zoneNote('Click the first point on the face, then type the length.', null, true);
     } else if (ev.key === 'Escape') {
       ev.preventDefault();
       ev.target.value = '';
+      if (zoneForm.tool === 'edge') zoneForm.offsetText = '';
       ev.target.blur();
       drawSketchAim(zoneForm.aim);
     }
@@ -4604,6 +4703,7 @@ function setupZones() {
     if (t && zoneForm?.kind === 'sketch' && zoneForm.face) {
       zoneForm.tool = t.dataset.tool;
       zoneForm.at = [];
+      zoneForm.aim = null;
       sketchChanged();
       drawSketchAim(null);
     }
@@ -5511,6 +5611,10 @@ window.viewer = {
     lines: zoneForm.lines.map((l) => ({ points: l.points, closed: l.closed })), at: zoneForm.at,
     tool: zoneForm.tool, axes: zoneForm.axes, step: zoneForm.step, snapGrid: zoneForm.snapGrid,
     aim: zoneForm.aim ? { q: zoneForm.aim.q, snapped: zoneForm.aim.snapped, mark: zoneForm.aim.guide?.mark ?? null, kind: zoneForm.aim.guide?.kind ?? null } : null,
+    pick: zoneForm.tool === 'edge' && zoneForm.aim?.on ? {
+      kind: zoneForm.aim.on.kind, points: zoneForm.aim.chain.points.length, closed: zoneForm.aim.chain.closed, side: zoneForm.aim.side,
+      line: pickLine(zoneForm, zoneForm.aim)?.points ?? null,
+    } : null,
     tip: sketchTip && !sketchTip.hidden ? sketchTip.textContent : null,
     grid: sketchGrid?.group.children.reduce((n, m) => n + m.geometry.getAttribute('position').count / 2, 0) ?? 0,
     pieces: zoneForm.result?.pieces.map((x) => x.area) ?? [], extensions: zoneForm.result?.extensions ?? [],

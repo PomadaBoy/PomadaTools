@@ -989,3 +989,69 @@ test('+ Sketch: a rectangle by two corners along the face\'s axes, or its size t
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+test('+ Sketch: Pick edge, a line along an edge of the face at the offset typed, kept for the next; from a line drawn, on the side pointed at; off the face none', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-filter');
+  await page.fill('#f-search', '100221');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await frame(page, [slab]);
+  await sketchOn(page, 100221);
+  await page.click('#z-form [data-tool="edge"]');
+  assert.match(await page.textContent('#z-form'), /Offset/);
+  // the bottom edge under the pointer, picked whole; nothing typed yet
+  let k = await aim(page, [0, -4.95]);
+  assert.equal(k.pick.kind, 'edge');
+  assert.equal(k.pick.line, null);
+  assert.equal(k.tip, 'type the offset');
+  await draw(page, [0, -4.95]);
+  assert.match(await note(page), /Type the offset first/);
+  assert.equal((await sketch(page)).lines.length, 0);
+  // 2,5 typed from the model: the line 2.5 m in, Enter adds it, the offset kept for the next
+  await page.locator('#z-sk-len').blur();
+  await aim(page, [0, -4.95]);
+  await page.keyboard.type('2,5');
+  k = await sketch(page);
+  assert.equal(k.tip, 'offset 2.500 m');
+  const ends = (pts) => [pts[0], pts.at(-1)].sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  ends(k.pick.line).forEach((q, i) => nearPt(q, [[-5, -2.5], [5, -2.5]][i], 1e-4, 'along the bottom edge'));
+  await page.keyboard.press('Enter');
+  k = await sketch(page);
+  assert.equal(k.lines.length, 1);
+  for (const [got, want] of k.pieces.map((a, i) => [a, [25, 75][i]])) about(got, want, 1e-3, 'piece');
+  assert.equal(await page.inputValue('#z-sk-len'), '2,5', 'kept');
+  // a click on the left edge: its line too
+  await draw(page, [-4.95, 3]);
+  k = await sketch(page);
+  assert.equal(k.lines.length, 2);
+  ends(k.lines[1].points).forEach((q, i) => nearPt(q, [[-2.5, -5], [-2.5, 5]][i], 1e-4, 'along the left edge'));
+  for (const [got, want] of k.pieces.map((a, i) => [a, [6.25, 18.75, 18.75, 56.25][i]])) about(got, want, 1e-3, 'piece');
+  // the line drawn at -2.5, 1 m to the side pointed at: above, then below; Esc in the field clears it, one digit typed from the model is the offset
+  await page.locator('#z-sk-len').focus();
+  await page.locator('#z-sk-len').press('Escape');
+  assert.equal(await page.inputValue('#z-sk-len'), '');
+  await aim(page, [2, -2.4]);
+  await page.keyboard.type('1');
+  k = await aim(page, [2, -2.4]);
+  assert.equal(k.tip, 'offset 1.000 m');
+  assert.equal(k.pick.kind, 'line');
+  for (const q of k.pick.line) about(q[1], -1.5, 1e-4, 'above');
+  await draw(page, [2, -2.4]);
+  await draw(page, [2, -2.6]);
+  k = await sketch(page);
+  assert.equal(k.lines.length, 4);
+  for (const q of k.lines[3].points) about(q[1], -3.5, 1e-4, 'below');
+  // so far in it is off the face: a note, nothing added
+  await page.fill('#z-sk-len', '20');
+  k = await aim(page, [0, -4.95]);
+  assert.equal(k.tip, 'offset 20.000 m: off the face');
+  await draw(page, [0, -4.95]);
+  assert.match(await note(page), /off the face/);
+  assert.equal((await sketch(page)).lines.length, 4);
+  await page.click('#z-form [data-za="finish"]');
+  assert.equal((await zones(page)).zones.length, 8, 'four bands, either side of the line at -2.5');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

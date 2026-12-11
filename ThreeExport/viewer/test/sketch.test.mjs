@@ -1,11 +1,13 @@
 // Sketches (src/sketch.js): the clicked face of an Element, lines drawn on it carried on to its
 // edges, the pieces they make, and those pieces as endless prisms that cut the Element exactly;
-// the aids for drawing: the face's axes, its grid, a direction snapped, a rectangle.
+// the aids for drawing: the face's axes, its grid, a direction snapped, a rectangle, an edge
+// picked whole and moved into the face.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
+  edgeChain, offsetLine, trimToFace,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -441,4 +443,53 @@ test('where a guide meets a segment or leaves the face; a rectangle along given 
   // a rectangle drawn inside a face is a piece of it, with the rest around
   const out = sketchPieces(faceFrom(square(0, 0, 10, 6)), [{ points: rectangle([2, 2], [5, 4], [1, 0]), closed: true }]);
   assert.deepEqual(areas(out), [6, 54]);
+});
+
+test('an edge picked whole: a curve\'s chords joined end to end, stopped at a corner; a round hole all the way round', () => {
+  const R = 10, arc = [];
+  for (let i = 0; i <= 40; i++) { const a = (Math.PI / 2) * (i / 40); arc.push([R * Math.cos(a), R * Math.sin(a)]); }
+  const f = ringFace([[0, 0], ...arc]);   // (0, 0), (10, 0), the arc round to (0, 10)
+  let c = edgeChain(f, 0);
+  assert.deepEqual(c, { points: [[0, 0], [10, 0]], closed: false }, 'a straight edge alone');
+  c = edgeChain(f, 17);
+  assert.equal(c.closed, false);
+  assert.equal(c.points.length, 41, 'the whole arc');
+  nearPt(c.points[0], [10, 0], 1e-12);
+  nearPt(c.points.at(-1), [0, 10], 1e-12);
+  // a round hole (its edges clockwise, the face on their left)
+  const hole = [];
+  for (let i = 0; i < 24; i++) { const a = -(2 * Math.PI * i) / 24; hole.push([20 + 2 * Math.cos(a), 5 + 2 * Math.sin(a)]); }
+  const g = ringFace(square(0, 0, 40, 10), [hole]);
+  c = edgeChain(g, 4 + 7);
+  assert.equal(c.closed, true);
+  assert.equal(c.points.length, 24);
+  // a bend of 30° is a corner
+  const bent = ringFace([[0, 0], [10, 0], turn([10, 0], 30).map((x, i) => x + [10, 0][i]), [0, 10]]);
+  assert.equal(edgeChain(bent, 0).points.length, 2);
+});
+
+test('a line moved square to itself: left for more than 0, right for less, each corner where its stretches meet', () => {
+  assert.deepEqual(offsetLine([[0, 0], [10, 0]], 2), [[0, 2], [10, 2]]);
+  const L = offsetLine([[0, 0], [10, 0], [10, 10]], 1);
+  [[0, 1], [9, 1], [9, 10]].forEach((q, i) => nearPt(L[i], q, 1e-12));
+  const R = offsetLine([[0, 0], [10, 0], [10, 10]], -1);
+  [[0, -1], [11, -1], [11, 10]].forEach((q, i) => nearPt(R[i], q, 1e-12));
+  const sq = offsetLine(square(0, 0, 10, 10), 1, true);
+  [[1, 1], [9, 1], [9, 9], [1, 9]].forEach((q, i) => nearPt(sq[i], q, 1e-12));
+  // an arc's chords moved 2 in: every chord 2 from its own, the corners on a circle 2 / cos(half a turn) in
+  const arc = [];
+  for (let i = 0; i <= 20; i++) { const a = (Math.PI / 2) * (i / 20); arc.push([10 * Math.cos(a), 10 * Math.sin(a)]); }
+  const inner = offsetLine(arc, 2);
+  const half = Math.PI / 80;
+  for (const q of inner.slice(1, -1)) near(Math.hypot(...q), 10 - 2 / Math.cos(half), 1e-9);
+});
+
+test('a line kept to the face: its ends off the face taken back to the edge; one off the face is none', () => {
+  const f = faceFrom(square(0, 0, 10, 6));
+  assert.deepEqual(trimToFace(f, [[-2, 3], [12, 3]]), [[0, 3], [10, 3]]);
+  assert.deepEqual(trimToFace(f, [[2, 3], [12, 3]]), [[2, 3], [10, 3]]);
+  assert.deepEqual(trimToFace(f, [[2, 3], [5, 3]]), [[2, 3], [5, 3]]);
+  const bent = trimToFace(f, [[-2, 1], [2, 1], [2, 9]]);
+  [[0, 1], [2, 1], [2, 6]].forEach((q, i) => nearPt(bent[i], q, 1e-12));
+  assert.equal(trimToFace(f, [[-5, -5], [-1, -1]]), null);
 });

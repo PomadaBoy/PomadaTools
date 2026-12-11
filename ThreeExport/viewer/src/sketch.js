@@ -600,6 +600,83 @@ export function rayOut(face, p, d) {
   return rayHit(p, d, face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]));
 }
 
+/** A curve's chords turn less than this (radians) at each corner (a circle in 16 turns 22.5°): a sharper turn ends an edge picked whole. */
+const SMOOTH = 25 * ANGLE;
+
+/**
+ * The face's edge through its edge i, taken whole as Revit's Pick Lines takes a curved edge: the
+ * edges joined to it end to end while each turns less than SMOOTH from the one before.
+ * { points: [[x, y], ...] in the edges' own way (the face on the left), closed: true when it
+ * goes all the way round (a round hole) }.
+ */
+export function edgeChain(face, i, smooth = SMOOTH) {
+  const E = face.edges;
+  const at = (k, end) => (end ? [E[k][2], E[k][3]] : [E[k][0], E[k][1]]);
+  const way = (k) => Math.atan2(E[k][3] - E[k][1], E[k][2] - E[k][0]);
+  const turnOf = (a, b) => { let t = Math.abs(b - a) % (2 * Math.PI); return t > Math.PI ? 2 * Math.PI - t : t; };
+  const used = new Set([i]);
+  const after = (k) => E.findIndex((_, j) => !used.has(j) && dist2(at(j, false), at(k, true)) <= CRACK && turnOf(way(k), way(j)) < smooth);
+  const before = (k) => E.findIndex((_, j) => !used.has(j) && dist2(at(j, true), at(k, false)) <= CRACK && turnOf(way(j), way(k)) < smooth);
+  const chain = [i];
+  for (let k = after(i); k >= 0; k = after(k)) { used.add(k); chain.push(k); }
+  for (let k = before(i); k >= 0; k = before(k)) { used.add(k); chain.unshift(k); }
+  const points = [at(chain[0], false), ...chain.map((k) => at(k, true))];
+  const closed = chain.length > 2 && dist2(points[0], points.at(-1)) <= CRACK && turnOf(way(chain.at(-1)), way(chain[0])) < smooth;
+  if (closed) points.pop();
+  return { points, closed };
+}
+
+/**
+ * A line moved square to itself by d: to its left (as it runs) for d > 0, to its right for d < 0.
+ * Each corner goes to where its two stretches, moved, meet (a closed line's first and last too).
+ */
+export function offsetLine(points, d, closed = false) {
+  const n = points.length;
+  const normal = (a, b) => { const dx = b[0] - a[0], dy = b[1] - a[1], l = Math.hypot(dx, dy); return l > 0 ? [-dy / l, dx / l] : null; };
+  const stretches = [];
+  for (let k = 0; k + 1 < n || (closed && k < n); k++) stretches.push(normal(points[k], points[(k + 1) % n]));
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    const nb = closed ? stretches[(k - 1 + n) % n] : stretches[k - 1];
+    const na = stretches[k] ?? null;
+    const m1 = nb ?? na, m2 = na ?? nb;
+    if (!m1) { out.push([...points[k]]); continue; }
+    // the corner moved along the bisector, so that both stretches move by d (a miter)
+    const bx = m1[0] + m2[0], by = m1[1] + m2[1], bl = Math.hypot(bx, by);
+    const cos = bl / 2;
+    const s = bl > 1e-9 && cos > 0.1 ? d / cos : d;
+    const dir = bl > 1e-9 ? [bx / bl, by / bl] : m1;
+    out.push([points[k][0] + s * dir[0], points[k][1] + s * dir[1]]);
+  }
+  return out;
+}
+
+/** An open line kept to the face: an end outside it taken back along the line to where it first comes onto the face. null when none of it is on the face. */
+export function trimToFace(face, points) {
+  const segs = face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]);
+  const cutEnd = (pts) => {
+    // from the first point on: the first crossing of the outline, when the first point is off the face
+    if (inFace(face, pts[0], 1e-6)) return pts;
+    for (let k = 0; k + 1 < pts.length; k++) {
+      const a = pts[k], b = pts[k + 1], d = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(...d);
+      if (!(l > 0)) continue;
+      let best = Infinity;
+      for (const [p, q] of segs) {
+        const h = lineHit(a, [d[0] / l, d[1] / l], p, q);
+        if (!h) continue;
+        const t = ((h[0] - a[0]) * d[0] + (h[1] - a[1]) * d[1]) / (l * l);
+        if (t >= -1e-9 && t <= 1 + 1e-9 && t < best) best = t;
+      }
+      if (best < Infinity) return [[a[0] + best * d[0], a[1] + best * d[1]], ...pts.slice(k + 1)];
+    }
+    return null;
+  };
+  const head = cutEnd(points);
+  if (!head) return null;
+  const both = cutEnd([...head].reverse());
+  return both && both.length >= 2 ? both.reverse() : null;
+}
+
 /** The rectangle with a corner at a and the one across from it at b, its sides along x ([dx, dy] unit) and square to it: 4 corners, anticlockwise. */
 export function rectangle(a, b, x) {
   const y = [-x[1], x[0]];
