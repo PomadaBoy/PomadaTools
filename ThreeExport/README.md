@@ -258,12 +258,17 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   lines across, short ends carried on to the edge or to another line, a point within 2 mm met as
   it is, closed shapes (a piece with a hole), lines that divide nothing; a face's own hole kept in
   the piece around it; convex parts tiling an L and a ring; a slab and a wall end cut straight
-  through, the Parts each their piece times the thickness.
+  through, the Parts each their piece times the thickness; cut only where the pieces' edges
+  cross (the same Parts as cell by cell), a slab 1 cm wider at its foot not shaved and 20 cm
+  wider kept apart, a big face with a curved edge bent in (hundreds of cells) cut in moments.
 - `viewer/test/split.test.mjs`: the cut behind Zones and Parts (`src/split.js`): boxes, an L
   cut along its step, a ring (a cut face with a hole), a turned smooth cylinder; planes through
   vertices and along faces (no slivers); cracks and T-junctions under 2 mm as in Revit's
   triangles; mirrored instances; clip by a box; divide by Zones in order, the rest one piece,
-  tiny pieces to their neighbour; closed pieces whose volumes add up to the whole.
+  tiny pieces to their neighbour; closed pieces whose volumes add up to the whole; walls (a
+  sketch piece's edges) crossing a solid only where they are, cutting along their plane until
+  none crosses, a wedge under 3 cm past one not cut off, an edge two pieces share taken once, a
+  piece's Zone told by a point clear of every wall.
 - `viewer/test/parts.test.mjs` (Playwright): Zones and Parts in the page (`src/partscene.js`):
   + Heights cutting the Elements it crosses into Parts whose shares add up, whole Elements
   counted; Show Parts / Original / Both; a Part clicked, inspected (its Zone, numbers marked
@@ -400,7 +405,8 @@ in plan (`[x, z]`) and `from`, `to` (metres along it, `null` for an open end), o
 piece: `plane` (`origin`, and `u`, `v` unit and square, the face's normal `u × v`), `outline`
 (`[[x, y], ...]` on that plane, anticlockwise), `holes` (shapes drawn inside it, clockwise),
 `area` (m², on the face) and `sketch` (its drawing's name, `"Sketch 1"`); it cuts as an endless
-prism square to the plane. `only` is the
+prism square to the plane, along its edges (an Element reaching less than 3 cm past an edge is
+not cut there: such wedges are where Revit drew a curve's chords differently on two faces). `only` is the
 Element keys it divides, or `null` for every Element it crosses. The Parts are not saved: the page
 cuts the Elements again when it opens. A Part is named by its Element key and its Zone,
 `<Element key>~z3` (the rest of the Element: `<Element key>~`), so views can hide or isolate it;

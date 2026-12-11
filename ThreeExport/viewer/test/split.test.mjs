@@ -2,12 +2,12 @@
 // faces closed again, so every piece is a closed solid and the volumes add up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solidOf, splitByPlane, clip, divide, volume, area, isClosed, renderable, renderGroups, plane } from '../src/split.js';
+import { solidOf, splitByPlane, clip, divide, volume, area, isClosed, renderable, renderGroups, plane, crosses, cutByWalls, uniqueWalls, pointClear, CRACK, SLIVER } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
 
-/** A box from lo to hi as a mesh with its own vertices per face, as exports write them (normals per face). */
-function box(lo, hi) {
+/** A box from lo to hi as a mesh with its own vertices per face, as exports write them (normals per face); foot: its +x side that much further out at the bottom (y0). */
+function box(lo, hi, foot = 0) {
   const [x0, y0, z0] = lo, [x1, y1, z1] = hi;
   const faces = [
     [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]], // +x
@@ -20,7 +20,7 @@ function box(lo, hi) {
   const positions = [], index = [];
   for (const f of faces) {
     const b = positions.length / 3;
-    for (const p of f) positions.push(...p);
+    for (const p of f) positions.push(p[0] === x1 && p[1] === y0 ? x1 + foot : p[0], p[1], p[2]);
     index.push(b, b + 1, b + 2, b, b + 2, b + 3);
   }
   return { positions: new Float32Array(positions), index: new Uint32Array(index) };
@@ -213,6 +213,67 @@ test('divide: Zones in order, the first one wins where they overlap, the rest is
   // a Zone that only grazes it, 5 µm deep: no Part of its own
   const g = divide(s, [{ cells: [[plane([-1, 0, 0], [9.999995, 0, 0])]] }]);
   assert.deepEqual(g, { whole: -1 });
+});
+
+// ---------- walls ----------
+/** A wall square to x at x, from z = ta to tb, endless in y. */
+const wallX = (x, ta, tb) => ({ n: [1, 0, 0], d: x, w: [0, 0, 1], ta, tb });
+
+test('a wall crosses a solid only where it is: not past its ends, not along its side; endless, anywhere', () => {
+  const s = one(box([0, 0, 0], [4, 1, 2]));
+  assert.equal(crosses(s, wallX(2, 0.5, 1.5)), true);
+  assert.equal(crosses(s, wallX(2, -3, 0.1)), true, 'a little way in');
+  assert.equal(crosses(s, wallX(2, 3, 5)), false, 'past its end');
+  assert.equal(crosses(s, wallX(2, -3, 0)), false, 'up to its end');
+  assert.equal(crosses(s, wallX(4, 0, 2)), false, 'along its side');
+  assert.equal(crosses(s, wallX(5, 0, 2)), false, 'beside it');
+  assert.equal(crosses(s, { n: [1, 0, 0], d: 2 }), true, 'endless');
+  assert.equal(crosses(s, { n: [1, 0, 0], d: 4 }), false);
+});
+
+test('cut by walls: along the whole plane of each wall that crosses, until none does; every piece closed', () => {
+  const s = one(box([0, 0, 0], [4, 1, 2]));
+  // x = 2 cuts it through, past its stretch; x = 4 runs along its side, x = 1 past its end; x = 3 cuts the half beyond x = 2
+  const pieces = cutByWalls(s, [wallX(2, 0.5, 1.5), wallX(4, 0, 2), wallX(1, 5, 6), wallX(3, -1, 0.2)]);
+  assert.deepEqual(pieces.map((x) => volume(x)).map((v) => +v.toFixed(9)).sort(), [2, 2, 4]);
+  assert.ok(pieces.every((x) => isClosed(x)));
+  assert.equal(cutByWalls(s, []).length, 1);
+});
+
+test('a wedge thinner than SLIVER past a wall is not cut off; a thicker one is', () => {
+  for (const [foot, cut] of [[0.01, false], [0.1, true]]) {
+    const s = one(box([0, 0, 0], [4, 1, 2], foot));
+    const w = wallX(4, 0, 2);
+    assert.equal(crosses(s, w, CRACK), true, `${foot} m: past the wall`);
+    assert.equal(crosses(s, w, CRACK, SLIVER), cut, `${foot} m`);
+    const pieces = cutByWalls(s, [w], CRACK, SLIVER);
+    assert.equal(pieces.length, cut ? 2 : 1);
+    assert.ok(pieces.every((x) => isClosed(x)));
+  }
+});
+
+test('walls once each, the longest first: an edge two pieces share is one wall', () => {
+  const a = wallX(2, 0, 1), b = { n: [-1, 0, 0], d: -2, w: [0, 0, -1], ta: -1, tb: 0 };   // the same edge, from the other piece
+  const u = uniqueWalls([wallX(1, 0, 0.5), a, b, { n: [0, 1, 0], d: 3 }]);
+  assert.equal(u.length, 3);
+  assert.deepEqual(u[0], { n: [0, 1, 0], d: 3 });
+  assert.equal(u[1].tb - u[1].ta, 1);
+});
+
+test('a point to tell a piece\'s Zone by: on it, clear of every wall; for a sliver, the clearest there is', () => {
+  const s = one(box([0, 0, 0], [4, 1, 2]));
+  const walls = [wallX(4, 0, 2), wallX(0, 0, 2), { n: [0, 0, 1], d: 2, w: [1, 0, 0], ta: 0, tb: 4 }];
+  const q = pointClear(s, walls, 0.03);
+  assert.ok(q[0] > 0.03 && q[0] < 3.97 && q[2] < 1.97, `${q}`);
+  // on its surface
+  assert.ok([q[0] - 0, 4 - q[0], q[1], 1 - q[1], q[2], 2 - q[2]].some((x) => Math.abs(x) < 1e-9));
+  // a sliver 1 mm thick between walls 1 mm apart: still a point of it
+  const t = one(box([0, 0, 0], [0.001, 1, 2]));
+  const r = pointClear(t, [wallX(0, 0, 2), wallX(0.001, 0, 2)], 0.03);
+  assert.ok(r[0] >= 0 && r[0] <= 0.001 && r[1] >= 0 && r[1] <= 1);
+  // a tall thin block a hair (1 cm) past a wall goes where the rest of it is, though its biggest face is past the wall
+  const u = one(box([0, 0, 0], [0.5, 3, 2]));
+  assert.deepEqual(divide(u, [{ cells: [[{ n: [1, 0, 0], d: 0.49 }]], walls: [wallX(0.49, -10, 10)] }]), { whole: 0 });
 });
 
 /** A unit box as Revit writes some: the top face has a corner on the middle of an edge of the

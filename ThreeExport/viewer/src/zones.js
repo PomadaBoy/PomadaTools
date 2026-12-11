@@ -14,7 +14,7 @@
 // of Element keys (its own Elements). The cut itself is split.js; this is the list, which
 // Zones each Element needs, and what a Part carries. Pure: testable in Node.
 import { ON_PLANE } from './split.js';
-import { prismCells, pieceArea } from './sketch.js';
+import { prismCells, prismWalls, pieceArea } from './sketch.js';
 
 export const SHOW_MODES = ['parts', 'original', 'both'];
 export const SHOW_LABELS = { parts: 'Show Parts', original: 'Show Original', both: 'Show Both' };
@@ -49,6 +49,11 @@ export function zoneCells(z) {
   }
   if (z.kind === 'sketch') return prismCells(z.plane, z.outline, z.holes);
   return [];
+}
+
+/** A Zone's walls (split.js cutByWalls), Scene coordinates: a sketch's piece's edges; null for the other kinds. */
+export function zoneWalls(z) {
+  return z.kind === 'sketch' ? prismWalls(z.plane, z.outline, z.holes) : null;
 }
 
 /**

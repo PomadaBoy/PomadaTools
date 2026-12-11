@@ -2,7 +2,7 @@
 // needs, the list kept with one Undo per change and saved, and what a Part carries.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Zones, zoneCells, boxAgainst, zonesFor, splitAlong, partData, partKey } from '../src/zones.js';
+import { Zones, zoneCells, zoneWalls, boxAgainst, zonesFor, splitAlong, partData, partKey } from '../src/zones.js';
 import { solidOf, divide, volume } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -91,6 +91,11 @@ test('a sketch\'s piece as a Zone: an endless prism square to its face, kept as 
   assert.ok(inside(cells, [5, 2.5, -1.9]));
   assert.ok(!inside(cells, [5, 1.5, -1]), 'not in the shape drawn inside it');
   assert.ok(!inside(cells, [5, 0.5, 1]) && !inside(cells, [5, 3.5, -1]));
+  // it cuts by its edges: a wall for each, the hole's too; the other kinds have none
+  const walls = zoneWalls(piece);
+  assert.equal(walls.length, 8);
+  assert.deepEqual(walls[0].n.map((x) => Math.round(x * 1e9) / 1e9 + 0), [0, -1, 0], 'its bottom edge, facing down');
+  assert.equal(zoneWalls({ kind: 'heights', from: 0, to: 1 }), null);
   const zones = new Zones();
   assert.equal(zones.nextSketch(), 'Sketch 1');
   const a = zones.add([piece, { ...piece, outline: [[0.5, 1], [1.5, 1], [1.5, 2], [0.5, 2]], holes: [], area: 1 }]);

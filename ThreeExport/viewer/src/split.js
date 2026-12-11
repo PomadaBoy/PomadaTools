@@ -12,7 +12,8 @@
 //   src  Uint16Array, which of the meshes the solid was made of each triangle came from
 //        (CUT_SRC for a cut face): a Part keeps its Element's materials
 // A plane is { n: unit normal, d }; its "below" side is where n·p < d. A cell (a convex piece of
-// space) is a list of planes, inside below all of them. A Zone is { cells }, the cells' union.
+// space) is a list of planes, inside below all of them. A Zone is { cells }, the cells' union
+// (and its walls, when it has them: see cutByWalls).
 // Pure: testable in Node.
 import { ShapeUtils, Vector2 } from 'three';
 
@@ -519,6 +520,161 @@ export function clip(s, cell, eps = ON_PLANE) {
   return { inside, outside };
 }
 
+// ---------- cutting by walls ----------
+// A wall is a plane { n, d } kept to a stretch of it: ta < w·p < tb along w (a unit vector in
+// the plane), endless the third way. A sketch's piece is bounded by walls, one for each edge of
+// its outline. Cutting a solid only where a wall crosses it keeps the pieces few: a piece's
+// convex cells, clipped one by one, slice what is left of the solid along every cell's planes,
+// and on a big face with hundreds of cells the pieces multiply past what a page can hold.
+// A wall with no w ({ n, d }) is endless both ways.
+
+/**
+ * Whether the solid lies on both sides of the wall where the wall is: then it must be cut there.
+ * With sliver > 0, only when it reaches more than that past the wall both ways: a wall along the
+ * Element's own side (a sketch drawn to the face's edge) meets it a few millimetres off where
+ * Revit drew the edge's curve with other chords on the side than on the face, and would shave
+ * thin wedges off it.
+ */
+export function crosses(s, wall, eps = ON_PLANE, sliver = 0) {
+  const { p, t } = s;
+  const nv = p.length / 3, [nx, ny, nz] = wall.n, w = wall.w ?? null;
+  const dist = new Float64Array(nv);
+  let below = false, above = false;
+  for (let i = 0; i < nv; i++) {
+    let v = nx * p[3 * i] + ny * p[3 * i + 1] + nz * p[3 * i + 2] - wall.d;
+    if (Math.abs(v) <= eps) v = 0;
+    dist[i] = v;
+    if (v < 0) below = true; else if (v > 0) above = true;
+  }
+  if (!below || !above) return false;
+  if (!w && !(sliver > 0)) return true;
+  // where the solid's section by the plane is along w: the stretches of the triangles crossing it
+  const lo = w ? wall.ta + eps : -Infinity, hi = w ? wall.tb - eps : Infinity;
+  const along = w ? (i) => w[0] * p[3 * i] + w[1] * p[3 * i + 1] + w[2] * p[3 * i + 2] : () => 0;
+  let neg = 0, pos = 0;
+  for (let k = 0; k < t.length; k += 3) {
+    const a = t[k], b = t[k + 1], c = t[k + 2];
+    const da = dist[a], db = dist[b], dc = dist[c];
+    if (!((da < 0 || db < 0 || dc < 0) && (da > 0 || db > 0 || dc > 0))) continue;
+    let min = Infinity, max = -Infinity;
+    const at = (x) => { if (x < min) min = x; if (x > max) max = x; };
+    for (const [u, du, v, dv] of [[a, da, b, db], [b, db, c, dc], [c, dc, a, da]]) {
+      if (du === 0) at(along(u));
+      else if ((du < 0 && dv > 0) || (du > 0 && dv < 0)) { const f = du / (du - dv); at(along(u) + f * (along(v) - along(u))); }
+    }
+    if (!(max > lo && min < hi)) continue;
+    neg = Math.min(neg, da, db, dc);
+    pos = Math.max(pos, da, db, dc);
+    if (-neg > sliver && pos > sliver) return true;
+  }
+  return false;
+}
+
+/** Whether a box ({ min, max }) could be crossed by the wall: false when it lies wholly to one side of it or past its ends. */
+function nearBox(box, wall, eps) {
+  const ext = (v, d) => {
+    let lo = -d, hi = -d;
+    for (let i = 0; i < 3; i++) { const a = v[i] * box.min[i], b = v[i] * box.max[i]; lo += Math.min(a, b); hi += Math.max(a, b); }
+    return [lo, hi];
+  };
+  const [lo, hi] = ext(wall.n, wall.d);
+  if (lo >= -eps || hi <= eps) return false;
+  if (!wall.w) return true;
+  const [a, b] = ext(wall.w, 0);
+  return b > wall.ta + eps && a < wall.tb - eps;
+}
+
+function boxOf(s) {
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  const { p } = s;
+  for (let i = 0; i < p.length; i += 3) for (let j = 0; j < 3; j++) { if (p[i + j] < min[j]) min[j] = p[i + j]; if (p[i + j] > max[j]) max[j] = p[i + j]; }
+  return { min, max };
+}
+
+/**
+ * The solid cut where the walls cross it, until none does: its pieces, each wholly on one side
+ * of every wall where the wall is. A wall that crosses a piece cuts it along its whole plane.
+ * divide cuts with eps = CRACK and sliver = SLIVER: a cut through a wedge thinner than a
+ * crack could not close it again.
+ */
+export function cutByWalls(s, walls, eps = ON_PLANE, sliver = 0) {
+  const out = [], todo = [[s, walls]];
+  while (todo.length) {
+    const [x, list] = todo.pop();
+    const box = boxOf(x);
+    const left = list.filter((wall) => nearBox(box, wall, eps));
+    const k = left.findIndex((wall) => crosses(x, wall, eps, sliver));
+    if (k < 0) { out.push(x); continue; }
+    // the walls before it do not cross this piece, so they cross neither half of it
+    const rest = left.slice(k + 1);
+    const { below, above } = splitByPlane(x, left[k], eps);
+    if (below) todo.push([below, rest]);
+    if (above) todo.push([above, rest]);
+  }
+  return out;
+}
+
+/** Walls once each (a wall between two pieces is both pieces' edge), longest first. */
+export function uniqueWalls(walls) {
+  const seen = new Map();
+  const r9 = (x) => Math.round(x * 1e9);
+  for (const wall of walls) {
+    let { n, d, w = null, ta = -Infinity, tb = Infinity } = wall;
+    const k = Math.abs(n[0]) > 1e-12 ? 0 : Math.abs(n[1]) > 1e-12 ? 1 : 2;
+    if (n[k] < 0) {
+      n = n.map((x) => -x); d = -d;
+      if (w) { w = w.map((x) => -x); [ta, tb] = [-tb, -ta]; }
+    }
+    const key = [...n, d, ...(w ?? []), ta, tb].map((x) => (Number.isFinite(x) ? r9(x) : x)).join(',');
+    if (!seen.has(key)) seen.set(key, w ? { n, d, w, ta, tb } : { n, d });
+  }
+  const length = (x) => (x.w ? x.tb - x.ta : Infinity);
+  return [...seen.values()].sort((a, b) => length(b) - length(a));
+}
+
+/**
+ * A point of the solid's surface clear of every wall by more than margin (where the wall is): the
+ * middle of its biggest triangle that has one, else of the one furthest from them. The solid
+ * crosses no wall (by more than a sliver), so where that point is, the solid is.
+ */
+export function pointClear(s, walls, margin = CRACK) {
+  const { p, t } = s;
+  const order = [];
+  for (let k = 0; k < t.length; k += 3) {
+    const a = 3 * t[k], b = 3 * t[k + 1], c = 3 * t[k + 2];
+    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2];
+    const vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    const cx = uy * vz - uz * vy, cy = uz * vx - ux * vz, cz = ux * vy - uy * vx;
+    order.push([cx * cx + cy * cy + cz * cz, k]);
+  }
+  if (!order.length) return [p[0], p[1], p[2]];
+  order.sort((x, y) => y[0] - x[0]);
+  const middle = (k) => [0, 1, 2].map((j) => (p[3 * t[k] + j] + p[3 * t[k + 1] + j] + p[3 * t[k + 2] + j]) / 3);
+  // how far q is from the nearest wall, where it is
+  const clearance = (q) => {
+    let least = Infinity;
+    for (const { n, d, w, ta, tb } of walls) {
+      const off = Math.abs(n[0] * q[0] + n[1] * q[1] + n[2] * q[2] - d);
+      const at = w ? w[0] * q[0] + w[1] * q[1] + w[2] * q[2] : 0;
+      const past = w ? Math.max(ta - at, at - tb, 0) : 0;
+      least = Math.min(least, Math.hypot(off, past));
+    }
+    return least;
+  };
+  let best = null, most = -1;
+  for (const [a2, k] of order.slice(0, 256)) {
+    if (!(a2 > 0)) break;
+    const q = middle(k), c = clearance(q);
+    if (c > margin) return q;
+    if (c > most) { most = c; best = q; }
+  }
+  return best ?? middle(order[0][1]);
+}
+/** A wedge thinner than this (metres) past a wall is not cut off: it goes with the rest of its piece. */
+export const SLIVER = 0.03;
+
+const inCells = (cells, q, eps) => cells.some((cell) => cell.every(({ n, d }) => n[0] * q[0] + n[1] * q[1] + n[2] * q[2] <= d + eps));
+
 /**
  * An Element's solid divided by Zones, in their order (the first wins where they overlap):
  *   { whole: i }   not cut: wholly in Zone i, or in none (-1)
@@ -526,7 +682,8 @@ export function clip(s, cell, eps = ON_PLANE) {
  *                  volume measured from the Element's first vertex, so the Parts add up to
  *                  volume(s) exactly; null when the Element is not closed
  * A piece smaller than TINY_SHARE of the whole goes to the biggest Part. For a solid that is
- * not closed, sizes are compared by surface area.
+ * not closed, sizes are compared by surface area. A Zone is { cells }, or { cells, walls } when
+ * its edges are walls (a sketch's piece): it is then cut only where its walls cross the solid.
  */
 export function divide(s, zones, eps = ON_PLANE) {
   const closed = isClosed(s);
@@ -534,17 +691,38 @@ export function divide(s, zones, eps = ON_PLANE) {
   const size = (x) => (closed ? volume(x, from) : area(x, { cut: false }));
   let rest = [s];
   const got = zones.map(() => []);
-  zones.forEach((z, zi) => {
-    for (const cell of z.cells) {
-      const next = [];
-      for (const piece of rest) {
-        const { inside, outside } = clip(piece, cell, eps);
-        if (inside) got[zi].push(inside);
-        next.push(...outside);
+  for (let zi = 0; zi < zones.length;) {
+    if (!zones[zi].walls) {
+      // cells clipped one by one; what is outside goes on to the next
+      for (const cell of zones[zi].cells) {
+        const next = [];
+        for (const piece of rest) {
+          const { inside, outside } = clip(piece, cell, eps);
+          if (inside) got[zi].push(inside);
+          next.push(...outside);
+        }
+        rest = next;
       }
-      rest = next;
+      zi++;
+      continue;
     }
-  });
+    // Zones with walls side by side (a sketch's pieces): cut where their walls cross, then each
+    // piece to the first of them it lies in
+    let zj = zi;
+    while (zj < zones.length && zones[zj].walls) zj++;
+    const walls = uniqueWalls(zones.slice(zi, zj).flatMap((z) => z.walls));
+    const next = [];
+    for (const piece of rest) {
+      for (const x of cutByWalls(piece, walls, Math.max(eps, CRACK), SLIVER)) {
+        const q = pointClear(x, walls, SLIVER);
+        let k = zi;
+        while (k < zj && !inCells(zones[k].cells, q, eps)) k++;
+        if (k < zj) got[k].push(x); else next.push(x);
+      }
+    }
+    rest = next;
+    zi = zj;
+  }
   const groups = got.map((pieces, zone) => ({ zone, pieces })).filter((g) => g.pieces.length);
   if (rest.length) groups.push({ zone: -1, pieces: rest });
   for (const g of groups) g.size = g.pieces.reduce((n, x) => n + size(x), 0);

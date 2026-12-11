@@ -14,7 +14,7 @@
 // or null, and e.d.zone that Zone's name (what Filter, Colour by and Quantities read).
 import * as THREE from 'three';
 import { solidOf, divide, volume, area, renderGroups } from './split.js';
-import { zoneCells, zonesFor, partData, partKey, NO_ZONE } from './zones.js';
+import { zoneCells, zoneWalls, zonesFor, partData, partKey, NO_ZONE } from './zones.js';
 
 const _t = new THREE.Matrix4();
 
@@ -62,7 +62,7 @@ export class Parts {
    */
   async update(list, elements, { pause = null, progress = null } = {}) {
     const zones = list.map((z) => ({
-      id: z.id, name: z.name, cells: zoneCells(z), only: z.only ? new Set(z.only) : null,
+      id: z.id, name: z.name, cells: zoneCells(z), walls: zoneWalls(z), only: z.only ? new Set(z.only) : null,
       shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir, z.plane, z.outline, z.holes]),
     }));
     const byId = new Map(zones.map((z) => [z.id, z]));
@@ -134,7 +134,11 @@ export class Parts {
   /** One Element's solid, as built, divided: { whole: id or null } or { pieces, c }. */
   _divide(e, zones) {
     const { s, c } = asBuiltSolid(e);
-    const local = zones.map((z) => ({ cells: z.cells.map((cell) => cell.map(({ n, d }) => ({ n, d: d - (n[0] * c.x + n[1] * c.y + n[2] * c.z) }))) }));
+    const at = (v) => v[0] * c.x + v[1] * c.y + v[2] * c.z;
+    const local = zones.map((z) => ({
+      cells: z.cells.map((cell) => cell.map(({ n, d }) => ({ n, d: d - at(n) }))),
+      walls: z.walls?.map(({ n, d, w, ta, tb }) => ({ n, d: d - at(n), w, ta: ta - at(w), tb: tb - at(w) })) ?? null,
+    }));
     const r = divide(s, local);
     if (r.whole !== undefined) return { whole: r.whole >= 0 ? zones[r.whole].id : null };
     const closed = r.parts[0].volume != null;

@@ -2,14 +2,14 @@
 // edges, the pieces they make, and those pieces as endless prisms that cut the Element exactly.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, ringArea, pieceArea } from '../src/sketch.js';
-import { solidOf, divide, volume } from '../src/split.js';
+import { sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles } from '../src/sketch.js';
+import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
 const nearPt = (a, b, tol = 1e-9) => assert.ok(a.every((x, i) => Math.abs(x - b[i]) <= tol), `${a} is not ${b}`);
 
-/** A box from lo to hi, its own vertices per face, as exports write them. */
-function box(lo, hi) {
+/** A box from lo to hi, its own vertices per face, as exports write them; foot: its +x side that much further out at the bottom. */
+function box(lo, hi, foot = 0) {
   const [x0, y0, z0] = lo, [x1, y1, z1] = hi;
   const faces = [
     [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]],
@@ -22,8 +22,32 @@ function box(lo, hi) {
   const positions = [], index = [];
   for (const f of faces) {
     const b = positions.length / 3;
-    for (const p of f) positions.push(...p);
+    for (const p of f) positions.push(p[0] === x1 && p[1] === y0 ? x1 + foot : p[0], p[1], p[2]);
     index.push(b, b + 1, b + 2, b, b + 2, b + 3);
+  }
+  return solidOf([{ positions: new Float32Array(positions), index: new Uint32Array(index) }]);
+}
+
+/** A slab: the outline (anticlockwise in x, z) from y0 up to y1. */
+function slab(outline, y0, y1) {
+  const positions = [], index = [];
+  const tri = (a, b, c, out) => {
+    const u = b.map((x, i) => x - a[i]), v = c.map((x, i) => x - a[i]);
+    const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const k = positions.length / 3;
+    positions.push(...a, ...(n[0] * out[0] + n[1] * out[1] + n[2] * out[2] >= 0 ? [...b, ...c] : [...c, ...b]));
+    index.push(k, k + 1, k + 2);
+  };
+  const { all, tris } = triangles(outline);
+  for (const [a, b, c] of tris) {
+    tri([all[a][0], y1, all[a][1]], [all[b][0], y1, all[b][1]], [all[c][0], y1, all[c][1]], [0, 1, 0]);
+    tri([all[a][0], y0, all[a][1]], [all[b][0], y0, all[b][1]], [all[c][0], y0, all[c][1]], [0, -1, 0]);
+  }
+  for (let i = 0; i < outline.length; i++) {
+    const [ax, az] = outline[i], [bx, bz] = outline[(i + 1) % outline.length];
+    const out = [bz - az, 0, -(bx - ax)];
+    tri([ax, y0, az], [bx, y0, bz], [bx, y1, bz], out);
+    tri([ax, y0, az], [bx, y1, bz], [ax, y1, az], out);
   }
   return solidOf([{ positions: new Float32Array(positions), index: new Uint32Array(index) }]);
 }
@@ -206,4 +230,82 @@ test('the pieces cut a slab straight through, square to its top: the Parts add u
   const e = divide(s, k.pieces.map((p) => ({ cells: prismCells(w.plane, p.outline, p.holes) })));
   assert.equal(e.parts.length, 2);
   near(e.parts[0].volume, 4 * 3 * 0.15, 1e-6);
+});
+
+/** The pieces as Zones that cut by their edges (as the page cuts them). */
+const walled = (plane, pieces) => pieces.map((p) => ({ cells: prismCells(plane, p.outline, p.holes), walls: prismWalls(plane, p.outline, p.holes) }));
+
+test('a piece\'s walls: one for each edge of its outline and holes, square to the face, facing out, as long as the edge', () => {
+  const f = faceOf(box([0, 0, 0], [4, 0.3, 3]), [1, 0.3, 1], [0, 1, 0]);
+  const walls = prismWalls(f.plane, square(1, -2, 3, -1), [square(1.5, -1.8, 2, -1.2).reverse()]);
+  assert.equal(walls.length, 8);
+  for (const w of walls) {
+    near(Math.hypot(...w.n), 1);
+    near(w.n[1], 0);
+    near(w.w[0] * w.n[0] + w.w[1] * w.n[1] + w.w[2] * w.n[2], 0);
+  }
+  // the first edge: from (1, -2) to (3, -2) on the plane (its origin the click, x 1 z 1; v north),
+  // so x 2 to 4 at z 3; outside is z > 3
+  nearPt(walls[0].n, [0, 0, 1]);
+  near(walls[0].d, 3);
+  nearPt(walls[0].w, [1, 0, 0]);
+  nearPt([walls[0].ta, walls[0].tb], [2, 4]);
+});
+
+test('cut by the pieces\' walls: the same Parts as cell by cell; a slab a little wider at its foot is not shaved, a much wider one keeps what is past the face apart', () => {
+  const s = box([0, 0, 0], [4, 0.3, 3]);
+  const f = faceOf(s, [1, 0.3, 1], [0, 1, 0]);
+  const P = (x, z) => to2(f.plane, [x, 0.3, z]);
+  const r = sketchPieces(f, [
+    { points: [P(2, -1), P(2, 4)] },
+    { points: [P(0.5, 0.5), P(1.5, 0.5), P(1.5, 1.5), P(0.5, 1.5)], closed: true },
+  ]);
+  const a = divide(s, r.pieces.map((p) => ({ cells: prismCells(f.plane, p.outline, p.holes) })));
+  const b = divide(s, walled(f.plane, r.pieces));
+  assert.deepEqual(b.parts.map((x) => x.zone), a.parts.map((x) => x.zone));
+  b.parts.forEach((x, i) => { near(x.volume, a.parts[i].volume, 1e-9); assert.ok(isClosed(x.solid)); });
+
+  // the +x side leans out: 1 cm further at the foot. The face is the top, so its edge is 1 cm in.
+  for (const [foot, past] of [[0.01, 0], [0.2, 0.2 * 0.3 / 2 * 3]]) {
+    const t = box([0, 0, 0], [4, 0.3, 3], foot);
+    const g = faceOf(t, [1, 0.3, 1], [0, 1, 0]);
+    const Q = (x, z) => to2(g.plane, [x, 0.3, z]);
+    const k = sketchPieces(g, [{ points: [Q(2, -1), Q(2, 4)] }]);
+    const d = divide(t, walled(g.plane, k.pieces));
+    assert.ok(d.parts.every((x) => isClosed(x.solid)));
+    near(d.parts.reduce((n, x) => n + x.volume, 0), volume(t), 1e-9);
+    if (past) {
+      assert.deepEqual(d.parts.map((x) => x.zone), [0, 1, -1], 'what is past the face is in no piece');
+      near(d.parts[2].volume, past, 1e-6);
+    } else {
+      assert.deepEqual(d.parts.map((x) => x.zone), [0, 1], `a wedge under ${SLIVER} m goes with its piece`);
+      const v = d.parts.map((x) => x.volume).sort((x, y) => x - y);
+      near(v[0], 2 * 3 * 0.3, 1e-6);   // the mesh is in floats
+      near(v[1], 2 * 3 * 0.3 + foot * 0.3 / 2 * 3, 1e-6);
+    }
+  }
+});
+
+test('a big face with a curved edge bent in and lines across it: cut in moments, every Part closed, each its piece × the thickness', { timeout: 20000 }, () => {
+  // hundreds of convex cells along the bent-in edge; cut cell by cell this took minutes
+  const r = Math.hypot(20, 20), arc = [];
+  for (let k = 0; k <= 200; k++) { const x = 40 - (40 * k) / 200; arc.push([x, 50 - Math.sqrt(r * r - (x - 20) ** 2)]); }
+  const s = slab([[0, 0], [40, 0], ...arc], 0, 0.5);
+  const f = faceOf(s, [5, 0.5, 5], [0, 1, 0]);
+  const P = (x, z) => to2(f.plane, [x, 0.5, z]);
+  const k = sketchPieces(f, [
+    { points: [P(10, -1), P(10, 31)] }, { points: [P(-1, 10), P(41, 10)] }, { points: [P(25, -1), P(28, 31)] },
+    { points: [P(-1, 18), P(41, 20)] }, { points: [P(15, 5), P(35, 15)] },
+  ]);
+  assert.equal(k.pieces.length, 12);
+  assert.ok(k.pieces.reduce((n, p) => n + prismCells(f.plane, p.outline, p.holes).length, 0) > 200);
+  const t0 = performance.now();
+  const d = divide(s, walled(f.plane, k.pieces));
+  assert.ok(performance.now() - t0 < 5000, `${performance.now() - t0} ms`);
+  assert.equal(d.parts.length, 12);
+  for (const x of d.parts) {
+    assert.ok(isClosed(x.solid));
+    near(x.volume, k.pieces[x.zone].area * 0.5, 1e-9);
+  }
+  near(d.parts.reduce((n, x) => n + x.volume, 0), volume(s), 1e-9);
 });

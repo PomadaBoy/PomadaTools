@@ -305,7 +305,7 @@ function inRing(q, ring) {
   return r;
 }
 
-/** A ring with holes as triangles: [[[x, y] ×3], ...], anticlockwise, none of no area. */
+/** A ring with holes as triangles: { all: its points, tris: [[i, j, k], ...] into all, anticlockwise, none of no area }. */
 export function triangles(outline, holes = []) {
   const all = [...outline, ...holes.flat()];
   const idx = ShapeUtils.triangulateShape(outline.map((q) => new Vector2(q[0], q[1])), holes.map((h) => h.map((q) => new Vector2(q[0], q[1]))));
@@ -480,6 +480,27 @@ export function convexParts(outline, holes = []) {
     owner[B] = A;
   }
   return polys.filter(Boolean).map((poly) => poly.map((v) => [all[v][0], all[v][1]]));
+}
+
+/**
+ * A piece's walls (split.js cutByWalls): one for each edge of its outline and holes, square to
+ * the plane, facing out of the piece, kept to the edge's length along it.
+ */
+export function prismWalls(plane, outline, holes = []) {
+  const { u, v } = plane;
+  const out = [];
+  for (const ring of [outline, ...holes]) {
+    for (let k = 0; k < ring.length; k++) {
+      const a = ring[k], b = ring[(k + 1) % ring.length];
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      if (Math.hypot(dx, dy) <= 1e-9) continue;
+      const n = unit([0, 1, 2].map((i) => dy * u[i] - dx * v[i]));
+      const w = unit([0, 1, 2].map((i) => dx * u[i] + dy * v[i]));
+      const A = to3(plane, a), B = to3(plane, b);
+      out.push({ n, d: dot(n, A), w, ta: dot(w, A), tb: dot(w, B) });
+    }
+  }
+  return out;
 }
 
 /**

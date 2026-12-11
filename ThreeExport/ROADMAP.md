@@ -163,7 +163,11 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
    point; points go to the sketch's own points and lines and to the face's edge; the Hide /
    Isolate / Cut bar is out of the way while drawing. Fixed with it: Explode, Fit model and the
    model tree take an Element shown as its Parts as shown, and isolating an Element isolates
-   its Parts.
+   its Parts. Fixed after (December 11, 2026): Finish on a big face (a 100 × 150 m slab with a
+   curved edge, 7 pieces, 544 elements matched) hung the page; a sketch's pieces now cut only
+   where their edges cross an Element (half a second for all 544), and an Element reaching
+   less than 3 cm past an edge is not cut there (such wedges are where Revit drew a curve's
+   chords differently on two faces).
 5. Stations of an IFC 4.3 alignment axis for the split along a line.
 
 The rules:
