@@ -205,7 +205,9 @@ async function open(viewport = { width: 1280, height: 800 }, file = path.join(ou
 }
 
 test('IFC in the page: an export opened from file:// with no network adds an IFC by survey coordinates; the inspect panel shows its sets', async () => {
-  const ifcFile = path.join(out, 'sample.ifc');
+  // this test file's own copy: test files run side by side, and one writing the file while another read it broke the read
+  const ifcFile = path.join(out, 'ifc-page', 'sample.ifc');
+  fs.mkdirSync(path.dirname(ifcFile), { recursive: true });
   fs.writeFileSync(ifcFile, sampleIfc());
   const { page, errors, network } = await open();
   await page.click('#tb-files');
@@ -269,7 +271,9 @@ test('IFC in the page: a phone asks before opening a big IFC', async () => {
 });
 
 test('IFC in the page: Save file keeps the IFC (no IFC needed to open the copy), its move, its structure and a hidden file', async () => {
-  const ifcFile = path.join(out, 'sample.ifc');
+  // this test file's own copy: test files run side by side, and one writing the file while another read it broke the read
+  const ifcFile = path.join(out, 'ifc-page', 'sample.ifc');
+  fs.mkdirSync(path.dirname(ifcFile), { recursive: true });
   fs.writeFileSync(ifcFile, sampleIfc());
   const first = await open();
   await first.page.click('#tb-files');

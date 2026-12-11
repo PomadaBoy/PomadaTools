@@ -110,7 +110,9 @@ const row = (key) => `#tree li[data-k="${key}"]`;
 const state = (page) => page.evaluate(() => window.viewer.state());
 
 test('Tree tab: levels lowest first, ticks hide by hand (Undo brings them back), a file\'s tick is its eye, isolate a branch', async () => {
-  const ifcFile = path.join(out, 'sample.ifc');
+  // this test file's own copy: test files run side by side, and one writing the file while another read it broke the read
+  const ifcFile = path.join(out, 'tree', 'sample.ifc');
+  fs.mkdirSync(path.dirname(ifcFile), { recursive: true });
   fs.writeFileSync(ifcFile, sampleIfc());
   const { page, errors } = await open();
   await page.click('#tb-files');

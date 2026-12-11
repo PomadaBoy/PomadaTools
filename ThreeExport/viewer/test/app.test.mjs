@@ -115,7 +115,9 @@ test('app: hosted, it starts with Open files and offers an offline copy: one fil
 test('app: the offline copy from a file, no network: a bad file says so, a dropped IFC starts the scene, Add file, Save file reopens with both', async () => {
   const copy = path.join(out, 'PB Viewer.html');
   assert.ok(fs.existsSync(copy), 'made by the test before');
-  const ifcFile = path.join(out, 'sample.ifc');
+  // this test file's own copy: test files run side by side, and one writing the file while another read it broke the read
+  const ifcFile = path.join(out, 'app', 'sample.ifc');
+  fs.mkdirSync(path.dirname(ifcFile), { recursive: true });
   fs.writeFileSync(ifcFile, sampleIfc());
   const bad = path.join(out, 'notes.txt');
   fs.writeFileSync(bad, 'not a model');
