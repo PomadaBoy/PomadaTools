@@ -7,14 +7,16 @@
 //   heights   { from, to }: everything between two heights
 //   segment   { origin: [x, z], dir: [x, z] (level, unit), from, to }: between two planes square
 //             to a line, at distances along it from origin; null: open on that side
-//   sketch    { plane: { origin, u, v }, outline, holes, area, sketch }: a piece of a face that
-//             lines drawn on it made (sketch.js), cut straight through, square to the face;
-//             sketch: the name of the drawing it came from ("Sketch 1")
+//   sketch    { plane: { origin, u, v }, outline, holes, area, sketch, lines?, on? }: a piece
+//             of a face that lines drawn on it made (sketch.js), cut straight through, square
+//             to the face; sketch: the name of the drawing it came from ("Sketch 1"); lines:
+//             that drawing's lines ([{ points: [[x, y], ...], closed }] on the plane) and on:
+//             the Element drawn on, kept for Edit Sketch (none in files saved before)
 // Each Zone also has { id, name, only }: only null divides every Element it crosses, or a list
 // of Element keys (its own Elements). The cut itself is split.js; this is the list, which
 // Zones each Element needs, and what a Part carries. Pure: testable in Node.
 import { ON_PLANE } from './split.js';
-import { prismCells, prismWalls, pieceArea } from './sketch.js';
+import { prismCells, prismWalls, pieceArea, pieceOverlap } from './sketch.js';
 
 export const SHOW_MODES = ['parts', 'original', 'both'];
 export const SHOW_LABELS = { parts: 'Show Parts', original: 'Show Original', both: 'Show Both' };
@@ -145,6 +147,12 @@ function cleanZone(z) {
       area: finite(z.area) && z.area > 0 ? z.area : pieceArea(outline, holes),
       sketch: String(z.sketch ?? '').trim() || 'Sketch',
     });
+    // the drawing's lines and the Element drawn on, for Edit Sketch: both, or neither
+    const lines = Array.isArray(z.lines)
+      ? z.lines.filter((l) => Array.isArray(l?.points) && l.points.length >= 2 && l.points.every(point2))
+        .map((l) => ({ points: l.points.map((q) => [q[0], q[1]]), closed: !!l.closed && l.points.length >= 3 }))
+      : [];
+    if (lines.length && typeof z.on === 'string' && z.on) Object.assign(out, { lines, on: z.on });
   }
   out.only = Array.isArray(z.only) ? z.only.filter((k) => typeof k === 'string') : null;
   return out;
@@ -242,6 +250,46 @@ export class Zones {
     return { step: { kind: 'remove', zone: z, at: i, text: `Removed ${z.name}` } };
   }
 
+  /**
+   * A sketch drawn again (Edit Sketch): its Zones take the pieces of the new drawing (specs, as
+   * for add; their sketch is `name`). A piece mostly where one of them was (over half of each in
+   * the other) keeps that Zone: its id, name, place in the list and Elements, so its Parts keep
+   * their names, own values and looks. Another piece is a new Zone after the sketch's last,
+   * dividing the sketch's Elements; a Zone whose piece is gone is removed.
+   */
+  editSketch(name, specs) {
+    const old = this.list.filter((z) => z.sketch === name);
+    const fresh = specs.map((x) => cleanZone({ ...x, id: null, name: '', sketch: name })).filter(Boolean);
+    if (!old.length || !fresh.length) return { step: null };
+    // over half of each in the other: at most one old Zone for a piece, one piece for an old Zone
+    const keeps = new Map();
+    for (const z of old) {
+      const i = fresh.findIndex((f) => { const o = pieceOverlap(f, z); return o > f.area / 2 && o > z.area / 2; });
+      if (i >= 0) keeps.set(z, i);
+    }
+    const kept = new Set(keeps.values());
+    const before = [...this.list];
+    const at = before.indexOf(old[0]);   // none of the sketch's Zones before it
+    this.list = before.flatMap((z) => {
+      if (z.sketch !== name) return [z];
+      return keeps.has(z) ? [{ ...fresh[keeps.get(z)], id: z.id, name: z.name, only: z.only && [...z.only] }] : [];
+    });
+    // the new pieces after the sketch's last Zone, or where its first was
+    const last = this.list.findLastIndex((z) => z.sketch === name);
+    const added = fresh.filter((_, i) => !kept.has(i)).map((f) => {
+      const z = { ...f, only: old[0].only && [...old[0].only] };
+      z.name = this.nextName();
+      z.id = `z${this._next++}`;
+      return z;
+    });
+    this.list.splice(last >= 0 ? last + 1 : at, 0, ...added);
+    const removed = old.filter((z) => !keeps.has(z));
+    const names = (list, what) => (list.length ? `${list.map((z) => z.name).join(', ')} ${what}` : '');
+    const what = [names(old.filter((z) => keeps.has(z)), 'kept'), names(added, 'added'), names(removed, 'removed')].filter(Boolean);
+    const text = `Edited ${name}: ${what.join('; ')}`;
+    return { step: { kind: 'sketch', before, after: [...this.list], text }, added, removed };
+  }
+
   /** The Parts visibility switch: 'parts', 'original' or 'both'. Part of a View, not an Undo step. */
   setShow(mode) {
     if (!SHOW_MODES.includes(mode) || mode === this.show) return false;
@@ -259,6 +307,7 @@ export class Zones {
       if (i >= 0) { const [z] = this.list.splice(i, 1); this.list.splice(step.from, 0, z); }
     } else if (step.kind === 'only') { const z = this.get(step.id); if (z) z.only = step.before; }
     else if (step.kind === 'remove') this.list.splice(Math.min(step.at, this.list.length), 0, step.zone);
+    else if (step.kind === 'sketch') this.list = [...step.before];
   }
 
   /** For Save file: { version, show, zones }. */

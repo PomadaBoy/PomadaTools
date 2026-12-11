@@ -3898,7 +3898,7 @@ function renderZones() {
       `<button type="button" class="icon" data-za="up" title="Up: it wins over the zone above where they overlap" aria-label="Move ${esc(z.name)} up"${i === 0 ? ' disabled' : ''}>↑</button>` +
       `<button type="button" class="icon" data-za="down" title="Down" aria-label="Move ${esc(z.name)} down"${i === zones.list.length - 1 ? ' disabled' : ''}>↓</button>` +
       `<button type="button" class="icon" data-za="remove" title="Remove this zone" aria-label="Remove ${esc(z.name)}">×</button></span>` +
-      `<span class="z-what"><span>${esc(zoneWhat(z))}</span><span>${esc(n)}</span><span>Divides ${esc(which)}` +
+      `<span class="z-what"><span>${esc(zoneWhat(z))}${z.lines ? ` <button type="button" class="link" data-za="edit" title="Draw ${esc(z.sketch)} again: its lines on the face; Finish cuts again">Edit sketch</button>` : ''}</span><span>${esc(n)}</span><span>Divides ${esc(which)}` +
       (z.only ? ' <button type="button" class="link" data-za="all">every one</button>' : '') +
       (selection.size && !z.only ? ' <button type="button" class="link" data-za="only">only the selected</button>' : '') +
       (selection.size && z.only ? ' <button type="button" class="link" data-za="add">+ the selected</button>' +
@@ -4632,7 +4632,8 @@ function renderSketchForm(form) {
   }
   const n = f.result.pieces.length, rect = f.tool === 'rect', edge = f.tool === 'edge', mod = f.tool === 'modify';
   const tool = (t, label) => `<button type="button" data-tool="${t}" aria-pressed="${f.tool === t}">${label}</button>`;
-  form.innerHTML = `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}${tool('edge', 'Pick edge')}${tool('modify', 'Modify')}</div>` +
+  form.innerHTML = (f.edit ? `<p class="note"><strong>Editing ${esc(f.edit)}</strong>: Finish cuts again; a zone whose piece stays mostly the same keeps its name, values and hidden parts. Esc leaves it as it was.</p>` : '') +
+    `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}${tool('edge', 'Pick edge')}${tool('modify', 'Modify')}</div>` +
     `<label>${rect ? 'Size' : edge ? 'Offset' : mod ? 'Distance' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? '3 × 2' : mod && f.dim ? metres(f.dim.d) : 'm'}"` +
     ` aria-label="${rect ? 'The rectangle\'s size in metres, as 3 × 2' : edge ? 'The offset from the edge picked, in metres' : mod ? 'The selected line\'s distance to the parallel edge or line shown, in metres' : 'The next stretch\'s length in metres'}"${mod && !f.sel ? ' disabled' : ''}></label></div>` +
     `<p class="note">${rect
@@ -4744,14 +4745,49 @@ function finishSketch() {
   if (f?.kind !== 'sketch' || !f.face) return;
   const pieces = f.result.pieces;
   if (pieces.length < 2) { zoneNote('Draw a line across the face first.', null, true); return; }
+  const pl = f.face.plane;
+  const plane = { origin: [...pl.origin], u: [...pl.u], v: [...pl.v] };
+  // the drawing's lines (the one being drawn too) and the Element drawn on, kept for Edit Sketch
+  const lines = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])]
+    .map((l) => ({ points: l.points.map((q) => [...q]), closed: !!l.closed }));
+  const spec = (x) => ({ kind: 'sketch', plane, outline: x.outline, holes: x.holes, area: x.area, lines, on: f.e.key });
+  if (f.edit) {
+    clickModes.end(sketchMode);
+    const r = zones.editSketch(f.edit, pieces.map(spec));
+    if (!r.step) { zoneNote(`${f.edit} is not in the list any more.`, null, true); return; }
+    zoneDone(r.step);
+    return;
+  }
   const only = newZoneOnly();
   const keys = only.keys ?? [f.e.key];
-  const pl = f.face.plane, name = zones.nextSketch();
-  const plane = { origin: [...pl.origin], u: [...pl.u], v: [...pl.v] };
-  const specs = pieces.map((x) => ({ kind: 'sketch', plane, outline: x.outline, holes: x.holes, area: x.area, sketch: name, only: keys }));
+  const name = zones.nextSketch();
+  const specs = pieces.map((x) => ({ ...spec(x), sketch: name, only: keys }));
   clickModes.end(sketchMode);
   const r = zones.add(specs);
   zoneDone(r.step, ` They divide ${only.what ?? 'the element drawn on'}.`);
+}
+
+/**
+ * Edit Sketch: the drawing a sketched Zone came from, open again on its face with its lines
+ * (Modify on, to move them); Finish cuts again (zones.js editSketch), Esc leaves it as it was.
+ */
+function editSketchOf(name) {
+  const z0 = zones.list.find((z) => z.sketch === name && z.lines);
+  if (!z0) { zoneNote(`${name} was drawn before sketches kept their lines: draw it again with + Sketch.`, null, true); return; }
+  const e = elements.find((x) => x.key === z0.on);
+  if (!e) { zoneNote(`The element ${name} was drawn on is not in the scene.`, null, true); return; }
+  const { s: solid, c } = asBuiltSolid(e);
+  const pl = z0.plane;
+  const face = faceOf(solid, pl.origin.map((x, i) => x - c.getComponent(i)), normalOf(pl));
+  if (!face?.tris.length) { zoneNote(`The face ${name} was drawn on is not on its element any more.`, null, true); return; }
+  face.plane.origin = face.plane.origin.map((x, i) => x + c.getComponent(i));
+  clickModes.end(sketchMode);
+  zoneForm = {
+    kind: 'sketch', edit: name, e, face, axes: faceAxes(face), lines: z0.lines.map((l) => ({ points: l.points.map((q) => [...q]), closed: l.closed })),
+    at: [], result: null, tool: 'modify', rectX: null, offsetText: '', snapGrid: false, step: null, ref: null, aim: null, sel: null, dim: null, history: null,
+  };
+  clickModes.start(sketchMode);
+  sketchChanged();
 }
 
 const sketchMode = {
@@ -4979,6 +5015,7 @@ function setupZones() {
     if (!id) return;
     const act = b.dataset.za;
     if (act === 'values') showZonePanel(id);
+    else if (act === 'edit') editSketchOf(zones.get(id).sketch);
     else if (act === 'up') zoneDone(zones.move(id, -1).step);
     else if (act === 'down') zoneDone(zones.move(id, 1).step);
     else if (act === 'remove') { if (zoneShown === id) zoneShown = null; zoneDone(zones.remove(id).step); }
@@ -5875,7 +5912,7 @@ window.viewer = {
   }),
   /** The sketch being drawn: the Element, its plane, the lines, the pieces' areas, the ends carried on; null when none. */
   sketch: () => (zoneForm?.kind === 'sketch' ? {
-    on: clickModes.is(sketchMode), element: zoneForm.e?.key ?? null, plane: zoneForm.face?.plane ?? null,
+    on: clickModes.is(sketchMode), element: zoneForm.e?.key ?? null, plane: zoneForm.face?.plane ?? null, edit: zoneForm.edit ?? null,
     lines: zoneForm.lines.map((l) => ({ points: l.points, closed: l.closed })), at: zoneForm.at,
     tool: zoneForm.tool, axes: zoneForm.axes, step: zoneForm.step, snapGrid: zoneForm.snapGrid,
     aim: zoneForm.aim ? { q: zoneForm.aim.q, snapped: zoneForm.aim.snapped, mark: zoneForm.aim.guide?.mark ?? null, kind: zoneForm.aim.guide?.kind ?? null } : null,

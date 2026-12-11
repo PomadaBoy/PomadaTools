@@ -778,6 +778,47 @@ export function labelPoint(outline, holes = []) {
   return best;
 }
 
+/**
+ * How much of piece a lies in piece b (m², on the same plane): pieces { outline, holes }, each
+ * taken as its convex parts, and every pair of those clipped one by the other.
+ */
+export function pieceOverlap(a, b) {
+  const box = (poly) => {
+    const xs = poly.map((q) => q[0]), ys = poly.map((q) => q[1]);
+    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
+  };
+  const ccw = (poly) => (ringArea(poly) < 0 ? [...poly].reverse() : poly);
+  const pa = convexParts(a.outline, a.holes ?? []).map(ccw), pb = convexParts(b.outline, b.holes ?? []).map(ccw);
+  const ba = pa.map(box), bb = pb.map(box);
+  let sum = 0;
+  pa.forEach((p, i) => pb.forEach((q, j) => {
+    const [x0, y0, x1, y1] = ba[i], [u0, v0, u1, v1] = bb[j];
+    if (x1 <= u0 || u1 <= x0 || y1 <= v0 || v1 <= y0) return;
+    sum += Math.abs(ringArea(clipConvex(p, q)));
+  }));
+  return sum;
+}
+
+/** Polygon p clipped by the convex polygon c (anticlockwise): Sutherland-Hodgman. */
+function clipConvex(p, c) {
+  let out = p;
+  for (let i = 0; i < c.length && out.length; i++) {
+    const a = c[i], b = c[(i + 1) % c.length];
+    const side = (q) => cross2(b[0] - a[0], b[1] - a[1], q[0] - a[0], q[1] - a[1]);
+    const input = out;
+    out = [];
+    for (let k = 0; k < input.length; k++) {
+      const q = input[k], r = input[(k + 1) % input.length], sq = side(q), sr = side(r);
+      if (sq >= 0) out.push(q);
+      if ((sq >= 0) !== (sr >= 0)) {
+        const t = sq / (sq - sr);
+        out.push([q[0] + t * (r[0] - q[0]), q[1] + t * (r[1] - q[1])]);
+      }
+    }
+  }
+  return out.length >= 3 ? out : [];
+}
+
 /** The rectangle with a corner at a and the one across from it at b, its sides along x ([dx, dy] unit) and square to it: 4 corners, anticlockwise. */
 export function rectangle(a, b, x) {
   const y = [-x[1], x[0]];

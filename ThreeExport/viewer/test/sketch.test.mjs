@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
-  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint,
+  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceOverlap,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -583,4 +583,19 @@ test('a piece\'s label goes inside it: a rectangle\'s middle, in an L\'s larger 
   const r = labelPoint(square(0, 0, 10, 10), [hole]);
   assert.ok(inRing(r, square(0, 0, 10, 10)) && !inRing(r, square(3, 3, 7, 7)), `in the band: ${r}`);
   assert.equal(labelPoint([]), null);
+});
+
+test('how much of one piece lies in another: rectangles crossing, either way round, holes left out, apart none', () => {
+  near(pieceOverlap({ outline: square(0, 0, 4, 2) }, { outline: square(1, 1, 6, 5) }), 3, 1e-12);
+  near(pieceOverlap({ outline: square(0, 0, 4, 2).reverse() }, { outline: square(1, 1, 6, 5) }), 3, 1e-12, 'clockwise too');
+  near(pieceOverlap({ outline: square(0, 0, 4, 2) }, { outline: square(0, 0, 4, 2) }), 8, 1e-12, 'the same');
+  // a ring against the square in its hole and across it
+  const ring = { outline: square(0, 0, 10, 10), holes: [square(3, 3, 7, 7).reverse()] };
+  near(pieceOverlap(ring, { outline: square(4, 4, 6, 6) }), 0, 1e-12, 'in the hole');
+  near(pieceOverlap(ring, { outline: square(2, 4, 8, 6) }), 4, 1e-9, 'across the hole: its two ends');
+  near(pieceOverlap({ outline: square(4, 4, 6, 6) }, ring), 0, 1e-12, 'either way round');
+  // an L against the bar along its foot
+  const L = { outline: [[0, 0], [10, 0], [10, 2], [2, 2], [2, 6], [0, 6]] };
+  near(pieceOverlap(L, { outline: square(-1, -1, 11, 1) }), 10, 1e-9);
+  assert.equal(pieceOverlap({ outline: square(0, 0, 1, 1) }, { outline: square(2, 2, 3, 3) }), 0, 'apart');
 });

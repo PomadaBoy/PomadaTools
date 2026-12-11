@@ -608,7 +608,7 @@ test('+ Sketch on a slab\'s top: short ends carried on, a closed shape; each pie
   assert.match(await note(page), /^Added Zones 1 to 4 from Sketch 1\. They divide the 1 element shown\./);
   const zs = (await zones(page)).zones;
   assert.deepEqual(zs.map((z) => [z.name, z.kind, z.sketch, z.only]), [1, 2, 3, 4].map((n) => [`Zone ${n}`, 'sketch', 'Sketch 1', [slab.key]]));
-  assert.match((await page.$$eval('#z-list .z-what', (l) => l.map((x) => x.textContent)))[0], /^A piece of Sketch 1, 4\.00 m²1 part/);
+  assert.match((await page.$$eval('#z-list .z-what', (l) => l.map((x) => x.textContent)))[0], /^A piece of Sketch 1, 4\.00 m² Edit sketch1 part/);
   const ps = await parts(page);
   assert.deepEqual(ps.map((p) => p.of), Array(4).fill(slab.key));
   ps.forEach((p, i) => about(p.volume, zs[i].area * 0.3, 1e-3, `${p.name} is its piece times the slab's 0.3 m`));
@@ -1267,6 +1267,73 @@ test('+ Sketch: labels on the face after Finish, each Zone\'s name and area insi
   await page.waitForFunction(() => window.viewer.zoneLabels().length === 0);
   assert.equal(await page.locator('#marks .zlabel').count(), 0);
   assert.equal(await page.isVisible('#z-labels-row'), false);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('+ Sketch, Edit sketch after Finish: its lines on the face again, one moved; Finish keeps each Zone whose piece stays mostly the same, its name and hidden Part; Esc leaves it; Ctrl+Z', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-filter');
+  await page.fill('#f-search', '100221');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  await frame(page, [(await els(page)).find((e) => e.id === 100221)]);
+  await sketchOn(page, 100221);
+  await draw(page, [-7, -1]);
+  await draw(page, [7, -1]);
+  await page.keyboard.press('Enter');
+  const drawn = (await sketch(page)).lines;
+  await page.click('#z-form [data-za="finish"]');
+  await page.waitForFunction(() => window.viewer.zoneLabels().length === 2);
+  let zs = (await zones(page)).zones;
+  assert.deepEqual(zs.map((z) => [z.id, z.name, Math.round(z.area)]), [['z1', 'Zone 1', 40], ['z2', 'Zone 2', 60]]);
+  assert.deepEqual(zs[0].lines, drawn, 'its lines kept with it');
+  assert.ok(zs.every((z) => z.on === zs[0].on && z.on.endsWith('1877d')), 'and the slab drawn on');
+  // renamed; the north piece's Part hidden by itself
+  const name = page.locator('#z-list li[data-id="z1"] .z-name');
+  await name.fill('South');
+  await name.press('Enter');
+  await page.waitForFunction(() => window.viewer.zones().zones[0].name === 'South');
+  const north = (await page.evaluate(() => window.viewer.zoneLabels())).find((l) => l.id === 'z2');
+  const [nx, ny] = await page.evaluate((p) => window.viewer.project(p), north.drawn);
+  await page.mouse.click(nx, ny);
+  await page.click('#pk-hide');
+  const hiddenKey = north.on[0];
+  const lookOf = async (key) => (await page.evaluate(() => window.viewer.parts())).find((p) => p.key === key)?.look;
+  assert.equal(await lookOf(hiddenKey), 'hidden');
+
+  // Edit sketch: the line on the face again, Modify on; Esc leaves it as it was
+  await page.click('#z-list li[data-id="z2"] [data-za="edit"]');
+  let k = await sketch(page);
+  assert.equal(k.edit, 'Sketch 1');
+  assert.equal(k.tool, 'modify');
+  assert.deepEqual(k.lines, drawn);
+  assert.deepEqual(k.pieces.map((a) => Math.round(a)), [40, 60]);
+  assert.match(await page.textContent('#z-form'), /Editing Sketch 1/);
+  await page.keyboard.press('Escape');
+  assert.equal(await sketch(page), null);
+  assert.deepEqual((await zones(page)).zones.map((z) => Math.round(z.area)), [40, 60]);
+  // again: the line 3 m from the south edge (it was 4), Finish: both kept, their names, the hidden Part
+  await page.click('#z-list li[data-id="z1"] [data-za="edit"]');
+  await draw(page, [0, -1]);
+  assert.equal((await sketch(page)).dim, '4.000 m');
+  await page.keyboard.type('3');
+  await page.keyboard.press('Enter');
+  assert.deepEqual((await sketch(page)).pieces.map((a) => Math.round(a)), [30, 70]);
+  await page.click('#z-form [data-za="finish"]');
+  await page.waitForFunction(() => Math.round(window.viewer.zones().zones[0].area) === 30);
+  assert.match(await note(page), /^Edited Sketch 1: South, Zone 2 kept\. Undo$/);
+  zs = (await zones(page)).zones;
+  assert.deepEqual(zs.map((z) => [z.id, z.name, Math.round(z.area)]), [['z1', 'South', 30], ['z2', 'Zone 2', 70]]);
+  for (const q of zs[0].lines[0].points) about(q[1], -2, 1e-4, 'the line kept where it was moved');
+  await page.waitForFunction((key) => window.viewer.parts().some((p) => p.key === key), hiddenKey);
+  assert.equal(await lookOf(hiddenKey), 'hidden', 'the hidden Part still hidden');
+  assert.equal((await page.evaluate(() => window.viewer.parts())).find((p) => p.zone === 'z1').look, 'shown');
+  assert.deepEqual((await page.evaluate(() => window.viewer.zoneLabels())).map((l) => l.text.split('\n')[1]), ['30.00 m²', '70.00 m²']);
+  // Ctrl+Z: as before the edit
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => Math.round(window.viewer.zones().zones[0].area) === 40);
+  assert.deepEqual((await zones(page)).zones.map((z) => [z.id, z.name]), [['z1', 'South'], ['z2', 'Zone 2']]);
   assert.deepEqual(errors(), []);
   await page.close();
 });

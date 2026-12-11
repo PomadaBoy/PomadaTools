@@ -204,7 +204,11 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
       Part shows. The switch is not saved with Views or the file.
    6. Edit Sketch after Finish: the sketch's lines saved with its Zones (a change to the saved
       format; older files still open); Finish then cuts again, each Zone keeping its name, own
-      values and hidden Parts where its piece stays mostly the same.
+      values and hidden Parts where its piece stays mostly the same. Done, with: "mostly the
+      same" is over half of each in the other, so a piece cut in two halves keeps neither; a
+      Zone kept keeps its place in the list and its Elements, a new piece divides the sketch's;
+      the face is found again on the Element drawn on (its key saved with the lines); Edit
+      sketch opens in Modify; sketches from older files cannot be edited.
    A rectangle (two corners, square to the face's axes or the edge snapped to) comes with step
    2; circles and arcs later.
 6. Stations of an IFC 4.3 alignment axis for the split along a line.

@@ -152,3 +152,57 @@ test('together with the cut: a deck crossing two pours is divided as zonesFor sa
   const r = divide(s, need.zones.map((id) => list.find((z) => z.id === id)));
   assert.deepEqual(r.parts.map((p) => [p.zone, Math.round(p.volume)]), [[0, 120], [1, 180]]);
 });
+
+test('a sketch drawn again (Edit Sketch): a piece mostly where a Zone was keeps it, its name, place and Elements; others are added or removed; one Undo; its lines kept and saved', () => {
+  const plane = { origin: [0, 3, 0], u: [1, 0, 0], v: [0, 0, -1] };   // a floor's top, x and north
+  const rect = (x0, x1) => ({ kind: 'sketch', plane, outline: [[x0, 0], [x1, 0], [x1, 10], [x0, 10]], holes: [], area: 10 * (x1 - x0), sketch: 'Sketch 1',
+    lines: [{ points: [[4, -1], [4, 11]], closed: false }], on: 'm1/slab' });
+  const zones = new Zones();
+  zones.add([{ kind: 'heights', from: 0, to: 1 }]);
+  zones.add([rect(0, 4), rect(4, 10)].map((z) => ({ ...z, only: ['m1/slab'] })));
+  zones.add([{ kind: 'heights', from: 5, to: 6 }]);
+  assert.deepEqual(zones.list.map((z) => z.name), ['Zone 1', 'Zone 2', 'Zone 3', 'Zone 4']);
+  assert.deepEqual(zones.list[1].lines, [{ points: [[4, -1], [4, 11]], closed: false }]);
+  assert.equal(zones.list[1].on, 'm1/slab');
+  zones.rename('z2', 'West');
+  zones.setOnly('z3', ['m1/slab', 'm1/other']);
+  // the line moved 1 m east, another added at 9: West and Zone 3 stay (over half of each in the
+  // other), a new one after them; half of one is not mostly it (below)
+  const moved = [{ points: [[5, -1], [5, 11]], closed: false }, { points: [[9, -1], [9, 11]], closed: false }];
+  let r = zones.editSketch('Sketch 1', [rect(0, 5), rect(5, 9), rect(9, 10)].map((z) => ({ ...z, lines: moved })));
+  assert.equal(r.step.text, 'Edited Sketch 1: West, Zone 3 kept; Zone 5 added');
+  assert.deepEqual(zones.list.map((z) => `${z.id} ${z.name}`), ['z1 Zone 1', 'z2 West', 'z3 Zone 3', 'z5 Zone 5', 'z4 Zone 4']);
+  assert.deepEqual(zones.get('z2').outline, [[0, 0], [5, 0], [5, 10], [0, 10]], 'the new piece');
+  assert.equal(zones.get('z2').area, 50);
+  assert.deepEqual(zones.get('z3').only, ['m1/slab', 'm1/other'], 'its own Elements kept');
+  assert.deepEqual(zones.get('z5').only, ['m1/slab'], 'a new one: the sketch\'s');
+  assert.ok(zones.list.filter((z) => z.sketch === 'Sketch 1').every((z) => z.lines.length === 2), 'every piece the new lines');
+  // saved and read: the lines and the Element drawn on with them
+  const saved = JSON.parse(JSON.stringify(zones.save()));
+  assert.deepEqual(new Zones(saved).save(), saved);
+  // Undo: as it was
+  zones.undo(r.step);
+  assert.deepEqual(zones.list.map((z) => `${z.id} ${z.name}`), ['z1 Zone 1', 'z2 West', 'z3 Zone 3', 'z4 Zone 4']);
+  assert.deepEqual(zones.get('z2').outline, [[0, 0], [4, 0], [4, 10], [0, 10]]);
+  // a piece less than half where a Zone was is a new one; the Zone is removed
+  r = zones.editSketch('Sketch 1', [rect(0, 1.5), rect(1.5, 10)]);
+  assert.equal(r.step.text, 'Edited Sketch 1: Zone 3 kept; Zone 6 added; West removed');
+  assert.deepEqual(zones.list.map((z) => z.id), ['z1', 'z3', 'z6', 'z4'], 'the new one where the sketch is');
+  zones.undo(r.step);
+  // Zone 3 cut in two halves: neither is mostly it
+  r = zones.editSketch('Sketch 1', [rect(0, 4), rect(4, 7), rect(7, 10)]);
+  assert.equal(r.step.text, 'Edited Sketch 1: West kept; Zone 7, Zone 8 added; Zone 3 removed');
+  zones.undo(r.step);
+  // none kept: the new ones where the sketch's first was
+  r = zones.editSketch('Sketch 1', [{ ...rect(0, 10), outline: [[0, 20], [10, 20], [10, 30], [0, 30]] }, { ...rect(0, 10), outline: [[0, 40], [10, 40], [10, 50], [0, 50]] }]);
+  assert.deepEqual(zones.list.map((z) => z.id), ['z1', 'z9', 'z10', 'z4']);
+  assert.equal(r.step.text, 'Edited Sketch 1: Zone 9, Zone 10 added; West, Zone 3 removed');
+  // no such sketch, or nothing drawn: no step
+  assert.equal(zones.editSketch('Sketch 9', [rect(0, 1)]).step, null);
+  assert.equal(zones.editSketch('Sketch 1', []).step, null);
+  // lines without the Element drawn on, or damaged lines: neither kept
+  const one = (x) => new Zones({ zones: [{ ...rect(0, 4), ...x }] }).list[0];
+  assert.equal(one({ on: null }).lines, undefined);
+  assert.equal(one({ lines: [{ points: [[0, 0]] }, { points: 'x' }] }).on, undefined);
+  assert.deepEqual(one({ lines: [{ points: [[0, 0], [1, 'y']] }, { points: [[0, 0], [1, 1]], closed: true }] }).lines, [{ points: [[0, 0], [1, 1]], closed: false }], 'a damaged line left out, two points not closed');
+});
