@@ -630,6 +630,7 @@
   #z-list .z-acts .z-values { margin-right: 4px; font-size: 12px; }
   #panel .z-panel-what { margin: 2px 0 10px; }
   #z-list .z-what { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 12px; padding-left: 6px; color: var(--muted); font-size: 11.5px; }
+  #zones .z-add { flex-wrap: wrap; }
   .z-form { display: grid; gap: 6px; font-size: 12.5px; }
   .z-form .ctl-row { flex-wrap: wrap; gap: 6px; align-items: center; }
   .z-form label { display: inline-flex; align-items: center; gap: 5px; }
@@ -846,6 +847,7 @@
         <button id="z-box" class="ghost" type="button" title="A zone the size of the Box cut (make one first: select elements, then Cut, then Box cut)">+ Box</button>
         <button id="z-heights" class="ghost" type="button" title="A zone between two heights">+ Heights</button>
         <button id="z-split" class="ghost" type="button" title="Zones along a line: pick two points, then cut every so many metres or at distances">+ Split</button>
+        <button id="z-sketch" class="ghost" type="button" title="Zones drawn on a face: click a face, then draw lines across it; each piece becomes a zone">+ Sketch</button>
       </div>
       <form id="z-form" class="z-form" hidden></form>
       <p id="z-busy" class="note" role="status" hidden></p>

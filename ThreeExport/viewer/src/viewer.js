@@ -29,7 +29,8 @@ import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
 import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE } from './zones.js';
-import { Parts } from './partscene.js';
+import { Parts, asBuiltSolid } from './partscene.js';
+import { faceOf, sketchPieces, to2, to3, normalOf, triangles } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
@@ -545,7 +546,7 @@ function boundsOf(obj) {
   if (obj.isBox3) return obj.clone();
   if (obj !== model) return byObject.has(obj) ? drawnBox(byObject.get(obj)) : new THREE.Box3().setFromObject(obj, true);
   const b = new THREE.Box3();
-  for (const e of elements) if (look.of(e) === 'shown') b.union(drawnBox(e));
+  for (const e of allItems()) if (look.of(e) === 'shown') b.union(drawnBox(e));   // Parts too
   b.union(axes.box());
   if (b.isEmpty()) b.setFromObject(model);
   // with a section box, what is left of the model is inside it
@@ -836,7 +837,7 @@ const selectMode = {
   escape() { clearMarks(); select(null); },
 };
 const clickModes = new ClickModes(selectMode);
-renderer.domElement.addEventListener('dblclick', () => model && fit(model));
+renderer.domElement.addEventListener('dblclick', (ev) => { if (!clickModes.dblclick(ev) && model) fit(model); });
 $('#fit').addEventListener('click', () => model && fit(model));
 
 // Revit's shortcuts for temporary hide / isolate: HH, HI, HC, IC, HR
@@ -844,6 +845,8 @@ let chord = null;
 window.addEventListener('keydown', (ev) => {
   if (ev.target.closest?.('input, textarea, select')) return;
   const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  // keys the click mode that is on takes (a sketch: Enter, Backspace)
+  if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && clickModes.key(ev)) { ev.preventDefault(); return; }
   if (ev.ctrlKey || ev.metaKey || ev.altKey) {
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && k === 'z' && model) { ev.preventDefault(); undoLast(); }
     return;
@@ -1199,7 +1202,9 @@ function place(e) {
 
 /** Moves every element towards its explode target (animated unless reduced motion). */
 function updateExplode(animate = true) {
-  const items = elements.map((e) => ({ center: [e.center0.x, e.center0.y, e.center0.z], category: e.d.category, shown: look.of(e) !== 'hidden' }));
+  // an Element shown as its Parts moves too: they hang under its node
+  const shown = (e) => look.of(e) !== 'hidden' || !!e.parts?.some((p) => look.of(p) !== 'hidden');
+  const items = elements.map((e) => ({ center: [e.center0.x, e.center0.y, e.center0.z], category: e.d.category, shown: shown(e) }));
   const targets = explodeOffsets(items, explode.mode, explode.f, modelRadius);
   elements.forEach((e, i) => { e.from.copy(e.offset); e.to.fromArray(targets[i]); });
   if (!animate || reducedMotion()) {
@@ -3646,7 +3651,7 @@ const zones = new Zones(savedZones);
 const parts = new Parts();
 let zonesDirty = false;              // Zones changed since the page was opened or saved
 let recutting = Promise.resolve();   // the cutting under way
-let zoneForm = null;                 // the form under the list: { kind: 'heights' | 'split', a?, b? }
+let zoneForm = null;                 // the form under the list: { kind: 'heights' | 'split' | 'sketch', ... }
 let zoneShown = null;                // the Zone whose outline is drawn: its id
 let zoneOutline = null;
 const zoneSteps = new WeakSet();
@@ -3850,9 +3855,11 @@ const zoneBox = (z) => {
   const [w, h, d] = [0, 1, 2].map((i) => z.max[i] - z.min[i]);
   return `Box ${metres(w)} × ${metres(d)} m, ${metres(h)} m high`;
 };
+const areaText = (a) => a.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 function zoneWhat(z) {
   if (z.kind === 'box') return zoneBox(z);
   if (z.kind === 'heights') return `Heights ${heightText(z.from)} to ${heightText(z.to)}`;
+  if (z.kind === 'sketch') return `A piece of ${z.sketch}, ${areaText(z.area)} m²`;
   const at = (x, end) => (x == null ? end : `${metres(x)} m`);
   return `Along a line, ${at(z.from, 'its start')} to ${at(z.to, 'its end')}`;
 }
@@ -3901,6 +3908,7 @@ function renderZoneForm() {
   const form = $('#z-form');
   if (!zoneForm) { form.hidden = true; form.innerHTML = ''; return; }
   form.hidden = false;
+  if (zoneForm.kind === 'sketch') { renderSketchForm(form); return; }
   if (zoneForm.kind === 'heights') {
     const box = selection.size ? selectionBox() : sceneBox();
     form.innerHTML = '<div class="ctl-row"><label>From <input id="z-from" class="field" inputmode="decimal" autocomplete="off"></label>' +
@@ -3936,6 +3944,17 @@ function drawZoneOutline() {
   if (zoneOutline) { overlay.remove(zoneOutline); zoneOutline.geometry.dispose(); zoneOutline = null; }
   const z = zoneShown && zones.get(zoneShown);
   if (!z) { invalidate(); return; }
+  if (z.kind === 'sketch') {
+    const pts = [];
+    for (const r of [z.outline, ...z.holes]) r.forEach((q, i) => pts.push(...to3(z.plane, q), ...to3(z.plane, r[(i + 1) % r.length])));
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    zoneOutline = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: ZONE_LINE, depthTest: false, transparent: true, opacity: 0.9 }));
+    zoneOutline.renderOrder = 9;
+    overlay.add(zoneOutline);
+    invalidate();
+    return;
+  }
   const B = sceneBox();
   let min, max, angle = 0;
   if (z.kind === 'box') ({ min, max, angle } = z);
@@ -4002,6 +4021,234 @@ const zonePickMode = {
   escape() { clickModes.end(zonePickMode); },
 };
 
+// ---------- a sketch: lines drawn on a face (CONTEXT.md: Zone; sketch.js) ----------
+// zoneForm { kind: 'sketch', e: the Element drawn on, face: sketch.js faceOf (its plane as
+// built), lines: [{ points, closed }] ended, at: the points of the line being drawn, result:
+// sketchPieces of them all }; e and face are null until a face is clicked.
+let sketchDraw = null;          // the drawing in the overlay
+const SKETCH_POINT = 10;        // px: the pointer goes to a point of the sketch this near
+const SKETCH_LINE = 8;          // px: onto a line of the sketch or the face's edge this near
+const SKETCH_FILLS = [0x7048e8, 0x12b886, 0xf59f00, 0x1c7ed6, 0xe64980, 0x74b816];
+
+/** A sketch's stretches: [[a, b], ...]. */
+function sketchPairs(points, closed = false) {
+  const out = [];
+  for (let i = 0; i + 1 < points.length; i++) out.push([points[i], points[i + 1]]);
+  if (closed && points.length > 2) out.push([points.at(-1), points[0]]);
+  return out;
+}
+
+/** Where a point of the sketch ([x, y] on its plane) is on the canvas, px. */
+function sketchScreen(q) {
+  const f = zoneForm, r = renderer.domElement.getBoundingClientRect();
+  const v = new THREE.Vector3(...to3(f.face.plane, q)).add(f.e.offset).project(camera);
+  return [((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height];
+}
+
+/**
+ * The point of the face's plane under the pointer, [x, y], made to go where the pointer is
+ * near: a point of the sketch (close: it is the first of the line being drawn, which it closes),
+ * a corner of the model as Measure snaps, or a line of the sketch or the face's edge. null
+ * when the pointer is not over the plane.
+ */
+function sketchPoint(ev) {
+  const f = zoneForm, pl = f.face.plane;
+  const r = renderer.domElement.getBoundingClientRect();
+  const at = [ev.clientX - r.left, ev.clientY - r.top];
+  const px = (q) => { const [x, y] = sketchScreen(q); return Math.hypot(x - at[0], y - at[1]); };
+  let best = null, bestD = SKETCH_POINT;
+  for (const q of [...f.at, ...f.lines.flatMap((l) => l.points)]) { const d = px(q); if (d <= bestD) { bestD = d; best = q; } }
+  if (best) return { q: best, snapped: true, close: f.at.length >= 3 && best === f.at[0] };
+  const s = surfaceAt(ev);
+  if (s?.snapped) return { q: to2(pl, s.anchor.local.toArray()), snapped: true };
+  const ray = rayFrom(ev).ray;
+  const n = new THREE.Vector3(...normalOf(pl));
+  const o = new THREE.Vector3(...pl.origin).add(f.e.offset);
+  const den = ray.direction.dot(n);
+  if (Math.abs(den) < 1e-9) return null;
+  const t = o.sub(ray.origin).dot(n) / den;
+  if (t < 0) return null;
+  const q = to2(pl, ray.origin.clone().addScaledVector(ray.direction, t).sub(f.e.offset).toArray());
+  const segs = [...f.face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]), ...f.lines.flatMap((l) => sketchPairs(l.points, l.closed)), ...sketchPairs(f.at)];
+  let onto = null;
+  bestD = SKETCH_LINE;
+  for (const [a, b] of segs) {
+    const ex = b[0] - a[0], ey = b[1] - a[1], L2 = ex * ex + ey * ey;
+    const k = L2 > 0 ? Math.max(0, Math.min(1, ((q[0] - a[0]) * ex + (q[1] - a[1]) * ey) / L2)) : 0;
+    const c = [a[0] + k * ex, a[1] + k * ey], d = px(c);
+    if (d <= bestD) { bestD = d; onto = c; }
+  }
+  return onto ? { q: onto, snapped: true } : { q, snapped: false };
+}
+
+/** The sketch drawn: the face's edge, the pieces shaded in turn, the lines, the ends carried on dashed, the points. */
+function drawSketch() {
+  if (sketchDraw) {
+    overlay.remove(sketchDraw);
+    sketchDraw.traverse((o) => { o.geometry?.dispose(); o.material?.dispose(); });
+    sketchDraw = null;
+  }
+  const f = zoneForm;
+  if (f?.kind !== 'sketch' || !f.face) { invalidate(); return; }
+  const pl = f.face.plane, P = (q) => to3(pl, q);
+  const group = new THREE.Group();
+  group.position.copy(f.e.offset);
+  const add = (o, order) => { o.renderOrder = order; group.add(o); };
+  f.result.pieces.forEach((piece, i) => {
+    const { all, tris } = triangles(piece.outline, piece.holes);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat().flatMap((k) => P(all[k])), 3));
+    add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: SKETCH_FILLS[i % SKETCH_FILLS.length], transparent: true, opacity: 0.25, depthTest: false, side: THREE.DoubleSide })), 9);
+  });
+  const lines = (pairs, material) => {
+    if (!pairs.length) return;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pairs.flatMap(([a, b]) => [...P(a), ...P(b)]), 3));
+    const m = new THREE.LineSegments(g, material);
+    if (material.isLineDashedMaterial) m.computeLineDistances();
+    add(m, 10);
+  };
+  const ink = { color: ZONE_LINE, depthTest: false, transparent: true };
+  lines(f.face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]), new THREE.LineBasicMaterial({ ...ink, opacity: 0.5 }));
+  lines(f.result.lines.flatMap((l) => sketchPairs(l.points, l.closed)), new THREE.LineBasicMaterial({ ...ink, opacity: 1 }));
+  const size = Math.sqrt(Math.max(f.face.area, 1e-4));
+  lines(f.result.extensions, new THREE.LineDashedMaterial({ ...ink, opacity: 1, dashSize: size / 40, gapSize: size / 60 }));
+  const dots = [...f.lines.flatMap((l) => l.points), ...f.at];
+  if (dots.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(dots.flatMap(P), 3));
+    add(new THREE.Points(g, new THREE.PointsMaterial({ ...ink, size: 6, sizeAttenuation: false })), 11);
+  }
+  overlay.add(group);
+  sketchDraw = group;
+  invalidate();
+}
+
+/** The form while drawing: what to do, how many pieces, Finish. */
+function renderSketchForm(form) {
+  const f = zoneForm;
+  if (!f.face) {
+    form.innerHTML = '<p class="note">Click a flat face of an element to draw on. Esc cancels.</p>' +
+      '<div class="ctl-row"><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+    return;
+  }
+  const n = f.result.pieces.length;
+  form.innerHTML = '<p class="note">Click points on the face. Double-click or Enter ends a line; clicking its first point closes a shape. ' +
+    'A line that stops short of an edge is carried on to it (dashed). Backspace takes back a point; Esc drops the line being drawn, then the sketch.</p>' +
+    `<p class="note" id="z-sketch-n">${n > 1 ? `${n} pieces: each becomes a zone.` : 'Draw a line across the face, or a closed shape on it.'}</p>` +
+    `<div class="ctl-row"><button type="button" class="ghost" data-za="finish"${n > 1 ? '' : ' disabled'}>Finish</button>` +
+    '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+}
+
+/** The lines or the face changed: the pieces again, drawn, the form. */
+function sketchChanged() {
+  const f = zoneForm;
+  f.result = sketchPieces(f.face, [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])]);
+  drawSketch();
+  renderZoneForm();
+}
+
+/** Ends the line being drawn (a single point is dropped). */
+function endSketchLine() {
+  const f = zoneForm;
+  if (f?.kind !== 'sketch' || !f.face) return;
+  if (f.at.length >= 2) f.lines.push({ points: f.at, closed: false });
+  f.at = [];
+  sketchChanged();
+}
+
+/** The first click: the face to draw on, of the Element clicked (a Part: its Element's). */
+function pickSketchFace(ev) {
+  const s = surfaceAt(ev);
+  if (!s) return;
+  const e = s.e.part ? s.e.of : s.e;
+  const { s: solid, c } = asBuiltSolid(e);
+  const face = faceOf(solid, frames.built(s.e, s.hit).sub(c).toArray(), s.normal.toArray());
+  if (!face?.tris.length) { zoneNote('No flat face of the element there (a cut face is none): click another.', null, true); return; }
+  face.plane.origin = face.plane.origin.map((x, i) => x + c.getComponent(i));
+  Object.assign(zoneForm, { e, face, lines: [], at: [] });
+  measure?.preview(null);
+  sketchChanged();
+}
+
+/** Finish: each piece a Zone, dividing the selected, else what the filter matches, else the Element drawn on. */
+function finishSketch() {
+  const f = zoneForm;
+  if (f?.kind !== 'sketch' || !f.face) return;
+  const pieces = f.result.pieces;
+  if (pieces.length < 2) { zoneNote('Draw a line across the face first.', null, true); return; }
+  const only = newZoneOnly();
+  const keys = only.keys ?? [f.e.key];
+  const pl = f.face.plane, name = zones.nextSketch();
+  const plane = { origin: [...pl.origin], u: [...pl.u], v: [...pl.v] };
+  const specs = pieces.map((x) => ({ kind: 'sketch', plane, outline: x.outline, holes: x.holes, area: x.area, sketch: name, only: keys }));
+  clickModes.end(sketchMode);
+  const r = zones.add(specs);
+  zoneDone(r.step, ` They divide ${only.what ?? 'the element drawn on'}.`);
+}
+
+const sketchMode = {
+  name: 'sketch',
+  start() {
+    viewport.classList.add('picking');
+    hidePick();   // the bar over the face would take the clicks
+  },
+  end() {
+    viewport.classList.remove('picking');
+    measure?.preview(null);
+    if (zoneForm?.kind === 'sketch') { zoneForm = null; renderZoneForm(); }
+    drawSketch();
+    if (selection.current) showPick(selection.current);
+  },
+  click(ev) {
+    const f = zoneForm;
+    if (f?.kind !== 'sketch') return;
+    if (!f.face) { pickSketchFace(ev); return; }
+    const p = sketchPoint(ev);
+    if (!p) return;
+    if (p.close) {
+      f.lines.push({ points: f.at, closed: true });
+      f.at = [];
+    } else {
+      const last = f.at.at(-1);
+      if (last && last[0] === p.q[0] && last[1] === p.q[1]) return;   // the same point again: a double click's second
+      f.at.push([...p.q]);
+    }
+    sketchChanged();
+  },
+  dblclick() { endSketchLine(); },
+  hover(ev, onHandle) {
+    const f = zoneForm;
+    if (f?.kind !== 'sketch') return;
+    if (!f.face || onHandle) {
+      const s = onHandle ? null : surfaceAt(ev);
+      measure?.preview(s?.anchor ?? null, s?.snapped);
+    } else {
+      const p = sketchPoint(ev), last = f.at.at(-1);
+      const anchor = (q) => ({ e: f.e, local: new THREE.Vector3(...to3(f.face.plane, q)) });
+      measure?.preview(p ? anchor(p.q) : null, p?.snapped, p && last ? anchor(last) : null);
+    }
+    invalidate();
+  },
+  key(ev) {
+    const f = zoneForm;
+    if (!f?.face) return false;
+    if (ev.key === 'Enter') { endSketchLine(); return true; }
+    if (ev.key === 'Backspace') {
+      if (f.at.length) f.at.pop();
+      else if (f.lines.length) f.lines.pop();
+      sketchChanged();
+      return true;
+    }
+    return false;
+  },
+  escape() {
+    const f = zoneForm;
+    if (f?.face && f.at.length) { f.at = []; sketchChanged(); measure?.preview(null); return; }
+    clickModes.end(sketchMode);
+  },
+};
+
 /** The distances typed: "12; 24,5 37" -> [12, 24.5, 37]; null when one is not a number. */
 function distancesOf(text) {
   const parts = String(text).trim().split(/\s*;\s*|\s+/).filter(Boolean);
@@ -4018,6 +4265,7 @@ function setupZones() {
     if (b) setShow(b.dataset.show);
   });
   $('#z-box').addEventListener('click', () => {
+    clickModes.end(sketchMode);
     if (!cuts.box) {
       zoneNote('Make a Box cut first: select elements, then Cut, then Box cut. Its size becomes the zone.', null, true);
       return;
@@ -4027,6 +4275,7 @@ function setupZones() {
   });
   $('#z-heights').addEventListener('click', () => {
     clickModes.end(zonePickMode);
+    clickModes.end(sketchMode);
     zoneForm = { kind: 'heights' };
     renderZoneForm();
     $('#z-from').focus();
@@ -4035,6 +4284,12 @@ function setupZones() {
     zoneForm = { kind: 'split', a: null, b: null };
     renderZoneForm();
     clickModes.start(zonePickMode);
+  });
+  $('#z-sketch').addEventListener('click', () => {
+    clickModes.end(sketchMode);
+    zoneForm = { kind: 'sketch', e: null, face: null, lines: [], at: [], result: null };
+    renderZoneForm();
+    clickModes.start(sketchMode);
   });
   $('#z-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
@@ -4068,8 +4323,10 @@ function setupZones() {
     }
   });
   $('#z-form').addEventListener('click', (ev) => {
+    if (ev.target.closest('[data-za="finish"]')) finishSketch();
     if (ev.target.closest('[data-za="cancel"]')) {
       clickModes.end(zonePickMode);
+      clickModes.end(sketchMode);
       zoneForm = null;
       renderZoneForm();
     }
@@ -4625,7 +4882,7 @@ function treeState(n) {
   let off = 0, seen = 0;
   for (const e of n.els) {
     if (e.model.hidden || look.handHidden(e)) off++;
-    else if (look.of(e) === 'shown') seen++;
+    else if (look.of(e) === 'shown' || e.parts?.some((p) => look.of(p) === 'shown')) seen++;
   }
   return { state: off === 0 ? 'on' : off === n.els.length ? 'off' : 'mixed', dim: seen === 0 && off < n.els.length };
 }
@@ -4963,6 +5220,17 @@ window.viewer = {
   })),
   /** Each Element's Zone (the one it lies wholly in), whether it is cut, and its Look. */
   zoneOf: () => elements.map((e) => ({ key: e.key, zone: e.zone ?? null, cut: !!e.parts, look: look.of(e) })),
+  /** The sketch being drawn: the Element, its plane, the lines, the pieces' areas, the ends carried on; null when none. */
+  sketch: () => (zoneForm?.kind === 'sketch' ? {
+    on: clickModes.is(sketchMode), element: zoneForm.e?.key ?? null, plane: zoneForm.face?.plane ?? null,
+    lines: zoneForm.lines.map((l) => ({ points: l.points, closed: l.closed })), at: zoneForm.at,
+    pieces: zoneForm.result?.pieces.map((x) => x.area) ?? [], extensions: zoneForm.result?.extensions ?? [],
+  } : null),
+  /** Screen position (client px) of a point [x, y] on the sketch's plane, where it is drawn now. */
+  sketchAt(q) {
+    const r = renderer.domElement.getBoundingClientRect(), [x, y] = sketchScreen(q);
+    return [r.left + x, r.top + y];
+  },
   /**
    * The copies of the files' shapes in memory, in bytes: kept (the files' .glb as kept for Save
    * file and Download .glb; gzip: all of them gzipped), shapes (read from them, for clicking,

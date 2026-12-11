@@ -1,23 +1,29 @@
 // Zones (CONTEXT.md): pieces of space that divide Elements into Parts, like Revit's Parts. They
 // are kept in Scene coordinates (Y up, metres), as the cuts are, in one list: where they
-// overlap, the one higher in the list wins. Three kinds:
+// overlap, the one higher in the list wins. Four kinds:
 //   box       { min, max, angle }: a box in its own frame, turned by angle (radians,
 //             anticlockwise seen from above) about the vertical through the viewer's origin,
 //             as the Box cut turns (cuts.js): world = R(angle) * local
 //   heights   { from, to }: everything between two heights
 //   segment   { origin: [x, z], dir: [x, z] (level, unit), from, to }: between two planes square
 //             to a line, at distances along it from origin; null: open on that side
+//   sketch    { plane: { origin, u, v }, outline, holes, area, sketch }: a piece of a face that
+//             lines drawn on it made (sketch.js), cut straight through, square to the face;
+//             sketch: the name of the drawing it came from ("Sketch 1")
 // Each Zone also has { id, name, only }: only null divides every Element it crosses, or a list
 // of Element keys (its own Elements). The cut itself is split.js; this is the list, which
 // Zones each Element needs, and what a Part carries. Pure: testable in Node.
 import { ON_PLANE } from './split.js';
+import { prismCells, pieceArea } from './sketch.js';
 
 export const SHOW_MODES = ['parts', 'original', 'both'];
 export const SHOW_LABELS = { parts: 'Show Parts', original: 'Show Original', both: 'Show Both' };
-const KINDS = ['box', 'heights', 'segment'];
+const KINDS = ['box', 'heights', 'segment', 'sketch'];
 const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 const point3 = (p) => Array.isArray(p) && p.length === 3 && p.every(finite);
+const point2 = (p) => Array.isArray(p) && p.length === 2 && p.every(finite);
+const ring = (r) => Array.isArray(r) && r.length >= 3 && r.every(point2);
 
 // ---------- the kinds as planes ----------
 /** A Zone's cells: lists of planes { n, d } in Scene coordinates, inside where n·p <= d for all. */
@@ -41,6 +47,7 @@ export function zoneCells(z) {
     if (z.from != null) cell.push({ n: [-ux, 0, -uz], d: -(at + z.from) });
     return [cell];
   }
+  if (z.kind === 'sketch') return prismCells(z.plane, z.outline, z.holes);
   return [];
 }
 
@@ -115,11 +122,24 @@ function cleanZone(z) {
   } else if (z.kind === 'heights') {
     if (!finite(z.from) || !finite(z.to)) return null;
     Object.assign(out, { from: Math.min(z.from, z.to), to: Math.max(z.from, z.to) });
-  } else {
+  } else if (z.kind === 'segment') {
     const ok = Array.isArray(z.origin) && z.origin.length === 2 && z.origin.every(finite) && Array.isArray(z.dir) && z.dir.length === 2 && z.dir.every(finite);
     const l = ok ? Math.hypot(...z.dir) : 0;
     if (!(l > 0) || (z.from != null && !finite(z.from)) || (z.to != null && !finite(z.to))) return null;
     Object.assign(out, { origin: [...z.origin], dir: [z.dir[0] / l, z.dir[1] / l], from: z.from ?? null, to: z.to ?? null });
+  } else {
+    const pl = z.plane;
+    if (!pl || !point3(pl.origin) || !point3(pl.u) || !point3(pl.v) || !ring(z.outline)) return null;
+    const { u, v } = pl;
+    const square = Math.abs(Math.hypot(...u) - 1) < 1e-6 && Math.abs(Math.hypot(...v) - 1) < 1e-6 && Math.abs(u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) < 1e-6;
+    if (!square) return null;
+    const outline = z.outline.map((q) => [q[0], q[1]]);
+    const holes = (Array.isArray(z.holes) ? z.holes.filter(ring) : []).map((r) => r.map((q) => [q[0], q[1]]));
+    Object.assign(out, {
+      plane: { origin: [...pl.origin], u: [...u], v: [...v] }, outline, holes,
+      area: finite(z.area) && z.area > 0 ? z.area : pieceArea(outline, holes),
+      sketch: String(z.sketch ?? '').trim() || 'Sketch',
+    });
   }
   out.only = Array.isArray(z.only) ? z.only.filter((k) => typeof k === 'string') : null;
   return out;
@@ -154,6 +174,12 @@ export class Zones {
     return `Zone ${n}`;
   }
 
+  /** The name a new sketch gets: Sketch and one more than the highest in the list. */
+  nextSketch() {
+    const n = Math.max(0, ...this.list.map((z) => Number(/^Sketch (\d+)$/.exec(z.sketch ?? '')?.[1] ?? 0)));
+    return `Sketch ${n + 1}`;
+  }
+
   /** Adds Zones (kind and shape; id and name are given) at the end of the list. */
   add(specs) {
     const added = [];
@@ -166,7 +192,9 @@ export class Zones {
       added.push(z);
     }
     if (!added.length) return { step: null, added };
-    const text = added.length === 1 ? `Added ${added[0].name}` : `Added ${added[0].name.replace(/^Zone /, 'Zones ')} to ${added.at(-1).name.replace(/^Zone /, '')}`;
+    let text = added.length === 1 ? `Added ${added[0].name}` : `Added ${added[0].name.replace(/^Zone /, 'Zones ')} to ${added.at(-1).name.replace(/^Zone /, '')}`;
+    const sketches = [...new Set(added.map((z) => z.sketch))];
+    if (sketches.length === 1 && sketches[0]) text += ` from ${sketches[0]}`;
     return { step: { kind: 'add', ids: added.map((z) => z.id), text }, added };
   }
 

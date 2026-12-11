@@ -147,6 +147,23 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
 4. Lines drawn on a face of an Element, as Revit's Divide Parts: straight lines from edge to
    edge or closing a shape (a short end is carried on to the edge), cutting square to that
    face; each piece between them is a Zone.
+   Decided (December 11, 2026):
+   - A sketch divides the selected elements, or the filter's, else the Element whose face was
+     clicked (not every Element the pieces cross).
+   - + Sketch in the Zones card, a click on a face for its plane, points clicked (snapping as
+     Measure does); double-click or Enter ends a line, the first point clicked again closes a
+     shape; the pieces show while drawing, a short end carried on dashed; Finish makes the
+     Zones, Cancel or Esc drops the sketch.
+   - A sketch is not edited afterwards: Undo, or remove its Zones and draw again (editing it,
+     as Revit's Edit Sketch, is for later).
+   - It cuts straight through the Element, square to the face.
+   - Its pieces are Zones named as the others ("Zone 5"), the list saying which sketch they
+     came from.
+   Done, with: Esc drops the line being drawn first, then the sketch; Backspace takes back a
+   point; points go to the sketch's own points and lines and to the face's edge; the Hide /
+   Isolate / Cut bar is out of the way while drawing. Fixed with it: Explode, Fit model and the
+   model tree take an Element shown as its Parts as shown, and isolating an Element isolates
+   its Parts.
 5. Stations of an IFC 4.3 alignment axis for the split along a line.
 
 The rules:

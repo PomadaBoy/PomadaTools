@@ -135,7 +135,8 @@ export class Look {
     return (f.active && f.mode === 'isolate' && !e.match) || this._isolatedAway(e) || this._off.has(e);
   }
 
-  _isolatedAway(e) { return this._isolated != null && !this._isolated.has(e); }
+  /** Isolate on, and e not isolated: neither it nor (a Part) its Element, which isolates its Parts with it. */
+  _isolatedAway(e) { return this._isolated != null && !this._isolated.has(e) && !(e.part && this._isolated.has(e.of)); }
 
   /** Hidden by hand: by Hide, isolated away, or in an unticked colour legend row. */
   handHidden(e) { return this._hidden.has(e) || this._off.has(e) || this._isolatedAway(e); }

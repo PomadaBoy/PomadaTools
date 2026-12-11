@@ -3,8 +3,9 @@
 // the one that was on; the pointer and Escape go to the one that is on; when a mode ends,
 // Select is on again. Dragging a cut arrow is not a mode: it works in every one.
 //
-// A mode is { name, start?(...args), end?(), click?(ev), hover?(ev, onHandle), leave?(),
-// escape?() }. start and end set up and clear what the mode shows (its notes, the preview line).
+// A mode is { name, start?(...args), end?(), click?(ev), dblclick?(ev), hover?(ev, onHandle),
+// leave?(), key?(ev), escape?() }. start and end set up and clear what the mode shows (its notes,
+// the preview line). key: a key pressed outside a field, true when the mode took it.
 
 export class ClickModes {
   /** select: the default mode, on at first and whenever another ends. */
@@ -40,6 +41,16 @@ export class ClickModes {
 
   /** A click on the model (not a drag). */
   click(ev) { this.current.click?.(ev); }
+
+  /** A double click on the model: true when the mode that is on took it (otherwise the view fits the model). */
+  dblclick(ev) {
+    if (!this.current.dblclick) return false;
+    this.current.dblclick(ev);
+    return true;
+  }
+
+  /** A key pressed outside a field: true when the mode that is on took it. */
+  key(ev) { return !!this.current.key?.(ev); }
 
   /** The pointer over the model, not pressed; onHandle: over a cut arrow. */
   hover(ev, onHandle) { this.current.hover?.(ev, onHandle); }

@@ -311,4 +311,10 @@ test('Parts have a Look of their own; Parts visibility leaves out the cut Elemen
   els[0].model.hidden = true;
   look.refresh();
   assert.deepEqual(looks(look, parts), ['hidden', 'hidden']);
+  // an Element isolated isolates its Parts with it (cut after it was isolated, they show)
+  els[0].model.hidden = false;
+  els[0].absent = true;
+  look.isolate([els[0]]);
+  look.refresh();
+  assert.deepEqual([...looks(look, els), ...looks(look, parts)], ['hidden', 'ghost', 'shown', 'shown']);
 });

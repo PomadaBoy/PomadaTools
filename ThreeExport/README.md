@@ -245,11 +245,20 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   to the start, and Save file's block (only the elements in the scene; a damaged one); read like
   any parameter by Filter (dates later and earlier), search, Colour by (a list's order, dates as a
   range) and Quantities; a rename followed in a filter, colours and a Quantities table.
-- `viewer/test/zones.test.mjs`: Zones (`src/zones.js`): a turned box, a band between heights and
-  segments along a line as planes; split every N m or at distances, the ends open; which Zones
+- `viewer/test/zones.test.mjs`: Zones (`src/zones.js`): a turned box, a band between heights,
+  segments along a line and a sketch's piece (an endless prism, a shape drawn inside it left out)
+  as planes; split every N m or at distances, the ends open; which Zones
   an Element needs (out, wholly in, crossing; the first wins; a Zone's own Elements); the list
-  with names, renames, moves, removal, one Undo each, saved and read; what a Part carries (its
-  Zone, its share of the volume, the numbers that add up shared in their own decimals).
+  with names, renames, moves, removal, one Undo each, saved and read (damaged sketches skipped);
+  what a Part carries (its Zone, its share of the volume, the numbers that add up shared in their
+  own decimals).
+- `viewer/test/sketch.test.mjs`: lines drawn on a face (`src/sketch.js`): the plane (level u, a
+  wall along and up, a floor x and north); the clicked face from an Element's triangles, its
+  outline whole across cracks and T-junctions under 2 mm, another patch in the plane left out;
+  lines across, short ends carried on to the edge or to another line, a point within 2 mm met as
+  it is, closed shapes (a piece with a hole), lines that divide nothing; a face's own hole kept in
+  the piece around it; convex parts tiling an L and a ring; a slab and a wall end cut straight
+  through, the Parts each their piece times the thickness.
 - `viewer/test/split.test.mjs`: the cut behind Zones and Parts (`src/split.js`): boxes, an L
   cut along its step, a ring (a cut face with a hole), a turned smooth cylinder; planes through
   vertices and along faces (no slivers); cracks and T-junctions under 2 mm as in Revit's
@@ -267,7 +276,15 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   Quantities and Colour by counting each piece once (Show Parts, Both, Original; by Zone); own
   values typed on a Zone in the details panel, taken by its Parts and the Elements wholly in it,
   a cut Element's taken by its rest, a Part's own winning, where a value comes from shown; the
-  Zones sheet exported, cleared and imported back by name; Save file keeping them.
+  Zones sheet exported, cleared and imported back by name; Save file keeping them. Then + Sketch:
+  a slab's top clicked, lines drawn with the mouse (Esc drops the line being drawn, Backspace a
+  point, Enter and a double click end a line without fitting the view, the first point clicked
+  again closes a shape), short ends carried on, four pieces each a Zone of the filter's element
+  whose Parts are their piece times its thickness, one Undo, with nothing selected and no filter
+  the element drawn on; the selected slabs cut straight through, drawn on the scene exploded by
+  level and from the centre (the line where it is drawn, the plane where the slab is built), the
+  Parts staying exploded and taken in by Fit model, the Hide / Isolate / Cut bar hidden while
+  sketching.
 - `viewer/test/ownfile.test.mjs`: own parameters as an Excel file (`src/ownfile.js`): the sheet
   of definitions, and the values of the elements in the scene when asked; read back, or typed by
   hand (columns in any order, kinds in words, a list with ";", a format as an example, a wrong
@@ -378,8 +395,12 @@ Zones are saved in `<script id="pb-zones" type="application/json">`:
 `{ version: 1, show, zones: [{ id, name, kind, ..., only }] }`, in order (the first wins where
 they overlap), with `show` the Parts visibility (`parts`, `original` or `both`) and each Zone in
 Scene coordinates: a `box` with `min`, `max` (in its own frame) and `angle` (radians about +Y), a
-band of `heights` `from` and `to` (Scene y), or a `segment` along a level line, `origin` and `dir`
-in plan (`[x, z]`) and `from`, `to` (metres along it, `null` for an open end). `only` is the
+band of `heights` `from` and `to` (Scene y), a `segment` along a level line, `origin` and `dir`
+in plan (`[x, z]`) and `from`, `to` (metres along it, `null` for an open end), or a `sketch`'s
+piece: `plane` (`origin`, and `u`, `v` unit and square, the face's normal `u × v`), `outline`
+(`[[x, y], ...]` on that plane, anticlockwise), `holes` (shapes drawn inside it, clockwise),
+`area` (m², on the face) and `sketch` (its drawing's name, `"Sketch 1"`); it cuts as an endless
+prism square to the plane. `only` is the
 Element keys it divides, or `null` for every Element it crosses. The Parts are not saved: the page
 cuts the Elements again when it opens. A Part is named by its Element key and its Zone,
 `<Element key>~z3` (the rest of the Element: `<Element key>~`), so views can hide or isolate it;

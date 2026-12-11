@@ -1,0 +1,502 @@
+// Sketches (CONTEXT.md: Zone): lines drawn on a face of an Element, as Revit's Divide Parts
+// draws them. The face is the clicked one: the Element's triangles in the clicked plane, joined
+// to the one clicked. The lines divide it into pieces; each piece becomes a Zone that cuts
+// straight through, square to the face: an endless prism, as convex cells (zones.js).
+//
+// A plane is { origin: [x, y, z], u, v }: u and v unit and square to each other, n = u × v out of
+// the face. A point on it is [x, y], at origin + x·u + y·v. u is level when it can be: on a wall
+// x runs along it and y up; on a floor x is Scene x and y north (Scene −z).
+// Pure: testable in Node.
+import { ShapeUtils, Vector2 } from 'three';
+import { CRACK } from './split.js';
+
+/** Triangles facing the clicked one's way within this (radians) and this near its plane (metres) are the face. */
+const ANGLE = Math.PI / 180;
+const NEAR = 0.001;
+/** Points closer than this (metres) are one point where lines meet. */
+const SAME = 1e-6;
+/** A piece smaller than this (m²) is no piece: a sliver where a line passes a hair from a corner. */
+const TINY = 1e-6;
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const unit = (a) => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross2 = (ax, ay, bx, by) => ax * by - ay * bx;
+const dist2 = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+
+// ---------- the plane ----------
+/** The plane through point, facing along normal, u level when it can be. */
+export function sketchPlane(point, normal) {
+  const n = unit(normal);
+  let u = cross([0, 1, 0], n);
+  u = Math.hypot(u[0], u[1], u[2]) < 1e-6 ? [1, 0, 0] : unit(u);
+  return { origin: [point[0], point[1], point[2]], u, v: cross(n, u) };
+}
+
+/** The plane's normal, out of the face. */
+export const normalOf = (pl) => unit(cross(pl.u, pl.v));
+/** A point in space ([x, y, z]) on the plane: [x, y]. */
+export const to2 = (pl, p) => { const d = sub(p, pl.origin); return [dot(d, pl.u), dot(d, pl.v)]; };
+/** A point on the plane in space. */
+export const to3 = (pl, [x, y]) => [0, 1, 2].map((i) => pl.origin[i] + x * pl.u[i] + y * pl.v[i]);
+
+/** The area of a ring [[x, y], ...]: positive when it goes anticlockwise. */
+export function ringArea(ring) {
+  let a = 0;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) a += cross2(ring[j][0], ring[j][1], ring[i][0], ring[i][1]);
+  return a / 2;
+}
+
+/** A piece's area: its outline less its holes. */
+export const pieceArea = (outline, holes = []) => Math.abs(ringArea(outline)) - holes.reduce((n, h) => n + Math.abs(ringArea(h)), 0);
+
+// ---------- the face ----------
+/** How far q is from the triangle a b c (all [x, y, z]). */
+function toTriangle(q, a, b, c) {
+  const ab = sub(b, a), ac = sub(c, a), ap = sub(q, a);
+  const at = (o, x, s, y = null, r = 0) => Math.hypot(...[0, 1, 2].map((i) => q[i] - (o[i] + s * x[i] + (y ? r * y[i] : 0))));
+  const d1 = dot(ab, ap), d2 = dot(ac, ap);
+  if (d1 <= 0 && d2 <= 0) return Math.hypot(...ap);
+  const bp = sub(q, b), d3 = dot(ab, bp), d4 = dot(ac, bp);
+  if (d3 >= 0 && d4 <= d3) return Math.hypot(...bp);
+  const vc = d1 * d4 - d3 * d2;
+  if (vc <= 0 && d1 >= 0 && d3 <= 0) return at(a, ab, d1 / (d1 - d3));
+  const cp = sub(q, c), d5 = dot(ab, cp), d6 = dot(ac, cp);
+  if (d6 >= 0 && d5 <= d6) return Math.hypot(...cp);
+  const vb = d5 * d2 - d1 * d6;
+  if (vb <= 0 && d2 >= 0 && d6 <= 0) return at(a, ac, d2 / (d2 - d6));
+  const va = d3 * d6 - d5 * d4;
+  if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) return at(b, sub(c, b), (d4 - d3) / ((d4 - d3) + (d5 - d6)));
+  const k = 1 / (va + vb + vc);
+  return at(a, ab, vb * k, ac, vc * k);
+}
+
+/**
+ * The face of solid s (split.js) clicked at point, whose triangle faces along normal (roughly:
+ * the clicked triangle's own normal is used). null when no triangle there faces that way.
+ * Returns { plane, tris, edges, area }: tris, its triangles on the plane ([ax, ay, bx, by, cx,
+ * cy], anticlockwise); edges, its outline ([x1, y1, x2, y2], the face on the left). The face is
+ * every triangle in the clicked one's plane joined to it; Revit's cracks and T-junctions do not
+ * break it: corners within CRACK are one, and an edge running past a corner is cut there.
+ */
+export function faceOf(s, point, normal) {
+  const { p, t } = s;
+  const P = (i) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]];
+  const normalAt = (f) => cross(sub(P(t[3 * f + 1]), P(t[3 * f])), sub(P(t[3 * f + 2]), P(t[3 * f])));
+  const N = unit(normal), cos5 = Math.cos(5 * ANGLE);
+  let seed = -1, best = CRACK;
+  for (let f = 0; f < t.length / 3; f++) {
+    const fn = normalAt(f), l = Math.hypot(...fn);
+    if (!(l > 0) || dot(fn, N) < cos5 * l) continue;
+    const d = toTriangle(point, P(t[3 * f]), P(t[3 * f + 1]), P(t[3 * f + 2]));
+    if (d <= best) { best = d; seed = f; }
+  }
+  if (seed < 0) return null;
+  const n0 = unit(normalAt(seed)), a0 = P(t[3 * seed]);
+  const off = dot(sub(point, a0), n0);
+  const plane = sketchPlane(sub(point, [off * n0[0], off * n0[1], off * n0[2]]), n0);
+  const n = normalOf(plane), cosA = Math.cos(ANGLE);
+
+  // the triangles in that plane, their corners on it gathered within CRACK
+  const reps = [], grid = new Map(), cluster = new Map();
+  const cellKey = (x, y) => `${x},${y}`;
+  const clusterOf = (id) => {
+    if (cluster.has(id)) return cluster.get(id);
+    const q = to2(plane, P(id)), cx = Math.floor(q[0] / CRACK), cy = Math.floor(q[1] / CRACK);
+    let found = -1;
+    for (let dx = -1; dx <= 1 && found < 0; dx++) for (let dy = -1; dy <= 1 && found < 0; dy++) {
+      for (const k of grid.get(cellKey(cx + dx, cy + dy)) ?? []) if (dist2(reps[k], q) <= CRACK) { found = k; break; }
+    }
+    if (found < 0) {
+      found = reps.length;
+      reps.push(q);
+      const key = cellKey(cx, cy);
+      if (!grid.has(key)) grid.set(key, []);
+      grid.get(key).push(found);
+    }
+    cluster.set(id, found);
+    return found;
+  };
+  const tris = [];   // [a, b, c] clusters
+  let seedCluster = -1;
+  for (let f = 0; f < t.length / 3; f++) {
+    const fn = normalAt(f), l = Math.hypot(...fn);
+    if (!(l > 0) || dot(fn, n) < cosA * l) continue;
+    const ids = [t[3 * f], t[3 * f + 1], t[3 * f + 2]];
+    if (ids.some((i) => Math.abs(dot(sub(P(i), plane.origin), n)) > NEAR)) continue;
+    const [a, b, c] = ids.map(clusterOf);
+    if (f === seed) seedCluster = a;
+    const A = reps[a], B = reps[b], C = reps[c];
+    if (cross2(B[0] - A[0], B[1] - A[1], C[0] - A[0], C[1] - A[1]) <= 1e-12) continue;   // a sliver gone to nothing
+    tris.push([a, b, c]);
+  }
+  if (seedCluster < 0) return null;
+  // joined to the clicked one
+  const up = reps.map((_, i) => i);
+  const find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  for (const [a, b, c] of tris) { up[find(b)] = find(a); up[find(c)] = find(a); }
+  const root = find(seedCluster);
+  const mine = tris.filter(([a]) => find(a) === root);
+
+  // the outline: edges with none going the other way, once cut where others' corners lie along them
+  const count = new Map();
+  const tally = (a, b, by = 1) => { const k = `${a},${b}`; count.set(k, (count.get(k) ?? 0) + by); };
+  for (const [a, b, c] of mine) { tally(a, b); tally(b, c); tally(c, a); }
+  const open = (m) => {
+    const out = [];
+    for (const [k, c] of m) {
+      const [a, b] = k.split(',').map(Number);
+      for (let i = m.get(`${b},${a}`) ?? 0; i < c; i++) out.push([a, b]);
+    }
+    return out;
+  };
+  const first = open(count);
+  const ends = [...new Set(first.flat())];
+  const cut = new Map();
+  for (const [a, b] of first) {
+    const A = reps[a], B = reps[b], ex = B[0] - A[0], ey = B[1] - A[1], L2 = ex * ex + ey * ey;
+    const along = [];
+    for (const k of ends) {
+      if (k === a || k === b) continue;
+      const q = reps[k];
+      if (q[0] < Math.min(A[0], B[0]) - CRACK || q[0] > Math.max(A[0], B[0]) + CRACK || q[1] < Math.min(A[1], B[1]) - CRACK || q[1] > Math.max(A[1], B[1]) + CRACK) continue;
+      const f = (ex * (q[0] - A[0]) + ey * (q[1] - A[1])) / L2;
+      if (f <= 0 || f >= 1) continue;
+      if (Math.abs(cross2(ex, ey, q[0] - A[0], q[1] - A[1])) / Math.sqrt(L2) <= CRACK) along.push([f, k]);
+    }
+    along.sort((x, y) => x[0] - y[0]);
+    let prev = a;
+    for (const [, k] of along) { cut.set(`${prev},${k}`, (cut.get(`${prev},${k}`) ?? 0) + 1); prev = k; }
+    cut.set(`${prev},${b}`, (cut.get(`${prev},${b}`) ?? 0) + 1);
+  }
+  const edges = open(cut).map(([a, b]) => [...reps[a], ...reps[b]]);
+  const flat = mine.map(([a, b, c]) => [...reps[a], ...reps[b], ...reps[c]]);
+  const area = flat.reduce((x, q) => x + cross2(q[2] - q[0], q[3] - q[1], q[4] - q[0], q[5] - q[1]) / 2, 0);
+  return { plane, tris: flat, edges, area };
+}
+
+/** Whether q ([x, y]) is on the face: in one of its triangles, or within tol of one. */
+export function inFace(face, q, tol = SAME) {
+  for (const tr of face.tris) {
+    let ok = true;
+    for (let j = 0; j < 3 && ok; j++) {
+      const x1 = tr[2 * j], y1 = tr[2 * j + 1], x2 = tr[(2 * j + 2) % 6], y2 = tr[(2 * j + 3) % 6];
+      const ex = x2 - x1, ey = y2 - y1;
+      if (cross2(ex, ey, q[0] - x1, q[1] - y1) < -tol * Math.hypot(ex, ey)) ok = false;
+    }
+    if (ok) return true;
+  }
+  return false;
+}
+
+// ---------- the pieces ----------
+/** How far q is from the segment a b, and where along it (0..1) the nearest point is. */
+function toSegment(q, a, b) {
+  const ex = b[0] - a[0], ey = b[1] - a[1], L2 = ex * ex + ey * ey;
+  const f = L2 > 0 ? Math.max(0, Math.min(1, ((q[0] - a[0]) * ex + (q[1] - a[1]) * ey) / L2)) : 0;
+  const x = a[0] + f * ex, y = a[1] + f * ey;
+  return { d: Math.hypot(q[0] - x, q[1] - y), f, at: [x, y] };
+}
+
+/** Points within SAME of each other are one: an index of points. */
+class PointIndex {
+  constructor() { this.pts = []; this.grid = new Map(); }
+  id(q) {
+    const cx = Math.floor(q[0] / SAME), cy = Math.floor(q[1] / SAME);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const k of this.grid.get(`${cx + dx},${cy + dy}`) ?? []) if (dist2(this.pts[k], q) <= SAME) return k;
+    }
+    const k = this.pts.length;
+    this.pts.push([q[0], q[1]]);
+    const key = `${cx},${cy}`;
+    if (!this.grid.has(key)) this.grid.set(key, []);
+    this.grid.get(key).push(k);
+    return k;
+  }
+}
+
+/**
+ * Lines as drawn ({ points: [[x, y], ...], closed }), made to meet the face's outline and each
+ * other: a point within CRACK of an outline corner, an earlier line's point, the outline or an
+ * earlier line goes there; a point the same as the one before is dropped.
+ */
+function settle(face, lines) {
+  const outline = face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]);
+  const corners = outline.map((s) => s[0]);
+  const done = [];
+  for (const line of lines) {
+    const pts = [];
+    const segs = [...outline, ...done.flatMap(segmentsOf)];
+    const near = [...corners, ...done.flatMap((l) => l.points)];
+    for (const q of line.points ?? []) {
+      let r = null, best = CRACK;
+      for (const c of near) { const d = dist2(c, q); if (d <= best) { best = d; r = c; } }
+      if (!r) {
+        best = CRACK;
+        for (const [a, b] of segs) { const s = toSegment(q, a, b); if (s.d <= best) { best = s.d; r = s.at; } }
+      }
+      r = r ? [r[0], r[1]] : [q[0], q[1]];
+      if (pts.length && dist2(r, pts.at(-1)) <= SAME) continue;
+      pts.push(r);
+    }
+    let closed = !!line.closed;
+    if (closed && pts.length > 1 && dist2(pts[0], pts.at(-1)) <= SAME) pts.pop();
+    if (pts.length < 3) closed = false;
+    if (pts.length >= 2) done.push({ points: pts, closed });
+  }
+  return { outline, lines: done };
+}
+
+/** A line's stretches, [[a, b], ...]. */
+function segmentsOf(line) {
+  const out = [];
+  const q = line.points;
+  for (let i = 0; i + 1 < q.length; i++) out.push([q[i], q[i + 1]]);
+  if (line.closed) out.push([q.at(-1), q[0]]);
+  return out;
+}
+
+/** Where the ray from q along dir first meets one of segs, beyond SAME: [x, y], or null. */
+function rayHit(q, dir, segs) {
+  let best = Infinity;
+  for (const [a, b] of segs) {
+    const sx = b[0] - a[0], sy = b[1] - a[1];
+    const den = cross2(dir[0], dir[1], sx, sy);
+    if (Math.abs(den) <= 1e-12 * Math.hypot(sx, sy)) continue;
+    const wx = a[0] - q[0], wy = a[1] - q[1];
+    const t = cross2(wx, wy, sx, sy) / den, f = cross2(wx, wy, dir[0], dir[1]) / den;
+    if (t > SAME && t < best && f >= -1e-9 && f <= 1 + 1e-9) best = t;
+  }
+  return best < Infinity ? [q[0] + best * dir[0], q[1] + best * dir[1]] : null;
+}
+
+/**
+ * Where the open lines' ends inside the face are carried on: along their last stretch to the
+ * first edge or line they meet. [[from, to], ...].
+ */
+function carryOn(face, outline, lines) {
+  const out = [];
+  lines.forEach((line, li) => {
+    if (line.closed) return;
+    const q = line.points;
+    const ends = [[q[0], q[1], 0], [q.at(-1), q.at(-2), q.length - 2]];
+    for (const [end, before, own] of ends) {
+      if (!inFace(face, end)) continue;
+      const others = [];
+      lines.forEach((l, k) => segmentsOf(l).forEach((s, i) => { if (k !== li || i !== own) others.push(s); }));
+      others.push(...out);
+      if ([...outline, ...others].some(([a, b]) => toSegment(end, a, b).d <= SAME)) continue;
+      const dx = end[0] - before[0], dy = end[1] - before[1], l = Math.hypot(dx, dy);
+      const hit = rayHit(end, [dx / l, dy / l], [...outline, ...others]);
+      if (hit) out.push([end, hit]);
+    }
+  });
+  return out;
+}
+
+/** Whether q is inside the ring (even-odd). */
+function inRing(q, ring) {
+  let r = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const a = ring[i], b = ring[j];
+    if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < ((b[0] - a[0]) * (q[1] - a[1])) / (b[1] - a[1]) + a[0]) r = !r;
+  }
+  return r;
+}
+
+/** A ring with holes as triangles: [[[x, y] ×3], ...], anticlockwise, none of no area. */
+export function triangles(outline, holes = []) {
+  const all = [...outline, ...holes.flat()];
+  const idx = ShapeUtils.triangulateShape(outline.map((q) => new Vector2(q[0], q[1])), holes.map((h) => h.map((q) => new Vector2(q[0], q[1]))));
+  const out = [];
+  for (const [a, b, c] of idx) {
+    const A = all[a], B = all[b], C = all[c];
+    const s = cross2(B[0] - A[0], B[1] - A[1], C[0] - A[0], C[1] - A[1]);
+    if (Math.abs(s) <= 1e-14) continue;
+    out.push(s > 0 ? [a, b, c] : [a, c, b]);
+  }
+  return { all, tris: out };
+}
+
+/**
+ * The face divided by lines ({ points: [[x, y], ...], closed }, on the face's plane). An open
+ * line's end inside the face is carried on along its last stretch to the first edge or line it
+ * meets. Returns { pieces, lines, extensions }:
+ *   pieces      [{ outline: [[x, y], ...] anticlockwise, holes: [ring, ...] clockwise (shapes
+ *               drawn inside it, pieces of their own; a hole in the face itself stays in the
+ *               piece), area (on the face) }], smallest first
+ *   lines       the lines as they were used (met to the outline and each other)
+ *   extensions  [[from, to], ...]: the ends carried on
+ */
+export function sketchPieces(face, lines) {
+  const settled = settle(face, lines);
+  const extensions = carryOn(face, settled.outline, settled.lines);
+  const drawn = [...settled.lines.flatMap(segmentsOf), ...extensions];
+  const all = [...settled.outline.map((s) => ({ s, mine: false })), ...drawn.map((s) => ({ s, mine: true }))];
+
+  // every segment cut where another crosses it or ends on it
+  const index = new PointIndex();
+  const cuts = all.map(({ s }) => [[0, index.id(s[0])], [1, index.id(s[1])]]);
+  for (let i = 0; i < all.length; i++) {
+    for (let j = i + 1; j < all.length; j++) {
+      if (!all[i].mine && !all[j].mine) continue;   // the outline is whole already
+      const [a, b] = all[i].s, [c, d] = all[j].s;
+      const lr = dist2(a, b), ls = dist2(c, d);
+      if (!(lr > 0) || !(ls > 0)) continue;
+      for (const [q, onto, k] of [[c, [a, b], i], [d, [a, b], i], [a, [c, d], j], [b, [c, d], j]]) {
+        const r = toSegment(q, onto[0], onto[1]);
+        if (r.d <= SAME && r.f > 0 && r.f < 1) cuts[k].push([r.f, index.id(q)]);
+      }
+      const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1];
+      const den = cross2(rx, ry, sx, sy);
+      if (Math.abs(den) <= 1e-12 * lr * ls) continue;
+      const wx = c[0] - a[0], wy = c[1] - a[1];
+      const t = cross2(wx, wy, sx, sy) / den, f = cross2(wx, wy, rx, ry) / den;
+      const ti = SAME / lr, tj = SAME / ls;
+      if (t > ti && t < 1 - ti && f > tj && f < 1 - tj) {
+        const id = index.id([a[0] + t * rx, a[1] + t * ry]);
+        cuts[i].push([t, id]);
+        cuts[j].push([f, id]);
+      }
+    }
+  }
+  const P = index.pts;
+  const edges = new Map();   // "a,b" (a < b) -> [a, b]
+  for (const c of cuts) {
+    c.sort((x, y) => x[0] - y[0]);
+    for (let k = 0; k + 1 < c.length; k++) {
+      const a = c[k][1], b = c[k + 1][1];
+      if (a === b) continue;
+      const key = a < b ? `${a},${b}` : `${b},${a}`;
+      if (!edges.has(key)) edges.set(key, a < b ? [a, b] : [b, a]);
+    }
+  }
+  // loose ends go: they divide nothing
+  const adj = new Map();
+  const link = (a, b) => { if (!adj.has(a)) adj.set(a, new Set()); adj.get(a).add(b); };
+  for (const [a, b] of edges.values()) { link(a, b); link(b, a); }
+  const loose = [...adj.keys()].filter((v) => adj.get(v).size <= 1);
+  while (loose.length) {
+    const v = loose.pop();
+    for (const w of adj.get(v) ?? []) {
+      adj.get(w).delete(v);
+      if (adj.get(w).size === 1) loose.push(w);
+    }
+    adj.delete(v);
+  }
+  // the regions: each edge followed both ways, keeping the region on the left
+  const around = new Map();
+  for (const [v, ws] of adj) {
+    if (!ws.size) continue;
+    around.set(v, [...ws].sort((x, y) => Math.atan2(P[x][1] - P[v][1], P[x][0] - P[v][0]) - Math.atan2(P[y][1] - P[v][1], P[y][0] - P[v][0])));
+  }
+  const used = new Set(), rings = [];
+  for (const [v, ws] of around) {
+    for (const w of ws) {
+      if (used.has(`${v},${w}`)) continue;
+      const ring = [];
+      let a = v, b = w;
+      while (!used.has(`${a},${b}`)) {
+        used.add(`${a},${b}`);
+        ring.push(a);
+        const list = around.get(b), k = list.indexOf(a);
+        const c = list[(k - 1 + list.length) % list.length];
+        a = b;
+        b = c;
+      }
+      rings.push(ring);
+    }
+  }
+  const up = new Map();
+  const find = (i) => { while (up.has(i) && up.get(i) !== i) i = up.get(i); return i; };
+  for (const [v, ws] of around) for (const w of ws) { const x = find(v), y = find(w); if (x !== y) up.set(y, x); }
+  const regions = rings.map((ids) => {
+    const ring = ids.map((i) => P[i]);
+    return { ids, ring, area: ringArea(ring), group: find(ids[0]) };
+  });
+  const bounded = regions.filter((r) => r.area > 1e-12);
+  // a group's outer ring (clockwise) sits in the smallest region of another group around it
+  for (const h of regions.filter((r) => r.area < -1e-12)) {
+    let home = null;
+    for (const r of bounded) if (r.group !== h.group && (!home || r.area < home.area) && inRing(h.ring[0], r.ring)) home = r;
+    if (home) (home.holes ??= []).push(h);
+  }
+  // a region is a piece when it lies on the face: tried at the middle of its biggest triangle
+  for (const r of bounded) {
+    const { all: pts, tris } = triangles(r.ring, (r.holes ?? []).map((h) => h.ring));
+    let big = null, most = 0;
+    for (const [a, b, c] of tris) {
+      const s = cross2(pts[b][0] - pts[a][0], pts[b][1] - pts[a][1], pts[c][0] - pts[a][0], pts[c][1] - pts[a][1]);
+      if (s > most) { most = s; big = [a, b, c]; }
+    }
+    r.piece = !!big && inFace(face, [(pts[big[0]][0] + pts[big[1]][0] + pts[big[2]][0]) / 3, (pts[big[0]][1] + pts[big[1]][1] + pts[big[2]][1]) / 3]);
+  }
+  // holes that are pieces (shapes drawn inside) are left out of the piece around them; holes in
+  // the face itself are kept in it, so what lies under a recess goes with it
+  const pieceGroups = new Set(bounded.filter((r) => r.piece).map((r) => r.group));
+  const pieces = bounded.filter((r) => r.piece).map((r) => {
+    const holes = (r.holes ?? []).filter((h) => pieceGroups.has(h.group)).map((h) => h.ring.map((q) => [q[0], q[1]]));
+    const outline = r.ring.map((q) => [q[0], q[1]]);
+    // its area on the face: less every hole, the face's own too
+    return { outline, holes, area: pieceArea(r.ring, (r.holes ?? []).map((h) => h.ring)) };
+  }).filter((x) => x.area > TINY);
+  pieces.sort((x, y) => x.area - y.area);
+  return { pieces, lines: settled.lines, extensions };
+}
+
+// ---------- the cut ----------
+/** A piece as convex polygons that tile it ([[x, y], ...] anticlockwise): its triangles merged while they stay convex (Hertel–Mehlhorn). */
+export function convexParts(outline, holes = []) {
+  const { all, tris } = triangles(outline, holes);
+  const polys = tris.map((x) => [...x]);
+  const owner = polys.map((_, i) => i);
+  const find = (i) => { while (owner[i] !== i) i = owner[i] = owner[owner[i]]; return i; };
+  const edgeOf = new Map();
+  tris.forEach((x, k) => { for (let j = 0; j < 3; j++) edgeOf.set(`${x[j]},${x[(j + 1) % 3]}`, k); });
+  const diagonals = [];
+  for (const key of edgeOf.keys()) {
+    const [a, b] = key.split(',').map(Number);
+    if (a < b && edgeOf.has(`${b},${a}`)) diagonals.push([a, b, dist2(all[a], all[b])]);
+  }
+  diagonals.sort((x, y) => y[2] - x[2]);
+  const turn = (o, a, b) => cross2(all[a][0] - all[o][0], all[a][1] - all[o][1], all[b][0] - all[a][0], all[b][1] - all[a][1]);
+  for (const [i, j] of diagonals) {
+    const A = find(edgeOf.get(`${i},${j}`)), B = find(edgeOf.get(`${j},${i}`));
+    if (A === B) continue;
+    const pa = polys[A], pb = polys[B];
+    const k = pa.findIndex((v, x) => v === i && pa[(x + 1) % pa.length] === j);
+    const m = pb.findIndex((v, x) => v === j && pb[(x + 1) % pb.length] === i);
+    if (k < 0 || m < 0) continue;
+    const ra = [...pa.slice(k + 1), ...pa.slice(0, k + 1)];          // j ... i
+    const rb = [...pb.slice(m + 1), ...pb.slice(0, m + 1)].slice(1, -1);   // after i ... before j
+    const merged = [...ra, ...rb];
+    const at = (x) => merged[(x + merged.length) % merged.length];
+    const iAt = ra.length - 1;
+    const scale = 1e-12 * Math.max(1, dist2(all[i], all[j]) ** 2);
+    if (turn(at(iAt - 1), i, at(iAt + 1)) < -scale || turn(at(-1), j, at(1)) < -scale) continue;
+    polys[A] = merged;
+    polys[B] = null;
+    owner[B] = A;
+  }
+  return polys.filter(Boolean).map((poly) => poly.map((v) => [all[v][0], all[v][1]]));
+}
+
+/**
+ * A piece's cells (zones.js): over each convex part, an endless prism square to the plane,
+ * inside where n·p <= d for its planes.
+ */
+export function prismCells(plane, outline, holes = []) {
+  const { u, v } = plane;
+  return convexParts(outline, holes).map((poly) => {
+    const cell = [];
+    for (let k = 0; k < poly.length; k++) {
+      const a = poly[k], b = poly[(k + 1) % poly.length];
+      const dx = b[0] - a[0], dy = b[1] - a[1];
+      if (Math.hypot(dx, dy) <= 1e-9) continue;
+      const nn = unit([0, 1, 2].map((i) => dy * u[i] - dx * v[i]));
+      cell.push({ n: nn, d: dot(nn, to3(plane, a)) });
+    }
+    return cell;
+  });
+}

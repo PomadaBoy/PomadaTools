@@ -80,3 +80,20 @@ test('Escape goes to the mode that is on, which may end itself', () => {
   modes.escape();
   assert.deepEqual(log, ['pick start', 'pick escape', 'pick end', 'select escape']);
 });
+
+test('a double click and keys go to the mode that is on when it takes them; otherwise the viewer does its own', () => {
+  const log = [];
+  const select = mode('select', log);
+  const sketch = mode('sketch', log, {
+    dblclick: (ev) => log.push(`sketch dblclick ${ev}`),
+    key: (ev) => ev === 'Enter',
+  });
+  const modes = new ClickModes(select);
+  assert.equal(modes.dblclick('d'), false, 'Select leaves a double click to the view');
+  assert.equal(modes.key('Enter'), false);
+  modes.start(sketch);
+  assert.equal(modes.dblclick('d'), true);
+  assert.equal(modes.key('Enter'), true);
+  assert.equal(modes.key('x'), false);
+  assert.deepEqual(log, ['sketch start', 'sketch dblclick d']);
+});

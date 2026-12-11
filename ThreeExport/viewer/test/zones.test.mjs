@@ -1,4 +1,4 @@
-// Zones (src/zones.js): the three kinds as planes in Scene coordinates, which Zones each Element
+// Zones (src/zones.js): the four kinds as planes in Scene coordinates, which Zones each Element
 // needs, the list kept with one Undo per change and saved, and what a Part carries.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -80,6 +80,36 @@ test('the list: added with names, renamed, moved, its Elements chosen, removed; 
   const read = new Zones({ version: 1, show: 'both', zones: [{ id: 'z9', name: 'A', kind: 'heights', from: 1, to: 2 }, { id: 'zz', kind: 'nonsense' }, { name: 'B', kind: 'box', min: [0, 0, 0], max: [1, 1, 1] }] });
   assert.deepEqual(read.list.map((z) => [z.id, z.name]), [['z9', 'A'], ['z10', 'B']]);
   assert.equal(read.show, 'both');
+});
+
+test('a sketch\'s piece as a Zone: an endless prism square to its face, kept as drawn, saved and read; damaged ones skipped', () => {
+  // a wall face on x = 5, seen from +x: u runs along -z, v up
+  const plane = { origin: [5, 0, 0], u: [0, 0, -1], v: [0, 1, 0] };
+  const piece = { kind: 'sketch', plane, outline: [[0, 0], [2, 0], [2, 3], [0, 3]], holes: [[[0.5, 1], [0.5, 2], [1.5, 2], [1.5, 1]]], area: 5, sketch: 'Sketch 1' };
+  const cells = zoneCells(piece);
+  assert.ok(inside(cells, [-1e4, 0.5, -1]), 'endless through the wall');
+  assert.ok(inside(cells, [5, 2.5, -1.9]));
+  assert.ok(!inside(cells, [5, 1.5, -1]), 'not in the shape drawn inside it');
+  assert.ok(!inside(cells, [5, 0.5, 1]) && !inside(cells, [5, 3.5, -1]));
+  const zones = new Zones();
+  assert.equal(zones.nextSketch(), 'Sketch 1');
+  const a = zones.add([piece, { ...piece, outline: [[0.5, 1], [1.5, 1], [1.5, 2], [0.5, 2]], holes: [], area: 1 }]);
+  assert.equal(a.step.text, 'Added Zones 1 to 2 from Sketch 1');
+  assert.equal(zones.nextSketch(), 'Sketch 2');
+  assert.deepEqual(zones.list[0].holes, piece.holes);
+  const saved = JSON.parse(JSON.stringify(zones.save()));
+  assert.deepEqual(new Zones(saved).save(), saved);
+  const bad = [
+    { ...piece, plane: { ...plane, u: [0, 0, -2] } },     // not unit
+    { ...piece, plane: { ...plane, v: [0, 0.6, -0.8] } }, // not square to u
+    { ...piece, outline: [[0, 0], [1, 0]] },
+    { ...piece, outline: [[0, 0], [1, 0], [1, 'x']] },
+  ];
+  assert.equal(new Zones({ zones: bad }).list.length, 0);
+  const odd = new Zones({ zones: [{ ...piece, holes: [[[0, 0]], 'x'], area: null, sketch: '' }] }).list[0];
+  assert.deepEqual(odd.holes, []);
+  assert.equal(odd.area, 6);
+  assert.equal(odd.sketch, 'Sketch');
 });
 
 test('what a Part carries: its Zone, its share of the volume, the numbers that add up shared, the rest as they are', () => {

@@ -27,6 +27,23 @@ function numbers(attr) {
   return out;
 }
 
+/**
+ * An Element's solid (split.js) in Scene coordinates as built, from its box centre c, so its
+ * numbers stay small: { s, c }. A point of it is at c + its coordinates.
+ */
+export function asBuiltSolid(e) {
+  const c = e.box0.getCenter(new THREE.Vector3());
+  const o = e.offset;
+  const t = new THREE.Matrix4().makeTranslation(-c.x - o.x, -c.y - o.y, -c.z - o.z);
+  const s = solidOf(e.meshes.map((m) => ({
+    positions: numbers(m.geometry.getAttribute('position')),
+    normals: numbers(m.geometry.getAttribute('normal')),
+    index: m.geometry.index?.array ?? null,
+    matrix: new THREE.Matrix4().multiplyMatrices(t, m.matrixWorld).elements,
+  })));
+  return { s, c };
+}
+
 export class Parts {
   constructor() {
     this.byKey = new Map();      // part key -> Part
@@ -46,7 +63,7 @@ export class Parts {
   async update(list, elements, { pause = null, progress = null } = {}) {
     const zones = list.map((z) => ({
       id: z.id, name: z.name, cells: zoneCells(z), only: z.only ? new Set(z.only) : null,
-      shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir]),
+      shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir, z.plane, z.outline, z.holes]),
     }));
     const byId = new Map(zones.map((z) => [z.id, z]));
     const out = { made: [], gone: [], meshesIn: [], meshesOut: [] };
@@ -116,16 +133,7 @@ export class Parts {
 
   /** One Element's solid, as built, divided: { whole: id or null } or { pieces, c }. */
   _divide(e, zones) {
-    // the solid in Scene coordinates as built, from the Element's box centre c: small numbers
-    const c = e.box0.getCenter(new THREE.Vector3());
-    const o = e.offset;
-    _t.makeTranslation(-c.x - o.x, -c.y - o.y, -c.z - o.z);
-    const s = solidOf(e.meshes.map((m) => ({
-      positions: numbers(m.geometry.getAttribute('position')),
-      normals: numbers(m.geometry.getAttribute('normal')),
-      index: m.geometry.index?.array ?? null,
-      matrix: new THREE.Matrix4().multiplyMatrices(_t, m.matrixWorld).elements,
-    })));
+    const { s, c } = asBuiltSolid(e);
     const local = zones.map((z) => ({ cells: z.cells.map((cell) => cell.map(({ n, d }) => ({ n, d: d - (n[0] * c.x + n[1] * c.y + n[2] * c.z) }))) }));
     const r = divide(s, local);
     if (r.whole !== undefined) return { whole: r.whole >= 0 ? zones[r.whole].id : null };

@@ -525,3 +525,229 @@ test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Z
   assert.deepEqual(again.errors(), []);
   await again.page.close();
 });
+
+// ---------- + Sketch: lines drawn on a face ----------
+const sketch = (page) => page.evaluate(() => window.viewer.sketch());
+const about = (a, b, tol, msg = '') => assert.ok(Math.abs(a - b) <= tol, `${msg} ${a} is not ${b}`);
+/** A click (or another mouse action) at the point [x, y] of the sketch's plane. */
+async function draw(page, q, how = 'click') {
+  const [x, y] = await page.evaluate((p) => window.viewer.sketchAt(p), q);
+  await page.mouse[how](x, y);
+}
+/** + Sketch, then a click on the middle of the top of Element `id` where it is drawn: the sketch. */
+async function sketchOn(page, id) {
+  if (!(await page.isVisible('#zones'))) await page.click('#tb-zones');
+  await page.click('#z-sketch');
+  assert.match(await page.textContent('#z-form'), /Click a flat face of an element/);
+  const e = (await els(page)).find((x) => x.id === id);
+  const at = await page.evaluate((p) => window.viewer.project(p), [(e.box[0][0] + e.box[1][0]) / 2, e.box[1][1], (e.box[0][2] + e.box[1][2]) / 2]);
+  await page.mouse.click(at[0], at[1]);
+  return sketch(page);
+}
+/** Frames the elements where they are drawn, with room around them. */
+async function frame(page, list) {
+  const min = [0, 1, 2].map((i) => Math.min(...list.map((e) => e.box[0][i])) - 3);
+  const max = [0, 1, 2].map((i) => Math.max(...list.map((e) => e.box[1][i])) + 3);
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [min, max]);
+}
+
+test('+ Sketch on a slab\'s top: short ends carried on, a closed shape; each piece a Zone dividing what the filter matches; Esc, Backspace, Enter, a double click; one Undo', async () => {
+  const { page, errors } = await open();
+  // the filter isolates one slab of the top floor
+  await page.click('#tb-filter');
+  await page.fill('#f-search', '100221');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await frame(page, [slab]);
+  let k = await sketchOn(page, 100221);
+  assert.equal(k.element, slab.key);
+  // its top, as built: x along Scene x, y north
+  assert.deepEqual(k.plane.u.map((x) => +x.toFixed(9)), [1, 0, 0]);
+  assert.deepEqual(k.plane.v.map((x) => +x.toFixed(9)), [0, 0, -1]);
+  about(k.plane.origin[1], slab.box[1][1], 1e-4, 'on the top');
+  assert.deepEqual(k.pieces.map((a) => +a.toFixed(4)), [100]);
+  assert.match(await page.textContent('#z-sketch-n'), /Draw a line across the face/);
+  assert.equal(await page.isDisabled('#z-form [data-za="finish"]'), true);
+
+  // Esc drops the line being drawn; Backspace takes back a point; Enter ends a line, a single point dropped
+  await draw(page, [-2, -4]);
+  await draw(page, [2, -4]);
+  assert.equal((await sketch(page)).at.length, 2);
+  await page.keyboard.press('Escape');
+  k = await sketch(page);
+  assert.ok(k.on && k.at.length === 0 && k.lines.length === 0, 'the line dropped, still sketching');
+  await draw(page, [-2, -4]);
+  await draw(page, [2, -4]);
+  await page.keyboard.press('Backspace');
+  assert.equal((await sketch(page)).at.length, 1);
+  await page.keyboard.press('Enter');
+  k = await sketch(page);
+  assert.ok(k.at.length === 0 && k.lines.length === 0);
+
+  // a line across, ended by Enter; a closed shape, closed on its first point; a short line ended by a double click
+  const camera = await page.evaluate(() => window.viewer.camera());
+  await draw(page, [-7, 0]);
+  await draw(page, [7, 0]);
+  await page.keyboard.press('Enter');
+  for (const q of [[1, 1], [3, 1], [3, 3], [1, 3], [1, 1]]) await draw(page, q);
+  await draw(page, [-3, -2]);
+  await draw(page, [-1, -2]);
+  await draw(page, [-1, -2], 'dblclick');
+  assert.deepEqual(await page.evaluate(() => window.viewer.camera()), camera, 'a double click while sketching does not fit the view');
+  k = await sketch(page);
+  assert.deepEqual(k.lines.map((l) => [l.points.length, l.closed]), [[2, false], [4, true], [2, false]]);
+  assert.equal(k.extensions.length, 2, 'the short line carried on at both ends');
+  for (const [got, want] of k.pieces.map((a, i) => [a, [4, 20, 30, 46][i]])) about(got, want, 0.01, 'piece');
+  assert.equal(await page.textContent('#z-sketch-n'), '4 pieces: each becomes a zone.');
+
+  await page.click('#z-form [data-za="finish"]');
+  assert.equal(await sketch(page), null);
+  assert.equal(await page.isVisible('#z-form'), false);
+  assert.match(await note(page), /^Added Zones 1 to 4 from Sketch 1\. They divide the 1 element the filter matches\./);
+  const zs = (await zones(page)).zones;
+  assert.deepEqual(zs.map((z) => [z.name, z.kind, z.sketch, z.only]), [1, 2, 3, 4].map((n) => [`Zone ${n}`, 'sketch', 'Sketch 1', [slab.key]]));
+  assert.match((await page.$$eval('#z-list .z-what', (l) => l.map((x) => x.textContent)))[0], /^A piece of Sketch 1, 4\.00 m²1 part/);
+  const ps = await parts(page);
+  assert.deepEqual(ps.map((p) => p.of), Array(4).fill(slab.key));
+  ps.forEach((p, i) => about(p.volume, zs[i].area * 0.3, 1e-3, `${p.name} is its piece times the slab's 0.3 m`));
+  about(ps.reduce((n, p) => n + p.share, 0), 1, 1e-9, 'shares');
+
+  // one Undo takes the sketch's Zones away
+  await page.keyboard.press('Control+z');
+  assert.deepEqual((await zones(page)).zones, []);
+  assert.deepEqual(await parts(page), []);
+
+  // nothing selected and no filter (the slab isolated by hand): a sketch divides the element drawn on
+  const top = await page.evaluate((p) => window.viewer.project(p), [(slab.box[0][0] + slab.box[1][0]) / 2, slab.box[1][1], (slab.box[0][2] + slab.box[1][2]) / 2]);
+  await page.mouse.click(top[0], top[1]);
+  assert.deepEqual((await state(page)).selection, [100221]);
+  await page.keyboard.press('h');
+  await page.keyboard.press('i');
+  await page.keyboard.press('Escape');
+  await page.click('#tb-filter');
+  await page.click('#f-clear');
+  await page.click('#f-close');
+  const s0 = await state(page);
+  assert.ok(!s0.filterActive && s0.selection.length === 0 && s0.isolated === 1);
+  await sketchOn(page, 100221);
+  await draw(page, [-7, 2]);
+  await draw(page, [7, 2]);
+  await page.keyboard.press('Enter');
+  await page.click('#z-form [data-za="finish"]');
+  assert.match(await note(page), /^Added Zones 5 to 6 from Sketch 1\. They divide the element drawn on\./);
+  assert.deepEqual((await zones(page)).zones.map((z) => z.only), [[slab.key], [slab.key]]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('a sketch divides the selected elements straight through, square to the face, drawn where the scene is exploded; the bar out of the way; Esc drops it', async () => {
+  const { page, errors } = await open();
+  const all = await els(page);
+  const ids = [100221, 100148];   // a slab of the top floor and the one under it
+  await page.click('#tb-filter');
+  await page.fill('#f-search', 'floors');
+  await page.locator('#f-search').press('Enter');
+  for (const [i, id] of ids.entries()) {
+    await page.click(`#f-list button[data-i="${all.findIndex((e) => e.id === id)}"]`, i ? { modifiers: ['Control'] } : {});
+  }
+  await page.fill('#f-search', '');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  assert.deepEqual((await state(page)).selection, ids);
+  await page.keyboard.press('h');
+  await page.keyboard.press('i');
+  // exploded by level: the upper slab is drawn higher than it is built
+  await page.click('#tb-explode');
+  await page.click('#explode-mode [data-mode="vertical"]');
+  await page.fill('#explode-amount', '100');
+  await page.click('#tb-explode');
+  const [upper, lower] = ids.map((id) => all.find((e) => e.id === id));
+  const drawn = (await els(page)).filter((e) => ids.includes(e.id));
+  assert.ok(drawn.find((e) => e.id === upper.id).box[0][1] > upper.box[0][1] + 1, 'exploded');
+  await frame(page, drawn.filter((e) => e.id === upper.id));
+
+  // the Hide / Isolate / Cut bar is out of the way while sketching, back when the sketch is dropped
+  await page.click('#tb-zones');
+  assert.equal(await page.isVisible('#pick'), true);
+  await page.click('#z-sketch');
+  assert.equal(await page.isVisible('#pick'), false, 'hidden while sketching');
+  await page.keyboard.press('Escape');
+  assert.equal(await sketch(page), null);
+  assert.equal(await page.isVisible('#pick'), true, 'back');
+
+  const k = await sketchOn(page, upper.id);
+  assert.equal(k.element, upper.key);
+  about(k.plane.origin[1], upper.box[1][1], 1e-4, 'the plane is where the slab is built');
+  await draw(page, [0, -7]);
+  await draw(page, [0, 7]);
+  await page.keyboard.press('Enter');
+  for (const a of (await sketch(page)).pieces) about(a, 50, 0.5, 'half');
+  await page.click('#z-form [data-za="finish"]');
+  assert.match(await note(page), /They divide the 2 selected elements\./);
+  const ps = await parts(page);
+  for (const e of [upper, lower]) {
+    const mine = ps.filter((p) => p.of === e.key).sort((a, b) => a.box[0][0] - b.box[0][0]);
+    assert.equal(mine.length, 2, `${e.id} cut in two`);
+    about(mine[0].volume + mine[1].volume, 30, 1e-6, 'the parts add up');
+    // straight down through both: cut at the same x, the x of the click
+    about(mine[0].box[1][0], k.plane.origin[0], 1e-4, 'cut at the line');
+    about(mine[1].box[0][0], k.plane.origin[0], 1e-4, 'cut at the line');
+  }
+  // shown as its Parts, the upper slab stays exploded (they hang under it), and Fit model takes them in
+  const after = (await els(page)).find((e) => e.id === upper.id);
+  assert.deepEqual(after.box, drawn.find((e) => e.id === upper.id).box, 'still exploded');
+  await page.click('#fit');
+  const target = (await page.evaluate(() => window.viewer.camera())).target;
+  const middle = (Math.min(...drawn.map((e) => e.box[0][1])) + Math.max(...drawn.map((e) => e.box[1][1]))) / 2;
+  about(target[1], middle, 0.5, 'fitted to the exploded slabs\' Parts');
+  await frame(page, [after]);
+
+  // Esc drops the line being drawn, then the sketch
+  await sketchOn(page, upper.id);
+  await draw(page, [-1, -4]);
+  await draw(page, [1, -4]);
+  assert.equal((await sketch(page)).at.length, 2);
+  await page.keyboard.press('Escape');
+  assert.equal((await sketch(page)).at.length, 0);
+  await page.keyboard.press('Escape');
+  assert.equal(await sketch(page), null);
+  assert.equal(await page.isVisible('#z-form'), false);
+  assert.equal((await zones(page)).zones.length, 2, 'nothing added');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('a sketch drawn where the scene is exploded from the centre: the line lands where it is drawn, the Zones where the slab is built', async () => {
+  const { page, errors } = await open();
+  // the filter isolates the floors; exploded from their centre, the top slab moves up and aside
+  await page.click('#tb-filter');
+  await page.fill('#f-search', 'floors');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await page.click('#tb-explode');
+  await page.click('#explode-mode [data-mode="centre"]');
+  await page.fill('#explode-amount', '100');
+  await page.click('#tb-explode');
+  const drawn = (await els(page)).find((e) => e.id === 100221);
+  const moved = drawn.box[0].map((x, i) => x - slab.box[0][i]);
+  assert.ok(moved[1] > 1 && Math.abs(moved[2]) > 1, `exploded up and aside: ${moved}`);
+  await frame(page, [drawn]);
+  const k = await sketchOn(page, 100221);
+  about(k.plane.origin[1], slab.box[1][1], 1e-4, 'the plane where the slab is built');
+  about(k.plane.origin[2], (slab.box[0][2] + slab.box[1][2]) / 2, 0.2, 'clicked in the middle, as built');
+  // a line along x through the middle: halves, wherever the slab is drawn
+  await draw(page, [-7, 0]);
+  await draw(page, [7, 0]);
+  await page.keyboard.press('Enter');
+  for (const a of (await sketch(page)).pieces) about(a, 50, 1, 'half');
+  await page.click('#z-form [data-za="finish"]');
+  assert.match(await note(page), /They divide the 36 elements the filter matches\./);
+  const mine = (await parts(page)).filter((p) => p.of === slab.key);
+  assert.equal(mine.length, 2);
+  for (const p of mine) about(p.volume, 15, 0.3, 'a half of the slab');
+  assert.deepEqual((await els(page)).find((e) => e.id === 100221).box, drawn.box, 'still exploded');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
