@@ -275,7 +275,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   shared) and hidden by itself, Ctrl+Z; + Box from the Box cut dividing only the selected; rename
   (a name taken refused), reorder (the first wins where Zones overlap, by the heights its Parts
   reach), remove, with Undo; + Split by two points, every N m or at distances; a View keeping
-  the switch and a hidden Part; Save file keeping the Zones, cut again when the copy opens.
+  the switch and a hidden Part; Save file keeping the Zones, cut again when the copy opens. A
+  new Zone dividing what is shown when some are left out: not the filter's hidden matches, not
+  its Ghosts, not an element hidden by hand, every element it crosses once nothing is left out.
   Then the Parts elsewhere: the Filter matching a Part on its own values (the Zone facet, a rule
   on Zone, the search; the list naming Parts by Zone; an Element wholly in a Zone matching it);
   Quantities and Colour by counting each piece once (Show Parts, Both, Original; by Zone); own
@@ -284,12 +286,12 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   Zones sheet exported, cleared and imported back by name; Save file keeping them. Then + Sketch:
   a slab's top clicked, lines drawn with the mouse (Esc drops the line being drawn, Backspace a
   point, Enter and a double click end a line without fitting the view, the first point clicked
-  again closes a shape), short ends carried on, four pieces each a Zone of the filter's element
-  whose Parts are their piece times its thickness, one Undo, with nothing selected and no filter
-  the element drawn on; the selected slabs cut straight through, drawn on the scene exploded by
-  level and from the centre (the line where it is drawn, the plane where the slab is built), the
-  Parts staying exploded and taken in by Fit model, the Hide / Isolate / Cut bar hidden while
-  sketching.
+  again closes a shape), short ends carried on, four pieces each a Zone of the one element shown
+  (the filter's, then isolated by hand) whose Parts are their piece times its thickness, one Undo,
+  with nothing selected or left out the element drawn on; the selected slabs cut straight
+  through, drawn on the scene exploded by level and from the centre (the line where it is drawn,
+  the plane where the slab is built), the Parts staying exploded and taken in by Fit model, the
+  Hide / Isolate / Cut bar hidden while sketching.
 - `viewer/test/ownfile.test.mjs`: own parameters as an Excel file (`src/ownfile.js`): the sheet
   of definitions, and the values of the elements in the scene when asked; read back, or typed by
   hand (columns in any order, kinds in words, a list with ";", a format as an example, a wrong

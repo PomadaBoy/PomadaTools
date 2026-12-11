@@ -3829,15 +3829,22 @@ const heightText = (y) => heightShown(y).toFixed(3);
 /** The Element keys of the Selection (a Part: its Element's). */
 const selectedKeys = () => [...new Set(selection.all.map((x) => (x.part ? x.of.key : x.key)))];
 
-/** The Elements a new Zone divides (CONTEXT.md, Zone): the Selection's, else the filter's, else all it crosses. */
+/** Shown (not Hidden, not a Ghost): the Element, or one of its Parts. */
+const elementShown = (e) => look.of(e) === 'shown' || !!e.parts?.some((p) => look.of(p) === 'shown');
+
+/**
+ * The Elements a new Zone divides (CONTEXT.md, Zone): the Selection's; else, when the filter, Hide,
+ * Isolate or a File switched off leaves some out, those shown; else (keys null) all it crosses.
+ */
 function newZoneOnly() {
   if (selection.size) {
     const keys = selectedKeys();
     return { keys, what: `the ${plural(keys.length, 'selected element')}` };
   }
-  if (filterActive(filter)) {
-    const keys = elements.filter((e) => e.match).map((e) => e.key);
-    return { keys, what: `the ${plural(keys.length, 'element')} the filter matches` };
+  const shown = elements.filter(elementShown);
+  if (shown.length < elements.length) {
+    const keys = shown.map((e) => e.key);
+    return { keys, what: `the ${plural(keys.length, 'element')} shown` };
   }
   return { keys: null, what: null };
 }
@@ -4171,7 +4178,7 @@ function pickSketchFace(ev) {
   sketchChanged();
 }
 
-/** Finish: each piece a Zone, dividing the selected, else what the filter matches, else the Element drawn on. */
+/** Finish: each piece a Zone, dividing the selected, else what is shown when some are not, else the Element drawn on. */
 function finishSketch() {
   const f = zoneForm;
   if (f?.kind !== 'sketch' || !f.face) return;

@@ -149,7 +149,8 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
    face; each piece between them is a Zone.
    Decided (December 11, 2026):
    - A sketch divides the selected elements, or the filter's, else the Element whose face was
-     clicked (not every Element the pieces cross).
+     clicked (not every Element the pieces cross). Changed in step 5.1: the filter's became
+     those shown.
    - + Sketch in the Zones card, a click on a face for its plane, points clicked (snapping as
      Measure does); double-click or Enter ends a line, the first point clicked again closes a
      shape; the pieces show while drawing, a short end carried on dashed; Finish makes the
@@ -168,12 +169,37 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
    where their edges cross an Element (half a second for all 544), and an Element reaching
    less than 3 cm past an edge is not cut there (such wedges are where Revit drew a curve's
    chords differently on two faces).
-5. Stations of an IFC 4.3 alignment axis for the split along a line.
+5. Drawing tools for the sketch, as in Revit's sketch mode. Decided (December 11, 2026), built
+   in this order:
+   1. Which Elements a new Zone divides, for every kind: the selected; else, when the filter,
+      Hide, Isolate or a File switched off leaves some out, those shown (not the Hidden ones,
+      not the Ghosts); else the Element drawn on (a sketch) or every Element it crosses (a box,
+      heights, a split). Done.
+   2. Seeing the plane and drawing to it: a faint grid on the face while sketching (1 m, 0.1 m
+      or 10 m by zoom; snapping to it only when switched on in the sketch card) and the face's
+      edge drawn sharp; a line's direction snapping (within about 3°) parallel or square to the
+      edge or line it starts from or the last one the pointer passed over, and to the face's own
+      axes, a dotted guide with ⊥ or ∥ showing it, Shift keeping only those directions; the line
+      being drawn showing its length and angle by the pointer, a number typed and Enter putting
+      the next point at that length.
+   3. Pick edge: an edge of the face (a curved edge taken whole) or a line drawn, and an offset
+      typed (positive into the face), for a line along it at that distance.
+   4. Lines moved before Finish: a line clicked shows its distance to the nearest parallel edge
+      or line; dragged, or that distance typed, it moves parallel; an end point dragged; Delete
+      removes it; Ctrl+Z and Ctrl+Y step through the sketch.
+   5. Labels on the face after Finish: each piece's Zone name and area, switched on and off in
+      the Zones card. Dimension lines kept on the face and text notes are for later, if wanted.
+   6. Edit Sketch after Finish: the sketch's lines saved with its Zones (a change to the saved
+      format; older files still open); Finish then cuts again, each Zone keeping its name, own
+      values and hidden Parts where its piece stays mostly the same.
+   A rectangle (two corners, square to the face's axes or the edge snapped to) comes with step
+   2; circles and arcs later.
+6. Stations of an IFC 4.3 alignment axis for the split along a line.
 
 The rules:
 
-- A Zone divides every Element it crosses, or only its own Elements (selected or matched by
-  the filter when it was made, kept by Element key). An Element wholly inside a Zone is not
+- A Zone divides every Element it crosses, or only its own Elements (selected, or those shown
+  when some were left out, when it was made; kept by Element key). An Element wholly inside a Zone is not
   cut but counts for it; what is outside every Zone is one Part with no Zone; where Zones
   overlap, the one higher in the list wins.
 - A Part: Zone, its share of the Element's volume measured exactly; the Element's numbers that

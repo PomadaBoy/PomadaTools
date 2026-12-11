@@ -551,7 +551,7 @@ async function frame(page, list) {
   await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [min, max]);
 }
 
-test('+ Sketch on a slab\'s top: short ends carried on, a closed shape; each piece a Zone dividing what the filter matches; Esc, Backspace, Enter, a double click; one Undo', async () => {
+test('+ Sketch on a slab\'s top: short ends carried on, a closed shape; each piece a Zone dividing what is shown; Esc, Backspace, Enter, a double click; one Undo', async () => {
   const { page, errors } = await open();
   // the filter isolates one slab of the top floor
   await page.click('#tb-filter');
@@ -604,7 +604,7 @@ test('+ Sketch on a slab\'s top: short ends carried on, a closed shape; each pie
   await page.click('#z-form [data-za="finish"]');
   assert.equal(await sketch(page), null);
   assert.equal(await page.isVisible('#z-form'), false);
-  assert.match(await note(page), /^Added Zones 1 to 4 from Sketch 1\. They divide the 1 element the filter matches\./);
+  assert.match(await note(page), /^Added Zones 1 to 4 from Sketch 1\. They divide the 1 element shown\./);
   const zs = (await zones(page)).zones;
   assert.deepEqual(zs.map((z) => [z.name, z.kind, z.sketch, z.only]), [1, 2, 3, 4].map((n) => [`Zone ${n}`, 'sketch', 'Sketch 1', [slab.key]]));
   assert.match((await page.$$eval('#z-list .z-what', (l) => l.map((x) => x.textContent)))[0], /^A piece of Sketch 1, 4\.00 m²1 part/);
@@ -618,7 +618,7 @@ test('+ Sketch on a slab\'s top: short ends carried on, a closed shape; each pie
   assert.deepEqual((await zones(page)).zones, []);
   assert.deepEqual(await parts(page), []);
 
-  // nothing selected and no filter (the slab isolated by hand): a sketch divides the element drawn on
+  // nothing selected and no filter, the slab isolated by hand: a sketch divides the one element shown
   const top = await page.evaluate((p) => window.viewer.project(p), [(slab.box[0][0] + slab.box[1][0]) / 2, slab.box[1][1], (slab.box[0][2] + slab.box[1][2]) / 2]);
   await page.mouse.click(top[0], top[1]);
   assert.deepEqual((await state(page)).selection, [100221]);
@@ -630,13 +630,86 @@ test('+ Sketch on a slab\'s top: short ends carried on, a closed shape; each pie
   await page.click('#f-close');
   const s0 = await state(page);
   assert.ok(!s0.filterActive && s0.selection.length === 0 && s0.isolated === 1);
-  await sketchOn(page, 100221);
-  await draw(page, [-7, 2]);
-  await draw(page, [7, 2]);
-  await page.keyboard.press('Enter');
-  await page.click('#z-form [data-za="finish"]');
-  assert.match(await note(page), /^Added Zones 5 to 6 from Sketch 1\. They divide the element drawn on\./);
+  const line = async (y) => {
+    const on = (await sketchOn(page, 100221)).element;
+    await draw(page, [-7, y]);
+    await draw(page, [7, y]);
+    await page.keyboard.press('Enter');
+    await page.click('#z-form [data-za="finish"]');
+    return on;
+  };
+  assert.equal(await line(2), slab.key);
+  assert.match(await note(page), /^Added Zones 5 to 6 from Sketch 1\. They divide the 1 element shown\./);
   assert.deepEqual((await zones(page)).zones.map((z) => z.only), [[slab.key], [slab.key]]);
+
+  // nothing selected or left out: the element drawn on (the roof over the slab, shown again)
+  await page.keyboard.press('h');
+  await page.keyboard.press('r');
+  assert.equal((await state(page)).isolated, null);
+  const on = await line(-2);
+  assert.match(await note(page), /^Added Zones 7 to 8 from Sketch 2\. They divide the element drawn on\./);
+  assert.deepEqual((await zones(page)).zones.slice(2).map((z) => z.only), [[on], [on]]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('a new Zone divides what is shown when some are left out: not the filter\'s hidden matches, not its Ghosts, not one hidden by hand; else every element it crosses', async () => {
+  const { page, errors } = await open();
+  const all = await els(page);
+  // one floor hidden by hand: + Heights divides every other one
+  const one = all.findIndex((e) => e.category === 'Floors');
+  await page.click('#tb-filter');
+  await page.fill('#f-search', 'floors');
+  await page.locator('#f-search').press('Enter');
+  await page.click(`#f-list button[data-i="${one}"]`);
+  await page.fill('#f-search', '');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  assert.deepEqual((await state(page)).selection, [all[one].id]);
+  await page.keyboard.press('h');
+  await page.keyboard.press('h');
+  assert.deepEqual((await state(page)).selection, []);
+  await addHeights(page, 100, 105);
+  assert.match(await note(page), new RegExp(`^Added Zone 1\\. It divides the ${all.length - 1} elements shown\\. Undo$`));
+  assert.deepEqual([...(await zones(page)).zones[0].only].sort(), all.map((e) => e.key).filter((k) => k !== all[one].key).sort());
+  await page.keyboard.press('Control+z');   // the Zone
+  await page.keyboard.press('h');
+  await page.keyboard.press('r');           // show all
+  assert.deepEqual((await zones(page)).zones, []);
+  assert.ok((await els(page)).every((e) => e.shown));
+
+  // the filter hides the floors: + Heights divides the rest
+  await page.click('#tb-filter');
+  await page.fill('#f-search', 'floors');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-mode [data-mode="hide"]');
+  await page.click('#f-close');
+  const floors = (await els(page)).filter((e) => e.match).map((e) => e.key);
+  assert.ok(floors.length > 1 && floors.length < all.length);
+  const rest = all.map((e) => e.key).filter((k) => !floors.includes(k)).sort();
+  await addHeights(page, 100, 105);
+  assert.match(await note(page), new RegExp(`^Added Zone 2\\. It divides the ${rest.length} elements shown\\. Undo$`));   // names go on after an Undo
+  assert.deepEqual([...(await zones(page)).zones[0].only].sort(), rest);
+  // the filter's rest drawn as Ghosts: the floors only
+  await page.click('#tb-filter');
+  await page.click('#f-mode [data-mode="ghost"]');
+  await page.click('#f-close');
+  await addHeights(page, 106, 110);
+  assert.deepEqual([...(await zones(page)).zones[1].only].sort(), [...floors].sort());
+  // hidden again: the rest, the Elements cut into Parts by Zone 1 counted as shown
+  await page.click('#tb-filter');
+  await page.click('#f-mode [data-mode="hide"]');
+  await page.click('#f-close');
+  assert.ok((await zoneOf(page)).some((z) => z.cut && rest.includes(z.key)), 'some of the rest cut');
+  await addHeights(page, 110, 111);
+  assert.deepEqual([...(await zones(page)).zones[2].only].sort(), rest);
+  // nothing left out: every element it crosses
+  await page.click('#tb-filter');
+  await page.click('#f-clear');
+  await page.click('#f-close');
+  await addHeights(page, 111, 112);
+  assert.match(await note(page), /^Added Zone 5\. It divides every element it crosses\. Undo$/);
+  assert.equal((await zones(page)).zones[3].only, null);
   assert.deepEqual(errors(), []);
   await page.close();
 });
@@ -743,7 +816,7 @@ test('a sketch drawn where the scene is exploded from the centre: the line lands
   await page.keyboard.press('Enter');
   for (const a of (await sketch(page)).pieces) about(a, 50, 1, 'half');
   await page.click('#z-form [data-za="finish"]');
-  assert.match(await note(page), /They divide the 36 elements the filter matches\./);
+  assert.match(await note(page), /They divide the 36 elements shown\./);
   const mine = (await parts(page)).filter((p) => p.of === slab.key);
   assert.equal(mine.length, 2);
   for (const p of mine) about(p.volume, 15, 0.3, 'a half of the slab');
