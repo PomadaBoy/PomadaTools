@@ -126,6 +126,23 @@ test('facet values show missing values as (none)', () => {
   assert.deepEqual(facetValues({ ...wall, materials: [] }, material), [NONE]);
 });
 
+test('Zone: a facet, a field for rules, found by the search (a Part, an Element wholly in a Zone)', () => {
+  const zone = FACETS.find((f) => f.key === 'zone');
+  const part = { ...wall, zone: 'Pour 1' }, rest = { ...wall, zone: '' };
+  assert.deepEqual(facetValues(part, zone), ['Pour 1']);
+  assert.deepEqual(facetValues(rest, zone), [NONE], 'the rest of a cut Element: no Zone');
+  assert.deepEqual(facetValues(floor, zone), [NONE]);
+  assert.ok(testRule(part, { name: 'Zone', op: 'eq', value: 'pour 1' }));
+  assert.ok(testRule(rest, { name: 'Zone', op: 'hasnot', value: '' }));
+  const els = [part, rest, floor].map((d) => ({ d, text: searchText(d) }));
+  const s = emptyFilter();
+  s.search = 'pour 1';
+  assert.deepEqual(els.filter((e) => matches(e, s)).map((e) => e.d.zone), ['Pour 1']);
+  s.search = '';
+  s.excluded.zone.add(NONE);
+  assert.deepEqual(els.filter((e) => matches(e, s)).map((e) => e.d.zone), ['Pour 1']);
+});
+
 test('explode offsets', () => {
   const items = [
     { center: [-10, 0, 0], category: 'Floors', shown: true },

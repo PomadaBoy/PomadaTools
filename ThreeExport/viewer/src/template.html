@@ -627,6 +627,8 @@
   #z-list .z-acts button.icon { font-size: 15px; width: 26px; height: 26px; }
   #z-list .z-acts button.icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   #z-list .z-acts button[aria-pressed="true"] { color: #7048e8; }
+  #z-list .z-acts .z-values { margin-right: 4px; font-size: 12px; }
+  #panel .z-panel-what { margin: 2px 0 10px; }
   #z-list .z-what { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 12px; padding-left: 6px; color: var(--muted); font-size: 11.5px; }
   .z-form { display: grid; gap: 6px; font-size: 12.5px; }
   .z-form .ctl-row { flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -930,6 +932,7 @@
         <button type="button" data-field="Level" aria-pressed="false">Level</button>
         <button type="button" data-field="Material" aria-pressed="false">Material</button>
         <button type="button" data-field="File" aria-pressed="false" hidden>File</button>
+        <button type="button" data-field="Zone" aria-pressed="false" hidden>Zone</button>
       </div>
       <div id="c-kind" class="seg" role="group" aria-label="Colours for">
         <button type="button" data-kind="values" aria-pressed="true">Each value</button>

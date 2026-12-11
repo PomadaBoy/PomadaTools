@@ -239,7 +239,8 @@ export function buildQto(ds, spec, opts = {}) {
   // leaves: one per distinct combination of the key values
   const leaves = new Map();
   ds.forEach((d, i) => {
-    const keys = keyNames.map((n, k) => (spec.itemize && k === keyNames.length - 1 ? String(d.id) : valueKey(fieldValue(d, n))));
+    // one row per element; a Part has a row of its own ("843064 · Zone 1", zones.js partData)
+    const keys = keyNames.map((n, k) => (spec.itemize && k === keyNames.length - 1 ? String(d.item ?? d.id) : valueKey(fieldValue(d, n))));
     const k = JSON.stringify(keys);
     let g = leaves.get(k);
     if (!g) leaves.set(k, (g = { keys, members: [] }));

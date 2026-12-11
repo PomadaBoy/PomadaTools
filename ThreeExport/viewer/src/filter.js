@@ -32,6 +32,8 @@ export const FACETS = [
   { key: 'material', label: 'Material', values: (d) => (d.materials?.length ? d.materials : [null]) },
   // which file of the scene (the viewer shows this facet only with more than one file)
   { key: 'file', label: 'File', values: (d) => [d.file] },
+  // the Zone of a Part, or the Zone an Element lies wholly in (shown only in a scene with Zones)
+  { key: 'zone', label: 'Zone', values: (d) => [d.zone] },
 ];
 
 export function facetValues(d, facet) {
@@ -52,8 +54,10 @@ export const FIELDS = {
   Link: (d) => d.link,
   'Unique ID': (d) => d.uniqueId,
   File: (d) => d.file,
-  // IFC: where Volume came from, the IFC's own quantity or computed from the shape
+  // IFC: where Volume came from, the IFC's own quantity or computed from the shape; a Part's: shared
   'Volume source': (d) => d.volumeSource,
+  // a Part's Zone, or the Zone an Element lies wholly in (CONTEXT.md, Zone)
+  Zone: (d) => d.zone,
 };
 
 /**
@@ -170,7 +174,7 @@ export function testRule(d, rule, resolveName = (n) => n) {
 
 /** Text the search box looks in: ID, names and every parameter value, lower case. */
 export function searchText(d) {
-  const parts = [d.id, d.category, d.family, d.type, d.level, d.mark, d.comments, d.link, ...(d.materials ?? []), ...Object.values(d.own ?? {})];
+  const parts = [d.id, d.category, d.family, d.type, d.level, d.mark, d.comments, d.link, d.zone, ...(d.materials ?? []), ...Object.values(d.own ?? {})];
   for (const v of Object.values(d.params ?? {})) parts.push(v);
   for (const v of Object.values(d.typeParams ?? {})) parts.push(v);
   return parts.filter((x) => x != null && x !== '').join('\n').toLocaleLowerCase();

@@ -131,7 +131,19 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
    drawn, selected and inspected, each with its own Look; Show Parts / Original / Both; Undo;
    Save file keeps the Zones and cuts again when it opens. Done.
 3. Parts everywhere else: Filter, Colour by and Quantities by Zone; Own parameter values on
-   Parts and on Zones; Export to Excel.
+   Parts and on Zones; Export to Excel. Decided (December 11, 2026):
+   - Quantities follow Parts visibility and never count twice: Show Parts and Show Both count
+     the Parts and the Elements not cut, Show Original the Elements.
+   - The Filter matches a Part on its own values (its Zone, its shared numbers, its own
+     values); Zone is a facet; the results list names a Part "Type · Zone 1"; an Element
+     wholly inside a Zone matches that Zone.
+   - A Zone's values are typed in the details panel, opened by a Values button on its row,
+     with the same fields as an Element's.
+   - Export to Excel with values: Parts on the Values sheet by their key
+     (`<Element key>~z1`), the Zones on a sheet of their own by name; Import reads both.
+   - Colour by Zone: a Part takes its Zone's colour, an Element wholly inside a Zone that
+     Zone's, an Element outside every Zone is "(none)".
+   Done.
 4. Lines drawn on a face of an Element, as Revit's Divide Parts: straight lines from edge to
    edge or closing a shape (a short end is carried on to the edge), cutting square to that
    face; each piece between them is a Zone.

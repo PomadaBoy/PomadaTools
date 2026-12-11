@@ -285,11 +285,15 @@ function sharedText(text, v, x) {
   return `${t.comma ? s.replace('.', ',') : s}${t.unit ? ` ${t.unit}` : ''}`;
 }
 
+/** A Part with no Zone (the rest of a cut Element), where a Part is named by its Zone. */
+export const NO_ZONE = '(no zone)';
+
 /**
  * A Part's data from its Element's (d): its Zone's name, its share of the Element (of the
  * volume; by: 'area' for a shape that is not closed), and the numbers that add up (volume,
  * area, mass, lengths that add up) shared; everything else as the Element has it. volume: the
- * Part's own, used when the Element has no volume of its own.
+ * Part's own, used when the Element has no volume of its own. item: how a list of single
+ * Parts names it, "843064 · Zone 1".
  */
 export function partData(d, { zone, share, volume = null, by = 'volume' }) {
   const params = { ...(d.params ?? {}) }, paramNumbers = { ...(d.paramNumbers ?? {}) }, shared = [];
@@ -301,7 +305,7 @@ export function partData(d, { zone, share, volume = null, by = 'volume' }) {
   }
   const own = finite(d.volume_m3) && d.volume_m3 > 0 ? d.volume_m3 * share : volume;
   return {
-    ...d, params, paramNumbers, zone, share, shared,
+    ...d, params, paramNumbers, zone, share, shared, item: `${d.id} · ${zone || NO_ZONE}`,
     volume_m3: own, volumeSource: by === 'area' ? 'shared by area' : 'shared',
   };
 }

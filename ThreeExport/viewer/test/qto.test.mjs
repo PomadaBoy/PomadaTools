@@ -91,6 +91,10 @@ test('one row per element, with its ID, under subtotals; (none) groups last', ()
     ['subtotal', 'Walls', 'Total', 4, 1.73],
     ['total', 'Total', '', 6, 16.73],
   ]);
+  // a cut Element's Parts: a row each, named by their Zone (zones.js partData)
+  const parts = [{ ...ds[3], item: '4 · Pour 1', volume_m3: 4 }, { ...ds[3], item: '4 · (no zone)', volume_m3: 6 }];
+  const cut = buildQto(parts, { groupBy: [], columns: [{ name: 'Volume (m³)' }], itemize: true });
+  assert.deepEqual(rowsOf(cut).map((r) => r.slice(1)), [['4 · (no zone)', 1, 6], ['4 · Pour 1', 1, 4], ['Total', 2, 10]]);
   const byType = buildQto(more, { groupBy: ['Type'], columns: [] });
   assert.deepEqual(byType.rows.map((r) => r.keys[0]), ['Ploča 20', 'Zid 20', 'Zid 25', NONE, 'Total']);
 });

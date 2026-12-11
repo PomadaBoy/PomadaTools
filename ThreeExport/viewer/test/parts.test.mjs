@@ -5,9 +5,11 @@
 // Opens tests/out/synthetic.html (written by the C# tests) in headless Chromium.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { readXlsxBook } from '../src/ownimport.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -320,6 +322,206 @@ test('a View keeps Show Original and hidden Parts; Save file keeps the Zones and
   await again.page.click('#v-list li:first-child [data-a="go"]');
   assert.equal((await parts(again.page)).find((x) => x.key === p.key).look, 'hidden');
   assert.equal(await again.page.getAttribute('#z-show [data-show="parts"]', 'aria-pressed'), 'true');
+  assert.deepEqual(again.errors(), []);
+  await again.page.close();
+});
+
+// ---------- step 3: Parts in Filter, Colour by and Quantities; own values on Parts and Zones ----------
+const qto = (page) => page.evaluate(() => window.viewer.qto());
+const openZones = async (page) => { if (!(await page.isVisible('#zones'))) await page.click('#tb-zones'); };
+const near = (a, b, msg) => assert.ok(Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b)), `${msg}: ${a} vs ${b}`);
+
+test('Filter: a Part on its own values; the Zone facet; the list names Parts; an Element wholly in a Zone matches it', async () => {
+  const { page, errors } = await open();
+  const list = await addHeights(page, 100, 105);
+  const all = await els(page);
+  const cut = (await zoneOf(page)).filter((z) => z.cut).length;
+  const inScene = all.length - cut + list.length;
+  await page.click('#tb-filter');
+  assert.equal(await page.textContent('#f-count'), `${inScene} elements and parts`);
+  // the Zone facet: Zone 1 and (none); only Zone 1 left
+  const facet = page.locator('#f-facets details[data-facet="zone"]');
+  await facet.locator('summary').click();
+  assert.deepEqual(await facet.locator('.v').allTextContents(), ['Zone 1', '(none)']);
+  await facet.locator('input[value="(none)"]').uncheck();
+  const whole = (await zoneOf(page)).filter((z) => z.zone === 'z1').map((z) => z.key);
+  const matchedParts = (await parts(page)).filter((p) => p.match);
+  assert.ok(matchedParts.length > 0 && matchedParts.every((p) => p.zone === 'z1'));
+  assert.deepEqual((await els(page)).filter((e) => e.match).map((e) => e.key).sort(), whole.sort(), 'the elements wholly in Zone 1');
+  assert.equal(await page.textContent('#f-count'), `${matchedParts.length + whole.length} of ${inScene} elements and parts`);
+  // the list names a Part by its Zone; picked there, it is selected
+  const named = page.locator('#f-list button[data-k]').filter({ hasText: '· Zone 1' });
+  assert.ok(await named.count() > 0);
+  const key = await named.first().getAttribute('data-k');
+  await named.first().click();
+  assert.deepEqual((await parts(page)).filter((p) => p.selected).map((p) => p.key), [key]);
+  assert.equal(await page.getAttribute(`#f-list button[data-k="${key}"]`, 'aria-current'), 'true');
+  // a rule on Zone does the same; the search finds the Zone's name
+  await page.click('#f-clear');
+  await page.click('#f-add');
+  await page.fill('#f-rules .rule .r-name', 'Zone');
+  await page.fill('#f-rules .rule .r-val', 'Zone 1');
+  await page.locator('#f-search').press('Enter');
+  assert.equal((await parts(page)).filter((p) => p.match).length, matchedParts.length);
+  await page.click('#f-clear');
+  await page.fill('#f-search', 'zone 1');
+  await page.locator('#f-search').press('Enter');
+  assert.equal((await parts(page)).filter((p) => p.match).length, matchedParts.length);
+  // Show Original: the Elements alone, as before Zones
+  await page.click('#f-clear');
+  await openZones(page);
+  await page.click('#z-show [data-show="original"]');
+  assert.equal(await page.textContent('#f-count'), `${all.length} elements`);
+  assert.equal(await page.locator('#f-list button[data-k]').count(), 0);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Quantities and Colour by count each piece once: by Zone, with Show Parts, Both and Original', async () => {
+  const { page, errors } = await open();
+  const list = await addHeights(page, 100, 105);
+  await page.click('#tb-qto');
+  const total = async () => { const q = await qto(page); return { n: q.rows.at(-1).n, volume: q.rows.at(-1).cells[q.head.indexOf('Volume (m³)')] }; };
+  const parts0 = await total();
+  await openZones(page);
+  await page.click('#z-show [data-show="original"]');
+  const original = await total();
+  assert.equal(original.n, (await els(page)).length);
+  near(parts0.volume, original.volume, 'the Parts add up to the elements');
+  assert.equal(parts0.n, original.n - (await zoneOf(page)).filter((z) => z.cut).length + list.length);
+  await page.click('#z-show [data-show="both"]');
+  assert.deepEqual(await total(), parts0, 'Show Both: the Parts, not the elements they cut');
+  await page.click('#z-show [data-show="parts"]');
+
+  // grouped by Zone alone
+  await page.fill('#q-group-add', 'Zone');
+  await page.press('#q-group-add', 'Enter');
+  await page.click('#q-groups button[data-g="0"]');
+  await page.click('#q-groups button[data-g="0"]');
+  const q = await qto(page);
+  assert.equal(q.head[0], 'Zone');
+  const groups = q.rows.filter((r) => r.kind === 'group');
+  assert.deepEqual(groups.map((r) => r.cells[0]), ['Zone 1', '(none)']);
+  const whole = (await zoneOf(page)).filter((z) => z.zone === 'z1').length;
+  assert.equal(groups[0].n, list.filter((p) => p.zone === 'z1').length + whole);
+
+  // Colour by Zone: the legend counts the same
+  await page.click('#tb-colour');
+  assert.ok(await page.isVisible('#c-quick [data-field="Zone"]'));
+  await page.click('#c-quick [data-field="Zone"]');
+  const c = (await state(page)).colour;
+  assert.equal(c.field, 'Zone');
+  assert.deepEqual(c.entries.map((e) => [e.label, e.count]), groups.map((r) => [r.cells[0], r.n]));
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+/** + Add in the details panel: name and kind (and unit). */
+async function addParam(page, name, kind, unit) {
+  await page.click('#panel .own [data-own-act="add"]');
+  await page.fill('#panel .own-add [name="name"]', name);
+  await page.selectOption('#panel .own-add [name="kind"]', kind);
+  if (unit) await page.fill('#panel .own-add [name="unit"]', unit);
+  await page.click('#panel .own-add [type="submit"]');
+}
+const field = (page, name) => page.locator(`#panel .own tr[data-name="${name}"] .own-in`);
+async function typeIn(page, name, text) {
+  await field(page, name).fill(text);
+  await field(page, name).press('Enter');
+}
+/** Selects through the results list: the element (Show Original) or its Part named by text. */
+async function pick(page, id, text = null) {
+  if (!(await page.isVisible('#filter'))) await page.click('#tb-filter');
+  await page.fill('#f-search', String(id));
+  await page.locator('#f-search').press('Enter');
+  const b = text ? page.locator('#f-list button[data-k]').filter({ hasText: text }) : page.locator('#f-list button[data-i]');
+  await b.first().click();
+  await page.click('#f-clear');
+}
+
+test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Zone\'s, else its Element\'s; kept by Save file and Export', async () => {
+  const { page, errors } = await open();
+  const list = await addHeights(page, 100, 105);
+  await page.click('#z-list [data-za="values"]');
+  assert.equal(await page.textContent('#panel .chip'), 'Zone');
+  assert.equal(await page.textContent('#panel h2'), 'Zone 1');
+  await addParam(page, 'Pour', 'number', 'm³');
+  await typeIn(page, 'Pour', '1');
+  const pourOf = async () => {
+    const ps = await parts(page), es = await els(page);
+    return { parts: new Map(ps.map((p) => [p.key, p.own.Pour ?? null])), els: new Map(es.map((e) => [e.key, e.own.Pour ?? null])) };
+  };
+  let pour = await pourOf();
+  const z1 = list.filter((p) => p.zone === 'z1'), rest = list.filter((p) => p.zone === null);
+  assert.ok(z1.every((p) => pour.parts.get(p.key) === '1 m³'), 'the Parts in Zone 1 take its value');
+  assert.ok(rest.every((p) => pour.parts.get(p.key) === null));
+  for (const z of await zoneOf(page)) assert.equal(pour.els.get(z.key), z.zone === 'z1' ? '1 m³' : null, `${z.key}: wholly in Zone 1, or not`);
+
+  // a cut Element's own value: its rest Part takes it; its Part in Zone 1 keeps the Zone's
+  const one = z1[0];
+  const id = (await els(page)).find((e) => e.key === one.of).id;
+  await openZones(page);
+  await page.click('#z-show [data-show="original"]');
+  await pick(page, id);
+  await typeIn(page, 'Pour', '5');
+  await page.click('#z-show [data-show="parts"]');
+  pour = await pourOf();
+  assert.equal(pour.els.get(one.of), '5 m³');
+  assert.equal(pour.parts.get(`${one.of}~`), '5 m³', 'the rest takes its Element\'s');
+  assert.equal(pour.parts.get(one.key), '1 m³', 'the Zone\'s wins over the Element\'s');
+  // the Part's own wins; without one its field says where its value comes from
+  await pick(page, id, '· Zone 1');
+  assert.equal(await field(page, 'Pour').getAttribute('placeholder'), '1 m³ · from Zone 1');
+  await typeIn(page, 'Pour', '7');
+  assert.equal((await pourOf()).parts.get(one.key), '7 m³');
+  // Filter and Quantities read them
+  await page.click('#f-add');
+  await page.fill('#f-rules .rule .r-name', 'Pour');
+  await page.fill('#f-rules .rule .r-val', '1');
+  await page.locator('#f-search').press('Enter');
+  assert.deepEqual((await parts(page)).filter((p) => p.match).map((p) => p.key).sort(), z1.filter((p) => p.key !== one.key).map((p) => p.key).sort());
+  await page.click('#f-clear');
+  // Ctrl+Z: the Part's value, then the Element's
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  assert.equal((await pourOf()).parts.get(one.key), '1 m³');
+
+  // Export to Excel with the values: the Zones sheet
+  await openZones(page);
+  await page.click('#z-list [data-za="values"]');
+  await page.click('#panel .own [data-own-act="manage"]');
+  await page.check('#own-exp-values');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#panel [data-own-act="export"]')]);
+  const book = await readXlsxBook(new Uint8Array(fs.readFileSync(await dl.path())));
+  const zonesSheet = book.find((s) => s.name === 'Zones');
+  assert.ok(zonesSheet, 'a Zones sheet');
+  assert.ok(zonesSheet.rows.some((r) => r[0] === 'Zone 1' && r[1] === 1));
+  const values = book.find((s) => s.name === 'Values');
+  assert.ok(values.rows.some((r) => r[0] === one.of && r[3] === 5), 'the Element\'s own value by its key');
+  // the Zone's value cleared, then imported back from the file by the Zone's name
+  const xlsxFile = path.join(out, 'parts-own.xlsx');
+  await dl.saveAs(xlsxFile);
+  await page.click('#panel .own [data-own-act="done"]');
+  await page.click('#panel .own tr[data-name="Pour"] [data-own-act="clear"]');
+  assert.equal((await pourOf()).parts.get(z1[1].key), null);
+  await page.setInputFiles('#oi-input', xlsxFile);
+  assert.match(await page.textContent('#own-import .oi-sum'), /Zones: 1 zone of this model by name\.$/);
+  await page.click('#own-import [data-oi="go"]');
+  assert.equal((await pourOf()).parts.get(z1[1].key), '1 m³');
+  await page.click('#own-import [data-oi="close"]');
+
+  // Save file, open the copy: the Zone's, the Element's and the Part's values are there
+  const before = await pourOf();
+  if (!(await page.isVisible('#views'))) await page.click('#tb-views');
+  const [saved] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
+  const file = path.join(out, 'parts-own.html');
+  await saved.saveAs(file);
+  assert.deepEqual(errors(), []);
+  await page.close();
+  const again = await open(file);
+  await again.page.evaluate(() => window.viewer.recut());
+  const ps = await again.page.evaluate(() => window.viewer.parts());
+  assert.deepEqual(new Map(ps.map((p) => [p.key, p.own.Pour ?? null])), before.parts);
   assert.deepEqual(again.errors(), []);
   await again.page.close();
 });

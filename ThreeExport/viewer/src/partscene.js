@@ -11,10 +11,10 @@
 // data: zones.js partData), obj (its group; obj.userData is d), meshes, model, offset (its
 // Element's: they move together), box0, center0 (as built), match }. Its Element gets
 // e.parts: its Parts, or null when it is not cut; e.zone: the id of the Zone it lies wholly in,
-// or null.
+// or null, and e.d.zone that Zone's name (what Filter, Colour by and Quantities read).
 import * as THREE from 'three';
 import { solidOf, divide, volume, area, renderGroups } from './split.js';
-import { zoneCells, zonesFor, partData, partKey } from './zones.js';
+import { zoneCells, zonesFor, partData, partKey, NO_ZONE } from './zones.js';
 
 const _t = new THREE.Matrix4();
 
@@ -31,6 +31,7 @@ export class Parts {
   constructor() {
     this.byKey = new Map();      // part key -> Part
     this._cut = new Map();       // Element -> { sig, parts }
+    this._elements = [];
   }
 
   /** Every Part in the scene, Element by Element. */
@@ -95,14 +96,22 @@ export class Parts {
       e.parts = parts;
       this._cut.set(e, { sig, parts });
     }
+    this._elements = elements;
     this.rename(list);
     return out;
   }
 
-  /** Zones renamed: their Parts' Zone follows, with nothing cut again. */
+  /** Zones renamed: their Parts' Zone follows, and the Elements wholly in one, with nothing cut again. */
   rename(list) {
     const names = new Map(list.map((z) => [z.id, z.name]));
-    for (const p of this.byKey.values()) p.d.zone = p.zone ? names.get(p.zone) ?? '' : '';
+    for (const p of this.byKey.values()) {
+      p.d.zone = p.zone ? names.get(p.zone) ?? '' : '';
+      p.d.item = `${p.of.d.id} · ${p.d.zone || NO_ZONE}`;
+    }
+    for (const e of this._elements) {
+      if (e.zone) e.d.zone = names.get(e.zone) ?? '';
+      else delete e.d.zone;
+    }
   }
 
   /** One Element's solid, as built, divided: { whole: id or null } or { pieces, c }. */

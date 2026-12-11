@@ -2,7 +2,8 @@
 // The sheet "Own parameters" has a row for each one: Name, Kind, Unit (a number's), Values (a
 // list's, separated by ";" or one per line) and Format (a date's): it can be written or changed
 // by hand too. With values, the sheet "Values" has the Elements in the scene that have one, by
-// Element key, Unique ID and Element ID, the way the value import reads a table (ownimport.js).
+// Element key, Unique ID and Element ID, the way the value import reads a table (ownimport.js);
+// a Part is there by its key (zones.js partKey). The sheet "Zones" has the Zones' values, by name.
 // Taken into a model through a preview (planParams): which are new, which are there already
 // (a list gains the values it lacks), which cannot come (another kind there); all of it, the
 // values too, one Undo step.
@@ -36,9 +37,10 @@ function valueCell(def, v) {
 
 /**
  * The workbook's sheets (for xlsx.js): the definitions, and with values: true the values of
- * `elements` ([{ key, id, uniqueId }]: those in the scene) that have one. title: the model.
+ * `elements` ([{ key, id, uniqueId }]: those in the scene, Parts too) that have one, and of
+ * `zones` ([{ key, name }]: the scene's Zones) that have one. title: the model.
  */
-export function paramsBook(own, { title = '', elements = [], values = false } = {}) {
+export function paramsBook(own, { title = '', elements = [], values = false, zones = [] } = {}) {
   const defs = own.defs;
   const head = (cells) => cells.map((v) => ({ v, style: 'head' }));
   const titled = (what) => [{ v: title ? `${what} – ${title}` : what, style: 'title' }];
@@ -68,6 +70,22 @@ export function paramsBook(own, { title = '', elements = [], values = false } = 
       widths: [30, 40, 12, ...defs.map((d) => Math.min(30, Math.max(12, valueHeader(d).length + 2)))],
       freeze: 4,
     });
+    const zoneRows = [];
+    for (const z of zones) {
+      const cells = defs.map((d) => valueCell(d, own.get(z.key, d.name)));
+      if (cells.some((c) => c != null)) zoneRows.push([z.name, ...cells]);
+    }
+    if (zoneRows.length) {
+      sheets.push({
+        name: 'Zones',
+        rows: [
+          titled('Own parameter values of the Zones'), [{ v: 'A Part takes its Zone\'s value when it has none of its own.', style: 'muted' }], [],
+          head(['Zone', ...defs.map(valueHeader)]), ...zoneRows,
+        ],
+        widths: [24, ...defs.map((d) => Math.min(30, Math.max(12, valueHeader(d).length + 2)))],
+        freeze: 4,
+      });
+    }
   }
   return sheets;
 }
@@ -86,7 +104,8 @@ const headerRow = (rows, names) => rows.findIndex((r, i) => i < 30 && names.ever
 /**
  * A workbook's own parameters, if it is such a file (a sheet with Name and Kind columns), else
  * null. book: [{ name, rows }] (ownimport.js readBook). Returns { defs (cleaned, in order),
- * problems: [text] (rows that cannot be one), values: the rows of its Values sheet, or null }.
+ * problems: [text] (rows that cannot be one), values: the rows of its Values sheet, or null,
+ * zones: the rows of its Zones sheet, or null }.
  */
 export function readParamsBook(book) {
   const sheet = book.find((s) => headerRow(s.rows, ['name', 'kind']) >= 0);
@@ -117,7 +136,25 @@ export function readParamsBook(book) {
     else problems.push(`${name}: not a parameter this page can make`);
   }
   const values = book.find((s) => s !== sheet && fold(s.name) === 'values') ?? null;
-  return { defs, problems, values: values?.rows ?? null };
+  const zones = book.find((s) => s !== sheet && fold(s.name) === 'zones') ?? null;
+  return { defs, problems, values: values?.rows ?? null, zones: zones?.rows ?? null };
+}
+
+/**
+ * The Zones sheet as a table of values by Element key, the way the value import reads one
+ * (ownimport.js planImport): each Zone's name made its key in this model, keyOf(name) (null:
+ * no Zone of that name here, so the row matches nothing). null without a Zone column.
+ */
+export function zoneTable(rows, keyOf) {
+  const at = headerRow(rows, ['zone']);
+  if (at < 0) return null;
+  const c = rows[at].findIndex((x) => typeof x === 'string' && fold(x) === 'zone');
+  return rows.slice(at).map((r, i) => {
+    const out = [...r];
+    if (i === 0) out[c] = 'Element key';
+    else if (cellText(r[c])) out[c] = keyOf(cellText(r[c])) ?? `(no zone ${cellText(r[c])} here)`;
+    return out;
+  });
 }
 
 // ---------- taking them in ----------
@@ -155,28 +192,44 @@ export function planParams(file, own, taken = () => false) {
     }
     return { file: fd, action: 'new', name: fd.name, added: [], text: 'New' };
   });
-  return { defs, problems: file.problems ?? [], values: file.values ?? null };
+  return { defs, problems: file.problems ?? [], values: file.values ?? null, zones: file.zones ?? null };
+}
+
+/** The file's tables of values against this model: the Values sheet, the Zones sheet (zoneKeyOf: a Zone's key by name). */
+function valuePlans(plan, index, own, zoneKeyOf, taken = () => false) {
+  const out = [];
+  if (plan.values) out.push({ what: 'values', vp: planImport(plan.values, index, own, taken) });
+  const zones = plan.zones && zoneKeyOf ? zoneTable(plan.zones, zoneKeyOf) : null;
+  if (zones) out.push({ what: 'zones', vp: planImport(zones, index, own, taken) });
+  return out.filter((x) => !x.vp.error);
 }
 
 /**
- * The file's values against this model's Elements (index: ownimport.js sceneIndex): rows
- * matched, matching none or unclear, and how many values each parameter has in matched rows.
- * null when the file has no values.
+ * The file's values against this model's Elements (index: ownimport.js sceneIndex, with the
+ * Zones' keys): rows matched, matching none or unclear, and how many values each parameter has
+ * in matched rows; zones: the same for the Zones sheet ({ matched, notFound }), or null.
+ * zoneKeyOf(name): the key of this model's Zone of that name, or null. null when the file has
+ * no values.
  */
-export function previewValues(plan, index, own) {
-  if (!plan.values) return null;
-  const vp = planImport(plan.values, index, own);
-  if (vp.error) return null;
-  const counts = plan.defs.map((d) => vp.columns.filter((c) => isColumnOf(c.header, d.file.name)).reduce((n, c) => n + c.values, 0));
-  return { matched: vp.matched.length, notFound: vp.notFound, unclear: vp.unclear, counts };
+export function previewValues(plan, index, own, { zoneKeyOf = null } = {}) {
+  const plans = valuePlans(plan, index, own, zoneKeyOf);
+  if (!plans.length) return null;
+  const counts = plan.defs.map((d) => plans.reduce((n, { vp }) =>
+    n + vp.columns.filter((c) => isColumnOf(c.header, d.file.name)).reduce((k, c) => k + c.values, 0), 0));
+  const values = plans.find((x) => x.what === 'values')?.vp;
+  const zones = plans.find((x) => x.what === 'zones')?.vp;
+  return {
+    matched: values?.matched.length ?? 0, notFound: values?.notFound ?? 0, unclear: values?.unclear ?? 0, counts,
+    zones: zones ? { matched: zones.matched.length, notFound: zones.notFound } : null,
+  };
 }
 
 /**
  * Takes the file's parameters in: those with take[i], and with values: true their values on
- * the Elements of index. Returns { step (one, for Undo; null when nothing changed), names,
- * values (how many set), errors }.
+ * the Elements of index, and on its Zones (zoneKeyOf, as previewValues). Returns { step (one,
+ * for Undo; null when nothing changed), names, values (how many set), errors }.
  */
-export function applyParams(plan, take, { index = null, values = false } = {}, own, taken = () => false, source = 'the file') {
+export function applyParams(plan, take, { index = null, values = false, zoneKeyOf = null } = {}, own, taken = () => false, source = 'the file') {
   const steps = [], names = [], errors = [];
   plan.defs.forEach((d, i) => {
     if (!take[i] || d.action === 'skip') return;
@@ -192,9 +245,8 @@ export function applyParams(plan, take, { index = null, values = false } = {}, o
     }
   });
   let count = 0;
-  if (values && plan.values && index) {
-    const vp = planImport(plan.values, index, own, taken);
-    if (!vp.error) {
+  if (values && index) {
+    for (const { vp } of valuePlans(plan, index, own, zoneKeyOf, taken)) {
       const choices = vp.columns.map((c) => {
         const i = plan.defs.findIndex((d) => isColumnOf(c.header, d.file.name));
         const d = plan.defs[i];
@@ -204,7 +256,7 @@ export function applyParams(plan, take, { index = null, values = false } = {}, o
       errors.push(...r.errors);
       if (r.step) {
         steps.push(r.step);
-        count = r.values;
+        count += r.values;
         for (const c of r.columns) if (c.set && !names.includes(c.name)) names.push(c.name);
       }
     }

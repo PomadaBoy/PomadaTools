@@ -28,7 +28,7 @@ import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
-import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong } from './zones.js';
+import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE } from './zones.js';
 import { Parts } from './partscene.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
@@ -920,7 +920,8 @@ function setFolds(params, label = '', d = null) {
 }
 
 /** What the inspect panel calls an element: an IFC one by its name, a Revit one by its type. */
-const elementName = (e) => (/^ifc$/i.test(e.model.source) ? e.d.name || e.d.type : e.d.type || e.d.family) || 'Element';
+const elementName = (e) => ((/^ifc$/i.test(e.model.source) ? e.d.name || e.d.type : e.d.type || e.d.family) || 'Element') +
+  (e.part ? ` · ${e.d.zone || NO_ZONE}` : '');
 
 /** Several selected: their names (one: its properties below; ×: out of the Selection), their total volume, Copy IDs. */
 function selectionList() {
@@ -970,6 +971,7 @@ function showPanel(obj) {
     : swatches(obj);
   const several = selection.size > 1 ? selectionList() : '';
   ownBeforePanel();
+  panelZone = null;
   panel.innerHTML = `
     <header class="p-head">
       <div class="p-grip" aria-hidden="true"></div>
@@ -1014,6 +1016,7 @@ function showPanel(obj) {
 }
 function hidePanel() {
   ownBeforePanel();
+  panelZone = null;
   panel.hidden = true;
   ownMode = null;
   ownShownKeys = [];
@@ -1158,6 +1161,7 @@ panel.addEventListener('click', (ev) => {
  * how it went for a moment, then text again.
  */
 async function copyRevitIds(btn, label, list, text) {
+  list = [...new Set(list.map((e) => (e.part ? e.of : e)))];   // a Part: its Element's ID, once
   const ids = list.filter((e) => !e.d.link && !/^ifc$/i.test(e.model.source)).map((e) => e.d.id);
   const skipped = list.length - ids.length;
   const ok = ids.length > 0 && await copyText(ids.join(','));
@@ -1255,15 +1259,13 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
-/** Which elements match the filter (e.match), and the counts. */
+/** Which elements and Parts match the filter (e.match: each on its own values), and the counts of those in the scene. */
 function countMatches() {
   const active = filterActive(filter);
-  let n = 0;
-  for (const e of elements) {
-    e.match = !active || matches(e, filter, resolveName);
-    if (e.match) n++;
-  }
-  $('#f-count').textContent = active ? `${n} of ${elements.length} elements` : `${elements.length} elements`;
+  for (const e of allItems()) e.match = !active || matches(e, filter, resolveName);
+  const shown = sceneItems();
+  const n = shown.reduce((k, e) => k + (e.match ? 1 : 0), 0);
+  $('#f-count').textContent = active ? `${n} of ${shown.length} ${piecesWord()}` : `${shown.length} ${piecesWord()}`;
   const badge = $('#tb-filter-n');
   badge.hidden = !active;
   badge.textContent = String(n);
@@ -1276,14 +1278,11 @@ function applyFilter() {
 const applyFilterSoon = debounce(applyFilter, 120);
 
 // ---------- the Look: hidden, ghost or shown (look.js), with hide / isolate on top of the filter ----------
-/** Coloured by a parameter, and the element has no value for it (grey "(none)"). */
-// a Part takes its Element's colour, by material its Element's mesh's
-const toneOf = (e) => (e.part ? e.of.tone : e.tone);
-const meshToneOf = (m) => meshTone.get(m) ?? meshTone.get(m.userData.src);
+/** Coloured by a parameter, and the element (or Part) has no value for it (grey "(none)"). */
 const colourless = (e) => !!colour.scheme &&
-  (colour.byMesh ? e.meshes.every((m) => meshToneOf(m) === 'none') : toneOf(e) === 'none');
+  (colour.byMesh ? e.meshes.every((m) => meshTone.get(m) === 'none') : e.tone === 'none');
 /** Colour by parameter's colour for a mesh, or null when it is off (the mesh's own colour). */
-const colourOf = (e, m) => (colour.scheme ? colour.tones[colour.byMesh ? meshToneOf(m) : toneOf(e)] || '#a0a0a0' : null);
+const colourOf = (e, m) => (colour.scheme ? colour.tones[colour.byMesh ? meshTone.get(m) : e.tone] || '#a0a0a0' : null);
 const look = new Look(elements, {
   draw: (m, l) => batches?.draw(m, l),
   onDraw: () => invalidate(),
@@ -1371,9 +1370,12 @@ let ownDrawing = false, ownTimer = 0;
 const foldName = (n) => String(n ?? '').trim().toLocaleLowerCase();
 const takenByFile = (name) => fileNames.has(foldName(name));
 
-/** The details panel's Own parameters group, for the Selection. */
+/** The keys the details panel's Own parameters group is for: the Zone it shows, or the Selection's. */
+const ownKeys = () => (panelZone ? [zoneKey(panelZone)] : selection.all.map((e) => e.key));
+
+/** The details panel's Own parameters group, for the Selection (or the Zone the panel shows). */
 function ownGroup() {
-  const keys = selection.all.map((e) => e.key);
+  const keys = ownKeys();
   const defs = ownParams.defs;
   const mode = ownMode === 'manage' && !defs.length ? null : ownMode;
   let body;
@@ -1400,16 +1402,19 @@ function ownRow(def, i, keys) {
   const value = varies ? null : vals[0];
   const set = vals.filter((v) => v != null).length;
   const id = `own-${i}`;
-  const ph = varies ? ' placeholder="varies"' : '';
+  // nothing of their own: what they take from their Zone or their Element (CONTEXT.md, Own parameter)
+  const from = value == null && !varies ? inheritedOwn(keys, def.name) : null;
+  const fromText = from ? `${valueText(def, from.value)} · ${from.from}` : '';
+  const ph = varies ? ' placeholder="varies"' : from ? ` placeholder="${esc(fromText)}"` : '';
   const text = (v) => esc(v == null ? '' : def.kind === 'number' ? formatNumber(v) : v);
   let field;
   if (def.kind === 'yesno') {
     const now = value == null ? '' : value ? 'yes' : 'no';
-    field = `<select id="${id}" class="field own-in" data-orig="${now}"><option value="">${varies ? 'varies' : ''}</option>` +
+    field = `<select id="${id}" class="field own-in" data-orig="${now}"><option value="">${varies ? 'varies' : esc(fromText)}</option>` +
       `<option value="yes"${now === 'yes' ? ' selected' : ''}>Yes</option><option value="no"${now === 'no' ? ' selected' : ''}>No</option></select>`;
   } else if (def.kind === 'date') {
     const shown = value == null ? '' : esc(valueText(def, value));
-    field = `<input id="${id}" class="field own-in" autocomplete="off" value="${shown}" data-orig="${shown}" placeholder="${varies ? 'varies' : esc(dateFormat(def.format).id)}">` +
+    field = `<input id="${id}" class="field own-in" autocomplete="off" value="${shown}" data-orig="${shown}" placeholder="${varies ? 'varies' : from ? esc(fromText) : esc(dateFormat(def.format).id)}">` +
       calendar(def, id);
   } else {
     const list = def.kind === 'list' ? ` list="${id}-list"` : '';
@@ -1420,8 +1425,8 @@ function ownRow(def, i, keys) {
   }
   const clear = set ? `<button type="button" class="icon own-clear" data-own-act="clear" title="Clear" aria-label="Clear ${esc(def.name)}${keys.length > 1 ? ` on ${set} elements` : ''}">×</button>` : '';
   field = field.replace(`id="${id}"`, `id="${id}" aria-label="${esc(def.name)}"`);
-  const shared = value == null ? '' : valueText(def, value);
-  return `<tr data-name="${esc(def.name)}"><th data-f="${esc(def.name)}" data-v="${esc(shared)}"${varies ? ' data-varies=""' : ''}>` +
+  const shared = value != null ? valueText(def, value) : from ? valueText(def, from.value) : '';
+  return `<tr data-name="${esc(def.name)}"${from ? ' data-from=""' : ''}><th data-f="${esc(def.name)}" data-v="${esc(shared)}"${varies ? ' data-varies=""' : ''}>` +
     `<span class="own-name">${esc(def.name)}</span>${ACTS}</th><td><div class="own-f">${field}${clear}</div></td></tr>`;
 }
 
@@ -1478,7 +1483,7 @@ function ownBeforePanel() {
     ownDrawing = true;   // the panel is about to be drawn anew: not the group alone
     try { commitOwnInput(a); } finally { ownDrawing = false; }
   }
-  if (selection.all.map((e) => e.key).join('\n') !== ownShownKeys.join('\n')) ownNoteState = null;
+  if (ownKeys().join('\n') !== ownShownKeys.join('\n')) ownNoteState = null;
 }
 
 /**
@@ -1656,7 +1661,7 @@ function pickedDate(pick) {
 // ---------- the filter's Set value: one value on every matching Element ----------
 const setForm = $('#f-set-form');
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const matchingKeys = () => elements.filter((e) => e.match).map((e) => e.key);
+const matchingKeys = () => sceneItems().filter((e) => e.match).map((e) => e.key);
 
 /** The form's parameter and value field (kept as they were when only the count changes). */
 function renderSetForm() {
@@ -1676,7 +1681,7 @@ function renderSetForm() {
 /** The count on the buttons: the elements the filter matches now. */
 function setCount() {
   if (setForm.hidden) return;
-  const n = elements.reduce((k, e) => k + (e.match ? 1 : 0), 0);
+  const n = sceneItems().reduce((k, e) => k + (e.match ? 1 : 0), 0);
   const go = $('#fs-go'), clear = $('#fs-clear');
   if (go) { go.textContent = `Set on ${plural(n, 'element')}`; go.disabled = !n; }
   if (clear) { clear.textContent = `Clear on ${plural(n, 'element')}`; clear.disabled = !n; }
@@ -1733,22 +1738,30 @@ $('#oi-input').addEventListener('change', (ev) => {
 });
 
 // ---------- own parameters to another model: an Excel file (ownfile.js) ----------
-const sceneNow = () => elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }));
-/** How many Elements in the scene have an own value. */
-const valuedNow = () => ownParams.count(null, elements.map((e) => e.key));
+/** The Elements and Parts in the scene, for the Values sheet. */
+const sceneNow = () => [...elements, ...parts.byKey.values()].map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }));
+/** What a table of values can name: Elements (by key and IDs), Parts and Zones by key only (their IDs are their Element's). */
+const sceneIndexNow = () => sceneIndex([...elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId })),
+  ...[...parts.byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))].map((key) => ({ key }))]);
+/** The Zones for the Zones sheet, and a Zone's key by its name (any case) when a file names it. */
+const zonesNow = () => zones.list.map((z) => ({ key: zoneKey(z.id), name: z.name }));
+const zoneKeyOf = (name) => { const z = zones.list.find((x) => foldName(x.name) === foldName(name)); return z ? zoneKey(z.id) : null; };
+/** How many Elements, Parts and Zones in the scene have an own value. */
+const valuedNow = () => ownParams.count(null, [...sceneNow().map((e) => e.key), ...zones.list.map((z) => zoneKey(z.id))]);
+const valuedWord = (n) => (zones.list.length ? plural(n, 'element, part or zone', 'elements, parts and zones') : plural(n, 'element'));
 
 function exportValuesBox() {
   const n = valuedNow();
-  return `<label class="own-exp-v"><input type="checkbox" id="own-exp-values"${n ? '' : ' disabled'}>with the values of ${plural(n, 'element')}</label>`;
+  return `<label class="own-exp-v"><input type="checkbox" id="own-exp-values"${n ? '' : ' disabled'}>with the values of ${valuedWord(n)}</label>`;
 }
 
 /** Manage's Export to Excel: the definitions, and the values of the elements in the scene when asked. */
 function exportOwn(values) {
   const n = ownParams.defs.length, k = values ? valuedNow() : 0;
-  const sheets = paramsBook(ownParams, { title: frames.info.document ?? '', elements: sceneNow(), values });
+  const sheets = paramsBook(ownParams, { title: frames.info.document ?? '', elements: sceneNow(), values, zones: zonesNow() });
   const name = `${fileBase()}_own parameters.xlsx`;
   saveFile(new Blob([xlsx({ sheets })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name);
-  ownNote(`Exported ${plural(n, 'own parameter')}${k ? ` and the values of ${plural(k, 'element')}` : ''} to ${name}.`);
+  ownNote(`Exported ${plural(n, 'own parameter')}${k ? ` and the values of ${valuedWord(k)}` : ''} to ${name}.`);
 }
 
 function renderParamsImport() {
@@ -1757,6 +1770,10 @@ function renderParamsImport() {
   if (values) {
     sum += ` Values: ${plural(values.matched, 'row')} ${values.matched === 1 ? 'matches an element' : 'match elements'} of this model` +
       (values.notFound ? `, ${values.notFound} match none` : '') + (values.unclear ? `, ${values.unclear} unclear (an Element ID two files share)` : '') + '.';
+    if (values.zones) {
+      sum += ` Zones: ${plural(values.zones.matched, 'zone')} of this model by name` +
+        (values.zones.notFound ? `, ${values.zones.notFound} not here` : '') + '.';
+    }
   }
   if (done) {
     $('#oi-body').innerHTML = `<p class="oi-sum">${esc(sum)}</p><p id="oi-note" class="own-note" role="status"></p>` +
@@ -1775,7 +1792,7 @@ function renderParamsImport() {
   $('#oi-body').innerHTML = `<p class="oi-sum">${esc(sum)}</p>` +
     (plan.problems.length ? `<p class="own-note error">Left out: ${esc(plan.problems.join('; '))}.</p>` : '') +
     `<div class="oi-scroll"><table class="oi-cols oi-params"><thead><tr><th></th><th>Parameter</th><th>Kind</th><th>Here</th></tr></thead><tbody>${rows}</tbody></table></div>` +
-    (values?.matched ? `<label class="oi-vals"><input type="checkbox" class="oi-values"${takeValues ? ' checked' : ''}>Take the values</label>` : '') +
+    (values?.matched || values?.zones?.matched ? `<label class="oi-vals"><input type="checkbox" class="oi-values"${takeValues ? ' checked' : ''}>Take the values</label>` : '') +
     '<p id="oi-note" class="own-note" role="status"></p>' +
     `<div class="ctl-row"><button type="button" class="ghost" data-oi="go"${np || nv ? '' : ' disabled'}>${go}</button>` +
     '<button type="button" class="ghost" data-oi="close">Cancel</button></div>';
@@ -1783,7 +1800,7 @@ function renderParamsImport() {
 
 function goParams() {
   const { plan, take, takeValues, name } = importing;
-  const r = applyParams(plan, take, { index: sceneIndex(sceneNow()), values: takeValues }, ownParams, takenByFile, name);
+  const r = applyParams(plan, take, { index: sceneIndexNow(), values: takeValues, zoneKeyOf }, ownParams, takenByFile, name);
   const said = (...a) => noteIn($('#oi-note'), ...a);
   const more = r.errors.map((e) => ` ${e}.`).join('');
   importing.done = true;
@@ -1802,7 +1819,7 @@ async function openImport(file) {
     const book = await readBook(file.name, new Uint8Array(await file.arrayBuffer()));
     // own parameters exported from a model, or a table of values
     params = readParamsBook(book);
-    plan = params ? planParams(params, ownParams, takenByFile) : planImport(book[0].rows, sceneIndex(sceneNow()), ownParams, takenByFile);
+    plan = params ? planParams(params, ownParams, takenByFile) : planImport(book[0].rows, sceneIndexNow(), ownParams, takenByFile);
   } catch (err) {
     console.warn(err);
     plan = { error: err?.message ?? String(err) };
@@ -1812,8 +1829,8 @@ async function openImport(file) {
     return;
   }
   if (params) {
-    const values = previewValues(plan, sceneIndex(sceneNow()), ownParams);
-    importing = { mode: 'params', name: file.name, plan, take: plan.defs.map((d) => d.action !== 'skip'), values, takeValues: !!values?.matched, done: false };
+    const values = previewValues(plan, sceneIndexNow(), ownParams, { zoneKeyOf });
+    importing = { mode: 'params', name: file.name, plan, take: plan.defs.map((d) => d.action !== 'skip'), values, takeValues: !!(values?.matched || values?.zones?.matched), done: false };
   } else importing = { name: file.name, plan, choices: plan.columns.map((c) => ({ ...c })), done: false };
   renderImport();
 }
@@ -1927,6 +1944,7 @@ $('#oi-close').addEventListener('click', () => { importCard.hidden = true; impor
 function ownChanged(keys = null, defsChanged = false) {
   ownDirty = true;
   for (const e of keys ? keys.map((k) => byKey.get(k)).filter(Boolean) : elements) e.text = searchText(e.d);
+  if (layered.size || parts.byKey.size) layerOwn();   // a Zone's or an Element's value reaches its Parts
   if (defsChanged) { refreshFilterData(); if (!setForm.hidden) renderSetForm(); }
   if (filterActive(filter)) applyFilter();
   if (colourField()) applyColour();
@@ -2156,10 +2174,11 @@ function setupPick() {
 
 function renderList() {
   const list = $('#f-list');
-  const shownItems = listOrder.filter((e) => e.match);
+  const shownItems = listOrder.filter((e) => e.match && inScene(e));
+  // a Part by its key, named by its Zone: "Type · Zone 1"
   const items = shownItems.slice(0, LIST_LIMIT).map((e) =>
-    `<li><button type="button" data-i="${e.i}"${selection.has(e) ? ' aria-current="true"' : ''}${look.handHidden(e) ? ' class="off"' : ''}>` +
-    `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(e.d.type || e.d.family || '')}</span>` +
+    `<li><button type="button" ${e.part ? `data-k="${esc(e.key)}"` : `data-i="${e.i}"`}${selection.has(e) ? ' aria-current="true"' : ''}${look.handHidden(e) ? ' class="off"' : ''}>` +
+    `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(e.d.type || e.d.family || '')}${e.part ? ` · ${esc(e.d.zone || NO_ZONE)}` : ''}</span>` +
     `<code>${esc(e.d.id)}</code></button></li>`);
   if (shownItems.length > LIST_LIMIT) {
     items.push(`<li class="more">…and ${shownItems.length - LIST_LIMIT} more. Narrow the filter to list them.</li>`);
@@ -2168,9 +2187,11 @@ function renderList() {
   list.innerHTML = items.join('');
 }
 
+/** The element or Part a button of the results list stands for. */
+const listItem = (b) => (b.dataset.k ? parts.byKey.get(b.dataset.k) : elements[Number(b.dataset.i)]);
 function markListSelection() {
-  for (const b of document.querySelectorAll('#f-list button[data-i]')) {
-    if (selection.has(elements[Number(b.dataset.i)])) b.setAttribute('aria-current', 'true');
+  for (const b of document.querySelectorAll('#f-list button[data-i], #f-list button[data-k]')) {
+    if (selection.has(listItem(b))) b.setAttribute('aria-current', 'true');
     else b.removeAttribute('aria-current');
   }
 }
@@ -2180,8 +2201,9 @@ function buildFacets() {
   host.innerHTML = '';
   for (const f of FACETS) {
     if (f.key === 'file' && models.length < 2) continue;
+    if (f.key === 'zone' && !zones.list.length) continue;
     const counts = new Map();
-    for (const e of elements) for (const v of new Set(facetValues(e.d, f))) counts.set(v, (counts.get(v) ?? 0) + 1);
+    for (const e of sceneItems()) for (const v of new Set(facetValues(e.d, f))) counts.set(v, (counts.get(v) ?? 0) + 1);
     const values = [...counts.keys()].sort((a, b) =>
       (a === NONE) - (b === NONE) || a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     const det = document.createElement('details');
@@ -2243,6 +2265,7 @@ function refreshFilterData() {
   // parameter names for the rule autocomplete: every instance and type parameter, plus fields
   const names = new Set(Object.keys(FIELDS));
   if (models.length < 2) names.delete('File');
+  if (!zones.list.length) names.delete('Zone');
   if (!elements.some((e) => e.d.volumeSource)) names.delete('Volume source');
   for (const e of elements) {
     for (const k of Object.keys(e.d.params ?? {})) names.add(k);
@@ -2256,13 +2279,16 @@ function refreshFilterData() {
   for (const n of sorted) if (!canonicalName.has(n.toLocaleLowerCase())) canonicalName.set(n.toLocaleLowerCase(), n);
   $('#f-names').innerHTML = sorted.map((n) => `<option value="${esc(n)}"></option>`).join('');
 
-  listOrder = [...elements].sort((a, b) =>
+  listOrder = [...allItems()].sort((a, b) =>
     String(a.d.category).localeCompare(String(b.d.category)) ||
     String(a.d.type ?? '').localeCompare(String(b.d.type ?? ''), undefined, { numeric: true }) ||
-    (typeof a.d.id === 'number' && typeof b.d.id === 'number' ? a.d.id - b.d.id : String(a.d.id).localeCompare(String(b.d.id))));
+    (typeof a.d.id === 'number' && typeof b.d.id === 'number' ? a.d.id - b.d.id : String(a.d.id).localeCompare(String(b.d.id))) ||
+    // an Element's Parts after it, by Zone
+    !!a.part - !!b.part || String(a.d.zone ?? '').localeCompare(String(b.d.zone ?? ''), undefined, { numeric: true }));
   buildFacets();
   for (const det of document.querySelectorAll('#f-facets details')) det.sync();
   $('#c-quick [data-field="File"]').hidden = models.length < 2;
+  $('#c-quick [data-field="Zone"]').hidden = !zones.list.length;
 }
 
 function setupFilter() {
@@ -2302,9 +2328,10 @@ function setupFilter() {
     applyFilter();
   });
   $('#f-list').addEventListener('click', (ev) => {
-    const b = ev.target.closest('button[data-i]');
+    const b = ev.target.closest('button[data-i], button[data-k]');
     if (!b) return;
-    const e = elements[Number(b.dataset.i)];
+    const e = listItem(b);
+    if (!e) return;
     const how = clickHow(ev);   // Ctrl+click adds, Shift+click takes out: the camera stays
     if (how !== 'remove' && look.handHidden(e)) revealElements([e]);   // picked from the list: show it again
     select(e.obj, null, null, how);
@@ -2312,7 +2339,7 @@ function setupFilter() {
   });
   $('#f-copy').addEventListener('click', (ev) => {
     const btn = ev.currentTarget;
-    copyRevitIds(btn, btn, elements.filter((e) => e.match), 'Copy filtered IDs');
+    copyRevitIds(btn, btn, sceneItems().filter((e) => e.match), 'Copy filtered IDs');
   });
   applyFilter();
 }
@@ -2732,31 +2759,34 @@ function pickColour(i, hex) {
 
 const meshMaterialName = (m) => m.material.name || 'Default';
 
-/** Each element's colour (or none) for Colour by, as it is set now. */
+/**
+ * Each element's and Part's colour (or none) for Colour by, as it is set now. The legend counts
+ * what Quantities count (countedItems): a piece once, a cut Element or its Parts.
+ */
 function colourElements() {
   const name = colour.field.trim() ? resolveName(colour.field.trim()) : '';
   meshTone.clear();
   if (!name) {
     colour.scheme = null;
-    for (const e of elements) { e.tone = null; e.colourEntries = null; }
+    for (const e of allItems()) { e.tone = null; e.colourEntries = null; }
   } else {
     colour.byMesh = name === 'Material';
-    const items = elements.map((e) => colour.byMesh
-      ? [...new Set(e.meshes.map(meshMaterialName))]
-      : valueKey(fieldValue(e.d, name)));
-    const s = colourScheme(items, colour.kind, undefined, ownColourOpts(name));
+    const keyOf = (e) => (colour.byMesh ? [...new Set(e.meshes.map(meshMaterialName))] : valueKey(fieldValue(e.d, name)));
+    const s = colourScheme(countedItems().map(keyOf), colour.kind, undefined, ownColourOpts(name));
     colour.scheme = s;
-    elements.forEach((e, i) => {
+    // a value only what is not counted has (a cut Element's, Show Parts) is grey
+    const toneAt = (i) => (i >= 0 ? s.entries[i].tone : 'none');
+    for (const e of allItems()) {
       if (colour.byMesh) {
-        for (const m of e.meshes) meshTone.set(m, s.entries[s.entryOf(meshMaterialName(m))].tone);
+        for (const m of e.meshes) meshTone.set(m, toneAt(s.entryOf(meshMaterialName(m))));
         e.tone = null;
-        e.colourEntries = [...new Set(items[i].map((k) => s.entryOf(k)))];
+        e.colourEntries = [...new Set(keyOf(e).map((k) => s.entryOf(k)))].filter((i) => i >= 0);
       } else {
-        const idx = s.entryOf(items[i]);
-        e.tone = s.entries[idx].tone;
-        e.colourEntries = [idx];
+        const idx = s.entryOf(keyOf(e));
+        e.tone = toneAt(idx);
+        e.colourEntries = idx >= 0 ? [idx] : [];
       }
-    });
+    }
   }
   colour.tones = buildTones();
 }
@@ -2828,7 +2858,7 @@ function syncLegend() {
   const s = colour.scheme;
   if (!s) return;
   const on = new Array(s.entries.length).fill(false);
-  for (const e of elements) if (!look.handHidden(e)) for (const i of e.colourEntries) on[i] = true;
+  for (const e of sceneItems()) if (!look.handHidden(e)) for (const i of e.colourEntries ?? []) on[i] = true;
   for (const cb of document.querySelectorAll('#c-legend input[data-entry]')) cb.checked = on[Number(cb.dataset.entry)];
 }
 
@@ -2877,7 +2907,7 @@ function setupColour() {
     const cb = ev.target.closest('input[data-entry]');
     if (!cb) return;
     const i = Number(cb.dataset.entry);
-    const group = elements.filter((e) => e.colourEntries?.includes(i)).flatMap((e) => [e, ...(e.parts ?? [])]);
+    const group = allItems().filter((e) => e.colourEntries?.includes(i));
     if (cb.checked) revealElements(group); else leaveOut(group);
   });
   renderLegend();
@@ -3091,11 +3121,12 @@ function qtoCell(v, h) {
 
 function renderQto() {
   if (qtoEl.hidden) return;
-  qto.items = elements.filter(inQto);
+  const counted = countedItems();
+  qto.items = counted.filter(inQto);
   const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName });
   qto.table = t;
   const n = qto.items.length;
-  $('#q-count').textContent = n === elements.length ? `${n} elements` : `${n} of ${elements.length} elements`;
+  $('#q-count').textContent = n === counted.length ? `${n} ${piecesWord()}` : `${n} of ${counted.length} ${piecesWord()}`;
   renderQtoChips(t);
   const { by, dir } = qto.spec.sort ?? {};
   const head = '<thead><tr>' + t.head.map((h) => {
@@ -3207,9 +3238,9 @@ function setQtoHeight(h) {
 
 /** Lines above the table in the Excel file: what was counted, from which model. */
 function qtoMeta() {
-  const n = qto.items.length;
-  const which = qto.scope === 'all' ? `All ${n} elements in the file`
-    : n === elements.length ? `All ${n} elements` : `${n} of ${elements.length}: the elements shown in the viewer (filter, hide and isolate applied)`;
+  const n = qto.items.length, of = countedItems().length, what = piecesWord();
+  const which = qto.scope === 'all' ? `All ${n} ${what} in the file`
+    : n === of ? `All ${n} ${what}` : `${n} of ${of}: the ${what} shown in the viewer (filter, hide and isolate applied)`;
   const meta = [
     ['Model', frames.info.document ?? ''], ['Revit view', frames.info.view ?? ''], ['Exported from Revit', frames.info.exportedAt ?? ''],
     ['Table made', new Date().toLocaleString()], ['Elements', which],
@@ -3538,7 +3569,7 @@ async function saveWithViews() {
     for (const r of models) list.push({ key: r.key, base64: await base64Of(await r.packed) });
     const meta = modelsMeta();
     // own parameters: the values of the elements in the scene
-    const params = ownParams.save(byKey);
+    const params = ownParams.save(new Set([...byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))]));
     const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save() : null }), { type: 'text/html' });
     if (handle) {
       const w = await handle.createWritable();
@@ -3625,10 +3656,80 @@ const ZONE_LINE = 0x7048e8;
 function syncParts() {
   const mode = zones.show;
   for (const e of elements) e.absent = mode === 'parts' && !!e.parts;
-  for (const p of parts.byKey.values()) {
-    p.absent = mode === 'original';
-    p.match = p.of.match;
+  for (const p of parts.byKey.values()) p.absent = mode === 'original';
+}
+
+/**
+ * Whether an element or Part is in the scene (Parts visibility): Show Parts, the Elements not
+ * cut and the Parts; Show Original, the Elements; Show Both, all of them.
+ */
+const inScene = (e) => (e.part ? zones.show !== 'original' : !(e.parts && zones.show === 'parts'));
+/** Every Element and Part. */
+const allItems = () => (parts.byKey.size ? [...elements, ...parts.byKey.values()] : elements);
+/** What is in the scene: what the Filter counts and lists. */
+const sceneItems = () => (parts.byKey.size ? allItems().filter(inScene) : elements);
+/** What Quantities and Colour by count: each piece once (Show Both: the Parts, not the Elements they cut). */
+const countedItems = () => (parts.byKey.size && zones.show !== 'original' ? [...elements.filter((e) => !e.parts), ...parts.byKey.values()] : elements);
+const piecesWord = () => (parts.byKey.size && zones.show !== 'original' ? 'elements and parts' : 'elements');
+
+// ---------- own values on Parts and Zones (CONTEXT.md, Own parameter) ----------
+// A Zone's values are kept by zoneKey(id). What a Part shows: its own, else its Zone's, else its
+// Element's; an Element wholly in a Zone: its own, else the Zone's (d.own, what Filter, Colour by
+// and Quantities read). A cut Element shows only its own.
+const zoneKey = (id) => `zone:${id}`;
+let layered = new Set();   // what shows values it takes from a Zone or an Element
+let panelZone = null;      // the Zone whose values the details panel shows, or null
+function layerOwn() {
+  const now = new Set();
+  const take = (x, rows) => { x.d.own = Object.assign({}, ...rows); x.text = searchText(x.d); now.add(x); };
+  for (const p of parts.byKey.values()) take(p, [ownParams.row(p.of.key), p.zone ? ownParams.row(zoneKey(p.zone)) : {}, ownParams.row(p.key)]);
+  for (const e of elements) if (e.zone) take(e, [ownParams.row(zoneKey(e.zone)), ownParams.row(e.key)]);
+  for (const x of layered) if (!now.has(x) && !x.part) { x.d.own = ownParams.row(x.key); x.text = searchText(x.d); }
+  layered = now;
+}
+
+/** What the items with these keys take for name, when they all take the same: { value, from: 'from Zone 1' }, or null. */
+function inheritedOwn(keys, name) {
+  let out = null;
+  for (const k of keys) {
+    const x = byKey.get(k);
+    let v = null, from = null;
+    if (x?.zone) { v = ownParams.get(zoneKey(x.zone), name); from = zones.get(x.zone)?.name; }
+    if (v == null && x?.part) { v = ownParams.get(x.of.key, name); from = 'its element'; }
+    if (v == null) return null;
+    if (out && (out.value !== v || out.from !== `from ${from}`)) return null;
+    out = { value: v, from: `from ${from}` };
   }
+  return out;
+}
+
+/** A Zone in the details panel: its own parameter values, which its Parts and the Elements wholly in it take. */
+function showZonePanel(id) {
+  const z = zones.get(id);
+  if (!z) return;
+  ownBeforePanel();
+  if (panelZone !== id) ownNoteState = null;
+  panelZone = id;
+  panel.innerHTML = `
+    <header class="p-head">
+      <div class="p-grip" aria-hidden="true"></div>
+      <span class="chip">Zone</span>
+      <button class="icon p-close" id="close" type="button" title="Close (Esc)" aria-label="Close">×</button>
+    </header>
+    <div class="p-body">
+    <h2>${esc(z.name)}</h2>
+    <p class="note z-panel-what">${esc(zoneWhat(z))}. Its parts take these values when they have none of their own, and so do the elements wholly in it.</p>
+    ${ownGroup()}
+    </div>`;
+  panel.hidden = false;
+  ownShownKeys = ownKeys();
+  sheetOpened();
+  $('#close').onclick = () => closeZonePanel();
+}
+function closeZonePanel() {
+  ownBeforePanel();
+  panelZone = null;
+  if (selection.current) showPanel(selection.current.obj); else hidePanel();
 }
 
 /**
@@ -3653,6 +3754,13 @@ function recut({ status = null } = {}) {
     if (r.meshesOut.length) batches.remove(r.meshesOut);
     if (r.meshesIn.length) batches.build(r.meshesIn);
     look.setParts(parts.all);
+    // Filter, Colour by and Quantities read the Parts and the Zones' names (partscene.js)
+    layerOwn();
+    for (const e of elements) if (!layered.has(e)) e.text = searchText(e.d);
+    refreshFilterData();
+    countMatches();
+    if (colourField()) { colourElements(); renderLegend(); }
+    renderQtoSoon();
     busy.hidden = true;
     renderZones();
     applyVisibility();
@@ -3670,6 +3778,11 @@ function recut({ status = null } = {}) {
 function setShow(mode, draw = true) {
   if (!zones.setShow(mode)) return false;
   for (const b of document.querySelectorAll('#z-show button')) b.setAttribute('aria-pressed', String(b.dataset.show === zones.show));
+  // what is in the scene and what is counted changed
+  refreshFilterData();
+  countMatches();
+  if (colourField()) { colourElements(); renderLegend(); }
+  renderQtoSoon();
   if (draw) applyVisibility();
   return true;
 }
@@ -3756,6 +3869,7 @@ function renderZones() {
     return `<li data-id="${z.id}"${z.id === zoneShown ? ' aria-current="true"' : ''}>` +
       `<input class="z-name" value="${esc(z.name)}" aria-label="Name of ${esc(z.name)}" maxlength="60" autocomplete="off">` +
       '<span class="z-acts">' +
+      `<button type="button" class="link z-values" data-za="values" title="Its own parameter values, which its parts take" aria-label="Values of ${esc(z.name)}">Values</button>` +
       `<button type="button" class="icon" data-za="show" aria-pressed="${z.id === zoneShown}" title="Show its outline and select what is in it" aria-label="Show ${esc(z.name)}">${ICONS.zoom}</button>` +
       `<button type="button" class="icon" data-za="up" title="Up: it wins over the zone above where they overlap" aria-label="Move ${esc(z.name)} up"${i === 0 ? ' disabled' : ''}>↑</button>` +
       `<button type="button" class="icon" data-za="down" title="Down" aria-label="Move ${esc(z.name)} down"${i === zones.list.length - 1 ? ' disabled' : ''}>↓</button>` +
@@ -3775,6 +3889,12 @@ function renderZones() {
   $('#z-show').hidden = !zones.list.length;
   renderZoneForm();
   drawZoneOutline();
+  // the Zone in the details panel: renamed, or gone
+  if (panelZone) {
+    const z = zones.get(panelZone);
+    if (!z) closeZonePanel();
+    else panel.querySelector('.p-body h2').textContent = z.name;
+  }
 }
 
 function renderZoneForm() {
@@ -3960,7 +4080,8 @@ function setupZones() {
     const id = b?.closest('li[data-id]')?.dataset.id;
     if (!id) return;
     const act = b.dataset.za;
-    if (act === 'up') zoneDone(zones.move(id, -1).step);
+    if (act === 'values') showZonePanel(id);
+    else if (act === 'up') zoneDone(zones.move(id, -1).step);
     else if (act === 'down') zoneDone(zones.move(id, 1).step);
     else if (act === 'remove') { if (zoneShown === id) zoneShown = null; zoneDone(zones.remove(id).step); }
     else if (act === 'all') zoneDone(zones.setOnly(id, null).step);
@@ -4837,6 +4958,7 @@ window.viewer = {
   parts: () => parts.all.map((p) => ({
     key: p.key, of: p.of.key, zone: p.zone, name: p.d.zone, volume: p.d.volume_m3, share: p.d.share,
     source: p.d.volumeSource, look: look.of(p), meshes: p.meshes.length, params: p.d.params, selected: selection.has(p),
+    own: { ...(p.d.own ?? {}) }, match: !!p.match,
     box: [p.box0.min.toArray(), p.box0.max.toArray()],
   })),
   /** Each Element's Zone (the one it lies wholly in), whether it is cut, and its Look. */

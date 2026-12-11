@@ -213,7 +213,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   the micrometre. Writes `tests/out/` (cube, synthetic model, a 28,000-element steel hall
   `stress.html`, `far.html`, and `turned.html` with skewed elements for the section box).
 - `viewer/test/glb.test.mjs`: the Khronos glTF validator and three's GLTFLoader on those files.
-- `viewer/test/logic.test.mjs`: filter operators, number parsing, explode offsets, colour
+- `viewer/test/logic.test.mjs`: filter operators (Zone as a facet, a rule and in the search), number parsing, explode offsets, colour
   schemes (values, generated colours, Other past 250, ranges, codes), the palette and typed
   Hex / RGB codes, cut and measure geometry (handle drag, clipping
   side, Revit axes, the turned section box and how far to turn it).
@@ -262,11 +262,18 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   (a name taken refused), reorder (the first wins where Zones overlap, by the heights its Parts
   reach), remove, with Undo; + Split by two points, every N m or at distances; a View keeping
   the switch and a hidden Part; Save file keeping the Zones, cut again when the copy opens.
+  Then the Parts elsewhere: the Filter matching a Part on its own values (the Zone facet, a rule
+  on Zone, the search; the list naming Parts by Zone; an Element wholly in a Zone matching it);
+  Quantities and Colour by counting each piece once (Show Parts, Both, Original; by Zone); own
+  values typed on a Zone in the details panel, taken by its Parts and the Elements wholly in it,
+  a cut Element's taken by its rest, a Part's own winning, where a value comes from shown; the
+  Zones sheet exported, cleared and imported back by name; Save file keeping them.
 - `viewer/test/ownfile.test.mjs`: own parameters as an Excel file (`src/ownfile.js`): the sheet
   of definitions, and the values of the elements in the scene when asked; read back, or typed by
   hand (columns in any order, kinds in words, a list with ";", a format as an example, a wrong
   kind named); the preview against another model (new, a list gaining values, another kind
-  skipped, a file's name renamed), values only where Element keys match, one Undo.
+  skipped, a file's name renamed), values only where Element keys match, one Undo; Parts on the
+  Values sheet by key and the Zones on a sheet of their own, read back by name.
 - `viewer/test/ownimport.test.mjs`: importing own parameter values (`src/ownimport.js`): CSV as
   Excel writes it (";" or ",", quotes), an .xlsx with shared strings, date cells and booleans
   (deflated, as Excel saves it), rows matched by Element key, Unique ID / GlobalId or Element ID
@@ -293,7 +300,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   the scene, and a file's share taken when it goes and given back when it comes back.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
-  and their errors), CSV for comma and point regions, and the .xlsx zip (CRCs, parts, cells).
+  and their errors; a cut Element's Parts a row each), CSV for comma and point regions, and the
+  .xlsx zip (CRCs, parts, cells).
 - `viewer/test/viewer.test.mjs` (Playwright, headless Chromium, `file://`): loading, picking,
   explode and exact Reset, every operator, Isolate/Ghost/Hide, search, facets, the list,
   Copy IDs, Download .glb, hide/isolate from the bar and the keys, property row actions
@@ -375,7 +383,8 @@ in plan (`[x, z]`) and `from`, `to` (metres along it, `null` for an open end). `
 Element keys it divides, or `null` for every Element it crosses. The Parts are not saved: the page
 cuts the Elements again when it opens. A Part is named by its Element key and its Zone,
 `<Element key>~z3` (the rest of the Element: `<Element key>~`), so views can hide or isolate it;
-a view also keeps `parts`, the Parts visibility.
+a view also keeps `parts`, the Parts visibility. Own parameter values of Zones are with the
+others in `pb-params`, by `zone:<id>` (`zone:z3`), and a Part's by its key.
 
 Export to Excel (`viewer/src/ownfile.js`) writes a workbook with the sheet **Own parameters**: a
 title, a line on how to fill it in, then `Name | Kind | Unit | Values | Format`, one row per

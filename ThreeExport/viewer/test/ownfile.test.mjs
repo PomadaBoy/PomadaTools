@@ -128,3 +128,42 @@ test('the preview against this model: new, there already (a list gains values), 
   assert.deepEqual(again.defs.map((d) => d.action), ['same', 'same', 'same', 'same', 'same']);
   assert.equal(applyParams(again, again.defs.map(() => true), { index, values: false }, here, fileHas).step, null);
 });
+
+test('Parts and Zones: Parts on the Values sheet by key, the Zones on a sheet of their own by name, read back by name', async () => {
+  const { p, elements } = source();
+  p.set(['m1/a~z1'], 'Note', 'the part');
+  p.set(['zone:z1'], 'Status', 'Done; checked');
+  p.set(['zone:z1'], 'Pour', 3);
+  p.set(['zone:z2'], 'Note', 'east');
+  const scene = [...elements, { key: 'm1/a~z1' }];
+  const zones = [{ key: 'zone:z1', name: 'Pour 1' }, { key: 'zone:z2', name: 'Pour 2' }, { key: 'zone:z3', name: 'Empty' }];
+  const sheets = paramsBook(p, { title: 'Deck', elements: scene, values: true, zones });
+  assert.deepEqual(sheets.map((s) => s.name), ['Own parameters', 'Values', 'Zones']);
+  const z = sheets[2].rows;
+  assert.deepEqual(z[3].map((c) => c.v), ['Zone', 'Status', 'Pour (m³)', 'Poured in', 'Checked', 'Note']);
+  assert.deepEqual(z.slice(4).map((r) => [r[0], r[1], r[2]?.v ?? r[2], r[5]]), [['Pour 1', 'Done; checked', 3, null], ['Pour 2', null, null, 'east']]);
+  assert.ok(sheets[1].rows.some((r) => r[0] === 'm1/a~z1' && r[7] === 'the part'), 'the Part by its key');
+  // no Zone with a value: no Zones sheet
+  assert.deepEqual(paramsBook(source().p, { elements, values: true, zones }).map((s) => s.name), ['Own parameters', 'Values']);
+
+  // into another model: the Zones by name (case aside), one missing; the Part by its key
+  const file = readParamsBook(await book(sheets));
+  assert.equal(file.zones.length, 6);
+  const q = new OwnParams();
+  const plan = planParams(file, q);
+  const here = [{ key: 'm2/a' }, { key: 'm1/a~z1' }, { key: 'zone:z7' }];
+  const keyOf = (name) => ({ 'pour 1': 'zone:z7' }[name.toLocaleLowerCase()] ?? null);
+  const preview = previewValues(plan, sceneIndex(here), q, { zoneKeyOf: keyOf });
+  assert.deepEqual(preview.zones, { matched: 1, notFound: 1 });
+  assert.equal(preview.matched, 1, 'the Part row');
+  const r = applyParams(plan, plan.defs.map(() => true), { index: sceneIndex(here), values: true, zoneKeyOf: keyOf }, q);
+  assert.equal(q.get('zone:z7', 'Status'), 'Done; checked');
+  assert.equal(q.get('zone:z7', 'Pour'), 3);
+  assert.equal(q.get('m1/a~z1', 'Note'), 'the part');
+  assert.equal(r.values, 3);
+  q.undo(r.step);
+  assert.equal(q.get('zone:z7', 'Pour'), null);
+  assert.equal(q.defs.length, 0);
+  // without a way to name Zones, the Zones sheet is left
+  assert.equal(previewValues(plan, sceneIndex(here), q).zones, null);
+});

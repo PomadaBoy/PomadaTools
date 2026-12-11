@@ -96,6 +96,9 @@ test('what a Part carries: its Zone, its share of the volume, the numbers that a
   assert.deepEqual(p.params, { Area: '10 m²', Volume: '3.000 m³', Thickness: '300 mm', 'Cut Length': '2,50 m', Elevation: '24.30 m', Mass: '7.5 t', Comments: 'x' });
   assert.deepEqual(p.shared, ['Area', 'Volume', 'Cut Length', 'Mass']);
   assert.equal(d.paramNumbers.Area, 40, 'the Element keeps its own');
+  // a list of single Parts names each by its Element and Zone
+  assert.equal(p.item, '7 · Pour 1');
+  assert.equal(partData(d, { zone: '', share: 0.75 }).item, '7 · (no zone)');
   // an element without a volume of its own: the Part's own volume; open shapes share by area
   assert.equal(partData({ params: {}, paramNumbers: {} }, { zone: '', share: 0.4, volume: 2.5 }).volume_m3, 2.5);
   assert.equal(partData({ volume_m3: 5 }, { zone: 'A', share: 0.5, by: 'area' }).volumeSource, 'shared by area');
