@@ -1176,3 +1176,97 @@ test('+ Sketch: Modify, a line clicked shows its distance to the parallel edge; 
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+test('+ Sketch: labels on the face after Finish, each Zone\'s name and area inside its piece, with the slab drawn on where it is exploded; off and on, gone with Show Original, as Ghosts or its Part hidden; renamed; gone with Undo', async () => {
+  const { page, errors } = await open();
+  // the floors (the filter); exploded from their centre, the top slab moves up and aside
+  await page.click('#tb-filter');
+  await page.fill('#f-search', 'floors');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  const slab = (await els(page)).find((e) => e.id === 100221);   // as built
+  await page.click('#tb-explode');
+  await page.click('#explode-mode [data-mode="centre"]');
+  await page.fill('#explode-amount', '100');
+  await page.click('#tb-explode');
+  await frame(page, [(await els(page)).find((e) => e.id === 100221)]);
+  const k0 = await sketchOn(page, 100221);
+  assert.equal(await page.isVisible('#z-labels-row'), false, 'no sketched Zone yet');
+  await draw(page, [-7, -1]);
+  await draw(page, [7, -1]);
+  await page.keyboard.press('Enter');
+  const areas = (await sketch(page)).pieces;
+  await page.click('#z-form [data-za="finish"]');
+  const labels = () => page.evaluate(() => window.viewer.zoneLabels());
+  await page.waitForFunction(() => window.viewer.zoneLabels().length === 2 && window.viewer.zoneLabels().every((l) => l.shown));
+  let L = await labels();
+  assert.equal(await page.isVisible('#z-labels-row'), true);
+  // each its Zone's name and area, inside its piece: as built on the slab's top, drawn where the slab is
+  const { origin, u, v } = k0.plane;
+  const inPlane = (p) => [0, 1].map((j) => [u, v][j].reduce((s, x, i) => s + x * (p[i] - origin[i]), 0));
+  const zs = (await zones(page)).zones;
+  const drawnSlab = (await els(page)).find((e) => e.id === 100221).box;
+  for (const l of L) {
+    const z = zs.find((x) => x.id === l.id);
+    // the slab 10 m square, the line at -1: a piece 4 m deep below it, 6 m above; the label in its middle
+    const [x, y] = inPlane(l.at), below = y < -1, area = below ? 40 : 60;
+    assert.ok(areas.some((a) => Math.abs(a - area) < 1e-3), `${l.text}: its piece`);
+    assert.equal(l.text, `${z.name}\n${area.toFixed(2)} m²`);
+    nearPt([x, y], below ? [0, -3] : [0, 2], 1e-3, 'in the middle of its piece');
+    about(l.at[1], slab.box[1][1], 1e-3, 'on the top as built');
+    about(l.drawn[1], drawnSlab[1][1], 1e-3, 'drawn on the exploded slab');
+    for (const i of [0, 2]) assert.ok(l.drawn[i] > drawnSlab[0][i] && l.drawn[i] < drawnSlab[1][i], 'within the exploded slab');
+    const [px, py] = await page.evaluate((p) => window.viewer.project(p), l.drawn);
+    assert.ok(Math.hypot(l.screen[0] - px, l.screen[1] - py) < 1.5, `on screen where it is drawn: ${l.screen} / ${px}, ${py}`);
+    assert.ok(l.on.length && l.on.every((key) => key.startsWith(`${slab.key}~`)), `only the slab drawn on's Parts: ${l.on}`);
+  }
+  assert.deepEqual(L.map((l) => Math.sign(inPlane(l.at)[1] + 1)).sort(), [-1, 1], 'one on each side of the line');
+  // off and on
+  await page.uncheck('#z-labels');
+  await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => !l.shown));
+  await page.check('#z-labels');
+  await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => l.shown));
+  // Show Original: none; Show Parts: back
+  await page.click('#z-show [data-show="original"]');
+  await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => !l.shown));
+  await page.click('#z-show [data-show="parts"]');
+  await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => l.shown));
+  // the filter's rest drawn as Ghosts, the slabs among them: no labels on Ghosts
+  await page.click('#tb-filter');
+  await page.click('#f-mode [data-mode="ghost"]');
+  await page.fill('#f-search', 'walls');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => !l.shown));
+  assert.ok((await page.evaluate(() => window.viewer.parts())).some((p) => p.look === 'ghost'), 'Parts drawn as Ghosts');
+  await page.click('#tb-filter');
+  await page.fill('#f-search', 'floors');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-mode [data-mode="isolate"]');
+  await page.click('#f-close');
+  await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => l.shown));
+  // the Part under one label hidden by itself: that label goes, though the slabs under it still show their Parts of the Zone
+  L = await labels();
+  const [cx, cy] = await page.evaluate((p) => window.viewer.project(p), L[0].drawn);
+  await page.mouse.click(cx, cy);
+  await page.click('#pk-hide');
+  assert.equal((await page.evaluate(() => window.viewer.parts())).find((p) => p.key === L[0].on[0]).look, 'hidden', 'the Part at the label hidden');
+  await page.waitForFunction((id) => window.viewer.zoneLabels().find((l) => l.id === id).shown === false, L[0].id);
+  assert.equal((await labels()).find((l) => l.id === L[1].id).shown, true);
+  assert.ok((await page.evaluate(() => window.viewer.parts())).some((p) => p.zone === L[0].id && p.look === 'shown'), 'other Parts of its Zone still shown');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => l.shown));
+  // renamed: the label follows; Ctrl+Z back, then the Zones gone with their labels
+  const li = page.locator(`#z-list li[data-id="${L[0].id}"] .z-name`);
+  await li.fill('North strip');
+  await li.press('Enter');
+  await page.waitForFunction((id) => window.viewer.zoneLabels().find((l) => l.id === id)?.text.startsWith('North strip\n'), L[0].id);
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction((id) => !window.viewer.zoneLabels().find((l) => l.id === id)?.text.startsWith('North strip'), L[0].id);
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => window.viewer.zoneLabels().length === 0);
+  assert.equal(await page.locator('#marks .zlabel').count(), 0);
+  assert.equal(await page.isVisible('#z-labels-row'), false);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

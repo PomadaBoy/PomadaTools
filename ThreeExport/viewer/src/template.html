@@ -671,6 +671,12 @@
     padding: 1px 5px; border-radius: 4px; border: 1px solid #d6336c; white-space: nowrap; box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
   }
   .axlabel.end { background: #d6336c; color: #fff; }
+  /* the labels on the faces: a sketched Zone's name and area */
+  .zlabel {
+    background: rgba(255, 255, 255, .92); color: #3b2a8c; font: 600 11.5px var(--font-body); font-variant-numeric: tabular-nums;
+    padding: 2px 6px; border-radius: 4px; border: 1px solid #7048e8; white-space: pre; text-align: center; line-height: 1.3;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, .18);
+  }
   #tree .t-axis .t-l::before { content: ""; display: inline-block; width: 12px; height: 3px; border-radius: 2px; background: #d6336c; vertical-align: middle; margin-right: 6px; }
   .msnap { width: 14px; height: 14px; border: 2px solid #eb6834; border-radius: 50%; background: rgba(255, 255, 255, .35); }
   .msnap.corner { border-radius: 2px; border-color: #1f6feb; background: rgba(31, 111, 235, .25); }
@@ -842,6 +848,7 @@
         <button type="button" data-show="original" aria-pressed="false" title="The elements as they are, not cut">Show Original</button>
         <button type="button" data-show="both" aria-pressed="false" title="The parts and the elements">Show Both</button>
       </div>
+      <div id="z-labels-row" class="ctl-row" hidden><label title="Each sketched zone's name and area, on the face it was drawn on"><input type="checkbox" id="z-labels" checked> Labels on the faces</label></div>
       <ol id="z-list" aria-label="Zones: the first wins where they overlap" hidden></ol>
       <div class="ctl-row z-add">
         <button id="z-box" class="ghost" type="button" title="A zone the size of the Box cut (make one first: select elements, then Cut, then Box cut)">+ Box</button>

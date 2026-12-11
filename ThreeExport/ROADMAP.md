@@ -198,6 +198,10 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
       big face about three times quicker).
    5. Labels on the face after Finish: each piece's Zone name and area, switched on and off in
       the Zones card. Dimension lines kept on the face and text notes are for later, if wanted.
+      Done, with: the label in the middle of the largest convex part of its piece (inside an L
+      or a ring); it goes with the Part on the face drawn on (a Zone cuts straight through, so
+      the slabs under it, exploded their own way, have Parts of it too) and shows while that
+      Part shows. The switch is not saved with Views or the file.
    6. Edit Sketch after Finish: the sketch's lines saved with its Zones (a change to the saved
       format; older files still open); Finish then cuts again, each Zone keeping its name, own
       values and hidden Parts where its piece stays mostly the same.

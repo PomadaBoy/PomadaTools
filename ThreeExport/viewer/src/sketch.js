@@ -756,6 +756,28 @@ export function deleteStretch(line, k) {
   return [q.slice(0, k + 1), q.slice(k + 1)].filter((pts) => pts.length >= 2).map((pts) => ({ points: pts.map((p) => [...p]), closed: false }));
 }
 
+/**
+ * Where a piece's label goes: the middle of the largest of its convex parts, so inside it even
+ * when it is an L or a ring. [x, y]; null for an empty outline.
+ */
+export function labelPoint(outline, holes = []) {
+  let best = null, bestA = 0;
+  for (const poly of convexParts(outline, holes)) {
+    // the area's centroid of a convex polygon, from a fan of triangles
+    const o = poly[0];
+    let a = 0, x = 0, y = 0;
+    for (let i = 1; i + 1 < poly.length; i++) {
+      const p = poly[i], q = poly[i + 1];
+      const t = cross2(p[0] - o[0], p[1] - o[1], q[0] - o[0], q[1] - o[1]) / 2;
+      a += t;
+      x += t * (o[0] + p[0] + q[0]) / 3;
+      y += t * (o[1] + p[1] + q[1]) / 3;
+    }
+    if (Math.abs(a) > bestA) { bestA = Math.abs(a); best = [x / a, y / a]; }
+  }
+  return best;
+}
+
 /** The rectangle with a corner at a and the one across from it at b, its sides along x ([dx, dy] unit) and square to it: 4 corners, anticlockwise. */
 export function rectangle(a, b, x) {
   const y = [-x[1], x[0]];

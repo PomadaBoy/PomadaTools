@@ -33,7 +33,7 @@ import { Parts, asBuiltSolid } from './partscene.js';
 import {
   faceOf, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
-  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch,
+  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint,
 } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
@@ -3660,6 +3660,10 @@ let recutting = Promise.resolve();   // the cutting under way
 let zoneForm = null;                 // the form under the list: { kind: 'heights' | 'split' | 'sketch', ... }
 let zoneShown = null;                // the Zone whose outline is drawn: its id
 let zoneOutline = null;
+// The labels on the faces, one for each sketched Zone: { id, el, at: where it goes as built (in
+// its piece, on the face drawn on), on: the Parts and Elements of the Zone at that face }.
+let zoneLabels = [];
+let zoneLabelsOn = true;             // Labels on the faces, in the Zones card
 const zoneSteps = new WeakSet();
 const ZONE_LINE = 0x7048e8;
 
@@ -3909,6 +3913,7 @@ function renderZones() {
   $('#z-show').hidden = !zones.list.length;
   renderZoneForm();
   drawZoneOutline();
+  buildZoneLabels();
   // the Zone in the details panel: renamed, or gone
   if (panelZone) {
     const z = zones.get(panelZone);
@@ -3950,6 +3955,55 @@ function sceneBox() {
   const box = new THREE.Box3();
   for (const e of elements) box.union(e.box0);
   return box;
+}
+
+/**
+ * The labels on the faces again, after the Zones or their Parts changed. A sketched Zone cuts
+ * straight through, so its Parts may lie on several Elements, each exploded its own way: its
+ * label goes with those at the face it was drawn on (the nearest to its point).
+ */
+function buildZoneLabels() {
+  for (const l of zoneLabels) l.el.remove();
+  zoneLabels = [];
+  const sketched = zones.list.filter((z) => z.kind === 'sketch');
+  $('#z-labels-row').hidden = !sketched.length;
+  const inZone = new Map(sketched.map((z) => [z.id, []]));
+  for (const p of parts.byKey.values()) inZone.get(p.zone)?.push(p);
+  for (const e of elements) if (e.zone) inZone.get(e.zone)?.push(e);
+  for (const z of sketched) {
+    const q = labelPoint(z.outline, z.holes), list = inZone.get(z.id);
+    if (!q || !list.length) continue;
+    const at = new THREE.Vector3(...to3(z.plane, q));
+    const d = list.map((x) => x.box0.distanceToPoint(at)), near = Math.min(...d);
+    const el = document.createElement('div');
+    el.className = 'zlabel';
+    el.textContent = `${z.name}\n${areaText(z.area)} m²`;
+    el.hidden = true;
+    $('#marks').appendChild(el);
+    zoneLabels.push({ id: z.id, el, at, on: list.filter((_, i) => d[i] <= near + 0.01) });
+  }
+  placeZoneLabels();   // now, not at the next frame: no flicker
+  invalidate();
+}
+
+/** Every frame drawn: each label where its piece is drawn; hidden while what is at its face does not show, or Labels on the faces is off. */
+const zoneLabelNdc = new THREE.Vector3();
+function placeZoneLabels() {
+  if (!zoneLabels.length) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  for (const l of zoneLabels) {
+    const x = zoneLabelsOn ? l.on.find((y) => look.of(y) === 'shown') : null;
+    let show = !!x;
+    if (show) {
+      zoneLabelNdc.copy(frames.drawn(x, l.at)).project(camera);
+      show = zoneLabelNdc.z < 1 && Math.abs(zoneLabelNdc.x) <= 1.05 && Math.abs(zoneLabelNdc.y) <= 1.05;
+    }
+    l.el.hidden = !show;
+    if (show) {
+      const sx = r.left + ((zoneLabelNdc.x + 1) / 2) * r.width, sy = r.top + ((1 - zoneLabelNdc.y) / 2) * r.height;
+      l.el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
+    }
+  }
 }
 
 /** The outline of the Zone shown: its box, or its band or segment where the scene is. */
@@ -4811,6 +4865,11 @@ function setupZones() {
   $('#z-show').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-show]');
     if (b) setShow(b.dataset.show);
+  });
+  $('#z-labels').addEventListener('change', (ev) => {
+    zoneLabelsOn = ev.target.checked;
+    ev.target.blur();   // the keys back to the model
+    invalidate();
   });
   $('#z-box').addEventListener('click', () => {
     clickModes.end(sketchMode);
@@ -5765,6 +5824,7 @@ renderer.setAnimationLoop((t) => {
   batches?.chooseLods(camera, viewport.clientHeight, window.__rteLodPx ?? (motion.active ? 3 : 1));
   placePick();
   placeSketchDim();
+  placeZoneLabels();
   if (measure) {
     if (moved) measure.refresh();
     measure.place(camera, viewport.clientWidth, viewport.clientHeight);
@@ -5804,6 +5864,15 @@ window.viewer = {
   })),
   /** Each Element's Zone (the one it lies wholly in), whether it is cut, and its Look. */
   zoneOf: () => elements.map((e) => ({ key: e.key, zone: e.zone ?? null, cut: !!e.parts, look: look.of(e) })),
+  /** The labels on the faces: each sketched Zone's text, its point as built and drawn now (null: nothing at its face shows), whether it is shown and where (its middle, client px). */
+  zoneLabels: () => zoneLabels.map((l) => {
+    const x = l.on.find((y) => look.of(y) === 'shown');
+    const r = l.el.hidden ? null : l.el.getBoundingClientRect();
+    return {
+      id: l.id, text: l.el.textContent, at: l.at.toArray(), drawn: x ? frames.drawn(x, l.at).toArray() : null, shown: !l.el.hidden,
+      screen: r && [r.left + r.width / 2, r.top + r.height / 2], on: l.on.map((y) => y.key),
+    };
+  }),
   /** The sketch being drawn: the Element, its plane, the lines, the pieces' areas, the ends carried on; null when none. */
   sketch: () => (zoneForm?.kind === 'sketch' ? {
     on: clickModes.is(sketchMode), element: zoneForm.e?.key ?? null, plane: zoneForm.face?.plane ?? null,

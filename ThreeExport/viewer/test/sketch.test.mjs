@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
-  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch,
+  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -554,4 +554,33 @@ test('a stretch deleted: an open line falls into the parts before and after it, 
   const rect = { points: square(0, 0, 4, 2), closed: true };
   assert.deepEqual(deleteStretch(rect, 3), [{ points: square(0, 0, 4, 2), closed: false }], 'the left side gone: open from its first corner');
   assert.deepEqual(deleteStretch(rect, 0), [{ points: [[4, 0], [4, 2], [0, 2], [0, 0]], closed: false }]);
+});
+
+test('a piece\'s label goes inside it: a rectangle\'s middle, in an L\'s larger arm, in a ring not its hole', () => {
+  const inRing = (q, ring) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > q[1]) !== (yj > q[1]) && q[0] < ((xj - xi) * (q[1] - yi)) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  nearPt(labelPoint(square(0, 0, 4, 2)), [2, 1], 1e-12);
+  nearPt(labelPoint(square(0, 0, 4, 2).reverse()), [2, 1], 1e-12, 'clockwise too');
+  // an L: 10 long one way, 2 the other; its middle by area lies outside it, the label not
+  const L = [[0, 0], [10, 0], [10, 2], [2, 2], [2, 6], [0, 6]];
+  const q = labelPoint(L);
+  assert.ok(inRing(q, L), `inside the L: ${q}`);
+  assert.ok(q[1] < 2, 'in the long arm');
+  // turned the other way, the long arm up: in it whichever comes first
+  const L2 = [[0, 0], [6, 0], [6, 2], [2, 2], [2, 10], [0, 10]];
+  const q2 = labelPoint(L2);
+  assert.ok(inRing(q2, L2) && q2[0] < 2, `in the long arm: ${q2}`);
+  const q3 = labelPoint([...L].reverse());
+  assert.ok(inRing(q3, L) && q3[1] < 2, `clockwise, in the long arm: ${q3}`);
+  // a ring: in the band, not the hole
+  const hole = square(3, 3, 7, 7).reverse();
+  const r = labelPoint(square(0, 0, 10, 10), [hole]);
+  assert.ok(inRing(r, square(0, 0, 10, 10)) && !inRing(r, square(3, 3, 7, 7)), `in the band: ${r}`);
+  assert.equal(labelPoint([]), null);
 });
