@@ -1,8 +1,12 @@
 // Sketches (src/sketch.js): the clicked face of an Element, lines drawn on it carried on to its
-// edges, the pieces they make, and those pieces as endless prisms that cut the Element exactly.
+// edges, the pieces they make, and those pieces as endless prisms that cut the Element exactly;
+// the aids for drawing: the face's axes, its grid, a direction snapped, a rectangle.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles } from '../src/sketch.js';
+import {
+  sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
+  faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
+} from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -308,4 +312,133 @@ test('a big face with a curved edge bent in and lines across it: cut in moments,
     near(x.volume, k.pieces[x.zone].area * 0.5, 1e-9);
   }
   near(d.parts.reduce((n, x) => n + x.volume, 0), volume(s), 1e-9);
+});
+
+// ---------- drawing aids ----------
+/** A face's outline only (the drawing aids read its edges): rings of [x, y]. */
+function ringFace(outline, holes = []) {
+  const edges = [];
+  for (const r of [outline, ...holes]) for (let i = 0; i < r.length; i++) edges.push([...r[i], ...r[(i + 1) % r.length]]);
+  return { plane: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] }, tris: [], edges, area: pieceArea(outline, holes) };
+}
+/** q turned by deg about the origin. */
+const turn = (q, deg) => { const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); return [q[0] * c - q[1] * s, q[0] * s + q[1] * c]; };
+const lengthOf = (segs) => segs.reduce((n, [a, b]) => n + Math.hypot(b[0] - a[0], b[1] - a[1]), 0);
+
+test('the face\'s axes: the way its straight edges run most, square ones together; the grid from the corner of its box', () => {
+  let ax = faceAxes(ringFace(square(2, 1, 12, 7)));
+  assert.equal(ax.angle, 0);
+  assert.deepEqual(ax.x, [1, 0]);
+  nearPt(ax.origin, [2, 1]);
+  // a slab turned 30°, one long edge in pieces (T-junctions), its corners somewhere else
+  const turned = [[0, 0], [4, 0], [7, 0], [10, 0], [10, 6], [0, 6]].map((q) => turn(q, 30)).map(([x, y]) => [x + 100, y + 50]);
+  ax = faceAxes(ringFace(turned));
+  near(ax.angle, Math.PI / 6, 1e-12);
+  nearPt(ax.origin, [100, 50], 1e-9);
+  nearPt(inAxes(ax, turned[4]), [10, 6], 1e-9);
+  nearPt(fromAxes(ax, [10, 6]), turned[4], 1e-9);
+  // a curved edge in many short chords does not win over two straight ones at 30° and 120°
+  const arc = [];
+  for (let i = 0; i <= 40; i++) { const a = (Math.PI / 2) * (i / 40); arc.push([20 + 8 * Math.cos(a), 8 * Math.sin(a)]); }
+  ax = faceAxes(ringFace([[0, 0], ...arc.map((q) => [q[0] - 8, q[1]]).slice(0, -1), [0, 8]].map((q) => turn(q, 30))));
+  near(ax.angle, Math.PI / 6, 1e-9);
+  // most of the edge at 10°, a short one level: 10°
+  ax = faceAxes(ringFace([[0, 0], turn([10, 0], 10), turn([10, 5], 10), [0.5, 5.5], [0, 5.5]]));
+  near((ax.angle * 180) / Math.PI, 10, 1e-9);
+  // a shorter edge a hair off comes first: the longest one's way, exactly
+  ax = faceAxes(ringFace([[0, 0], turn([12, 0.02], 10), turn([12, 6], 10), turn([-8, 6], 10), turn([-8, 0], 10)]));
+  near((ax.angle * 180) / Math.PI, 10, 1e-12);
+});
+
+test('the grid: lines step apart along the axes from their origin, kept to the face, none on its edge, every tenth major; snapping to it', () => {
+  // an L: a line where both arms are runs the whole way, one in a single arm stops at its end
+  const L = ringFace([[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]]);
+  const ax = faceAxes(L);
+  const g = gridLines(L, ax, 1);
+  assert.equal(g.minor.length + g.major.length, 18, '9 each way, none on the edges');
+  const at = (x, y) => [...g.minor, ...g.major].filter(([a, b]) => (x != null ? Math.abs(a[0] - x) + Math.abs(b[0] - x) < 1e-9 : Math.abs(a[1] - y) + Math.abs(b[1] - y) < 1e-9));
+  near(lengthOf(at(2, null)), 10);
+  near(lengthOf(at(6, null)), 4);
+  near(lengthOf(at(null, 6)), 4);
+  // a hole splits a line; a line through the hole's edge as well
+  const holed = ringFace(square(0, 0, 10, 10), [[[3, 3], [3, 7], [7, 7], [7, 3]]]);
+  const h = gridLines(holed, faceAxes(holed), 1);
+  const five = [...h.minor, ...h.major].filter(([a, b]) => Math.abs(a[0] - 5) < 1e-9 && Math.abs(b[0] - 5) < 1e-9);
+  assert.equal(five.length, 2);
+  near(lengthOf(five), 6);
+  // turned: the lines run along the face's own axes
+  const turned = ringFace(square(0, 0, 25, 3).map((q) => turn(q, 30)));
+  const t = gridLines(turned, faceAxes(turned), 1);
+  assert.equal(t.major.length, 2, 'at 10 and 20 m');
+  for (const [a, b] of [...t.minor, ...t.major]) {
+    const d = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(...d);
+    const ang = (Math.atan2(d[1], d[0]) * 180) / Math.PI;
+    assert.ok([30, -150, 120, -60].some((x) => Math.abs(ang - x) < 1e-6), `${ang}`);
+    assert.ok(l === 3 || Math.abs(l - 25) < 1e-9 || Math.abs(l - 3) < 1e-9, `${l}`);
+  }
+  // too many lines: null; only near a point
+  assert.equal(gridLines(turned, faceAxes(turned), 0.001), null);
+  const near5 = gridLines(L, ax, 1, { around: [2, 2], reach: 1.5 });
+  assert.equal(near5.minor.length + near5.major.length, 6, 'x 1, 2, 3 and y 1, 2, 3');
+  for (const [a, b] of near5.minor) for (const q of [a, b]) assert.ok(q.every((x) => x >= 0.5 - 1e-9 && x <= 3.5 + 1e-9));
+  // snapping: the nearest grid point, in the turned axes
+  const tax = faceAxes(turned);
+  nearPt(gridSnap(tax, fromAxes(tax, [2.4, 1.6]), 1), fromAxes(tax, [2, 2]), 1e-9);
+  nearPt(gridSnap(tax, fromAxes(tax, [2.44, 1.66]), 0.1), fromAxes(tax, [2.4, 1.7]), 1e-9);
+  near(angleIn(tax, turn([0, 1], 30)), 90, 1e-9);
+  near(angleIn(tax, turn([0, -1], 30)), 270, 1e-9);
+});
+
+test('a direction snapped: along a ref or square to it within 3°, Shift to the nearest whatever the angle; the first ref wins a tie', () => {
+  const axis = { d: [1, 0], kind: 'axis' };
+  let s = snapDirection([1, 1], [6, 1.2], [axis]);
+  nearPt(s.q, [6, 1]);
+  assert.equal(s.mark, '∥');
+  near(s.length, 5);
+  s = snapDirection([1, 1], [0.8, -4], [axis]);
+  nearPt(s.q, [1, -4]);
+  nearPt(s.dir, [0, -1]);
+  assert.equal(s.mark, '⊥');
+  assert.equal(snapDirection([1, 1], [6, 2], [axis]), null, '11° off');
+  s = snapDirection([1, 1], [6, 2], [axis], undefined, true);
+  nearPt(s.q, [6, 1]);
+  assert.equal(snapDirection([1, 1], [1, 1], [axis], undefined, true), null);
+  // an edge at 30°: square to it
+  const edge = { d: turn([1, 0], 30), kind: 'edge' };
+  s = snapDirection([0, 0], turn([0.1, 4], 30), [axis, edge]);
+  assert.equal(s.ref, edge);
+  assert.equal(s.mark, '⊥');
+  nearPt(s.q, turn([0, 4], 30), 1e-9);
+  // the same way twice: the first
+  const line = { d: [-1, 0], kind: 'line' };
+  assert.equal(snapDirection([0, 0], [3, 0.05], [line, axis]).ref, line);
+});
+
+test('where a guide meets a segment or leaves the face; a rectangle along given axes, anticlockwise whichever corner is dragged to', () => {
+  nearPt(lineHit([0, 1], [1, 0], [5, -2], [5, 8]), [5, 1]);
+  assert.equal(lineHit([0, 1], [1, 0], [5, 2], [5, 8]), null, 'past its end');
+  assert.equal(lineHit([0, 1], [1, 0], [0, 3], [9, 3]), null, 'parallel');
+  nearPt(lineHit([0, 1], [1, 0], [-5, -2], [-5, 8]), [-5, 1], 1e-12);
+  const f = ringFace(square(0, 0, 10, 6));
+  nearPt(rayOut(f, [2, 3], [1, 0]), [10, 3]);
+  nearPt(rayOut(f, [0, 3], [0, 1]), [0, 6], 1e-12);
+  const n = nearestOn([3, 4], [0, 0], [10, 0]);
+  near(n.d, 4);
+  nearPt(n.at, [3, 0]);
+
+  for (const b of [[3, 2], [-3, 2], [-3, -2], [3, -2]]) {
+    const r = rectangle([1, 1], [1 + b[0], 1 + b[1]], [1, 0]);
+    assert.equal(r.length, 4);
+    near(ringArea(r), 6);
+    nearPt(r[0], [1, 1]);
+    assert.ok(r.some((q) => Math.abs(q[0] - 1 - b[0]) + Math.abs(q[1] - 1 - b[1]) < 1e-12), 'the corner across');
+  }
+  // along an edge at 30°: its sides along it and square to it
+  const x = turn([1, 0], 30);
+  const r = rectangle([0, 0], turn([4, 1.5], 30), x);
+  near(ringArea(r), 6, 1e-9);
+  nearPt(r[1], turn([4, 0], 30), 1e-9);
+  // a rectangle drawn inside a face is a piece of it, with the rest around
+  const out = sketchPieces(faceFrom(square(0, 0, 10, 6)), [{ points: rectangle([2, 2], [5, 4], [1, 0]), closed: true }]);
+  assert.deepEqual(areas(out), [6, 54]);
 });

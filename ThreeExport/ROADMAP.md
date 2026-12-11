@@ -181,7 +181,8 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
       edge or line it starts from or the last one the pointer passed over, and to the face's own
       axes, a dotted guide with ⊥ or ∥ showing it, Shift keeping only those directions; the line
       being drawn showing its length and angle by the pointer, a number typed and Enter putting
-      the next point at that length.
+      the next point at that length. Done, with: the grid white on a dark element; a length typed
+      and a click puts the point at it the way clicked; a rectangle's size typed as 3 × 2.
    3. Pick edge: an edge of the face (a curved edge taken whole) or a line drawn, and an offset
       typed (positive into the face), for a line along it at that distance.
    4. Lines moved before Finish: a line clicked shows its distance to the nearest parallel edge

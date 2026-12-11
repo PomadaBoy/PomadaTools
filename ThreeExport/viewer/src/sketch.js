@@ -445,6 +445,171 @@ export function sketchPieces(face, lines) {
   return { pieces, lines: settled.lines, extensions };
 }
 
+// ---------- drawing aids: the face's axes, its grid, snapping a direction ----------
+/** Directions of edges this close (radians) count as one when finding the face's axes. */
+const AXIS_WINDOW = 0.2 * ANGLE;
+
+/**
+ * The face's own axes, as Revit's work plane: x the way its straight edges run most (by
+ * length; edges square to each other counted together), turned less than 90° from the plane's
+ * u; y square to it; origin the corner of the face's box in those axes where the grid starts.
+ * { angle (radians from u), x: [dx, dy], y: [dx, dy], origin: [x, y] }.
+ */
+export function faceAxes(face) {
+  const Q = Math.PI / 2;
+  const turns = [];   // [angle mod 90°, length]
+  for (const [x1, y1, x2, y2] of face.edges) {
+    const L = Math.hypot(x2 - x1, y2 - y1);
+    if (!(L > 0)) continue;
+    let a = Math.atan2(y2 - y1, x2 - x1) % Q;
+    if (a < 0) a += Q;
+    if (Q - a < 1e-12) a = 0;
+    turns.push([a, L]);
+  }
+  // the direction with the most edge length within AXIS_WINDOW of it (going round at 90°), taken
+  // exactly from the longest edge there
+  let angle = 0, most = 0;
+  for (const [a] of turns) {
+    let sum = 0, longest = 0, at = a;
+    for (const [b, L] of turns) {
+      let d = b - a;
+      if (d > Q / 2) d -= Q;
+      if (d < -Q / 2) d += Q;
+      if (Math.abs(d) <= AXIS_WINDOW) {
+        sum += L;
+        if (L > longest) { longest = L; at = b; }
+      }
+    }
+    if (sum > most + 1e-9) { most = sum; angle = at; }
+  }
+  const c = Math.cos(angle), s = Math.sin(angle);
+  const ax = { angle, x: [c, s], y: [-s, c], origin: [0, 0] };
+  let lo = [Infinity, Infinity];
+  for (const [x1, y1, x2, y2] of face.edges) {
+    for (const q of [[x1, y1], [x2, y2]]) {
+      const [a, b] = inAxes(ax, q);
+      lo = [Math.min(lo[0], a), Math.min(lo[1], b)];
+    }
+  }
+  if (Number.isFinite(lo[0])) ax.origin = fromAxes(ax, lo);
+  return ax;
+}
+
+/** q ([x, y] on the plane) in the axes: [along x, along y] from their origin. */
+export function inAxes(ax, q) {
+  const dx = q[0] - ax.origin[0], dy = q[1] - ax.origin[1];
+  return [dx * ax.x[0] + dy * ax.x[1], dx * ax.y[0] + dy * ax.y[1]];
+}
+/** A point given in the axes, on the plane. */
+export const fromAxes = (ax, [a, b]) => [ax.origin[0] + a * ax.x[0] + b * ax.y[0], ax.origin[1] + a * ax.x[1] + b * ax.y[1]];
+
+/** The grid point nearest q: the grid's lines are step apart along the axes, from their origin. */
+export function gridSnap(ax, q, step) {
+  const [a, b] = inAxes(ax, q);
+  return fromAxes(ax, [Math.round(a / step) * step, Math.round(b / step) * step]);
+}
+
+/**
+ * The grid on the face: lines step apart along the axes, from their origin, kept to the inside
+ * of the face (none along the face's box, where its edge is drawn). With around ([x, y]) only
+ * those within reach of it, each way. Every tenth line from the origin is major. { minor:
+ * [[a, b], ...], major: [...] }, or null when one way would take more than max lines.
+ */
+export function gridLines(face, ax, step, { around = null, reach = Infinity, max = 2000 } = {}) {
+  const segs = face.edges.map(([x1, y1, x2, y2]) => [inAxes(ax, [x1, y1]), inAxes(ax, [x2, y2])]);
+  if (!segs.length || !(step > 0)) return { minor: [], major: [] };
+  const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
+  for (const s of segs) for (const q of s) for (const k of [0, 1]) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }
+  const box = [[...lo], [...hi]];
+  if (around) {
+    const c = inAxes(ax, around);
+    for (const k of [0, 1]) { lo[k] = Math.max(lo[k], c[k] - reach); hi[k] = Math.min(hi[k], c[k] + reach); }
+  }
+  const out = { minor: [], major: [] };
+  for (const k of [0, 1]) {
+    const first = Math.ceil(lo[k] / step - 1e-9), last = Math.floor(hi[k] / step + 1e-9);
+    if (last - first + 1 > max) return null;
+    const o = 1 - k;
+    for (let i = first; i <= last; i++) {
+      const t = i * step;
+      if (t - box[0][k] <= SAME || box[1][k] - t <= SAME) continue;   // on the face's edge: drawn already
+      // where the line crosses the outline, in order along it: inside between each pair
+      const xs = [];
+      for (const [p, q] of segs) {
+        if ((p[k] <= t) === (q[k] <= t)) continue;
+        xs.push(p[o] + ((t - p[k]) / (q[k] - p[k])) * (q[o] - p[o]));
+      }
+      xs.sort((a, b) => a - b);
+      for (let j = 0; j + 1 < xs.length; j += 2) {
+        const a = Math.max(xs[j], lo[o]), b = Math.min(xs[j + 1], hi[o]);
+        if (b - a <= SAME) continue;
+        const at = (x) => fromAxes(ax, k === 0 ? [t, x] : [x, t]);
+        (i % 10 === 0 ? out.major : out.minor).push([at(a), at(b)]);
+      }
+    }
+  }
+  return out;
+}
+
+/** The angle of direction d from the axes' x, in degrees, 0 to 360. */
+export function angleIn(ax, d) {
+  const deg = (Math.atan2(d[0] * ax.y[0] + d[1] * ax.y[1], d[0] * ax.x[0] + d[1] * ax.x[1]) * 180) / Math.PI;
+  return deg < 0 ? deg + 360 : deg;
+}
+
+/**
+ * The way from `from` toward q, snapped along one of refs or square to it when within tol
+ * (radians); with force, to the nearest of them whatever the angle. refs: [{ d: [dx, dy] unit,
+ * kind }], the first winning a tie. Returns { q: q brought onto that way, dir, ref, mark: '∥'
+ * along it or '⊥' square to it, length: from `from` }, or null (none near, or q at `from`).
+ */
+export function snapDirection(from, q, refs, tol = 3 * ANGLE, force = false) {
+  const dx = q[0] - from[0], dy = q[1] - from[1], L = Math.hypot(dx, dy);
+  if (L <= SAME) return null;
+  let best = null, bestA = force ? Infinity : tol;
+  for (const ref of refs) {
+    const [ux, uy] = ref.d;
+    for (const [cx, cy, mark] of [[ux, uy, '∥'], [-ux, -uy, '∥'], [-uy, ux, '⊥'], [uy, -ux, '⊥']]) {
+      const a = Math.acos(Math.max(-1, Math.min(1, (dx * cx + dy * cy) / L)));
+      if (a < bestA - 1e-12) { bestA = a; best = { dir: [cx, cy], ref, mark }; }
+    }
+  }
+  if (!best) return null;
+  const t = dx * best.dir[0] + dy * best.dir[1];
+  return { q: [from[0] + t * best.dir[0], from[1] + t * best.dir[1]], dir: best.dir, ref: best.ref, mark: best.mark, length: t };
+}
+
+/** How far q is from the segment a b: { d, at: the nearest point on it }. */
+export function nearestOn(q, a, b) {
+  const { d, at } = toSegment(q, a, b);
+  return { d, at };
+}
+
+/** Where the line through p along d meets the segment a b: [x, y], or null (parallel, or past its ends). */
+export function lineHit(p, d, a, b) {
+  const sx = b[0] - a[0], sy = b[1] - a[1];
+  const den = cross2(d[0], d[1], sx, sy);
+  if (Math.abs(den) <= 1e-12 * Math.hypot(sx, sy)) return null;
+  const wx = a[0] - p[0], wy = a[1] - p[1];
+  const t = cross2(wx, wy, sx, sy) / den, f = cross2(wx, wy, d[0], d[1]) / den;
+  return f >= -1e-9 && f <= 1 + 1e-9 ? [p[0] + t * d[0], p[1] + t * d[1]] : null;
+}
+
+/** Where the ray from p along d first leaves through the face's outline: [x, y], or null. */
+export function rayOut(face, p, d) {
+  return rayHit(p, d, face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]));
+}
+
+/** The rectangle with a corner at a and the one across from it at b, its sides along x ([dx, dy] unit) and square to it: 4 corners, anticlockwise. */
+export function rectangle(a, b, x) {
+  const y = [-x[1], x[0]];
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const w = dx * x[0] + dy * x[1], h = dx * y[0] + dy * y[1];
+  const at = (s, t) => [a[0] + s * x[0] + t * y[0], a[1] + s * x[1] + t * y[1]];
+  const ring = [at(0, 0), at(w, 0), at(w, h), at(0, h)];
+  return w * h >= 0 ? ring : [ring[0], ring[3], ring[2], ring[1]];
+}
+
 // ---------- the cut ----------
 /** A piece as convex polygons that tile it ([[x, y], ...] anticlockwise): its triangles merged while they stay convex (Hertel–Mehlhorn). */
 export function convexParts(outline, holes = []) {

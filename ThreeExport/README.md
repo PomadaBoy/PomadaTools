@@ -50,6 +50,7 @@ Colours come from the materials, not from view overrides.
 | **Filter** | search, Category/Family/Type/Level/Material checkboxes, rules (equals, contains, >, ≥, has value …, combined with all/any), **Isolate / Ghost / Hide matching** (Ghost is Isolate with the cube pressed), a list of the matching elements |
 | **Colour** | colour by any parameter, with a legend: each value, or a number range. Click a colour in the legend to pick your own: **Palette** (72 print-ink colours, one click) or **Custom** (the browser's full colour picker, or a Hex or RGB code); **Reset colours** goes back to the viewer's. Untick a legend row to hide those elements (with the cube pressed, to show them as ghosts) |
 | **Quantities** | a take-off table along the bottom: elements grouped by any parameters (Category and Type to start), a **Count** and the totals of any parameters (**Sum**, Average, Min or Max), **+ Formula** columns such as `[Volume] * 2400`, **Every element** for one row per element (its files also have a **Unique ID** column, so a table filled in in Excel can come back with **Import…**). Counts the elements **Shown** (filter, hide and isolate apply) or **All**. Click a header to sort, a row to highlight and zoom to its elements, the row's buttons to isolate or hide them. **Excel** (.xlsx) and **CSV** download the table. Drag the top edge to resize |
+| **Zones** | divide elements into Parts, as Revit's Parts: **+ Box** (the Box cut's size), **+ Heights** (a band between two heights), **+ Split** (along a line picked by two points, every N m or at distances) or **+ Sketch**: click a face of an element, then points on it. While sketching, a grid lies on the face along its own axes (the way its straight edges run; 10 m, 1 m or 10 cm by the zoom); a line snaps along or square to the face's edges, the lines drawn and those axes (within 3°, <kbd>Shift</kbd> only those), shown by a dashed guide and the angle by the pointer; a length typed and <kbd>Enter</kbd>, or a click the way to go, puts the next point at it; **Rectangle** draws one by two corners (along the edge or line it starts on, else the face's axes) or its size typed (`3 × 2`); **Snap to the grid** takes points to it. **Finish** makes each piece a zone. New zones divide the selected elements, else those shown when some are hidden, else every element they cross (a sketch: the element drawn on). Rename, reorder (the first wins where zones overlap), remove or show a zone, give it its own parameter values (**Values**); **Show Parts / Original / Both**; each change has an **Undo** |
 | **Copy filtered IDs** | comma-separated IDs for Revit's *Select by ID* (elements of linked models are left out) |
 | **Views** | **Save view** keeps what is shown now under a name: the camera, Explode, the filter, the cube, the grid, Colour by, hide and isolate, cuts and the section box, measurements, the selected element and the Quantities table. Click a view to go back to it; **Update** replaces it with what is shown now; **Whole model** clears everything but the files and axes switched off, which stay off. **Save file** (also **Save** on the toolbar) writes a copy of the page with the views in it, which opens as you leave it now: send that file and whoever opens it sees the same. Chrome and Edge ask where to save it (pick the same file to replace it); other browsers download it. Views not saved in the file yet are lost when the page is closed: the browser asks first |
 | **Download .glb** | the 3D model as glTF binary, for Blender and other tools |
@@ -261,6 +262,10 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   through, the Parts each their piece times the thickness; cut only where the pieces' edges
   cross (the same Parts as cell by cell), a slab 1 cm wider at its foot not shaved and 20 cm
   wider kept apart, a big face with a curved edge bent in (hundreds of cells) cut in moments.
+  The drawing aids: the face's axes the way its straight edges run most (a turned slab, edges in
+  pieces, a curve in chords, the longest edge's way exactly), the grid kept to the face (an L, a
+  hole, turned, near a point, every tenth line major, too many none), a way snapped within 3° or
+  with Shift, where a guide meets a segment or leaves the face, rectangles along given axes.
 - `viewer/test/split.test.mjs`: the cut behind Zones and Parts (`src/split.js`): boxes, an L
   cut along its step, a ring (a cut face with a hole), a turned smooth cylinder; planes through
   vertices and along faces (no slivers); cracks and T-junctions under 2 mm as in Revit's
@@ -291,7 +296,11 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   with nothing selected or left out the element drawn on; the selected slabs cut straight
   through, drawn on the scene exploded by level and from the centre (the line where it is drawn,
   the plane where the slab is built), the Parts staying exploded and taken in by Fit model, the
-  Hide / Isolate / Cut bar hidden while sketching.
+  Hide / Isolate / Cut bar hidden while sketching. The drawing aids: a grid of 1 m, 10 cm closer;
+  along and square to the face's axes, free at 18°, Shift keeping it along; 2,5 typed and Enter,
+  4 typed and a click, a length that is no number noted; square to the line before, to where it
+  meets the far edge; Snap to the grid; a rectangle by two corners, its size typed (2 x 1,5), a
+  double click none, one started on a line at 45° along it, Finish making the pieces Zones.
 - `viewer/test/ownfile.test.mjs`: own parameters as an Excel file (`src/ownfile.js`): the sheet
   of definitions, and the values of the elements in the scene when asked; read back, or typed by
   hand (columns in any order, kinds in words, a list with ";", a format as an example, a wrong

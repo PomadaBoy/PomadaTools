@@ -824,3 +824,168 @@ test('a sketch drawn where the scene is exploded from the centre: the line lands
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+/** The pointer moved to the point [x, y] of the sketch's plane (Shift held when asked): the sketch. */
+async function aim(page, q, shift = false) {
+  const [x, y] = await page.evaluate((p) => window.viewer.sketchAt(p), q);
+  if (shift) await page.keyboard.down('Shift');
+  await page.mouse.move(x - 3, y - 2);
+  await page.mouse.move(x, y);
+  if (shift) await page.keyboard.up('Shift');
+  await page.waitForTimeout(60);   // the hover is taken on the next frame
+  return sketch(page);
+}
+const nearPt = (a, b, tol, msg = '') => assert.ok(a.every((x, i) => Math.abs(x - b[i]) <= tol), `${msg} ${a} is not ${b}`);
+
+test('+ Sketch drawing aids: the face\'s grid by the zoom; a line along or square to the face, the line before or an edge, Shift keeping it so; a length typed; Snap to the grid', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-filter');
+  await page.fill('#f-search', '100221');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await frame(page, [slab]);
+  await sketchOn(page, 100221);
+  const stepIs = (x) => page.waitForFunction((v) => window.viewer.sketch()?.step === v, x);   // drawn on the next frame
+  await stepIs(1);
+  let k = await sketch(page);
+  // the face's axes along its edges, from its corner; a grid of 1 m, none on the edge
+  assert.equal(k.axes.angle, 0);
+  nearPt(k.axes.origin, [-5, -5], 1e-4, 'the corner');
+  assert.equal(k.step, 1);
+  assert.equal(k.grid, 18);
+  assert.equal(await page.textContent('#z-sk-step'), 'grid 1 m');
+  // closer: 10 cm
+  const c = slab.box[0].map((x, i) => (x + slab.box[1][i]) / 2);
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [c.map((x) => x - 0.6), c.map((x) => x + 0.6)]);
+  await stepIs(0.1);
+  assert.ok((await sketch(page)).grid > 18);
+  await frame(page, [slab]);
+  await stepIs(1);
+
+  // from a point: along the face's x within 3°, square to it, free at 18°, Shift keeping it along
+  await draw(page, [-3, -2]);
+  k = await aim(page, [2, -1.9]);
+  assert.deepEqual([k.aim.mark, k.aim.kind], ['∥', 'axis']);
+  nearPt(k.aim.q, [2, -2], 1e-4);
+  assert.equal(k.tip, '0.0°  ∥ face');
+  k = await aim(page, [-2.95, 3]);
+  assert.deepEqual([k.aim.mark, k.aim.kind], ['⊥', 'axis']);
+  nearPt(k.aim.q, [-3, 3], 1e-4);
+  assert.equal(k.tip, '90.0°  ⊥ face');
+  k = await aim(page, [0, -1]);
+  assert.equal(k.aim.mark, null);
+  assert.equal(k.tip, '18.4°');
+  k = await aim(page, [0, -1.05], true);
+  assert.equal(k.aim.mark, '∥');
+  nearPt(k.aim.q, [0, -2], 1e-4);
+
+  // a length typed goes into the card's field and the label; Enter puts the next point at it, the way pointed
+  k = await aim(page, [2, -1.9]);
+  await page.keyboard.type('2,5');
+  assert.equal(await page.inputValue('#z-sk-len'), '2,5');
+  assert.equal((await sketch(page)).tip, '0.0°  ∥ face\n2,5 m ↵');
+  await page.keyboard.press('Enter');
+  k = await sketch(page);
+  assert.equal(k.at.length, 2);
+  nearPt(k.at[1], [-0.5, -2], 1e-4, '2.5 m along');
+  assert.equal(await page.inputValue('#z-sk-len'), '');
+  // square to the line before, to where that meets the far edge; a click there, Enter ends the line
+  k = await aim(page, [-0.45, 4.9]);
+  assert.deepEqual([k.aim.mark, k.aim.kind, k.aim.snapped], ['⊥', 'line', true]);
+  nearPt(k.aim.q, [-0.5, 5], 1e-4, 'on the edge');
+  await draw(page, [-0.45, 4.9]);
+  await page.keyboard.press('Enter');
+  k = await sketch(page);
+  assert.equal(k.lines.length, 1);
+  nearPt(k.lines[0].points[2], [-0.5, 5], 1e-4);
+  // a length typed then a click: the point at that length, the way clicked
+  await draw(page, [3, -5]);
+  await page.keyboard.type('4');
+  await draw(page, [3.1, 0]);
+  k = await sketch(page);
+  nearPt(k.at[1], [3, -1], 1e-4, '4 m square to the edge it starts on');
+  await page.keyboard.press('Escape');
+  // a length typed that is no number: a note, nothing placed
+  await draw(page, [3, -5]);
+  await page.keyboard.type('2..');
+  await page.keyboard.press('Enter');
+  assert.match(await note(page), /Type the length in metres/);
+  assert.equal((await sketch(page)).at.length, 1);
+  await page.locator('#z-sk-len').press('Escape');
+  assert.equal(await page.inputValue('#z-sk-len'), '');
+  await page.keyboard.press('Escape');
+
+  // Snap to the grid: a free point goes to the grid's nearest point; along a way, its length to whole steps
+  await page.check('#z-sk-grid');
+  k = await aim(page, [1.23, -3.71]);
+  nearPt(k.aim.q, [1, -4], 1e-4, 'on the grid');
+  await draw(page, [1.23, -3.71]);
+  k = await aim(page, [1.1, 2.3]);
+  nearPt(k.aim.q, [1, 2], 1e-4, '6 m up');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('+ Sketch: a rectangle by two corners along the face\'s axes, or its size typed; Finish makes its pieces Zones', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-filter');
+  await page.fill('#f-search', '100221');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await frame(page, [slab]);
+  await sketchOn(page, 100221);
+  await page.click('#z-form [data-tool="rect"]');
+  assert.equal((await sketch(page)).tool, 'rect');
+  assert.equal(await page.getAttribute('#z-sk-len', 'placeholder'), '3 × 2');
+  await draw(page, [1, 1]);
+  let k = await aim(page, [3, 2.5]);
+  assert.equal(k.tip, '2.000 × 1.500 m');
+  await draw(page, [3, 2.5]);
+  k = await sketch(page);
+  assert.equal(k.lines.length, 1);
+  assert.equal(k.lines[0].closed, true);
+  assert.equal(k.lines[0].points.length, 4);
+  for (const [got, want] of k.pieces.map((a, i) => [a, [3, 97][i]])) about(got, want, 1e-3, 'piece');
+  // its size typed, toward the pointer: 2 × 1.5 up and left of the corner
+  await draw(page, [-2, 1]);
+  await aim(page, [-3, 3]);
+  await page.keyboard.type('2 x 1,5');
+  await page.keyboard.press('Enter');
+  k = await sketch(page);
+  assert.equal(k.lines.length, 2);
+  const xs = k.lines[1].points.map((q) => q[0]), ys = k.lines[1].points.map((q) => q[1]);
+  about(Math.min(...xs), -4, 1e-4, 'left');
+  about(Math.max(...xs), -2, 1e-4, 'right');
+  about(Math.min(...ys), 1, 1e-4, 'bottom');
+  about(Math.max(...ys), 2.5, 1e-4, 'top');
+  // a double click is no rectangle and ends nothing; Esc drops the corner
+  await draw(page, [2, -4]);
+  await draw(page, [2, -4], 'dblclick');
+  k = await sketch(page);
+  assert.equal(k.lines.length, 2);
+  assert.equal(k.at.length, 1);
+  await page.keyboard.press('Escape');
+  assert.equal((await sketch(page)).at.length, 0);
+  await page.click('#z-form [data-za="finish"]');
+  const zs = (await zones(page)).zones;
+  assert.equal(zs.length, 3);
+  for (const [got, want] of zs.map((z) => z.area).sort((a, b) => a - b).map((a, i) => [a, [3, 3, 94][i]])) about(got, want, 1e-3, 'zone');
+
+  // started on a line at 45°: its sides run along that line and square to it
+  await sketchOn(page, 100221);
+  await draw(page, [0, -5]);
+  await draw(page, [5, 0]);
+  await page.keyboard.press('Enter');
+  await page.click('#z-form [data-tool="rect"]');
+  await draw(page, [2.5, -2.5]);
+  await draw(page, [2.5, 0.5]);
+  k = await sketch(page);
+  const [a, b] = k.lines[1].points;
+  about(Math.abs(Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI) % 90, 45, 1e-3, 'along the line');
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
