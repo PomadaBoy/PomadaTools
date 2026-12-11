@@ -10,6 +10,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import { readXlsxBook } from '../src/ownimport.js';
+import { ringArea } from '../src/sketch.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -1052,6 +1053,126 @@ test('+ Sketch: Pick edge, a line along an edge of the face at the offset typed,
   assert.equal((await sketch(page)).lines.length, 4);
   await page.click('#z-form [data-za="finish"]');
   assert.equal((await zones(page)).zones.length, 8, 'four bands, either side of the line at -2.5');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+/** A drag on the sketch's plane from the point `a` to `b`, in a few steps. */
+async function drag(page, a, b) {
+  const [x0, y0] = await page.evaluate((p) => window.viewer.sketchAt(p), a);
+  const [x1, y1] = await page.evaluate((p) => window.viewer.sketchAt(p), b);
+  await page.mouse.move(x0, y0);
+  await page.mouse.down();
+  await page.mouse.move(x1, y1, { steps: 6 });
+  await page.mouse.up();
+  return sketch(page);
+}
+
+test('+ Sketch: Modify, a line clicked shows its distance to the parallel edge; typed or dragged it moves square to itself; a point dragged; Delete; Ctrl+Z and Ctrl+Y step through the sketch', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-filter');
+  await page.fill('#f-search', '100221');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await frame(page, [slab]);
+  await sketchOn(page, 100221);
+  await draw(page, [-7, -1]);
+  await draw(page, [7, -1]);
+  await page.keyboard.press('Enter');
+  let k = await sketch(page);
+  assert.deepEqual(k.steps, [3, 4], 'the face, two points, the line ended');
+
+  // a click on the line selects it: 4 m from the bottom edge
+  await page.click('#z-form [data-tool="modify"]');
+  assert.equal(await page.isDisabled('#z-sk-len'), true, 'nothing selected');
+  await draw(page, [0, -1]);
+  k = await sketch(page);
+  assert.deepEqual(k.sel, { line: 0, k: 0 });
+  assert.equal(k.dim, '4.000 m');
+  assert.equal(await page.getAttribute('#z-sk-len', 'placeholder'), '4.000');
+  assert.equal(await page.textContent('#sk-dim'), '4.000 m');
+  // 2,5 typed and Enter: 2.5 m from it
+  await page.keyboard.type('2,5');
+  await page.keyboard.press('Enter');
+  k = await sketch(page);
+  for (const q of k.lines[0].points) about(q[1], -2.5, 1e-4, 'moved');
+  assert.equal(k.dim, '2.500 m');
+  for (const [got, want] of k.pieces.map((a, i) => [a, [25, 75][i]])) about(got, want, 1e-3, 'piece');
+
+  // dragged up about 1.1 m with Snap to the grid: 1 m; no shaders compiled on the way (the sketch's materials are kept)
+  await page.check('#z-sk-grid');
+  await page.evaluate(() => {
+    window.__links = 0;
+    for (const C of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
+      const link = C.prototype.linkProgram;
+      C.prototype.linkProgram = function (...a) { window.__links++; return link.apply(this, a); };
+    }
+  });
+  k = await drag(page, [0, -2.5], [0, -1.4]);
+  for (const q of k.lines[0].points) about(q[1], -1.5, 1e-4, 'dragged');
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  assert.equal(await page.evaluate(() => window.__links), 0, 'no shader compiled while dragging');
+  // its right end dragged to a grid point
+  k = await drag(page, [7, -1.5], [3.1, 1.9]);
+  nearPt(k.lines[0].points[1], [3, 2], 1e-4, 'the end where it was dropped');
+  nearPt(k.lines[0].points[0], [-7, -1.5], 1e-4, 'the other end where it was');
+  // the grid off, 7 px on: under the pointer, not caught by where it just was
+  await page.uncheck('#z-sk-grid');
+  const [sx, sy] = await page.evaluate((p) => window.viewer.sketchAt(p), [3, 2]);
+  await page.mouse.move(sx, sy);
+  await page.mouse.down();
+  await page.mouse.move(sx + 7, sy);
+  await page.mouse.up();
+  const end = (await sketch(page)).lines[0].points[1];
+  const [ex, ey] = await page.evaluate((p) => window.viewer.sketchAt(p), end);
+  assert.ok(Math.hypot(ex - sx - 7, ey - sy) < 0.5, `under the pointer: ${ex - sx}, ${ey - sy}`);
+  await page.check('#z-sk-grid');
+  // Ctrl+Z steps back, Ctrl+Y on
+  await page.keyboard.press('Control+z');
+  nearPt((await sketch(page)).lines[0].points[1], [3, 2], 1e-4, 'the 7 px back');
+  await page.keyboard.press('Control+z');
+  k = await sketch(page);
+  nearPt(k.lines[0].points[1], [7, -1.5], 1e-4, 'the end back');
+  await page.keyboard.press('Control+z');
+  for (const q of (await sketch(page)).lines[0].points) about(q[1], -2.5, 1e-4, 'the drag undone');
+  await page.click('#z-form [data-tool="line"]');     // a tool switched: the steps on are kept
+  await page.click('#z-form [data-tool="modify"]');
+  await page.keyboard.press('Control+y');
+  for (const q of (await sketch(page)).lines[0].points) about(q[1], -1.5, 1e-4, 'the drag again');
+  assert.deepEqual((await zones(page)).zones, [], 'the Zones untouched');
+
+  // Delete takes the selected line out; Ctrl+Z brings it back; Esc lets go of it first, the sketch stays
+  await draw(page, [0, -1.5]);
+  assert.deepEqual((await sketch(page)).sel, { line: 0, k: 0 });
+  await page.keyboard.press('Delete');
+  k = await sketch(page);
+  assert.equal(k.lines.length, 0);
+  assert.deepEqual(k.pieces.map((a) => Math.round(a)), [100]);
+  await page.keyboard.press('Control+z');
+  assert.equal((await sketch(page)).lines.length, 1);
+  await draw(page, [0, -1.5]);
+  await page.keyboard.press('Escape');
+  k = await sketch(page);
+  assert.ok(k.on && k.sel === null);
+  assert.equal(await page.isVisible('#sk-dim'), false);
+
+  // a rectangle's top moved: its sides lengthen with it, 2 m from its bottom
+  await page.uncheck('#z-sk-grid');
+  await page.click('#z-form [data-tool="rect"]');
+  await draw(page, [1, 1]);
+  await draw(page, [3, 2]);
+  await page.click('#z-form [data-tool="modify"]');
+  await draw(page, [2, 2]);
+  k = await sketch(page);
+  assert.deepEqual(k.sel, { line: 1, k: 2 });
+  assert.equal(k.dim, '1.000 m', 'to the rectangle\'s own bottom');
+  await page.keyboard.type('2');
+  await page.keyboard.press('Enter');
+  k = await sketch(page);
+  about(Math.abs(ringArea(k.lines[1].points)), 4, 1e-4, 'now 2 × 2');
+  await page.click('#z-form [data-za="finish"]');
+  assert.equal((await zones(page)).zones.length, 3);
   assert.deepEqual(errors(), []);
   await page.close();
 });

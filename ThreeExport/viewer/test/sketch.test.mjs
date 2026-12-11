@@ -1,13 +1,14 @@
 // Sketches (src/sketch.js): the clicked face of an Element, lines drawn on it carried on to its
 // edges, the pieces they make, and those pieces as endless prisms that cut the Element exactly;
 // the aids for drawing: the face's axes, its grid, a direction snapped, a rectangle, an edge
-// picked whole and moved into the face.
+// picked whole and moved into the face; a stretch moved square to itself, and its distance to
+// the nearest parallel edge or line.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
-  edgeChain, offsetLine, trimToFace,
+  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -492,4 +493,65 @@ test('a line kept to the face: its ends off the face taken back to the edge; one
   const bent = trimToFace(f, [[-2, 1], [2, 1], [2, 9]]);
   [[0, 1], [2, 1], [2, 6]].forEach((q, i) => nearPt(bent[i], q, 1e-12));
   assert.equal(trimToFace(f, [[-5, -5], [-1, -1]]), null);
+});
+
+test('a stretch\'s distance to the nearest parallel edge or line beside it: signed by its side, the middle of where they overlap', () => {
+  const others = [
+    { a: [0, 0], b: [10, 0], kind: 'edge' },
+    { a: [0, 6], b: [10, 6], kind: 'edge' },
+    { a: [20, 3.5], b: [30, 3.5], kind: 'line' },      // parallel but not beside it
+    { a: [2, 2], b: [2, 5], kind: 'line' },           // square to it
+  ];
+  let g = parallelGap([1, 4], [9, 4], others);
+  assert.equal(g.kind, 'edge');
+  near(g.d, -2, 1e-12);
+  nearPt(g.at, [5, 4], 1e-12);
+  nearPt(g.to, [5, 6], 1e-12);
+  g = parallelGap([1, 1.5], [9, 1.5], others);
+  near(g.d, 1.5, 1e-12);
+  nearPt(g.to, [5, 0], 1e-12);
+  // reversed: the other side
+  g = parallelGap([9, 1.5], [1, 1.5], others);
+  near(g.d, -1.5, 1e-12);
+  // a hair off parallel still counts; 2° does not
+  assert.ok(parallelGap([1, 4], [9, 4.05], others));
+  assert.equal(parallelGap([1, 4], [9, 4.3], [others[1]]), null);
+  // none beside it
+  assert.equal(parallelGap([12, 4], [18, 4], others.slice(0, 2)), null);
+  // one on its own line is no distance: the next one is
+  near(parallelGap([1, 4], [9, 4], [...others, { a: [0, 4], b: [3, 4], kind: 'line' }]).d, -2, 1e-12);
+  assert.deepEqual(stretchOf({ points: square(0, 0, 2, 2), closed: true }, 3), [[0, 2], [0, 0]]);
+});
+
+test('a stretch moved square to itself: its ends slide along the stretches next to it, an open end moves square', () => {
+  // a rectangle's top moved up 1: the sides lengthen
+  const rect = { points: square(0, 0, 4, 2), closed: true };
+  let m = moveStretch(rect, 2, -1);   // the top runs right to left: its left is down, so -1 is up
+  assert.deepEqual(m.points, [[0, 0], [4, 0], [4, 3], [0, 3]]);
+  assert.equal(m.closed, true);
+  near(ringArea(m.points), 12);
+  // a straight open line moved: both ends square
+  m = moveStretch({ points: [[0, 0], [10, 0]], closed: false }, 0, 2);
+  assert.deepEqual(m.points, [[0, 2], [10, 2]]);
+  // the middle stretch of a bent line: its ends slide along the stretches before and after
+  m = moveStretch({ points: [[0, 0], [5, 0], [5, 5], [10, 5]], closed: false }, 1, 1);   // up the middle; its left is -x
+  [[0, 0], [4, 0], [4, 5], [10, 5]].forEach((q, i) => nearPt(m.points[i], q, 1e-9));
+  // a closed shape's first stretch: its first end slides along the last stretch
+  m = moveStretch({ points: [[0, 0], [4, 0], [2, 4]], closed: true }, 0, 1);
+  [[0.5, 1], [3.5, 1], [2, 4]].forEach((q, i) => nearPt(m.points[i], q, 1e-9));
+  // a slanted neighbour: the end slides along it, keeping its way
+  m = moveStretch({ points: [[0, 0], [10, 0], [12, 4]], closed: false }, 0, -1);   // down 1
+  nearPt(m.points[0], [0, -1], 1e-9);
+  nearPt(m.points[1], [9.5, -1], 1e-9);
+  nearPt(m.points[2], [12, 4], 1e-12);
+});
+
+test('a stretch deleted: an open line falls into the parts before and after it, a closed one opens there', () => {
+  const open = { points: [[0, 0], [1, 0], [2, 0], [3, 0]], closed: false };
+  assert.deepEqual(deleteStretch(open, 1), [{ points: [[0, 0], [1, 0]], closed: false }, { points: [[2, 0], [3, 0]], closed: false }]);
+  assert.deepEqual(deleteStretch(open, 0), [{ points: [[1, 0], [2, 0], [3, 0]], closed: false }]);
+  assert.deepEqual(deleteStretch({ points: [[0, 0], [1, 0]], closed: false }, 0), []);
+  const rect = { points: square(0, 0, 4, 2), closed: true };
+  assert.deepEqual(deleteStretch(rect, 3), [{ points: square(0, 0, 4, 2), closed: false }], 'the left side gone: open from its first corner');
+  assert.deepEqual(deleteStretch(rect, 0), [{ points: [[4, 0], [4, 2], [0, 2], [0, 0]], closed: false }]);
 });

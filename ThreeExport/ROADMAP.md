@@ -190,7 +190,12 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
       than 25° (a circle in 16).
    4. Lines moved before Finish: a line clicked shows its distance to the nearest parallel edge
       or line; dragged, or that distance typed, it moves parallel; an end point dragged; Delete
-      removes it; Ctrl+Z and Ctrl+Y step through the sketch.
+      removes it; Ctrl+Z and Ctrl+Y step through the sketch. Done, with: a Modify tool; the
+      stretch clicked is the one moved, its ends sliding along the stretches next to it (a
+      rectangle's side moved keeps it a rectangle); Delete takes out that stretch (an open line
+      falls in two, a closed one opens); a drag snaps to the grid's step; the lines drawn white on
+      a dark element; the sketch's materials kept, so a redraw compiles no shaders (a drag on a
+      big face about three times quicker).
    5. Labels on the face after Finish: each piece's Zone name and area, switched on and off in
       the Zones card. Dimension lines kept on the face and text notes are for later, if wanted.
    6. Edit Sketch after Finish: the sketch's lines saved with its Zones (a change to the saved

@@ -677,6 +677,85 @@ export function trimToFace(face, points) {
   return both && both.length >= 2 ? both.reverse() : null;
 }
 
+// ---------- moving lines before Finish ----------
+/** Stretches this near to parallel (radians) count as parallel for the distance between them. */
+const PARALLEL = 0.5 * ANGLE;
+
+/** A line's stretch k: [a, b] (a closed line's last runs back to its first point). */
+export function stretchOf(line, k) {
+  const q = line.points;
+  return [q[k], q[(k + 1) % q.length]];
+}
+
+/**
+ * The nearest edge or stretch parallel to stretch [a, b] that lies beside it (their lengths
+ * overlap, seen square to them): { d: the distance from it to [a, b] along [a, b]'s left normal
+ * (negative: it lies to [a, b]'s left), at: [x, y] on [a, b], to: [x, y] on it, kind }; null
+ * when none does. One on [a, b]'s own line is none. others: [{ a, b, kind }].
+ */
+export function parallelGap(a, b, others) {
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+  if (!(L > 0)) return null;
+  const u = [dx / L, dy / L], n = [-u[1], u[0]];
+  let best = null;
+  for (const o of others) {
+    const ox = o.b[0] - o.a[0], oy = o.b[1] - o.a[1], ol = Math.hypot(ox, oy);
+    if (!(ol > 0) || Math.abs(cross2(u[0], u[1], ox / ol, oy / ol)) > Math.sin(PARALLEL)) continue;
+    // their lengths along u: where they overlap
+    const s0 = (o.a[0] - a[0]) * u[0] + (o.a[1] - a[1]) * u[1], s1 = (o.b[0] - a[0]) * u[0] + (o.b[1] - a[1]) * u[1];
+    const lo = Math.max(0, Math.min(s0, s1)), hi = Math.min(L, Math.max(s0, s1));
+    if (hi - lo <= SAME) continue;
+    const d = (o.a[0] - a[0]) * n[0] + (o.a[1] - a[1]) * n[1];
+    if (Math.abs(d) <= SAME) continue;   // on it: no distance to show
+    if (!best || Math.abs(d) < Math.abs(best.d)) {
+      const s = (lo + hi) / 2;
+      const at = [a[0] + s * u[0], a[1] + s * u[1]];
+      best = { d: -d, at, to: [at[0] + d * n[0], at[1] + d * n[1]], kind: o.kind };
+    }
+  }
+  return best;
+}
+
+/**
+ * The line with its stretch k moved square to itself by d (left of its way for d > 0). Its ends
+ * slide along the stretches next to it, as in Revit, so those keep their way and only lengthen
+ * or shorten; an end with none next to it (an open line's) moves square. A new line.
+ */
+export function moveStretch(line, k, d) {
+  const pts = line.points.map((q) => [...q]);
+  const n = pts.length, closed = !!line.closed;
+  const [a, b] = stretchOf(line, k);
+  const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy);
+  if (!(L > 0)) return { points: pts, closed };
+  const u = [dx / L, dy / L], m = [-u[1] * d, u[0] * d];
+  const moved = (q) => [q[0] + m[0], q[1] + m[1]];
+  // where the moved stretch's line meets the line of the stretch from `from` to `to`
+  const slide = (q, from, to) => {
+    const ex = to[0] - from[0], ey = to[1] - from[1], el = Math.hypot(ex, ey);
+    if (!(el > 0) || Math.abs(cross2(u[0], u[1], ex / el, ey / el)) < 1e-9) return moved(q);
+    return lineHit(moved(a), u, [from[0] - ex * 1e6, from[1] - ey * 1e6], [to[0] + ex * 1e6, to[1] + ey * 1e6]) ?? moved(q);
+  };
+  const i = k, j = (k + 1) % n;
+  const prev = closed || i > 0 ? (i - 1 + n) % n : -1;
+  const next = closed || j < n - 1 ? (j + 1) % n : -1;
+  pts[i] = prev >= 0 && prev !== j ? slide(a, line.points[prev], a) : moved(a);
+  pts[j] = next >= 0 && next !== i ? slide(b, b, line.points[next]) : moved(b);
+  return { points: pts, closed };
+}
+
+/**
+ * The line without its stretch k, as Revit deletes one sketch line: an open line falls into the
+ * parts before and after it, a closed one opens there. [line, ...]: none, one or two.
+ */
+export function deleteStretch(line, k) {
+  const q = line.points;
+  if (line.closed) {
+    const pts = [...q.slice(k + 1), ...q.slice(0, k + 1)].map((p) => [...p]);
+    return pts.length >= 2 ? [{ points: pts, closed: false }] : [];
+  }
+  return [q.slice(0, k + 1), q.slice(k + 1)].filter((pts) => pts.length >= 2).map((pts) => ({ points: pts.map((p) => [...p]), closed: false }));
+}
+
 /** The rectangle with a corner at a and the one across from it at b, its sides along x ([dx, dy] unit) and square to it: 4 corners, anticlockwise. */
 export function rectangle(a, b, x) {
   const y = [-x[1], x[0]];
