@@ -156,7 +156,7 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
      shape; the pieces show while drawing, a short end carried on dashed; Finish makes the
      Zones, Cancel or Esc drops the sketch.
    - A sketch is not edited afterwards: Undo, or remove its Zones and draw again (editing it,
-     as Revit's Edit Sketch, is for later).
+     as Revit's Edit Sketch, is for later). Changed in step 5.6: Edit sketch draws it again.
    - It cuts straight through the Element, square to the face.
    - Its pieces are Zones named as the others ("Zone 5"), the list saying which sketch they
      came from.
