@@ -29,6 +29,7 @@ import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
 import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE } from './zones.js';
+import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid } from './partscene.js';
 import {
   faceOf, sketchPieces, to2, to3, normalOf, triangles, ringArea,
@@ -3650,7 +3651,8 @@ function setupViews() {
 
 // ---------- Zones and Parts (zones.js, partscene.js; CONTEXT.md: Zone, Part, Parts visibility) ----------
 // The Zones card lists the Zones (the first wins where they overlap) and makes new ones: a box
-// from the Box cut, a band between two heights, or segments along a line picked by two points.
+// from the Box cut, a band between two heights, segments along a line picked by two points, or
+// along an alignment axis between its stations.
 // Every change is one step in the Undo history; the Elements are cut again (only those whose
 // Zones changed) and drawn. Save file keeps the Zones, and the page cuts again when it opens.
 const zones = new Zones(savedZones);
@@ -3658,6 +3660,7 @@ const parts = new Parts();
 let zonesDirty = false;              // Zones changed since the page was opened or saved
 let recutting = Promise.resolve();   // the cutting under way
 let zoneForm = null;                 // the form under the list: { kind: 'heights' | 'split' | 'sketch', ... }
+                                     // split: { a, b } the two points, or { axis: { key, plan } } along an axis
 let zoneShown = null;                // the Zone whose outline is drawn: its id
 let zoneOutline = null;
 // The labels on the faces, one for each sketched Zone: { id, el, at: where it goes as built (in
@@ -3877,6 +3880,10 @@ function zoneWhat(z) {
   if (z.kind === 'box') return zoneBox(z);
   if (z.kind === 'heights') return `Heights ${heightText(z.from)} to ${heightText(z.to)}`;
   if (z.kind === 'sketch') return `A piece of ${z.sketch}, ${areaText(z.area)} m²`;
+  if (z.kind === 'stations') {
+    if (z.from == null) return `Along ${z.axis}, before station ${stationName(z.to)}`;
+    return z.to == null ? `Along ${z.axis}, after station ${stationName(z.from)}` : `Along ${z.axis}, stations ${stationName(z.from)} to ${stationName(z.to)}`;
+  }
   const at = (x, end) => (x == null ? end : `${metres(x)} m`);
   return `Along a line, ${at(z.from, 'its start')} to ${at(z.to, 'its end')}`;
 }
@@ -3936,10 +3943,28 @@ function renderZoneForm() {
     $('#z-to').value = heightText(box.max.y);
     return;
   }
+  // along an alignment axis: every N m on round stations, or at stations
+  if (zoneForm.axis) {
+    const { plan } = zoneForm.axis, ext = axisExtent(plan);
+    const span = `${stationName(plan.stations[0])} to ${stationName(plan.stations.at(-1))}`;
+    const lie = ext.extent ? ` ${ext.what} lie from ${stationName(ext.extent.from)} to ${stationName(ext.extent.to)}.` : '';
+    form.innerHTML = `<p class="note">Along ${esc(plan.name)}, ${span}, cut square to it.${esc(lie)}</p>` +
+      '<div class="ctl-row"><label><input type="radio" name="z-how" value="every" checked> every</label> <input id="z-st-every" class="field" inputmode="decimal" autocomplete="off" aria-label="Every how many metres, on round stations"> m on round stations</div>' +
+      '<div class="ctl-row"><label><input type="radio" name="z-how" value="at"> at stations</label> <input id="z-st-at" class="field wide" autocomplete="off" placeholder="1+260; 1+287.5" aria-label="At these stations"></div>' +
+      '<div class="ctl-row"><button type="submit" class="ghost">Add zones</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+    const length = ext.extent ? ext.extent.to - ext.extent.from : plan.stations.at(-1) - plan.stations[0];
+    $('#z-st-every').value = String([1000, 500, 250, 200, 100, 50, 25, 20, 10, 5, 2].find((x) => x <= length / 4) ?? 1);
+    return;
+  }
   // split along a line: the two points, then every N m or at distances
   if (!zoneForm.b) {
-    form.innerHTML = `<p class="note">${zoneForm.a ? 'Now the second point, along the line.' : 'Click two points on the model: the line to cut along, from its start.'} Esc cancels.</p>` +
-      '<div class="ctl-row"><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+    const names = axes.items.map((it) => it.name);
+    const options = axes.items.map((it) => `<option value="${esc(it.key)}">${esc(names.filter((x) => x === it.name).length > 1 ? `${it.name} · ${it.rec.name}` : it.name)}</option>`).join('');
+    const along = !zoneForm.a && axes.items.length
+      ? `<div class="ctl-row"><label>Or along an alignment axis <select id="z-axis" class="field"><option value="">Choose…</option>${options}</select></label></div>` : '';
+    const click = axes.items.some((it) => it.group.visible) ? ', or click an alignment axis' : '';
+    form.innerHTML = `<p class="note">${zoneForm.a ? 'Now the second point, along the line.' : `Click two points on the model: the line to cut along, from its start${click}.`} Esc cancels.</p>` +
+      along + '<div class="ctl-row"><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
     return;
   }
   const length = Math.hypot(zoneForm.b.x - zoneForm.a.x, zoneForm.b.z - zoneForm.a.z);
@@ -4006,14 +4031,23 @@ function placeZoneLabels() {
   }
 }
 
+/** A Zone along an axis drawn: its outline in plan at the scene's bottom and top, and its four corners up. */
+function bandLines(z) {
+  const B = sceneBox(), ring = bandOutline(z), pts = [];
+  for (const y of [B.min.y, B.max.y]) ring.forEach((q, i) => { const n = ring[(i + 1) % ring.length]; pts.push(q[0], y, q[1], n[0], y, n[1]); });
+  const half = ring.length / 2;
+  for (const q of [ring[0], ring[half - 1], ring[half], ring[ring.length - 1]]) pts.push(q[0], B.min.y, q[1], q[0], B.max.y, q[1]);
+  return pts;
+}
+
 /** The outline of the Zone shown: its box, or its band or segment where the scene is. */
 function drawZoneOutline() {
   if (zoneOutline) { overlay.remove(zoneOutline); zoneOutline.geometry.dispose(); zoneOutline = null; }
   const z = zoneShown && zones.get(zoneShown);
   if (!z) { invalidate(); return; }
-  if (z.kind === 'sketch') {
-    const pts = [];
-    for (const r of [z.outline, ...z.holes]) r.forEach((q, i) => pts.push(...to3(z.plane, q), ...to3(z.plane, r[(i + 1) % r.length])));
+  if (z.kind === 'sketch' || z.kind === 'stations') {
+    const pts = z.kind === 'stations' ? bandLines(z) : [];
+    if (z.kind === 'sketch') for (const r of [z.outline, ...z.holes]) r.forEach((q, i) => pts.push(...to3(z.plane, q), ...to3(z.plane, r[(i + 1) % r.length])));
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     zoneOutline = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: ZONE_LINE, depthTest: false, transparent: true, opacity: 0.9 }));
@@ -4064,12 +4098,14 @@ const zonePickMode = {
   name: 'zone-points',
   start() { viewport.classList.add('picking'); },
   end() {
-    viewport.classList.remove('picking');
+    viewport.classList.remove('picking', 'on-axis');
     measure?.preview(null);
-    if (zoneForm?.kind === 'split' && !zoneForm.b) { zoneForm = null; renderZoneForm(); }
+    if (zoneForm?.kind === 'split' && !zoneForm.b && !zoneForm.axis) { zoneForm = null; renderZoneForm(); }
     invalidate();
   },
   click(ev) {
+    const hit = zoneForm.a ? null : axisNear(ev);
+    if (hit) { chooseAxis(hit.key); return; }
     const s = surfaceAt(ev);
     if (!s) return;
     if (!zoneForm.a) { zoneForm.a = s.anchor.local.clone(); zoneForm.first = s.anchor; renderZoneForm(); return; }
@@ -4081,12 +4117,52 @@ const zonePickMode = {
     $('#z-every')?.focus();
   },
   hover(ev, onHandle) {
-    const s = onHandle ? null : surfaceAt(ev);
+    const onAxis = !onHandle && !zoneForm?.a && !!axisNear(ev);
+    viewport.classList.toggle('on-axis', onAxis);
+    const s = onHandle || onAxis ? null : surfaceAt(ev);
     measure?.preview(s?.anchor ?? null, s?.snapped, zoneForm?.first ?? null);
     invalidate();
   },
   escape() { clickModes.end(zonePickMode); },
 };
+
+// ---------- the split along an alignment axis (stations.js) ----------
+const AXIS_PICK = 8;   // px: a click this near an axis shown picks it
+
+/** An axis (axes.js) in plan, in Scene coordinates, with its name and stations. */
+function axisInPlan(it) {
+  const m = it.rec.root.matrix, v = new THREE.Vector3(), pts = [];
+  for (let i = 0; i < it.points.length; i += 3) {
+    v.set(it.points[i], it.points[i + 1], it.points[i + 2]).applyMatrix4(m);
+    pts.push([v.x, v.z]);
+  }
+  return { name: it.name, ...axisPlan(pts, it.along.map((x) => it.station + x)) };
+}
+
+/** Where the Elements a new Zone divides lie along an axis: { extent (stations.js extentOf), what: 'The 3 selected elements' }. */
+function axisExtent(plan) {
+  const only = newZoneOnly();
+  const list = only.keys ? only.keys.map((k) => byKey.get(k)).filter(Boolean) : elements;
+  const extent = extentOf(plan, list.map((e) => ({ min: e.box0.min.toArray(), max: e.box0.max.toArray() })));
+  const what = only.what ? only.what[0].toUpperCase() + only.what.slice(1) : 'The elements';
+  return { extent, what };
+}
+
+/** The axis shown nearest the pointer, within AXIS_PICK px; null. */
+function axisNear(ev) {
+  if (!axes.items.length) return null;
+  const r = renderer.domElement.getBoundingClientRect();
+  return axes.at(camera, ev.clientX - r.left, ev.clientY - r.top, r.width, r.height, AXIS_PICK);
+}
+
+function chooseAxis(key) {
+  const it = axes.get(key);
+  if (!it) return;
+  zoneForm = { kind: 'split', a: null, b: null, axis: { key, plan: axisInPlan(it) } };
+  clickModes.end(zonePickMode);
+  renderZoneForm();
+  $('#z-st-every')?.focus();
+}
 
 // ---------- a sketch: lines drawn on a face (CONTEXT.md: Zone; sketch.js) ----------
 // zoneForm { kind: 'sketch', e: the Element drawn on, face: sketch.js faceOf (its plane as
@@ -4924,7 +5000,7 @@ function setupZones() {
     $('#z-from').focus();
   });
   $('#z-split').addEventListener('click', () => {
-    zoneForm = { kind: 'split', a: null, b: null };
+    zoneForm = { kind: 'split', a: null, b: null, axis: null };
     renderZoneForm();
     clickModes.start(zonePickMode);
   });
@@ -4940,6 +5016,23 @@ function setupZones() {
       const from = numberOf($('#z-from').value), to = numberOf($('#z-to').value);
       if (from == null || to == null || from === to) { zoneNote('Type two different heights.', null, true); return; }
       addZones([{ kind: 'heights', from: sceneY(Math.min(from, to)), to: sceneY(Math.max(from, to)) }]);
+      return;
+    }
+    if (zoneForm?.kind === 'split' && zoneForm.axis) {
+      const how = $('#z-form').querySelector('input[name="z-how"]:checked')?.value;
+      const { plan } = zoneForm.axis, { extent } = axisExtent(plan);
+      let specs;
+      try {
+        if (how === 'at') {
+          const at = stationsOf($('#z-st-at').value);
+          if (!at) { zoneNote('Type the stations to cut at, as 1+260; 1+287.5.', null, true); return; }
+          specs = splitStations(plan, extent, { at });
+        } else {
+          specs = splitStations(plan, extent, { every: numberOf($('#z-st-every').value) });
+        }
+      } catch (err) { zoneNote(`${err.message}.`, null, true); return; }
+      if (specs.length > 200) { zoneNote(`That makes ${specs.length} zones: cut less often.`, null, true); return; }
+      addZones(specs);
       return;
     }
     if (zoneForm?.kind === 'split' && zoneForm.b) {
@@ -4960,14 +5053,16 @@ function setupZones() {
   });
   $('#z-form').addEventListener('input', (ev) => {
     // typing in a field chooses its way of cutting
-    if (ev.target.id === 'z-at' || ev.target.id === 'z-every') {
-      const r = $('#z-form').querySelector(`input[name="z-how"][value="${ev.target.id === 'z-at' ? 'at' : 'every'}"]`);
+    const how = { 'z-at': 'at', 'z-every': 'every', 'z-st-at': 'at', 'z-st-every': 'every' }[ev.target.id];
+    if (how) {
+      const r = $('#z-form').querySelector(`input[name="z-how"][value="${how}"]`);
       if (r) r.checked = true;
     }
   });
   $('#z-form').addEventListener('change', (ev) => {
     // Snap to the grid: the keys back to the model (Ctrl+Z, a length typed)
     if (ev.target.id === 'z-sk-grid' && zoneForm?.kind === 'sketch') { zoneForm.snapGrid = ev.target.checked; ev.target.blur(); }
+    if (ev.target.id === 'z-axis' && ev.target.value && zoneForm?.kind === 'split') chooseAxis(ev.target.value);
   });
   $('#z-form').addEventListener('input', (ev) => {
     if (ev.target.id !== 'z-sk-len' || zoneForm?.kind !== 'sketch') return;
@@ -5891,6 +5986,15 @@ window.viewer = {
   ready,
   /** The Zones (zones.js save()), and the cutting under way: await viewer.recut() before reading the Parts. */
   zones: () => zones.save(),
+  /** Where the point s metres along axis i is on the screen (client px). */
+  axisPoint: (i, s) => {
+    const it = axes.items[i], k = Math.max(1, it.along.findIndex((x) => x >= s));
+    const t = (s - it.along[k - 1]) / (it.along[k] - it.along[k - 1] || 1);
+    const v = new THREE.Vector3(...[0, 1, 2].map((j) => it.points[3 * (k - 1) + j] + (it.points[3 * k + j] - it.points[3 * (k - 1) + j]) * t));
+    v.applyMatrix4(it.group.matrixWorld).project(camera);
+    const r = renderer.domElement.getBoundingClientRect();
+    return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
+  },
   recut: () => recutting,
   /** The Parts in the scene: key, Element key, Zone (id, name), volume, share, Look, meshes. */
   parts: () => parts.all.map((p) => ({

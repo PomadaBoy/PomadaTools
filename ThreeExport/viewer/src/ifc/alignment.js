@@ -87,12 +87,15 @@ function segmentHeight(seg, d) {
   return seg.height + seg.g0 * d + ((seg.g1 - seg.g0) * d * d) / (2 * L);
 }
 
+/** The axis's points are at most this far apart (metres) along anything curved: a longer chord is straight. */
+export const AXIS_STEP = 2;
+
 /**
  * The axis: points [x, y, z] in the alignment's own frame and their distances along, at every
  * segment end and every `step` metres along anything curved (in plan or in height).
  * horizontal: [{ ...design parameters, start (distance along) }] in order.
  */
-export function alignmentAxis(horizontal, vertical, step = 2) {
+export function alignmentAxis(horizontal, vertical, step = AXIS_STEP) {
   const points = [], along = [];
   const curvedV = (a, b) => vertical.some((v) => String(v.type).toUpperCase() !== 'CONSTANTGRADIENT' && v.g0 !== v.g1 &&
     v.start < b - 1e-9 && v.start + v.length > a + 1e-9);

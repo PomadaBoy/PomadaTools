@@ -10,7 +10,7 @@ import { chromium } from 'playwright';
 import * as WebIFC from 'web-ifc';
 import { convertIfc } from '../src/ifc/convert.js';
 import { horizontalSegment, heightAt, alignmentAxis, stationText, stationMarks, autoInterval, pointAlong } from '../src/ifc/alignment.js';
-import { sampleAlignmentIfc, SAMPLE_ALIGNMENT } from './ifc-sample.mjs';
+import { sampleAlignmentIfc, SAMPLE_ALIGNMENT, SAMPLE_DECK } from './ifc-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -161,5 +161,110 @@ test('alignment in the page: the axis with its stations; its tree row hides it, 
   await again.click('#tb-views');
   await again.click('#v-home');
   assert.equal((await again.evaluate(() => window.viewer.axes()))[0].shown, false, 'Whole model leaves it off, like a file\'s eye');
+  await again.close();
+});
+
+/** The area of a plan polygon [[x, y], ...] left of the line from p to q (the side it turns to anticlockwise). */
+function areaLeftOf(poly, p, q) {
+  const side = (a) => (q[0] - p[0]) * (a[1] - p[1]) - (q[1] - p[1]) * (a[0] - p[0]);
+  const out = [];
+  poly.forEach((a, i) => {
+    const b = poly[(i + 1) % poly.length], sa = side(a), sb = side(b);
+    if (sa >= 0) out.push(a);
+    if (sa * sb < 0) { const t = sa / (sa - sb); out.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]); }
+  });
+  let A = 0;
+  out.forEach((a, i) => { const b = out[(i + 1) % out.length]; A += a[0] * b[1] - b[0] * a[1]; });
+  return Math.abs(A) / 2;
+}
+
+test('split along the axis in the page: the axis clicked or chosen; Zones between stations named by them; the deck cut square to the axis; Save file keeps them', async () => {
+  const file = path.join(out, 'alignment-deck.ifc');
+  fs.writeFileSync(file, sampleAlignmentIfc({ deck: true }));
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', acceptDownloads: true });
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(() => { window.showSaveFilePicker = undefined; });
+  await page.route(/^https?:/, (route) => route.abort());
+  await page.goto(pathToFileURL(path.join(here, '..', 'dist', 'pb-viewer', 'index.html')).href);
+  await page.waitForSelector('#start:not([hidden])');
+  await page.setInputFiles('#start-input', file);
+  await page.waitForFunction(() => window.viewer.models().length === 1, null, { timeout: 60000 });
+  await page.waitForSelector('#status', { state: 'hidden' });
+  assert.equal((await page.evaluate(() => window.viewer.models()))[0].count, 2);
+  await page.click('#tb-zones');
+  await page.click('#z-split');
+  assert.match(await page.textContent('#z-form'), /from its start, or click an alignment axis\. Esc cancels\./);
+  assert.deepEqual(await page.$$eval('#z-axis option', (l) => l.map((o) => o.textContent)), ['Choose…', 'Road axis']);
+  // a click a few pixels off the axis, between the slabs, picks it
+  const at = await page.evaluate(() => window.viewer.axisPoint(0, 95));
+  await page.mouse.move(at.x + 3, at.y + 2);
+  await page.mouse.click(at.x + 3, at.y + 2);
+  await page.waitForSelector('#z-st-every');
+  assert.match(await page.textContent('#z-form'), /^Along Road axis, 1\+000 to 1\+190, cut square to it\. The elements lie from 1\+03\d[.\d]* to 1\+14\d[.\d]*\./);
+  assert.equal(await page.inputValue('#z-st-every'), '25');
+  // at stations typed: one cut on the straight, one on the arc
+  await page.fill('#z-st-at', '1+060; 1+120');
+  await page.click('#z-form button[type="submit"]');
+  await page.waitForFunction(() => window.viewer.zones().zones.length === 3);
+  await page.evaluate(() => window.viewer.recut());
+  assert.match(await page.textContent('#z-note'), /^Added 3 zones along Road axis\. They divide every element they cross\./);
+  const z = (await page.evaluate(() => window.viewer.zones())).zones;
+  assert.deepEqual(z.map((x) => [x.name, x.kind, x.axis, x.from, x.to]), [
+    ['Before 1+060', 'stations', 'Road axis', null, 1060], ['1+060 – 1+120', 'stations', 'Road axis', 1060, 1120], ['After 1+120', 'stations', 'Road axis', 1120, null],
+  ]);
+  assert.deepEqual(await page.$$eval('#z-list .z-what > span:first-child', (l) => l.map((x) => x.textContent)),
+    ['Along Road axis, before station 1+060', 'Along Road axis, stations 1+060 to 1+120', 'Along Road axis, after station 1+120']);
+  // Deck A (200 m³) halved at 1+060; Deck B cut on the arc's radius through 1+120
+  const B = SAMPLE_DECK.slabs[1], L = Math.hypot(B.b[0] - B.a[0], B.b[1] - B.a[1]);
+  const u = [(B.b[0] - B.a[0]) / L, (B.b[1] - B.a[1]) / L], n = [-u[1], u[0]];
+  const rect = [[-5, 0], [5, 0], [5, L], [-5, L]].map(([w, l]) => [B.a[0] + n[0] * w + u[0] * l, B.a[1] + n[1] * w + u[1] * l]);
+  const before = areaLeftOf(rect, SAMPLE_DECK.onAxis(120), SAMPLE_DECK.centre) * B.thick;   // the arc turns left: before 1+120 is left looking at the centre
+  const total = L * 10 * B.thick;
+  assert.ok(before > 0.2 * total && before < 0.45 * total, `${before} of ${total}`);
+  const parts = (await page.evaluate(() => window.viewer.parts())).map((p) => [p.name, Math.round(p.volume * 1000) / 1000]).sort();
+  const r3 = (v) => Math.round(v * 1000) / 1000;
+  const want = [['Before 1+060', 100], ['1+060 – 1+120', 100], ['1+060 – 1+120', r3(before)], ['After 1+120', r3(total - before)]].sort();
+  assert.equal(parts.length, 4);
+  parts.forEach(([name, v], i) => { assert.equal(name, want[i][0]); assert.ok(Math.abs(v - want[i][1]) <= 0.005, `${name}: ${v} vs ${want[i][1]}`); });
+  // its outline shown
+  await page.click('#z-list li:nth-child(2) [data-za="show"]');
+  // Undo; then the axis chosen from the list, every 25 m on round stations
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => window.viewer.zones().zones.length === 0);
+  await page.click('#z-split');
+  await page.selectOption('#z-axis', { label: 'Road axis' });
+  await page.waitForSelector('#z-st-every');
+  await page.click('#z-form button[type="submit"]');
+  await page.waitForFunction(() => window.viewer.zones().zones.length === 5);
+  assert.deepEqual((await page.evaluate(() => window.viewer.zones())).zones.map((x) => x.name),
+    ['Before 1+050', '1+050 – 1+075', '1+075 – 1+100', '1+100 – 1+125', 'After 1+125']);
+  await page.evaluate(() => window.viewer.recut());
+  const cut = (await page.evaluate(() => window.viewer.parts())).map((p) => p.name).sort();
+  // Deck A (1+040 to 1+080) in three, Deck B (1+110 to 1+140) in two
+  assert.deepEqual(cut, ['Before 1+050', '1+050 – 1+075', '1+075 – 1+100', '1+100 – 1+125', 'After 1+125'].sort());
+  // a station off the axis
+  await page.click('#z-split');
+  await page.selectOption('#z-axis', { label: 'Road axis' });
+  await page.fill('#z-st-at', '1+250');
+  await page.click('#z-form button[type="submit"]');
+  await page.waitForFunction(() => /1\+250 is not on Road axis: it runs from 1\+000 to 1\+190\./.test(document.querySelector('#z-note').textContent));
+  await page.click('#z-form [data-za="cancel"]');
+  // Save file, and open it again: the Zones and their Parts
+  await page.click('#tb-views');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
+  const saved = path.join(out, 'alignment-deck-saved.html');
+  await dl.saveAs(saved);
+  assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);
+  await page.close();
+  const again = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+  await again.route(/^https?:/, (route) => route.abort());
+  await again.goto(pathToFileURL(saved).href);
+  await again.waitForSelector('#status', { state: 'hidden' });
+  await again.evaluate(() => window.viewer.recut());
+  assert.deepEqual((await again.evaluate(() => window.viewer.zones())).zones.map((x) => x.name), ['Before 1+050', '1+050 – 1+075', '1+075 – 1+100', '1+100 – 1+125', 'After 1+125']);
+  assert.deepEqual((await again.evaluate(() => window.viewer.parts())).map((p) => p.name).sort(), cut);
   await again.close();
 });

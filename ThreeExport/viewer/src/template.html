@@ -652,6 +652,7 @@
   #m-list button.icon { font-size: 18px; }
   #viewport.measuring canvas, #viewport.picking canvas { cursor: crosshair; }
   #viewport.on-handle canvas { cursor: grab; }
+  #viewport.on-axis canvas { cursor: pointer; }
   #viewport.dragging canvas { cursor: grabbing; }
 
   /* Measurement dots and labels, drawn over the model */
@@ -853,7 +854,7 @@
       <div class="ctl-row z-add">
         <button id="z-box" class="ghost" type="button" title="A zone the size of the Box cut (make one first: select elements, then Cut, then Box cut)">+ Box</button>
         <button id="z-heights" class="ghost" type="button" title="A zone between two heights">+ Heights</button>
-        <button id="z-split" class="ghost" type="button" title="Zones along a line: pick two points, then cut every so many metres or at distances">+ Split</button>
+        <button id="z-split" class="ghost" type="button" title="Zones along a line: pick two points, then cut every so many metres or at distances; or along an alignment axis, at its stations">+ Split</button>
         <button id="z-sketch" class="ghost" type="button" title="Zones drawn on a face: click a face, then draw lines across it; each piece becomes a zone">+ Sketch</button>
       </div>
       <form id="z-form" class="z-form" hidden></form>

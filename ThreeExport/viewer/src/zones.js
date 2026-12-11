@@ -1,6 +1,6 @@
 // Zones (CONTEXT.md): pieces of space that divide Elements into Parts, like Revit's Parts. They
 // are kept in Scene coordinates (Y up, metres), as the cuts are, in one list: where they
-// overlap, the one higher in the list wins. Four kinds:
+// overlap, the one higher in the list wins. Five kinds:
 //   box       { min, max, angle }: a box in its own frame, turned by angle (radians,
 //             anticlockwise seen from above) about the vertical through the viewer's origin,
 //             as the Box cut turns (cuts.js): world = R(angle) * local
@@ -12,15 +12,21 @@
 //             to the face; sketch: the name of the drawing it came from ("Sketch 1"); lines:
 //             that drawing's lines ([{ points: [[x, y], ...], closed }] on the plane) and on:
 //             the Element drawn on, kept for Edit Sketch (none in files saved before)
+//   stations  { axis, from, to, path: [[x, z, heading], ...], width: [left, right] }: between two
+//             stations of an alignment axis (its name), cut square to it in plan (stations.js);
+//             path: its own stretch of the axis, from where it starts to where it ends; from,
+//             to: the stations, null at an open end
 // Each Zone also has { id, name, only }: only null divides every Element it crosses, or a list
 // of Element keys (its own Elements). The cut itself is split.js; this is the list, which
 // Zones each Element needs, and what a Part carries. Pure: testable in Node.
 import { ON_PLANE } from './split.js';
 import { prismCells, prismWalls, pieceArea, pieceOverlap } from './sketch.js';
+import { bandOutline } from './stations.js';
 
 export const SHOW_MODES = ['parts', 'original', 'both'];
 export const SHOW_LABELS = { parts: 'Show Parts', original: 'Show Original', both: 'Show Both' };
-const KINDS = ['box', 'heights', 'segment', 'sketch'];
+const KINDS = ['box', 'heights', 'segment', 'sketch', 'stations'];
+const PLAN = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, 1] };   // (x, z) in plan: a band is a prism square to it
 const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 const point3 = (p) => Array.isArray(p) && p.length === 3 && p.every(finite);
@@ -50,12 +56,14 @@ export function zoneCells(z) {
     return [cell];
   }
   if (z.kind === 'sketch') return prismCells(z.plane, z.outline, z.holes);
+  if (z.kind === 'stations') return prismCells(PLAN, bandOutline(z));
   return [];
 }
 
-/** A Zone's walls (split.js cutByWalls), Scene coordinates: a sketch's piece's edges; null for the other kinds. */
+/** A Zone's walls (split.js cutByWalls), Scene coordinates: a sketch's piece's edges, a band's sides and ends; null for the other kinds. */
 export function zoneWalls(z) {
-  return z.kind === 'sketch' ? prismWalls(z.plane, z.outline, z.holes) : null;
+  if (z.kind === 'sketch') return prismWalls(z.plane, z.outline, z.holes);
+  return z.kind === 'stations' ? prismWalls(PLAN, bandOutline(z)) : null;
 }
 
 /**
@@ -134,6 +142,14 @@ function cleanZone(z) {
     const l = ok ? Math.hypot(...z.dir) : 0;
     if (!(l > 0) || (z.from != null && !finite(z.from)) || (z.to != null && !finite(z.to))) return null;
     Object.assign(out, { origin: [...z.origin], dir: [z.dir[0] / l, z.dir[1] / l], from: z.from ?? null, to: z.to ?? null });
+  } else if (z.kind === 'stations') {
+    const path = Array.isArray(z.path) && z.path.every((q) => Array.isArray(q) && q.length === 3 && q.every(finite)) ? z.path : [];
+    const width = Array.isArray(z.width) && z.width.length === 2 && z.width.every((w) => finite(w) && w > 0) ? z.width : null;
+    if (path.length < 2 || !width || (z.from != null && !finite(z.from)) || (z.to != null && !finite(z.to))) return null;
+    Object.assign(out, {
+      axis: String(z.axis ?? '').trim() || 'Alignment', from: z.from ?? null, to: z.to ?? null,
+      path: path.map((q) => [q[0], q[1], q[2]]), width: [width[0], width[1]],
+    });
   } else {
     const pl = z.plane;
     if (!pl || !point3(pl.origin) || !point3(pl.u) || !point3(pl.v) || !ring(z.outline)) return null;
@@ -187,25 +203,35 @@ export class Zones {
     return `Zone ${n}`;
   }
 
+  /** name, or name (2), (3)… when another Zone is called that. */
+  freeName(name) {
+    let out = name;
+    for (let k = 2; this.list.some((z) => fold(z.name) === fold(out)); k++) out = `${name} (${k})`;
+    return out;
+  }
+
   /** The name a new sketch gets: Sketch and one more than the highest in the list. */
   nextSketch() {
     const n = Math.max(0, ...this.list.map((z) => Number(/^Sketch (\d+)$/.exec(z.sketch ?? '')?.[1] ?? 0)));
     return `Sketch ${n + 1}`;
   }
 
-  /** Adds Zones (kind and shape; id and name are given) at the end of the list. */
+  /** Adds Zones (kind and shape, and a name to take when it is free; the id is given) at the end of the list. */
   add(specs) {
     const added = [];
     for (const spec of specs) {
       const z = cleanZone({ ...spec, id: null, name: '' });
       if (!z) continue;
-      z.name = this.nextName();
+      const wanted = String(spec.name ?? '').trim().slice(0, 60);
+      z.name = wanted ? this.freeName(wanted) : this.nextName();
       z.id = `z${this._next++}`;
       this.list.push(z);
       added.push(z);
     }
     if (!added.length) return { step: null, added };
     let text = added.length === 1 ? `Added ${added[0].name}` : `Added ${added[0].name.replace(/^Zone /, 'Zones ')} to ${added.at(-1).name.replace(/^Zone /, '')}`;
+    const axes = [...new Set(added.map((z) => z.axis))];
+    if (axes.length === 1 && axes[0]) text = `Added ${plural(added.length, 'zone')} along ${axes[0]}`;
     const sketches = [...new Set(added.map((z) => z.sketch))];
     if (sketches.length === 1 && sketches[0]) text += ` from ${sketches[0]}`;
     return { step: { kind: 'add', ids: added.map((z) => z.id), text }, added };

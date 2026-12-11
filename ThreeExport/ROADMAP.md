@@ -211,7 +211,18 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
       sketch opens in Modify; sketches from older files cannot be edited.
    A rectangle (two corners, square to the face's axes or the edge snapped to) comes with step
    2; circles and arcs later.
-6. Stations of an IFC 4.3 alignment axis for the split along a line.
+6. Stations of an IFC 4.3 alignment axis for the split along a line. Decided (December 11,
+   2026): the axis chosen in + Split from a list of the alignments by name, or clicked; cut every
+   N m on round stations or at stations typed (1+287.5 or 1287.5); between two stations a band
+   cut by vertical planes square to the axis in plan, following the curve, the first and the last
+   open (the vertical alignment not used); each Zone keeps its own copy of its stretch of the
+   axis, so it cuts with the IFC removed (a new kind of Zone in the saved file: an older viewer
+   skips it); named by its stations ("1+260 – 1+280"). Done, with: the round stations only
+   between the first and the last station of the Elements the split divides, the open ends a
+   metre past them; a band as wide as those Elements reach each side (and a metre), kept within
+   nine tenths of the radius on a tight curve so its sides do not cross; the way the axis runs
+   from its points alone (files keep no headings), exact along straights and circular arcs; a
+   name taken gets (2).
 
 The rules:
 

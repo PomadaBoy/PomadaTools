@@ -20,7 +20,7 @@ export class Axes {
   constructor(overlay, host) {
     this.overlay = overlay;
     this.host = host;
-    this.items = [];      // { key, rec, name, station, length, interval, group, labels: [{ el, at, end }], on }
+    this.items = [];      // { key, rec, name, station, length, interval, points, along (its file's), group, labels: [{ el, at, end }], on }
     this.material = new LineMaterial({ color: AXIS_COLOUR, linewidth: 2.5, depthTest: false, transparent: true });
     this.tickMaterial = new LineMaterial({ color: AXIS_COLOUR, linewidth: 1.5, depthTest: false, transparent: true });
   }
@@ -65,7 +65,7 @@ export class Axes {
       tickLines.renderOrder = 10;
       group.add(tickLines);
       this.overlay.add(group);
-      const item = { key: keys[i], rec, name: a.name, station: a.station, length: a.length, interval, group, labels, on: true };
+      const item = { key: keys[i], rec, name: a.name, station: a.station, length: a.length, interval, points: a.points, along: a.along, group, labels, on: true };
       this.items.push(item);
       this.follow(rec);
     });
@@ -100,6 +100,28 @@ export class Axes {
       it.group.visible = show;
       for (const l of it.labels) if (!show) l.el.style.visibility = 'hidden';
     }
+  }
+
+  /** The shown axis passing nearest (x, y) on the screen (px from the top left of a W × H view), within px; null. */
+  at(camera, x, y, W, H, px) {
+    const v = new THREE.Vector3();
+    let best = null, least = px;
+    for (const it of this.items) {
+      if (!it.group.visible) continue;
+      let prev = null;
+      for (let i = 0; i < it.points.length; i += 3) {
+        v.set(it.points[i], it.points[i + 1], it.points[i + 2]).applyMatrix4(it.group.matrixWorld).project(camera);
+        const q = Math.abs(v.z) < 1 ? [((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H] : null;
+        if (q && prev) {
+          const dx = q[0] - prev[0], dy = q[1] - prev[1], l2 = dx * dx + dy * dy;
+          const t = l2 > 0 ? Math.min(1, Math.max(0, ((x - prev[0]) * dx + (y - prev[1]) * dy) / l2)) : 0;
+          const d = Math.hypot(x - prev[0] - dx * t, y - prev[1] - dy * t);
+          if (d < least) { least = d; best = it; }
+        }
+        prev = q;
+      }
+    }
+    return best;
   }
 
   /** The box of the shown axes, in viewer space. */

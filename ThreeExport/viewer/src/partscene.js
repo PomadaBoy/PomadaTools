@@ -63,7 +63,7 @@ export class Parts {
   async update(list, elements, { pause = null, progress = null } = {}) {
     const zones = list.map((z) => ({
       id: z.id, name: z.name, cells: zoneCells(z), walls: zoneWalls(z), only: z.only ? new Set(z.only) : null,
-      shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir, z.plane, z.outline, z.holes]),
+      shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir, z.plane, z.outline, z.holes, z.path, z.width]),
     }));
     const byId = new Map(zones.map((z) => [z.id, z]));
     const out = { made: [], gone: [], meshesIn: [], meshesOut: [] };

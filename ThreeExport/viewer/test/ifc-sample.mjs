@@ -55,7 +55,20 @@ export const SAMPLE_ALIGNMENT = {
   ],
 };
 
-export function sampleAlignmentIfc() {
+// With deck: two slabs along it, 10 m wide and 0.5 m thick, their tops 50 m high: one on the line
+// from 40 to 80 m along (1+040 to 1+080), one along the chord of the arc from 110 to 140 m along.
+const onAxis = (s) => (s <= ALIGN.line
+  ? [ALIGN.x + s * Math.cos(ALIGN.dir), ALIGN.y + s * Math.sin(ALIGN.dir)]
+  : [arcStart[0] + ALIGN.arcR * (Math.sin(ALIGN.dir + (s - ALIGN.line) / ALIGN.arcR) - Math.sin(ALIGN.dir)),
+    arcStart[1] - ALIGN.arcR * (Math.cos(ALIGN.dir + (s - ALIGN.line) / ALIGN.arcR) - Math.cos(ALIGN.dir))]);
+export const SAMPLE_DECK = {
+  slabs: [{ name: 'Deck A', from: 40, to: 80 }, { name: 'Deck B', from: 110, to: 140 }].map((d) => ({ ...d, a: onAxis(d.from), b: onAxis(d.to), width: 10, thick: 0.5 })),
+  /** The arc's centre (world, metres), and the point s metres along the axis. */
+  centre: [arcStart[0] - ALIGN.arcR * Math.sin(ALIGN.dir), arcStart[1] + ALIGN.arcR * Math.cos(ALIGN.dir)],
+  onAxis,
+};
+
+export function sampleAlignmentIfc({ deck = false } = {}) {
   const mm = (v) => (v * 1000).toFixed(6);
   const L = [];
   const add = (n, text) => L.push(`#${n}=${text};`);
@@ -123,6 +136,28 @@ export function sampleAlignmentIfc() {
   add(88, `IFCPROPERTYSET(${g(88)},#5,'Pset_Stationing',$,(#87))`);
   add(89, `IFCRELDEFINESBYPROPERTIES(${g(89)},#5,$,$,(#86),#88)`);
   add(90, `IFCRELNESTS(${g(90)},#5,$,$,#40,(#50,#70,#86))`);
+  if (deck) {
+    add(200, 'IFCLOCALPLACEMENT($,#23)');
+    add(201, `IFCSITE(${g(201)},#5,'Site',$,$,#200,$,$,.ELEMENT.,$,$,$,$,$)`);
+    add(202, `IFCRELAGGREGATES(${g(202)},#5,$,$,#30,(#201))`);
+    const slabs = SAMPLE_DECK.slabs.map((d, k) => {
+      const n = 210 + 20 * k;
+      const L = Math.hypot(d.b[0] - d.a[0], d.b[1] - d.a[1]), u = [(d.b[0] - d.a[0]) / L, (d.b[1] - d.a[1]) / L];
+      add(n, `IFCCARTESIANPOINT((${mm(L / 2)},0.))`);
+      add(n + 1, `IFCAXIS2PLACEMENT2D(#${n},$)`);
+      add(n + 2, `IFCRECTANGLEPROFILEDEF(.AREA.,$,#${n + 1},${mm(L)},${mm(d.width)})`);
+      add(n + 3, `IFCEXTRUDEDAREASOLID(#${n + 2},#23,#21,${mm(d.thick)})`);
+      add(n + 4, `IFCSHAPEREPRESENTATION(#24,'Body','SweptSolid',(#${n + 3}))`);
+      add(n + 5, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${n + 4}))`);
+      add(n + 6, `IFCCARTESIANPOINT((${mm(d.a[0])},${mm(d.a[1])},${mm(50 - d.thick)}))`);
+      add(n + 7, `IFCDIRECTION((${u[0].toFixed(15)},${u[1].toFixed(15)},0.))`);
+      add(n + 8, `IFCAXIS2PLACEMENT3D(#${n + 6},#21,#${n + 7})`);
+      add(n + 9, `IFCLOCALPLACEMENT(#200,#${n + 8})`);
+      add(n + 10, `IFCSLAB(${g(n + 10)},#5,'${d.name}',$,$,#${n + 9},#${n + 5},$,.FLOOR.)`);
+      return n + 10;
+    });
+    add(260, `IFCRELCONTAINEDINSPATIALSTRUCTURE(${g(260)},#5,$,$,(${slabs.map((n) => `#${n}`).join(',')}),#201)`);
+  }
   return [
     'ISO-10303-21;', 'HEADER;',
     "FILE_DESCRIPTION(('ViewDefinition [Alignment-basedView]'),'2;1');",
