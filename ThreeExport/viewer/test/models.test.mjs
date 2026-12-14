@@ -459,6 +459,23 @@ test('Add file: an export\'s .glb and .html join the scene; File facet, hide a f
   all = await els(page);
   for (const i of [0, 9, 200]) close(all[610 + i].box[0], all[i].box[0], 1e-6, `west copy moved onto the first, element ${i}`);
   assert.match(await page.textContent(`${fileRow('m3')} .fl-sum`), /moved \+20\.000 \/ \+0\.000 \/ \+0\.000 m/);
+  // in millimetres (Settings): the fields and the sum in mm, 20500 typed is 20.5 m
+  const lengthIn = async (u) => {
+    await page.click('#settings-toggle');
+    await page.selectOption('#set-units select[data-kind="length"][data-what="unit"]', u);
+    await page.click('#settings-toggle');
+  };
+  await lengthIn('mm');
+  if (!(await page.isVisible(`${fileRow('m3')} .fl-move`))) await page.click(`${fileRow('m3')} [data-a="move"]`);
+  assert.equal(await inputs.nth(0).inputValue(), '20000');
+  assert.match(await page.textContent(`${fileRow('m3')} .fl-move label`), /\(mm\)/);
+  assert.match(await page.textContent(`${fileRow('m3')} .fl-sum`), /moved \+20,000 \/ \+0 \/ \+0 mm/);
+  await inputs.nth(0).fill('20500');
+  await page.click(`${fileRow('m3')} [data-a="apply"]`);
+  close((await page.evaluate(() => window.viewer.models())).find((r) => r.key === 'm3').move, [20.5, 0, 0], 1e-9, '20500 mm');
+  await inputs.nth(0).fill('20000');
+  await page.click(`${fileRow('m3')} [data-a="apply"]`);
+  await lengthIn('m');
 
   // move the east copy by two points: a roof corner on it, then the same corner on the first file
   await page.click(`${fileRow('m2')} [data-a="move"]`);

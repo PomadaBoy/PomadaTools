@@ -1549,6 +1549,18 @@ test('Measure: point to point snaps to corners; the numbers stay real while expl
   assert.equal(m.text.detail, 'ΔX 10.000 · ΔY 0.000 · ΔZ 0.000');
   assert.equal(await page.locator('#m-list li').count(), 1);
   assert.equal(await page.locator('.mlabel.live').count(), 0, 'no rubber band after the second point');
+  // in millimetres (Settings): the list and the label on the model written again
+  const lengthIn = async (u) => {
+    await page.click('#settings-toggle');
+    await page.selectOption('#set-units select[data-kind="length"][data-what="unit"]', u);
+    await page.click('#settings-toggle');
+  };
+  await lengthIn('mm');
+  assert.equal(await page.textContent('#m-list li .mt b'), '10,000 mm');
+  assert.equal(await page.textContent('#m-list li .mt span'), 'ΔX 10,000 · ΔY 0 · ΔZ 0');
+  assert.deepEqual(await page.$$eval('.mlabel', (l) => l.map((x) => x.textContent)), ['10,000 mm']);
+  await lengthIn('m');
+  assert.deepEqual(await page.$$eval('.mlabel', (l) => l.map((x) => x.textContent)), ['10.000 m']);
 
   // explode: the roof rises, its corners are picked where they are drawn, the numbers stay the same
   await page.click('#tb-explode');
@@ -2143,9 +2155,10 @@ test('Settings: the units of what is measured and worked out, the theme; both ke
   const inMm = size(await meta(), 'mm');
   inMm.forEach((x, i) => assert.ok(Math.abs(x - inM[i] * 1000) <= 50, `${x} mm is ${inM[i]} m`));
 
-  // dm³: an element's volume in the panel, and the Volume column in Quantities
-  await page.selectOption(unitSel('volume'), 'dm³');
+  // dm³: the volume of the element selected, in the panel open, and the Volume column in Quantities
   await selectById(page, 843064);
+  assert.match(await page.textContent('#panel'), / m³/);
+  await page.selectOption(unitSel('volume'), 'dm³');
   const v = byId(843064).volume_m3;
   const shown = await page.$$eval('#panel tr', (rows) => rows.map((r) => r.textContent).find((t) => /^Volume/.test(t)));
   const dm3 = Number(shown.match(/([\d,]+) dm³/)[1].replace(/,/g, ''));

@@ -60,8 +60,8 @@ export const atDefaults = () => KINDS.every(atDefault);
 /** A kind's unit now: 'mm'. */
 export const unitOf = (kind) => units[kind].unit;
 
-// a unit smaller than SI's by its whole number of them in one (100 cm in a metre): 1.2345 m is
-// 123.45 cm, where 1.2345 / 0.01 would be 123.44999… and round down
+// a unit smaller than SI's by its whole number of them in one (1000 mm in a metre): 0.0215 m is
+// 21.5 mm and rounds to 22, where 0.0215 / 0.001 would be 21.4999… and round to 21
 const per = (kind) => { const f = size(kind, units[kind].unit); return f < 1 ? [Math.round(1 / f), true] : [f, false]; };
 
 /** An SI value in the unit now: 1.25 (m) -> 1250 (mm). */

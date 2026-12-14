@@ -29,6 +29,7 @@ test('another unit: the value in it, with the decimals that unit starts with (th
   assert.ok(setUnit('length', 'mm'));
   assert.equal(units.length.decimals, 0);
   assert.equal(len(1.2345, { locale: L }), '1,235 mm');
+  assert.equal(len(0.0215, { locale: L }), '22 mm', 'times 1000, not divided by 0.001 (21.4999…)');
   assert.equal(len(1.2345, { locale: 'de-DE' }), '1.235 mm');
   setUnit('length', 'cm');
   assert.equal(len(1.2346, { locale: L }), '123.5 cm');

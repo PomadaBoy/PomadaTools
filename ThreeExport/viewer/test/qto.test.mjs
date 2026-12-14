@@ -174,7 +174,9 @@ test('Settings > Units: a column of lengths, areas, volumes or weights added up 
   U.resetUnits();
   const before = buildQto(ds, spec, { convert: U.columnIn });
   assert.deepEqual(before.head.map((h) => h.label), ['Category', 'Count', 'Volume (m³)', 'Area (m²)', 'Volume (m³)', 'Comments', '[Volume] * 2']);
-  assert.deepEqual(rowsOf(before), rowsOf(buildQto(ds, spec)), 'at the defaults: as without Settings');
+  const plain = buildQto(ds, spec);
+  assert.deepEqual(rowsOf(before), rowsOf(plain), 'at the defaults: as without Settings');
+  assert.deepEqual(before.head.map((h) => [h.unit, h.places]), plain.head.map((h) => [h.unit, h.places]), 'with the decimals the values have');
   U.setUnit('volume', 'dm³');
   U.setUnit('area', 'm²', 1);
   const t = buildQto(ds, spec, { convert: U.columnIn });
