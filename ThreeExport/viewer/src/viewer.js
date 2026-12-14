@@ -4293,13 +4293,14 @@ function chooseAxis(key) {
 // built), axes: the face's own axes (faceAxes), lines: [{ points, closed }] ended, at: the points
 // of the line being drawn (a rectangle: its first corner), result: sketchPieces of them all,
 // tool: 'line', 'rect', 'edge' (Pick edge) or 'modify', rectX: the way a rectangle's sides run,
-// offsetText: Pick edge's offset as typed, snapGrid, step: the grid's step drawn (m), ref: the
+// offsetText: Pick edge's offset as typed, snapGrid, step: the grid's step (m; [x, y] when typed), ref: the
 // edge or line the pointer passed over last ({ a, b, kind }), aim: the pointer's sketchPoint
 // (Pick edge: its edgeAt), sel: the stretch Modify selected ({ line, k }), dim: its distance
 // shown ({ at, text }), history: the steps for Ctrl+Z and Ctrl+Y ({ states, at }) }; e and face
 // are null until a face is clicked.
 let sketchDraw = null;          // the drawing in the overlay
-let sketchGrid = null;          // the face's grid in the overlay: { group, step, around }
+let sketchGrid = null;          // the face's grid in the overlay: { group, step, around, show }
+let sketchGridSet = null;       // the grid's spacing typed, [x, y] (m) along the face's axes; null: by the zoom
 let sketchAim = null;           // the guide and the rectangle being drawn, in the overlay
 let sketchTip = null;           // the label by the pointer: the angle, the snap, what is typed
 const SKETCH_POINT = 10;        // px: the pointer goes to a point of the sketch this near
@@ -4485,7 +4486,7 @@ viewport.addEventListener('pointermove', (ev) => {
     const L = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (!(L > 0)) return;
     let off = ((q[0] - d.from[0]) * -(b[1] - a[1]) + (q[1] - d.from[1]) * (b[0] - a[0])) / L;
-    if (f.snapGrid && f.step) off = Math.round(off / f.step) * f.step;
+    if (f.snapGrid && f.step) { const st = stepAlong(f, [-(b[1] - a[1]) / L, (b[0] - a[0]) / L]); off = Math.round(off / st) * st; }
     f.lines[d.li] = moveStretch(d.line, d.m.stretch.k, off);
     f.sel = d.m.stretch;
   } else {
@@ -4594,7 +4595,7 @@ function sketchPoint(ev, skip = -1) {
       if (h && px(h) <= 2 * SKETCH_LINE) return { q: h, snapped: true, on, guide };
     }
     if (f.snapGrid && f.step) {
-      const t = Math.round(g.length / f.step) * f.step;
+      const st = stepAlong(f, g.dir), t = Math.round(g.length / st) * st;
       return { q: [from[0] + t * g.dir[0], from[1] + t * g.dir[1]], snapped: true, on, guide };
     }
     return { q: g.q, snapped: false, on, guide };
@@ -4604,7 +4605,36 @@ function sketchPoint(ev, skip = -1) {
   return { q, snapped: false, on: null };
 }
 
-/** The grid on the face for the zoom now: lines GRID_STEPS apart, the smallest at least GRID_PX apart where the view's centre is; drawn again when that changes or the view moves far. */
+/** The grid's step along way d (unit, on the face): its X spacing when d runs more along the face's x, else its Y. */
+function stepAlong(f, d) {
+  if (!Array.isArray(f.step)) return f.step;
+  const ax = Math.abs(d[0] * f.axes.x[0] + d[1] * f.axes.x[1]), ay = Math.abs(d[0] * f.axes.y[0] + d[1] * f.axes.y[1]);
+  return ax >= ay ? f.step[0] : f.step[1];
+}
+
+/** The grid's spacing typed in the sketch form (X and Y; one alone is both), or none: by the zoom again. A spacing typed turns Snap to the grid on. */
+function setSketchGrid() {
+  const tx = $('#z-sk-gx').value.trim(), ty = $('#z-sk-gy').value.trim();
+  if (!tx && !ty) sketchGridSet = null;
+  else {
+    const x = tx ? U.readLength(tx) : null, y = ty ? U.readLength(ty) : null;
+    if ((tx && !(x >= 0.001)) || (ty && !(y >= 0.001))) {
+      zoneNote(`Type the grid's spacing in ${U.lengthWord()}, as ${U.lenInput(2.5)} (1 mm at least); empty: by the zoom.`, null, true);
+      return;
+    }
+    sketchGridSet = [x ?? y, y ?? x];
+    zoneForm.snapGrid = true;
+  }
+  // the form stays as it is (the other field may be next); the grid and its label on the next frame
+  $('#z-sk-grid').checked = zoneForm.snapGrid;
+  invalidate();
+}
+
+/**
+ * The grid on the face: at the spacing typed, else for the zoom now (lines GRID_STEPS apart, the
+ * smallest at least GRID_PX apart where the view's centre is); drawn again when that changes or
+ * the view moves far. A spacing typed too fine for the zoom (under 4 px) snaps but is not drawn.
+ */
 function sketchGridFollow() {
   const f = zoneForm;
   if (f?.kind !== 'sketch' || !f.face) return;
@@ -4614,11 +4644,13 @@ function sketchGridFollow() {
     const s1 = sketchScreen([c[0] + d[0], c[1] + d[1]]);
     return Math.hypot(s1[0] - s0[0], s1[1] - s0[1]);
   }));
-  const step = Number.isFinite(ppm) ? GRID_STEPS.find((x) => x * ppm >= GRID_PX) ?? null : null;
-  const reach = (step ?? 0) * GRID_LINES / 2;
-  if (sketchGrid && step === sketchGrid.step && (!step || Math.hypot(c[0] - sketchGrid.around[0], c[1] - sketchGrid.around[1]) < reach / 4)) return;
+  const step = sketchGridSet ?? (Number.isFinite(ppm) ? GRID_STEPS.find((x) => x * ppm >= GRID_PX) ?? null : null);
+  const show = !sketchGridSet || Math.min(...sketchGridSet) * ppm >= 4;
+  const reach = (Array.isArray(step) ? Math.max(...step) : step ?? 0) * GRID_LINES / 2;
+  if (sketchGrid && String(step) === String(sketchGrid.step) && show === sketchGrid.show &&
+    (!step || Math.hypot(c[0] - sketchGrid.around[0], c[1] - sketchGrid.around[1]) < reach / 4)) return;
   f.step = step;
-  drawSketchGrid(f, step, c, reach);
+  drawSketchGrid(f, step, c, reach, show);
 }
 
 /**
@@ -4643,8 +4675,8 @@ function darkFace(f) {
   return own ? 0.2126 * own.r + 0.7152 * own.g + 0.0722 * own.b < 0.2 : false;
 }
 
-/** The grid drawn: its lines faint, every tenth stronger, over the pieces' shading and under the lines; white on a dark element. f null: none. */
-function drawSketchGrid(f, step = null, around = null, reach = Infinity) {
+/** The grid drawn: its lines faint, every tenth stronger, over the pieces' shading and under the lines; white on a dark element. f null: none; show false: its label only. */
+function drawSketchGrid(f, step = null, around = null, reach = Infinity, show = true) {
   if (sketchGrid) {
     overlay.remove(sketchGrid.group);
     sketchGrid.group.traverse((o) => o.geometry?.dispose());   // the materials are kept (sketchMat)
@@ -4653,7 +4685,7 @@ function drawSketchGrid(f, step = null, around = null, reach = Infinity) {
   if (!f) { invalidate(); return; }
   const group = new THREE.Group();
   group.position.copy(f.e.offset);
-  const g = step ? gridLines(f.face, f.axes, step, { around, reach }) : null;
+  const g = step && show ? gridLines(f.face, f.axes, step, { around, reach }) : null;
   if (g) {
     const dark = darkFace(f);
     for (const [segs, opacity] of dark ? [[g.minor, 0.22], [g.major, 0.5]] : [[g.minor, 0.2], [g.major, 0.45]]) {
@@ -4666,14 +4698,19 @@ function drawSketchGrid(f, step = null, around = null, reach = Infinity) {
     }
   }
   overlay.add(group);
-  sketchGrid = { group, step, around };
+  sketchGrid = { group, step, around, show };
   const label = $('#z-sk-step');
-  if (label) label.textContent = gridText(step);
+  if (label) label.textContent = gridText(step) + (show ? '' : ' (too fine to draw here)');
   invalidate();
 }
 
-/** The grid's step as the sketch form says it: "grid 0.1 m", "grid 100 mm"; '' for none. */
-const gridText = (step) => (step ? `grid ${U.len(step, { trim: true, decimals: 6 })}` : '');
+/** The grid's step as the sketch form says it: "grid 0.1 m", "grid 100 mm", "grid 2.5 × 1 m"; '' for none. */
+function gridText(step) {
+  if (!step) return '';
+  const t = (x) => U.lenN(x, { trim: true, decimals: 6 });
+  const [x, y] = Array.isArray(step) ? step : [step, step];
+  return `grid ${x === y ? t(x) : `${t(x)} × ${t(y)}`} ${U.unitOf('length')}`;
+}
 
 /** The label by the pointer: the way's angle from the face's x and what it snaps to, a rectangle's size, what is typed. */
 function sketchTipText(f, p) {
@@ -4849,6 +4886,10 @@ function renderSketchForm(form) {
           : 'Click points; double-click or Enter ends a line, its first point again closes a shape. It snaps along or square to edges, lines and the face\'s axes (Shift: only those). Type a length, then Enter or click the way to go. '}` +
     'A line short of an edge is carried on to it (dashed). Backspace takes back a point; Esc drops the line, then the sketch. Ctrl+Z and Ctrl+Y step back and on.</p>' +
     `<div class="ctl-row"><label><input type="checkbox" id="z-sk-grid"${f.snapGrid ? ' checked' : ''}> Snap to the grid</label> <span class="note" id="z-sk-step">${gridText(f.step)}</span></div>` +
+    `<div class="ctl-row" title="The grid's spacing along the face's x (0°: the way its edges run most) and y; empty: by the zoom. Kept for the next sketch."><span>Grid</span>` +
+    ['x', 'y'].map((a, i) => `<label>${a.toUpperCase()} <input id="z-sk-g${a}" class="field narrow" inputmode="decimal" autocomplete="off" placeholder="auto"` +
+      ` value="${sketchGridSet ? U.lenInput(sketchGridSet[i]) : ''}" aria-label="The grid's spacing along the face's ${a}, in ${w}"></label>`).join('') +
+    `<span>${U.unitOf('length')}</span></div>` +
     `<p class="note" id="z-sketch-n">${n > 1 ? `${n} pieces: each becomes a zone.` : 'Draw a line across the face, or a closed shape on it.'}</p>` +
     `<div class="ctl-row"><button type="button" class="ghost" data-za="finish"${n > 1 ? '' : ' disabled'}>Finish</button>` +
     '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
@@ -5193,6 +5234,7 @@ function setupZones() {
   $('#z-form').addEventListener('change', (ev) => {
     // Snap to the grid: the keys back to the model (Ctrl+Z, a length typed)
     if (ev.target.id === 'z-sk-grid' && zoneForm?.kind === 'sketch') { zoneForm.snapGrid = ev.target.checked; ev.target.blur(); }
+    if ((ev.target.id === 'z-sk-gx' || ev.target.id === 'z-sk-gy') && zoneForm?.kind === 'sketch') setSketchGrid();
     if (ev.target.id === 'z-axis' && ev.target.value && zoneForm?.kind === 'split') chooseAxis(ev.target.value);
   });
   $('#z-form').addEventListener('input', (ev) => {

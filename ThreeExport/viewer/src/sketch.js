@@ -503,21 +503,26 @@ export function inAxes(ax, q) {
 /** A point given in the axes, on the plane. */
 export const fromAxes = (ax, [a, b]) => [ax.origin[0] + a * ax.x[0] + b * ax.y[0], ax.origin[1] + a * ax.x[1] + b * ax.y[1]];
 
-/** The grid point nearest q: the grid's lines are step apart along the axes, from their origin. */
+/** A grid's step each way: a number for both, or [along x, along y]. */
+const steps = (step) => (Array.isArray(step) ? step : [step, step]);
+
+/** The grid point nearest q: the grid's lines are step apart along the axes (step: [x, y] when they differ), from their origin. */
 export function gridSnap(ax, q, step) {
-  const [a, b] = inAxes(ax, q);
-  return fromAxes(ax, [Math.round(a / step) * step, Math.round(b / step) * step]);
+  const [a, b] = inAxes(ax, q), [sx, sy] = steps(step);
+  return fromAxes(ax, [Math.round(a / sx) * sx, Math.round(b / sy) * sy]);
 }
 
 /**
- * The grid on the face: lines step apart along the axes, from their origin, kept to the inside
+ * The grid on the face: lines step apart along the axes (step: [x, y] when they differ, x the
+ * spacing of the lines across the face's x), from their origin, kept to the inside
  * of the face (none along the face's box, where its edge is drawn). With around ([x, y]) only
  * those within reach of it, each way. Every tenth line from the origin is major. { minor:
  * [[a, b], ...], major: [...] }, or null when one way would take more than max lines.
  */
 export function gridLines(face, ax, step, { around = null, reach = Infinity, max = 2000 } = {}) {
   const segs = face.edges.map(([x1, y1, x2, y2]) => [inAxes(ax, [x1, y1]), inAxes(ax, [x2, y2])]);
-  if (!segs.length || !(step > 0)) return { minor: [], major: [] };
+  const [sx, sy] = steps(step);
+  if (!segs.length || !(sx > 0) || !(sy > 0)) return { minor: [], major: [] };
   const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
   for (const s of segs) for (const q of s) for (const k of [0, 1]) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }
   const box = [[...lo], [...hi]];
@@ -527,6 +532,7 @@ export function gridLines(face, ax, step, { around = null, reach = Infinity, max
   }
   const out = { minor: [], major: [] };
   for (const k of [0, 1]) {
+    const step = k === 0 ? sx : sy;
     const first = Math.ceil(lo[k] / step - 1e-9), last = Math.floor(hi[k] / step + 1e-9);
     if (last - first + 1 > max) return null;
     const o = 1 - k;

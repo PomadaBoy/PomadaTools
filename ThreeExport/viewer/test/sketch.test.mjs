@@ -392,6 +392,26 @@ test('the grid: lines step apart along the axes from their origin, kept to the f
   near(angleIn(tax, turn([0, -1], 30)), 270, 1e-9);
 });
 
+test('a grid at a spacing typed, X and Y apart: lines across x every X, across y every Y; snapping to its points', () => {
+  const face = ringFace(square(0, 0, 10, 6));
+  const ax = faceAxes(face);
+  const g = gridLines(face, ax, [2.5, 2]);
+  const all = [...g.minor, ...g.major];
+  const across = (k) => all.filter(([a, b]) => Math.abs(a[k] - b[k]) < 1e-9).map(([a]) => Number(a[k].toFixed(9))).sort((x, y) => x - y);
+  assert.deepEqual(across(0), [2.5, 5, 7.5], 'every 2.5 m along x, none on the edges');
+  assert.deepEqual(across(1), [2, 4], 'every 2 m along y');
+  for (const [a, b] of all) near(Math.hypot(b[0] - a[0], b[1] - a[1]), Math.abs(a[0] - b[0]) < 1e-9 ? 6 : 10);
+  assert.deepEqual(gridLines(face, ax, [2, 2]), gridLines(face, ax, 2), 'the same both ways: as one step');
+  assert.deepEqual(gridLines(face, ax, [0, 2]), { minor: [], major: [] }, 'no spacing one way: none');
+  assert.deepEqual(gridLines(face, ax, [2, 0]), { minor: [], major: [] }, 'nor the other');
+  nearPt(gridSnap(ax, [3.6, 3.1], [2.5, 2]), [2.5, 4], 1e-9);
+  nearPt(gridSnap(ax, [3.9, 0.9], [2.5, 2]), [5, 0], 1e-9);
+  // turned: X along the face's own x
+  const turned = ringFace(square(0, 0, 10, 6).map((q) => turn(q, 30)));
+  const tax = faceAxes(turned);
+  nearPt(gridSnap(tax, fromAxes(tax, [3.6, 3.1]), [2.5, 2]), fromAxes(tax, [2.5, 4]), 1e-9);
+});
+
 test('a direction snapped: along a ref or square to it within 3°, Shift to the nearest whatever the angle; the first ref wins a tie', () => {
   const axis = { d: [1, 0], kind: 'axis' };
   let s = snapDirection([1, 1], [6, 1.2], [axis]);

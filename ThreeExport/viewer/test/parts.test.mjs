@@ -1441,3 +1441,54 @@ test('each Zone\'s totals in its row: Volume and Area at first, in the units of 
   await page.close();
 });
 
+test('+ Sketch: the grid at a spacing typed, X and Y apart, Snap to the grid on; points and lengths snap to it; too fine to draw; empty: by the zoom again', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-filter');
+  await page.fill('#f-search', '100221');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await frame(page, [slab]);
+  await sketchOn(page, 100221);
+  await page.waitForFunction(() => window.viewer.sketch()?.step === 1);
+  assert.equal(await page.getAttribute('#z-sk-gx', 'placeholder'), 'auto');
+  assert.ok(!(await page.isChecked('#z-sk-grid')));
+  // X 2.5, Y 2 (Enter in the second field): the grid's lines across the face's x every 2.5 m, across its y every 2 m
+  await page.fill('#z-sk-gx', '2.5');
+  await page.fill('#z-sk-gy', '2');
+  await page.locator('#z-sk-gy').press('Enter');
+  await page.waitForFunction(() => String(window.viewer.sketch()?.step) === '2.5,2');
+  assert.ok(await page.isChecked('#z-sk-grid'), 'a spacing typed snaps');
+  assert.equal(await page.textContent('#z-sk-step'), 'grid 2.5 × 2 m');
+  assert.ok((await sketch(page)).grid > 0);
+  // a free point: the nearest grid point from the face's corner (-5, -5)
+  let k = await aim(page, [-1.3, 1.2]);
+  nearPt(k.aim.q, [-2.5, 1], 1e-4, 'on the 2.5 × 2 grid');
+  await draw(page, [-1.3, 1.2]);
+  // along x a length of whole X steps, along y of whole Y steps
+  k = await aim(page, [1.4, 1.05]);
+  assert.equal(k.aim.mark, '∥');
+  nearPt(k.aim.q, [2.5, 1], 1e-4, '2 × 2.5 m along x');
+  k = await aim(page, [-2.45, 3.1]);
+  nearPt(k.aim.q, [-2.5, 3], 1e-4, '1 × 2 m along y');
+  await page.keyboard.press('Escape');
+  // too fine to draw at this zoom: it snaps, not drawn
+  await page.fill('#z-sk-gx', '0.01');
+  await page.fill('#z-sk-gy', '');
+  await page.locator('#z-sk-gy').press('Enter');
+  await page.waitForFunction(() => String(window.viewer.sketch()?.step) === '0.01,0.01');
+  assert.equal(await page.textContent('#z-sk-step'), 'grid 0.01 m (too fine to draw here)');
+  assert.equal((await sketch(page)).grid, 0);
+  // no length: a note, the grid as it was
+  await page.fill('#z-sk-gx', 'abc');
+  await page.locator('#z-sk-gx').press('Enter');
+  assert.match(await note(page), /Type the grid's spacing in metres, as 2\.5/);
+  assert.equal(String((await sketch(page)).step), '0.01,0.01');
+  // both empty: by the zoom again
+  await page.fill('#z-sk-gx', '');
+  await page.locator('#z-sk-gx').press('Enter');
+  await page.waitForFunction(() => window.viewer.sketch()?.step === 1);
+  assert.equal(await page.textContent('#z-sk-step'), 'grid 1 m');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
