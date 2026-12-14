@@ -6,7 +6,8 @@
 
 let parts = null;
 
-async function unpack(el) {
+/** The bytes of a gzip + base64 element (an engine's). */
+export async function unpack(el) {
   const b64 = el.textContent.trim();
   const bytes = Uint8Array.fromBase64 ? Uint8Array.fromBase64(b64) : Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
   const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));

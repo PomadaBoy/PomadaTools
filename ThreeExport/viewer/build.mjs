@@ -8,7 +8,8 @@
 //   __TITLE__         document name (HTML-escaped), twice
 //   __MODEL_BASE64__  gzipped .glb as base64, inside <script id="model-glb">
 // The IFC engine (src/ifc/worker.js bundled with web-ifc, and web-ifc's wasm) goes in too,
-// gzip + base64 in two elements, so every page can open IFC files with no internet.
+// gzip + base64 in two elements, so every page can open IFC files with no internet; and the
+// drawing engine (src/dwg/worker.js bundled with acad-ts, MIT), for .dwg and .dxf files.
 //
 // It also builds PB Viewer, the same page with no model, as a web app: dist/pb-viewer/
 // (index.html, its manifest, an offline service worker, icons from app/, licence notices),
@@ -57,11 +58,23 @@ const packed = (bytes) => {
   gz[9] = 255;   // the header's OS byte ("unknown"), so a build is the same bytes on any machine
   return gz.toString('base64');
 };
+// the drawing engine: acad-ts is MIT; its licence goes with it, inside and next to the tag
+const acadDir = path.join(here, 'node_modules', '@node-projects', 'acad-ts');
+const acadVersion = JSON.parse(fs.readFileSync(path.join(acadDir, 'package.json'), 'utf8')).version;
+const acadLicence = fs.readFileSync(path.join(acadDir, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n').trim();
+const acadCopyright = acadLicence.split('\n').filter((l) => /^Copyright/i.test(l)).join(', ');
+const dwgNotice = `/*! @node-projects/acad-ts ${acadVersion} (a TypeScript port of ACadSharp), used unchanged:\n${acadLicence.replace(/\*\//g, '* /')}\n*/`;
+const dwgWorker = await esbuild.build({
+  entryPoints: [path.join(here, 'src', 'dwg', 'worker.js')], bundle: true, minify: true, platform: 'browser',
+  target: 'es2020', write: false, logLevel: 'error', format: 'iife', legalComments: 'eof', banner: { js: dwgNotice },
+});
 // the notice also in plain text next to the tags: inside them it is gzipped, unreadable
 const engineTags =
   `<!-- IFC engine below: ${ifcNotice.replace(/^\/\*!\s*|\s*\*\/$/g, '').replace(/\s+/g, ' ')} -->\n` +
   `<script id="ifc-engine-js" type="application/octet-stream" data-encoding="gzip-base64">${packed(Buffer.from(worker.outputFiles[0].contents))}</script>\n` +
-  `<script id="ifc-engine-wasm" type="application/octet-stream" data-encoding="gzip-base64">${packed(fs.readFileSync(path.join(ifcDir, 'web-ifc.wasm')))}</script>`;
+  `<script id="ifc-engine-wasm" type="application/octet-stream" data-encoding="gzip-base64">${packed(fs.readFileSync(path.join(ifcDir, 'web-ifc.wasm')))}</script>\n` +
+  `<!-- Drawing engine below: @node-projects/acad-ts ${acadVersion}, MIT licence (${acadCopyright}); its full text is inside it and in THIRD-PARTY-NOTICES.txt -->\n` +
+  `<script id="dwg-engine-js" type="application/octet-stream" data-encoding="gzip-base64">${packed(Buffer.from(dwgWorker.outputFiles[0].contents))}</script>`;
 
 const modelTag = '<script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64">' +
   '__MODEL_BASE64__</script>';
@@ -78,6 +91,8 @@ const count = (s) => html.split(s).length - 1;
 if (count('__TITLE__') !== 2) throw new Error(`expected 2 __TITLE__ placeholders, found ${count('__TITLE__')}`);
 if (count('__MODEL_BASE64__') !== 1) throw new Error('expected 1 __MODEL_BASE64__ placeholder');
 if (count('id="ifc-engine-js"') !== 1 || count('id="ifc-engine-wasm"') !== 1) throw new Error('the IFC engine is missing');
+if (count('id="dwg-engine-js"') !== 1) throw new Error('the drawing engine is missing');
+if (!dwgWorker.outputFiles[0].text.startsWith('/*! @node-projects/acad-ts')) throw new Error('acad-ts licence notice missing');
 if (!worker.outputFiles[0].text.startsWith('/*! web-ifc')) throw new Error('web-ifc licence notice missing');
 if (!/three\.js authors/i.test(js) && !/@license/.test(js)) throw new Error('three.js licence comment missing');
 for (const pkg of NOTICES) if (!js.includes(`/*! ${pkg} `)) throw new Error(`${pkg} licence notice missing`);
@@ -130,8 +145,11 @@ fs.writeFileSync(path.join(appDir, 'THIRD-PARTY-NOTICES.txt'), [
   'PB Viewer carries these libraries inside index.html.\n',
   licence('three'), licence('three-mesh-bvh'), licence('meshoptimizer'),
   licence('web-ifc', `\nUsed unchanged. Source code: https://github.com/ThatOpen/engine_web-ifc (npm: web-ifc@${ifcVersion}).`),
+  licence('@node-projects/acad-ts', '\nUsed unchanged: reads .dwg and .dxf files. A TypeScript port of ACadSharp (MIT).'),
 ].join('\n'));
 const three = JSON.parse(fs.readFileSync(path.join(here, 'node_modules', 'three', 'package.json'), 'utf8')).version;
+const dwgTag = engineTags.slice(engineTags.indexOf('<!-- Drawing engine'));
 console.log(`${path.relative(process.cwd(), outFile)}: ${(html.length / 1024).toFixed(0)} KB ` +
-  `(IFC engine ${(engineTags.length / 1024).toFixed(0)} KB), three ${three}, web-ifc ${ifcVersion}`);
+  `(IFC engine ${((engineTags.length - dwgTag.length) / 1024).toFixed(0)} KB, drawing engine ${(dwgTag.length / 1024).toFixed(0)} KB), ` +
+  `three ${three}, web-ifc ${ifcVersion}, acad-ts ${acadVersion}`);
 console.log(`${path.relative(process.cwd(), appDir)}: ${fs.readdirSync(appDir).join(', ')} (build ${build}, worker cache ${version})`);
