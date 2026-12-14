@@ -1,0 +1,255 @@
+// A drawing (.dwg or .dxf) to a .glb in the viewer's format (ifc/glbwrite.js), the way the IFC
+// converter does it: a root node with the drawing's info, one node per Category (the layer),
+// one per Element (an entity; a block insert; a Civil 3D object once per layer it is drawn on).
+// Triangles become meshes, lines and points glTF line and point primitives.
+//
+// Coordinates: the drawing's world (x East, y North, z up) in metres, minus revitOffsetMetres,
+// turned to glTF's Y up as the Revit exporter does: glTF (x, y, z) = (X, Z, −Y). Each Element
+// has its own origin, so float32 positions keep their precision in survey coordinates.
+// A drawing with a geolocation, or more than 10 km from its origin, is in survey coordinates:
+// its root says so (sharedCoordinates, the identity), so it is placed by them.
+// Pure: testable in Node (acad is the acad-ts module).
+import { readDrawing, walkDrawing, UNIT_METRES } from './read.js';
+import { writeGlb, POINTS, LINES } from '../ifc/glbwrite.js';
+
+/** Units a drawing without units can be read in, to metres. */
+export const UNITLESS = { m: 1, cm: 0.01, mm: 0.001, km: 1000, in: 0.0254, ft: 0.3048 };
+/** How far from its origin a drawing is taken to be in survey coordinates. */
+export const SURVEY_DISTANCE = 10_000;
+// beyond these (metres), a shape is taken as a mistake in the drawing, not part of the model
+const FAR_PLAN = 1e8, FAR_HEIGHT = 1e6;
+
+// the foreground colour (7) has no colour of its own: dark lines on the light background, a
+// light grey for faces; the viewer may change it with the theme (extras.foreground)
+const FG_LINE = [64, 64, 64], FG_FACE = [205, 205, 205];
+
+const iter = (c) => (c && typeof c[Symbol.iterator] === 'function' ? c : []);
+
+/** Whether the drawing has a geolocation (a GEODATA object on model space). */
+export function hasGeolocation(doc) {
+  try {
+    const d = doc.modelSpace?.xDictionary;
+    if (!d) return false;
+    const values = typeof d.values === 'function' ? d.values() : d;
+    for (const v of iter(values)) {
+      const o = Array.isArray(v) ? v[1] : v;
+      if (o?.objectName === 'GEODATA') return true;
+    }
+  } catch { /* no dictionary we can read */ }
+  return false;
+}
+
+/**
+ * Converts a drawing. bytes: its file (Uint8Array). options: { name, unitless ('m' by default),
+ * onProgress(text) }. Returns { glb: Uint8Array, stats }.
+ */
+export function convertDrawing(acad, bytes, { name = 'Drawing', unitless = 'm', onProgress = () => {} } = {}) {
+  onProgress('Reading the drawing');
+  const { doc, format } = readDrawing(acad, bytes);
+  onProgress('Converting');
+  const walk = walkDrawing(doc);
+  const scene = drawingScene(walk, { name, format, unitless, geolocated: hasGeolocation(doc) });
+  onProgress('Writing the model');
+  const { glb, stats } = writeGlb(scene);
+  return { glb, stats: { ...stats, ...scene.stats } };
+}
+
+/** The scene writeGlb writes, from walkDrawing's result. */
+export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', geolocated = false }) {
+  const insUnits = walk.units.insUnits;
+  const scale = insUnits === 0 ? (UNITLESS[unitless] ?? 1) : (UNIT_METRES[insUnits] ?? 1);
+  const skipped = { ...walk.skipped };
+
+  // the items in metres, those far outside dropped
+  const items = [];
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const it of walk.items) {
+    let bad = false;
+    const parts = it.parts.map((p) => {
+      const out = { ...p };
+      for (const k of ['tri', 'seg', 'pts']) {
+        const a = p[k];
+        const b = new Float64Array(a.length);
+        for (let i = 0; i < a.length; i += 3) {
+          const x = a[i] * scale, y = a[i + 1] * scale, z = a[i + 2] * scale;
+          if (!(Math.abs(x) < FAR_PLAN && Math.abs(y) < FAR_PLAN && Math.abs(z) < FAR_HEIGHT)) bad = true;
+          b[i] = x; b[i + 1] = y; b[i + 2] = z;
+        }
+        out[k] = b;
+      }
+      return out;
+    });
+    if (bad) {
+      skipped['Far outside the model'] = (skipped['Far outside the model'] ?? 0) + 1;
+      continue;
+    }
+    for (const p of parts) {
+      for (const a of [p.tri, p.seg, p.pts]) {
+        for (let i = 0; i < a.length; i += 3) {
+          for (let k = 0; k < 3; k++) { const v = a[i + k]; if (v < lo[k]) lo[k] = v; if (v > hi[k]) hi[k] = v; }
+        }
+      }
+    }
+    items.push({ ...it, parts, length: (it.length ?? 0) * scale, elevation: it.elevation === undefined ? undefined : it.elevation * scale });
+  }
+  const empty = !items.length;
+  const centre = empty ? [0, 0, 0] : [0, 1, 2].map((k) => Math.round((lo[k] + hi[k]) / 2));
+  const survey = !empty && (geolocated || Math.hypot(centre[0], centre[1]) > SURVEY_DISTANCE);
+
+  // materials, one per colour (the foreground one twice: for lines and for faces)
+  const materials = [];
+  const materialOf = new Map();
+  const material = (p, face) => {
+    const rgb = p.fg ? (face ? FG_FACE : FG_LINE) : p.rgb;
+    const key = p.fg ? (face ? 'fg-face' : 'fg-line') : rgb.join(',');
+    let i = materialOf.get(key);
+    if (i === undefined) {
+      i = materials.push({
+        name: p.fg ? 'Foreground' : `RGB ${rgb.join(' ')}`, rgb, alpha: 1, extras: p.fg ? { foreground: true } : undefined,
+      }) - 1;
+      materialOf.set(key, i);
+    }
+    return i;
+  };
+
+  const geometries = [];
+  const elements = [];
+  const layerCount = new Map();
+  for (const it of items) {
+    // the Element's origin: the lowest corner of its box, in glTF's frame
+    const o = elementOrigin(it.parts, centre);
+    const parts = [];
+    for (const p of it.parts) {
+      if (p.tri.length) parts.push({ geometry: geometries.push(meshGeometry(p.tri, centre, o)) - 1, material: material(p, true), matrix: at(o) });
+      if (p.seg.length) parts.push({ geometry: geometries.push(lineGeometry(p.seg, centre, o)) - 1, material: material(p, false), matrix: at(o) });
+      if (p.pts.length) parts.push({ geometry: geometries.push(pointGeometry(p.pts, centre, o)) - 1, material: material(p, false), matrix: at(o) });
+    }
+    if (!parts.length) continue;
+    layerCount.set(it.layer, (layerCount.get(it.layer) ?? 0) + 1);
+    elements.push({ name: it.name, category: it.layer, extras: extrasOf(it), parts });
+  }
+
+  const layerInfo = new Map(walk.layers.map((l) => [l.name, l]));
+  const layers = [...layerCount].map(([n, count]) => {
+    const l = layerInfo.get(n);
+    return { name: n, rgb: l && !l.fg ? l.rgb : null, on: l ? l.on : true, frozen: l ? l.frozen : false, elements: count };
+  });
+  const rootExtras = {
+    source: 'DWG', format, document: name, units: 'm', upAxis: 'Y', elementCount: elements.length,
+    drawingUnits: walk.units.name, unitScale: scale, revitOffsetMetres: centre, layers,
+  };
+  if (insUnits === 0) rootExtras.unitless = unitless;
+  if (survey) {
+    rootExtras.sharedCoordinates = {
+      location: 'Drawing coordinates', from: geolocated ? 'DWG geolocation' : 'DWG coordinates (far from the origin)',
+      origin: [0, 0, 0], basisX: [1, 0, 0], basisY: [0, 1, 0], basisZ: [0, 0, 1],
+    };
+  }
+  if (Object.keys(skipped).length) rootExtras.skipped = skipped;
+  if (walk.notes.length) rootExtras.notes = walk.notes;
+  return {
+    name, rootExtras, elements, geometries, materials, generator: 'PB Viewer drawing import', packed: true,
+    stats: { format, layers: layers.length, survey, units: walk.units.name, skipped, notes: walk.notes },
+  };
+}
+
+/**
+ * The Element's metadata, as an IFC element's: its handle is id, its key (the handle, and the
+ * layer for a Civil 3D object's part) uniqueId, its layer category, its kind type.
+ */
+function extrasOf(it) {
+  const params = {};
+  const numbers = {};
+  if (it.block) params['Drawing.Block'] = it.block;
+  if (it.length > 0) { params['Drawing.Length'] = `${round(it.length, 3)} m`; numbers['Drawing.Length'] = round(it.length, 6); }
+  if (it.elevation !== undefined) { params['Drawing.Elevation'] = `${round(it.elevation, 3)} m`; numbers['Drawing.Elevation'] = round(it.elevation, 6); }
+  for (const [tag, value] of Object.entries(it.attributes ?? {})) params[`Attributes.${tag}`] = value;
+  const extras = { id: it.handle, uniqueId: it.key, category: it.layer, type: it.kind };
+  if (it.family) extras.family = it.family;
+  if (it.block) extras.block = it.block;
+  if (Object.keys(params).length) extras.params = params;
+  if (Object.keys(numbers).length) extras.paramNumbers = numbers;
+  if (it.hidden) extras.hidden = true;
+  return extras;
+}
+
+const round = (v, d) => Math.round(v * 10 ** d) / 10 ** d;
+const at = (o) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, o[0], o[1], o[2], 1];
+
+/** World (metres, Z up) minus the centre, to glTF's Y up. */
+function gl(a, i, c) { return [a[i] - c[0], a[i + 2] - c[2], -(a[i + 1] - c[1])]; }
+
+function elementOrigin(parts, c) {
+  const o = [Infinity, Infinity, Infinity];
+  for (const p of parts) {
+    for (const a of [p.tri, p.seg, p.pts]) {
+      for (let i = 0; i < a.length; i += 3) {
+        const v = gl(a, i, c);
+        for (let k = 0; k < 3; k++) if (v[k] < o[k]) o[k] = v[k];
+      }
+    }
+  }
+  return o.map((v) => (Number.isFinite(v) ? Math.floor(v * 1000) / 1000 : 0));
+}
+
+const keyOf = (x, y, z) => `${Math.round(x * 1e5)},${Math.round(y * 1e5)},${Math.round(z * 1e5)}`;
+/** A position in the Element's own frame, to 0.01 mm (no float noise in the .glb's bounds). */
+const local = (v, o) => Math.round((v - o) * 1e5) / 1e5;
+
+/**
+ * Triangles (flat world xyz) as an indexed mesh, flat shaded: a vertex is shared by the triangles
+ * that meet there with the same normal (a plane's or a TIN's faces keep their edges sharp).
+ */
+export function meshGeometry(tri, c, o) {
+  const pos = [], nor = [], idx = [];
+  const seen = new Map();
+  for (let i = 0; i + 8 < tri.length; i += 9) {
+    const a = gl(tri, i, c), b = gl(tri, i + 3, c), d = gl(tri, i + 6, c);
+    const u = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v = [d[0] - a[0], d[1] - a[1], d[2] - a[2]];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const l = Math.hypot(...n);
+    if (!(l > 1e-12)) continue; // a triangle with no area
+    n = n.map((x) => x / l);
+    const nk = n.map((x) => Math.round(x * 1000)).join(',');
+    for (const p of [a, b, d]) {
+      const x = local(p[0], o[0]), y = local(p[1], o[1]), z = local(p[2], o[2]);
+      const k = `${keyOf(x, y, z)}|${nk}`;
+      let j = seen.get(k);
+      if (j === undefined) {
+        j = pos.length / 3;
+        pos.push(x, y, z);
+        nor.push(...n);
+        seen.set(k, j);
+      }
+      idx.push(j);
+    }
+  }
+  return { positions: Float32Array.from(pos), normals: Float32Array.from(nor), indices: Uint32Array.from(idx) };
+}
+
+/** Line segments (flat world xyz, two points each) as indexed line segments, ends shared. */
+export function lineGeometry(seg, c, o) {
+  const pos = [], idx = [];
+  const seen = new Map();
+  for (let i = 0; i + 5 < seg.length; i += 6) {
+    const ends = [gl(seg, i, c), gl(seg, i + 3, c)];
+    if (ends[0][0] === ends[1][0] && ends[0][1] === ends[1][1] && ends[0][2] === ends[1][2]) continue;
+    for (const p of ends) {
+      const x = local(p[0], o[0]), y = local(p[1], o[1]), z = local(p[2], o[2]);
+      const k = keyOf(x, y, z);
+      let j = seen.get(k);
+      if (j === undefined) { j = pos.length / 3; pos.push(x, y, z); seen.set(k, j); }
+      idx.push(j);
+    }
+  }
+  return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx), mode: LINES };
+}
+
+export function pointGeometry(pts, c, o) {
+  const pos = [];
+  for (let i = 0; i + 2 < pts.length; i += 3) {
+    const p = gl(pts, i, c);
+    pos.push(local(p[0], o[0]), local(p[1], o[1]), local(p[2], o[2]));
+  }
+  return { positions: Float32Array.from(pos), mode: POINTS };
+}
