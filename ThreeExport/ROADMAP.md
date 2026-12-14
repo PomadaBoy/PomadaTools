@@ -16,6 +16,8 @@ version, December 2026, opens IFC files and our exports together:
   phones (December 10, 2026)
 - Own parameters: made in the viewer, filled in on elements, set on everything a filter
   matches, imported from Excel or CSV, saved in the file (December 10, 2026)
+- Settings in the grid button's place by Fit model: the grid, the theme and the units
+  (December 14, 2026)
 
 Decided to come after IFC, in this order unless something more urgent turns up:
 
@@ -223,6 +225,20 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
    nine tenths of the radius on a tight curve so its sides do not cross; the way the axis runs
    from its points alone (files keep no headings), exact along straights and circular arcs; a
    name taken gets (2).
+7. Asked for on December 14, 2026, done the same day:
+   - Units in Settings (the gear by Fit model, where the grid button was; the grid moved into
+     Settings, with the theme): length in m, cm, mm or km, area in m², cm² or mm², volume in m³,
+     dm³ or cm³, weight in kg, g or t, each with its decimals; metric only. They are for what the
+     viewer measures and works out and for lengths typed; point coordinates stay in metres,
+     stations as 1+260, parameter values as the file writes them; kept in the browser, not in the
+     file. Quantities adds up a column of lengths, areas, volumes or weights in them once that
+     kind leaves its default.
+   - Each Zone's totals in its row (Volume and Area at first; any number that adds up over Parts
+     can be picked), and Quantities by zone.
+   - The sketch's grid at a spacing typed, X and Y apart along the face's axes; empty: by the
+     zoom as before.
+
+Zones work, but need more testing on real models (see 6).
 
 The rules:
 
@@ -287,7 +303,23 @@ come from others: the viewer has to open those files themselves.
   leaves the computer). Files from others need a reader; an export button in Civil 3D like
   Export 3D HTML in Revit, or the IFC 4.3 export, only covers our own drawings.
 
+## 6. UI optimisation
+
+Noted December 14, 2026, to plan before building:
+
+- Phones: the toolbar and the tool panels (one at a time now), the details sheet over them, and
+  the Settings card under the title.
+- Side panels that grow long, Zones above all (its list, totals, the four ways to add zones
+  and the sketch's form in one column): fold parts away, or split into tabs.
+- The same forms and buttons across tools: + Heights, + Split and + Sketch, Measure's modes,
+  the Cuts card, Files' move.
+- Zones tested more on real models: a split along an axis whose band width comes from the
+  elements' boxes, tight curves, sketches on big faces with many lines, the totals against
+  Revit's Parts schedules.
+
 ## Smaller things noted on the way
+
+- Feet and inches in Settings > Units (metric only for now, December 14, 2026).
 
 - Selecting with a dragged rectangle, as in Revit: dragging turns the view now, so it needs a
   key held or a button (noted December 10, 2026).
