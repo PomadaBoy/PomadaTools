@@ -1337,3 +1337,61 @@ test('+ Sketch, Edit sketch after Finish: its lines on the face again, one moved
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+test('Settings > Units in millimetres: + Heights, a sketch\'s length typed and the Zones list read and write lengths in them', async () => {
+  const { page, errors } = await open();
+  const unit = (k) => `#set-units select[data-kind="${k}"][data-what="unit"]`;
+  await page.click('#settings-toggle');
+  await page.selectOption(unit('length'), 'mm');
+  await page.selectOption(unit('area'), 'cm²');
+  await page.click('#settings-toggle');
+  // + Heights: the band in mm; a height typed with its own unit is read in it
+  await page.click('#tb-zones');
+  await page.click('#z-heights');
+  assert.equal(await page.inputValue('#z-from'), '98500');
+  assert.equal(await page.inputValue('#z-to'), '116000');
+  await page.fill('#z-from', '100000');
+  await page.fill('#z-to', '105 m');
+  await page.click('#z-form [type="submit"]');
+  const what = () => page.$$eval('#z-list .z-what > span:first-child', (l) => l.map((x) => x.textContent));
+  assert.deepEqual(await what(), ['Heights 100000 to 105000 mm']);
+  const inMm = (await zones(page)).zones[0];
+  // the same band typed in metres is the same Zone
+  await page.click('#settings-toggle');
+  await page.click('#set-reset');
+  await page.click('#settings-toggle');
+  assert.deepEqual(await what(), ['Heights 100.000 to 105.000 m'], 'the list in metres again');
+  await page.click('#z-heights');
+  await page.fill('#z-from', '100');
+  await page.fill('#z-to', '105');
+  await page.click('#z-form [type="submit"]');
+  const inM = (await zones(page)).zones[1];
+  assert.ok(Math.abs(inM.from - inMm.from) < 1e-9 && Math.abs(inM.to - inMm.to) < 1e-9, `${JSON.stringify([inM.from, inM.to])} vs ${JSON.stringify([inMm.from, inMm.to])}`);
+  for (let i = 0; i < 2; i++) await page.evaluate(() => document.querySelector('#z-list [data-za="remove"]').click());
+
+  // a sketch: the length typed in mm, the label by the pointer and the grid in mm
+  await page.click('#settings-toggle');
+  await page.selectOption(unit('length'), 'mm');
+  await page.click('#settings-toggle');
+  await page.click('#tb-filter');
+  await page.fill('#f-search', '100221');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await frame(page, [slab]);
+  await sketchOn(page, 100221);
+  await page.waitForFunction(() => window.viewer.sketch()?.step === 1);
+  assert.equal(await page.textContent('#z-sk-step'), 'grid 1,000 mm');
+  assert.equal(await page.getAttribute('#z-sk-len', 'placeholder'), 'mm');
+  await draw(page, [-3, -2]);
+  await aim(page, [2, -1.9]);
+  await page.keyboard.type('2500');
+  assert.equal((await sketch(page)).tip, '0.0°  ∥ face\n2500 mm ↵');
+  await page.keyboard.press('Enter');
+  nearPt((await sketch(page)).at[1], [-0.5, -2], 1e-4, '2500 mm along');
+  await page.keyboard.type('2..');
+  await page.keyboard.press('Enter');
+  assert.match(await note(page), /Type the length in millimetres, as 2500\./);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

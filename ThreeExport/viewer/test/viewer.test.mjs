@@ -2026,7 +2026,7 @@ test('toolbar buttons have icons; phones show the icons only, on one row', async
   assert.equal(n, 10);
   for (let i = 0; i < n; i++) assert.equal(await tools.nth(i).locator('svg').count(), 1, `tool ${i} has an icon`);
   assert.ok(await page.isVisible('#tb-filter .tl'), 'wide screens: labels shown');
-  for (const id of ['#fit', '#grid-toggle', '#vis-undo', '#vis-all', '#q-xlsx', '#q-csv']) assert.equal(await page.locator(`${id} svg`).count(), 1, `${id} has an icon`);
+  for (const id of ['#fit', '#settings-toggle', '#vis-undo', '#vis-all', '#q-xlsx', '#q-csv']) assert.equal(await page.locator(`${id} svg`).count(), 1, `${id} has an icon`);
   assert.deepEqual(errors(), []);
   await page.close();
 
@@ -2078,22 +2078,25 @@ test('model information folds away to the title, remembered; folded at first on 
   await phone.close();
 });
 
-test('grid: the button by Fit model hides and shows it; a view and Save on the toolbar keep it', async () => {
+test('grid: Show the grid in Settings (the gear by Fit model) hides and shows it; a view and Save on the toolbar keep it', async () => {
   const first = await open({ init: noPicker });
   const { page } = first;
   assert.equal((await state(page)).grid, true);
-  assert.equal(await page.getAttribute('#grid-toggle', 'aria-pressed'), 'true');
-  await page.click('#grid-toggle');
+  assert.ok(await page.isHidden('#settings'), 'Settings closed at first');
+  await page.click('#settings-toggle');
+  assert.equal(await page.getAttribute('#settings-toggle', 'aria-expanded'), 'true');
+  assert.ok(await page.isChecked('#set-grid'));
+  await page.click('#set-grid');
   assert.equal((await state(page)).grid, false);
-  assert.equal(await page.getAttribute('#grid-toggle', 'aria-pressed'), 'false');
+  assert.ok(!(await page.isChecked('#set-grid')));
   await page.click('#tb-views');
   await page.fill('#v-name', 'No grid');
   await page.press('#v-name', 'Enter');
-  await page.click('#grid-toggle');
+  await page.click('#set-grid');
   assert.equal((await state(page)).grid, true);
   await page.click('#v-list [data-a="go"]');
   assert.equal((await state(page)).grid, false, 'the view hides it again');
-  assert.equal(await page.getAttribute('#grid-toggle', 'aria-pressed'), 'false');
+  assert.ok(!(await page.isChecked('#set-grid')), 'and Settings say so');
   await page.click('#v-close');
   // Save on the toolbar does what Save file in Views does
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]);
@@ -2107,10 +2110,73 @@ test('grid: the button by Fit model hides and shows it; a view and Save on the t
   const second = await open({ file: saved });
   assert.equal((await state(second.page)).grid, false, 'the copy opens without the grid');
   assert.deepEqual((await second.page.evaluate(() => window.viewer.views())).map((v) => v.name), ['No grid']);
-  await second.page.click('#grid-toggle');
+  await second.page.click('#settings-toggle');
+  assert.ok(!(await second.page.isChecked('#set-grid')));
+  await second.page.click('#set-grid');
   assert.equal((await state(second.page)).grid, true);
   assert.deepEqual(second.errors(), []);
   await second.page.close();
+});
+
+test('Settings: the units of what is measured and worked out, the theme; both kept in this browser, Metric defaults', async () => {
+  const { page, errors } = await open({ init: noPicker });
+  const unitSel = (k, what = 'unit') => `#set-units select[data-kind="${k}"][data-what="${what}"]`;
+  const meta = () => page.textContent('#doc-meta');
+  const size = (t, unit) => t.match(new RegExp(`· ([\\d,.]+) × ([\\d,.]+) ${unit} in plan, ([\\d,.]+) ${unit} high$`)).slice(1).map((x) => Number(x.replace(/,/g, '')));
+  const inM = size(await meta(), 'm');
+  // Quantities at the defaults: each column in the unit the file writes it
+  await page.click('#tb-qto');
+  let q = await qtoOf(page);
+  assert.deepEqual(q.head.slice(-2), ['Volume (m³)', 'Area (m²)']);
+  const m3 = q.rows.at(-1).cells[q.head.indexOf('Volume (m³)')], m2 = q.rows.at(-1).cells[q.head.indexOf('Area (m²)')];
+  await page.click('#q-close');
+  await page.click('#settings-toggle');
+  assert.equal(await page.inputValue(unitSel('length')), 'm');
+  assert.equal(await page.inputValue(unitSel('length', 'decimals')), '3');
+  assert.deepEqual(await page.$$eval(`${unitSel('length')} option`, (l) => l.map((o) => o.value)), ['m', 'cm', 'mm', 'km']);
+  assert.deepEqual(await page.$$eval(`${unitSel('weight')} option`, (l) => l.map((o) => o.value)), ['kg', 'g', 't']);
+  assert.ok(await page.isDisabled('#set-reset'), 'at the defaults already');
+
+  // millimetres: the model's size in the title card, its decimals 0
+  await page.selectOption(unitSel('length'), 'mm');
+  assert.equal(await page.inputValue(unitSel('length', 'decimals')), '0');
+  const inMm = size(await meta(), 'mm');
+  inMm.forEach((x, i) => assert.ok(Math.abs(x - inM[i] * 1000) <= 50, `${x} mm is ${inM[i]} m`));
+
+  // dm³: an element's volume in the panel, and the Volume column in Quantities
+  await page.selectOption(unitSel('volume'), 'dm³');
+  await selectById(page, 843064);
+  const v = byId(843064).volume_m3;
+  const shown = await page.$$eval('#panel tr', (rows) => rows.map((r) => r.textContent).find((t) => /^Volume/.test(t)));
+  const dm3 = Number(shown.match(/([\d,]+) dm³/)[1].replace(/,/g, ''));
+  assert.ok(Math.abs(dm3 - v * 1000) <= 0.5, `${shown} is ${v} m³`);
+  await page.click('#tb-qto');
+  q = await qtoOf(page);
+  assert.deepEqual(q.head.slice(-2), ['Volume (dm³)', 'Area (m²)'], 'the volumes in dm³; the areas, at their default, as written');
+  closeTo(q.rows.at(-1).cells[q.head.indexOf('Volume (dm³)')], m3 * 1000, 'the total in dm³');
+  assert.equal(q.rows.at(-1).cells[q.head.indexOf('Area (m²)')], m2);
+  await page.click('#q-close');
+
+  // the theme: Dark, then the page again: the theme and the units kept, the Settings closed
+  await page.click('#set-theme button[data-t="dark"]');
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'dark');
+  await page.reload();
+  await page.waitForSelector('#status', { state: 'hidden' });
+  assert.equal(await page.getAttribute('html', 'data-theme'), 'dark');
+  assert.ok(size(await meta(), 'mm'), 'still millimetres');
+  await page.click('#settings-toggle');
+  assert.equal(await page.inputValue(unitSel('volume')), 'dm³');
+  assert.equal(await page.getAttribute('#set-theme button[data-t="dark"]', 'aria-pressed'), 'true');
+  // Auto: the system's again; Metric defaults: metres
+  await page.click('#set-theme button[data-t="auto"]');
+  assert.equal(await page.getAttribute('html', 'data-theme'), null);
+  await page.click('#set-reset');
+  assert.equal(await page.inputValue(unitSel('length')), 'm');
+  assert.equal(await page.inputValue(unitSel('volume')), 'm³');
+  assert.deepEqual(size(await meta(), 'm'), inM);
+  assert.ok(await page.isDisabled('#set-reset'));
+  assert.deepEqual(errors(), []);
+  await page.close();
 });
 
 test('phones: the colour picker fits on the screen and a tap picks a colour', async () => {

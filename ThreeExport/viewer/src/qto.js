@@ -10,6 +10,8 @@ export const COUNT = 'Count';
 export const ELEMENT_ID = 'Element ID';
 /** In the files only (CSV, Excel): each element's Revit UniqueId or IFC GlobalId, so a table can come back (ownimport.js). */
 export const UNIQUE_ID = 'Unique ID';
+/** The volume every element may have (filter.js): the exporter's, in m³. */
+const VOLUME = 'Volume (m³)';
 export const AGGREGATES = [
   { id: 'sum', label: 'Sum' },
   { id: 'avg', label: 'Average' },
@@ -180,7 +182,9 @@ function aggregate(values, agg) {
  *   spec  { groupBy: [names], columns: [{ name, agg, formula? }], itemize, sort: { by, dir } | null }
  *         itemize: one row per element (with its Element ID; its Unique ID as the row's uid, for the files) instead of one per group;
  *         sort.by: a head key ('k0', 'count', 'c2' ...), dir 1 or -1
- *   opts  { resolve(name) -> the name as written in the model }
+ *   opts  { resolve(name) -> the name as written in the model, convert(unit) -> { scale, unit, places }
+ *         or null: a column of numbers in `unit` ("mm", "m²") added up in another (Settings >
+ *         Units, units.js; scale: how many of it in one of `unit`) }
  * Returns {
  *   head: [{ key, kind: 'key'|'count'|'value', name, label, numeric, unit, places, agg, formula, error }],
  *   rows: [{ kind: 'group'|'item'|'subtotal'|'total', keys: [text], cells: [number|string|VARIES|null], members: [index into ds] }],
@@ -205,6 +209,13 @@ export function buildQto(ds, spec, opts = {}) {
     } else {
       col.info = describeColumn(ds, col.name);
       col.value = col.info.numeric ? (d) => exactNumber(d, col.name) : (d) => valueKey(fieldValue(d, col.name));
+      // the volume field is m³ (its numbers carry no unit); a parameter's unit is its text's
+      const to = col.info.numeric && opts.convert?.(col.name === VOLUME ? 'm³' : col.info.unit);
+      if (to) {
+        col.info = { ...col.info, unit: to.unit, places: to.places };
+        col.label = /\([^()]*\)\s*$/.test(col.name) ? col.name.replace(/\([^()]*\)\s*$/, `(${to.unit})`) : `${col.name} (${to.unit})`;
+        col.value = (d) => exactNumber(d, col.name) * to.scale;
+      }
     }
     return col;
   });
@@ -215,7 +226,7 @@ export function buildQto(ds, spec, opts = {}) {
     ...columns.map((c, i) => ({
       key: `c${i}`, kind: 'value', name: c.name, numeric: c.info.numeric, unit: c.info.unit, places: c.info.places,
       agg: c.info.numeric ? c.agg : null, formula: c.formula ?? null, error: c.error ?? null, mixedUnits: !!c.info.mixedUnits,
-      label: c.info.unit && !/\(.*\)\s*$/.test(c.name) ? `${c.name} (${c.info.unit})` : c.name,
+      label: c.label ?? (c.info.unit && !/\(.*\)\s*$/.test(c.name) ? `${c.name} (${c.info.unit})` : c.name),
     })),
   ];
 

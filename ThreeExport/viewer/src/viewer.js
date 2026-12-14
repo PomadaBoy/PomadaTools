@@ -16,7 +16,8 @@ import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex,
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts } from './cuts.js';
 import { Measure } from './measure.js';
-import { snapNormal, nearestWithin, metres, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
+import { snapNormal, nearestWithin, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
+import * as U from './units.js';
 import { Frames, REVIT_AXES, hasSurvey, sceneFrame, normDeg, alignTwoPoints, drawnBox } from './frames.js';
 import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
@@ -496,28 +497,30 @@ function setupDrop() {
   });
 }
 
+let headerArgs = null;   // fillHeader's, for the units changed
 function fillHeader(info, size) {
+  headerArgs = [info, size];
   const many = models.length > 1;
   const name = many ? models.map((r) => r.name).join(' + ') : (models[0]?.name ?? info.document ?? 'Revit model');
   $('#doc-title').textContent = name;
   $('#doc-title').title = name;   // folded, a long one is cut off
   const counts = {};
   for (const e of elements) counts[e.d.category] = (counts[e.d.category] ?? 0) + 1;
-  const m = (v) => v.toLocaleString(undefined, { maximumFractionDigits: 1 });
+  const m = (v) => U.lenN(v, { rough: true }), unit = U.unitOf('length');
   const ifc = /^ifc$/i.test(models[0]?.info.source ?? '');
   // one file: its own view and date (a newer version keeps the scene's frame, not its date)
   const own = models[0]?.info ?? info;
   const what = many ? `${models.length} files`
     : ifc ? `${own.schema ?? 'IFC'}${own.application ? ` from ${own.application}` : ''}`
       : `Revit view "${own.view ?? '?'}" · exported ${own.exportedAt ?? '?'}`;
-  $('#doc-meta').textContent = `${what} · ${m(size.x)} × ${m(size.z)} m in plan, ${m(size.y)} m high`;
+  $('#doc-meta').textContent = `${what} · ${m(size.x)} × ${m(size.z)} ${unit} in plan, ${m(size.y)} ${unit} high`;
   $('#doc-cats').textContent = `${elements.length} elements: ` + Object.entries(counts)
     .sort((a, b) => b[1] - a[1]).map(([c, n]) => `${c} ${n}`).join(' · ');
 }
 
 // grid colours follow the page theme (tokens in the template)
 let gridSpec = null;
-let gridOn = true;     // the grid's button by Fit model; views keep it
+let gridOn = true;     // Settings > Show the grid; views keep it
 function applyTheme() {
   if (!gridSpec) return;
   const css = getComputedStyle(document.documentElement);
@@ -536,14 +539,90 @@ function applyTheme() {
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
 
-/** Shows or hides the grid: its button by Fit model, and views. */
+/** Shows or hides the grid: Settings, and views. */
 function showGrid(on) {
   gridOn = !!on;
   if (grid) grid.visible = gridOn;
-  $('#grid-toggle').setAttribute('aria-pressed', String(gridOn));
+  $('#set-grid').checked = gridOn;
   invalidate(2);
 }
-$('#grid-toggle').addEventListener('click', () => showGrid(!gridOn));
+
+// ---------- Settings (the gear by Fit model): the grid, the theme and the units ----------
+// The theme and the units are kept in this browser, for every PB Viewer page (units.js); the
+// grid goes with the view, as before.
+const THEME_KEY = 'rte-theme';
+const UNIT_NAMES = { length: 'Length', area: 'Area', volume: 'Volume', weight: 'Weight' };
+
+/** The theme: 'auto' (the system's), 'light' or 'dark'. */
+function setTheme(t, save = true) {
+  if (t === 'light' || t === 'dark') document.documentElement.setAttribute('data-theme', t);
+  else { t = 'auto'; document.documentElement.removeAttribute('data-theme'); }
+  for (const b of document.querySelectorAll('#set-theme button')) b.setAttribute('aria-pressed', String(b.dataset.t === t));
+  if (save) try { localStorage.setItem(THEME_KEY, t); } catch { /* private window */ }
+}
+
+/** The units' rows: each kind's unit and decimals. */
+function renderUnits() {
+  const decimals = (k) => Array.from({ length: U.MAX_DECIMALS + 1 }, (_, n) =>
+    `<option value="${n}"${n === U.units[k].decimals ? ' selected' : ''}>${n} decimal${n === 1 ? '' : 's'}</option>`).join('');
+  $('#set-units').innerHTML = U.KINDS.map((k) => `<span>${UNIT_NAMES[k]}</span>` +
+    `<select class="field" data-kind="${k}" data-what="unit" aria-label="${UNIT_NAMES[k]} unit">${U.UNITS[k].map(([u]) =>
+      `<option${u === U.units[k].unit ? ' selected' : ''}>${u}</option>`).join('')}</select>` +
+    `<select class="field" data-kind="${k}" data-what="decimals" aria-label="${UNIT_NAMES[k]} decimals">${decimals(k)}</select>`).join('');
+  $('#set-reset').disabled = U.atDefaults();
+}
+
+/** The units changed: everything that shows a length, area, volume or weight written again. */
+function unitsChanged() {
+  if (headerArgs) fillHeader(...headerArgs);
+  renderCuts();
+  renderZones();
+  renderFiles();
+  measure?.relabel();
+  renderMeasures();
+  if (selection.current) showPanel(selection.current.obj);
+  renderQtoSoon();
+  if (zoneForm?.kind === 'sketch' && zoneForm.face) drawSketch();
+  invalidate();
+}
+
+function setupSettings() {
+  U.loadUnits();
+  let t = null;
+  try { t = localStorage.getItem(THEME_KEY); } catch { /* storage blocked */ }
+  if (t) setTheme(t, false);
+  renderUnits();
+  const toggle = $('#settings-toggle'), card = $('#settings');
+  toggle.addEventListener('click', () => {
+    card.hidden = !card.hidden;
+    toggle.setAttribute('aria-expanded', String(!card.hidden));
+  });
+  $('#set-grid').addEventListener('change', (ev) => {
+    showGrid(ev.target.checked);
+    ev.target.blur();   // the keys back to the model
+  });
+  $('#set-theme').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-t]');
+    if (b) setTheme(b.dataset.t);
+  });
+  $('#set-units').addEventListener('change', (ev) => {
+    const k = ev.target.dataset.kind;
+    if (!k) return;
+    // a unit chosen starts with its own decimals: the same step where it can (3 of a metre, 0 of a millimetre)
+    if (ev.target.dataset.what === 'unit') U.setUnit(k, ev.target.value);
+    else U.setUnit(k, U.units[k].unit, Number(ev.target.value));
+    U.saveUnits();
+    renderUnits();
+    unitsChanged();
+  });
+  $('#set-reset').addEventListener('click', () => {
+    U.resetUnits();
+    U.saveUnits();
+    renderUnits();
+    unitsChanged();
+  });
+}
+setupSettings();
 
 // ---------- camera fit ----------
 /** Current bounds: for the model, the shown (not ghosted) elements where they are now. */
@@ -939,7 +1018,7 @@ function selectionList() {
   const measured = list.filter((e) => e.d.volume_m3);
   const total = measured.reduce((t, e) => t + e.d.volume_m3, 0);
   const vol = measured.length
-    ? ` · ${total.toLocaleString(undefined, { maximumFractionDigits: 3 })} m³${measured.length < list.length ? ` (${measured.length} of them have a volume)` : ''}`
+    ? ` · ${U.volume(total)}${measured.length < list.length ? ` (${measured.length} of them have a volume)` : ''}`
     : '';
   return '<section class="msel" aria-label="Selected elements">' +
     `<div class="msel-head"><strong>${list.length} elements selected</strong><span class="vol">${vol}</span>` +
@@ -953,7 +1032,7 @@ function selectionList() {
 }
 
 const VOLUME_SOURCES = { computed: ' (computed)', shared: ' (shared)', 'shared by area': ' (shared by area)' };
-const volumeText = (d) => (d.volume_m3 ? `${d.volume_m3.toLocaleString(undefined, { maximumFractionDigits: 3 })} m³${VOLUME_SOURCES[d.volumeSource] ?? ''}` : null);
+const volumeText = (d) => (d.volume_m3 ? `${U.volume(d.volume_m3)}${VOLUME_SOURCES[d.volumeSource] ?? ''}` : null);
 
 function showPanel(obj) {
   const d = obj.userData;
@@ -2458,7 +2537,7 @@ function renderCuts() {
     const li = list.querySelector(`li[data-id="${item.id}"]`);
     const input = li.querySelector('input');
     if (document.activeElement !== input) input.value = String(item.offset);
-    li.querySelector('output').textContent = `${item.offset >= 0 ? '+' : '−'}${metres(Math.abs(item.offset))} m`;
+    li.querySelector('output').textContent = `${item.offset >= 0 ? '+' : '−'}${U.len(Math.abs(item.offset))}`;
   }
   if (cuts.box) {
     const turn = list.querySelector('li[data-id="box"] input');
@@ -3135,7 +3214,7 @@ function renderQto() {
   if (qtoEl.hidden) return;
   const counted = countedItems();
   qto.items = counted.filter(inQto);
-  const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName });
+  const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName, convert: U.columnIn });
   qto.table = t;
   const n = qto.items.length;
   $('#q-count').textContent = n === counted.length ? `${n} ${piecesWord()}` : `${n} of ${counted.length} ${piecesWord()}`;
@@ -3837,7 +3916,8 @@ function heightShown(y) {
   return (frames.surveyOf(own) ?? own)[2];
 }
 const sceneY = (h) => { const a = heightShown(0), b = heightShown(1); return (h - a) / (b - a); };
-const heightText = (y) => heightShown(y).toFixed(3);
+/** A height as shown, in the length unit, for a field and the list: "12.500" (no digit grouping). */
+const heightText = (y) => U.inUnit('length', heightShown(y)).toFixed(U.units.length.decimals);
 
 /** The Element keys of the Selection (a Part: its Element's). */
 const selectedKeys = () => [...new Set(selection.all.map((x) => (x.part ? x.of.key : x.key)))];
@@ -3873,18 +3953,18 @@ function addZones(specs) {
 // ---------- the card ----------
 const zoneBox = (z) => {
   const [w, h, d] = [0, 1, 2].map((i) => z.max[i] - z.min[i]);
-  return `Box ${metres(w)} × ${metres(d)} m, ${metres(h)} m high`;
+  return `Box ${U.lenN(w)} × ${U.len(d)}, ${U.len(h)} high`;
 };
-const areaText = (a) => a.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const areaText = (a) => U.area(a);
 function zoneWhat(z) {
   if (z.kind === 'box') return zoneBox(z);
-  if (z.kind === 'heights') return `Heights ${heightText(z.from)} to ${heightText(z.to)}`;
-  if (z.kind === 'sketch') return `A piece of ${z.sketch}, ${areaText(z.area)} m²`;
+  if (z.kind === 'heights') return `Heights ${heightText(z.from)} to ${heightText(z.to)} ${U.unitOf('length')}`;
+  if (z.kind === 'sketch') return `A piece of ${z.sketch}, ${areaText(z.area)}`;
   if (z.kind === 'stations') {
     if (z.from == null) return `Along ${z.axis}, before station ${stationName(z.to)}`;
     return z.to == null ? `Along ${z.axis}, after station ${stationName(z.from)}` : `Along ${z.axis}, stations ${stationName(z.from)} to ${stationName(z.to)}`;
   }
-  const at = (x, end) => (x == null ? end : `${metres(x)} m`);
+  const at = (x, end) => (x == null ? end : U.len(x));
   return `Along a line, ${at(z.from, 'its start')} to ${at(z.to, 'its end')}`;
 }
 
@@ -3968,11 +4048,12 @@ function renderZoneForm() {
     return;
   }
   const length = Math.hypot(zoneForm.b.x - zoneForm.a.x, zoneForm.b.z - zoneForm.a.z);
-  form.innerHTML = `<p class="note">The line is ${metres(length)} m long in plan.</p>` +
-    '<div class="ctl-row"><label><input type="radio" name="z-how" value="every" checked> every</label> <input id="z-every" class="field" inputmode="decimal" autocomplete="off" aria-label="Every how many metres"> m</div>' +
-    '<div class="ctl-row"><label><input type="radio" name="z-how" value="at"> at</label> <input id="z-at" class="field wide" autocomplete="off" placeholder="12; 24.5; 37" aria-label="At these distances from the start, in metres"> m</div>' +
+  const unit = U.unitOf('length'), word = U.lengthWord();
+  form.innerHTML = `<p class="note">The line is ${U.len(length)} long in plan.</p>` +
+    `<div class="ctl-row"><label><input type="radio" name="z-how" value="every" checked> every</label> <input id="z-every" class="field" inputmode="decimal" autocomplete="off" aria-label="Every how far, in ${word}"> ${unit}</div>` +
+    `<div class="ctl-row"><label><input type="radio" name="z-how" value="at"> at</label> <input id="z-at" class="field wide" autocomplete="off" placeholder="${[12, 24.5, 37].map(U.lenInput).join('; ')}" aria-label="At these distances from the start, in ${word}"> ${unit}</div>` +
     '<div class="ctl-row"><button type="submit" class="ghost">Add zones</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
-  $('#z-every').value = String(Math.max(1, Math.round(length / 4)));
+  $('#z-every').value = U.lenInput(Math.max(1, Math.round(length / 4)));
 }
 
 /** The scene's box, as built. */
@@ -4002,7 +4083,7 @@ function buildZoneLabels() {
     const d = list.map((x) => x.box0.distanceToPoint(at)), near = Math.min(...d);
     const el = document.createElement('div');
     el.className = 'zlabel';
-    el.textContent = `${z.name}\n${areaText(z.area)} m²`;
+    el.textContent = `${z.name}\n${areaText(z.area)}`;
     el.hidden = true;
     $('#marks').appendChild(el);
     zoneLabels.push({ id: z.id, el, at, on: list.filter((_, i) => d[i] <= near + 0.01) });
@@ -4273,11 +4354,11 @@ function sketchGap(f) {
 
 /** Modify: the line selected moved square to itself so that its distance to the parallel edge or line shown is the one typed. */
 function setSelGap(text) {
-  const f = zoneForm, v = numberOf(text);
+  const f = zoneForm, v = U.readLength(text);
   if (!f.sel) { zoneNote('Click a line to select it first.', null, true); return; }
   const g = sketchGap(f);
   if (!g) { zoneNote('No parallel edge or line beside it to measure from: drag it instead.', null, true); return; }
-  if (v == null || v < 0) { zoneNote('Type the distance in metres, as 2.5.', null, true); return; }
+  if (v == null || v < 0) { zoneNote(`Type the distance in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`, null, true); return; }
   const other = -g.d;   // where the parallel one is, along the stretch's left
   f.lines[f.sel.line] = moveStretch(f.lines[f.sel.line], f.sel.k, other - Math.sign(other) * v);
   sketchChanged();
@@ -4388,8 +4469,8 @@ const endSketchDrag = (ev) => {
 viewport.addEventListener('pointerup', endSketchDrag);
 viewport.addEventListener('pointercancel', endSketchDrag);
 
-/** Pick edge's offset as typed, in metres: null when nothing or no number is typed. */
-const offsetTyped = () => numberOf(zoneForm?.offsetText ?? '');
+/** Pick edge's offset as typed (in the length unit, or with its own), in metres: null when nothing or no length is typed. */
+const offsetTyped = () => U.readLength(zoneForm?.offsetText ?? '');
 
 /** The line Pick edge would add for pick at the offset typed: { points, closed }; null when there is none (no offset, or off the face). */
 function pickLine(f, pick) {
@@ -4406,7 +4487,7 @@ function pickEdge(pick) {
   const f = zoneForm;
   if (!pick?.on) { zoneNote('Click an edge of the face, or a line drawn.', null, true); return; }
   const d = offsetTyped();
-  if (!d) { zoneNote('Type the offset first, in metres (into the face).', null, true); $('#z-sk-len')?.focus(); return; }
+  if (!d) { zoneNote(`Type the offset first, in ${U.lengthWord()} (into the face).`, null, true); $('#z-sk-len')?.focus(); return; }
   const line = pickLine(f, pick);
   if (!line) { zoneNote('At that offset the line is off the face.', null, true); return; }
   f.lines.push(line);
@@ -4544,9 +4625,12 @@ function drawSketchGrid(f, step = null, around = null, reach = Infinity) {
   overlay.add(group);
   sketchGrid = { group, step, around };
   const label = $('#z-sk-step');
-  if (label) label.textContent = step ? `grid ${step} m` : '';
+  if (label) label.textContent = gridText(step);
   invalidate();
 }
+
+/** The grid's step as the sketch form says it: "grid 0.1 m", "grid 100 mm"; '' for none. */
+const gridText = (step) => (step ? `grid ${U.len(step, { trim: true, decimals: 6 })}` : '');
 
 /** The label by the pointer: the way's angle from the face's x and what it snaps to, a rectangle's size, what is typed. */
 function sketchTipText(f, p) {
@@ -4554,14 +4638,14 @@ function sketchTipText(f, p) {
   if (f.tool === 'edge') {
     if (!p?.on) return '';
     const d = offsetTyped();
-    return !d ? 'type the offset' : `offset ${metres(d)} m${pickLine(f, p) ? '' : ': off the face'}`;
+    return !d ? 'type the offset' : `offset ${U.len(d)}${pickLine(f, p) ? '' : ': off the face'}`;
   }
   const typed = $('#z-sk-len')?.value.trim() ?? '';
   const from = f.at.at(-1);
   let text = '';
   if (p && from && f.tool === 'rect') {
     const x = f.rectX, d = [p.q[0] - from[0], p.q[1] - from[1]];
-    text = `${metres(Math.abs(d[0] * x[0] + d[1] * x[1]))} × ${metres(Math.abs(-d[0] * x[1] + d[1] * x[0]))} m`;
+    text = `${U.lenN(Math.abs(d[0] * x[0] + d[1] * x[1]))} × ${U.len(Math.abs(-d[0] * x[1] + d[1] * x[0]))}`;
   } else if (p && from) {
     const dir = p.guide?.dir ?? [p.q[0] - from[0], p.q[1] - from[1]];
     if (Math.hypot(...dir) > 1e-9) {
@@ -4569,7 +4653,7 @@ function sketchTipText(f, p) {
       if (p.guide) text += `  ${p.guide.mark} ${{ edge: 'edge', line: 'line', axis: 'face' }[p.guide.kind]}`;
     }
   }
-  if (typed) text += `${text ? '\n' : ''}${typed}${f.tool === 'rect' ? '' : ' m'} ↵`;
+  if (typed) text += `${text ? '\n' : ''}${typed}${f.tool === 'rect' || /[a-z]$/i.test(typed) ? '' : ` ${U.unitOf('length')}`} ↵`;
   return text;
 }
 
@@ -4683,7 +4767,7 @@ function drawSketch() {
     const g = sketchGap(f);
     if (g) {
       lines([[g.at, g.to]], sketchMat('dashed', { ...orange, dashSize: size / 120, gapSize: size / 120 }));
-      f.dim = { at: [(g.at[0] + g.to[0]) / 2, (g.at[1] + g.to[1]) / 2], text: `${metres(Math.abs(g.d))} m`, d: Math.abs(g.d) };
+      f.dim = { at: [(g.at[0] + g.to[0]) / 2, (g.at[1] + g.to[1]) / 2], text: U.len(Math.abs(g.d)), d: Math.abs(g.d) };
     }
   }
   const dots = [...f.lines.flatMap((l) => l.points), ...f.at];
@@ -4708,10 +4792,11 @@ function renderSketchForm(form) {
   }
   const n = f.result.pieces.length, rect = f.tool === 'rect', edge = f.tool === 'edge', mod = f.tool === 'modify';
   const tool = (t, label) => `<button type="button" data-tool="${t}" aria-pressed="${f.tool === t}">${label}</button>`;
+  const w = U.lengthWord(), size = `${U.lenInput(3)} × ${U.lenInput(2)}`;
   form.innerHTML = (f.edit ? `<p class="note"><strong>Editing ${esc(f.edit)}</strong>: Finish cuts again; a zone whose piece stays mostly the same keeps its name, values and hidden parts. Esc leaves it as it was.</p>` : '') +
     `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}${tool('edge', 'Pick edge')}${tool('modify', 'Modify')}</div>` +
-    `<label>${rect ? 'Size' : edge ? 'Offset' : mod ? 'Distance' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? '3 × 2' : mod && f.dim ? metres(f.dim.d) : 'm'}"` +
-    ` aria-label="${rect ? 'The rectangle\'s size in metres, as 3 × 2' : edge ? 'The offset from the edge picked, in metres' : mod ? 'The selected line\'s distance to the parallel edge or line shown, in metres' : 'The next stretch\'s length in metres'}"${mod && !f.sel ? ' disabled' : ''}></label></div>` +
+    `<label>${rect ? 'Size' : edge ? 'Offset' : mod ? 'Distance' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? size : mod && f.dim ? U.lenN(f.dim.d) : U.unitOf('length')}"` +
+    ` aria-label="${rect ? `The rectangle's size in ${w}, as ${size}` : edge ? `The offset from the edge picked, in ${w}` : mod ? `The selected line's distance to the parallel edge or line shown, in ${w}` : `The next stretch's length in ${w}`}"${mod && !f.sel ? ' disabled' : ''}></label></div>` +
     `<p class="note">${rect
       ? 'Click a corner, then the one across; its sides run along the edge it starts on, else the face\'s axes. Or type its size (3 × 2), then Enter or click the way to go. '
       : edge
@@ -4720,7 +4805,7 @@ function renderSketchForm(form) {
           ? 'Click a line to select it: it shows its distance to the nearest parallel edge or line beside it. Type another and Enter, or drag the line, to move it square to itself; drag a point to move it; Delete removes the line selected. '
           : 'Click points; double-click or Enter ends a line, its first point again closes a shape. It snaps along or square to edges, lines and the face\'s axes (Shift: only those). Type a length, then Enter or click the way to go. '}` +
     'A line short of an edge is carried on to it (dashed). Backspace takes back a point; Esc drops the line, then the sketch. Ctrl+Z and Ctrl+Y step back and on.</p>' +
-    `<div class="ctl-row"><label><input type="checkbox" id="z-sk-grid"${f.snapGrid ? ' checked' : ''}> Snap to the grid</label> <span class="note" id="z-sk-step">${f.step ? `grid ${f.step} m` : ''}</span></div>` +
+    `<div class="ctl-row"><label><input type="checkbox" id="z-sk-grid"${f.snapGrid ? ' checked' : ''}> Snap to the grid</label> <span class="note" id="z-sk-step">${gridText(f.step)}</span></div>` +
     `<p class="note" id="z-sketch-n">${n > 1 ? `${n} pieces: each becomes a zone.` : 'Draw a line across the face, or a closed shape on it.'}</p>` +
     `<div class="ctl-row"><button type="button" class="ghost" data-za="finish"${n > 1 ? '' : ' disabled'}>Finish</button>` +
     '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
@@ -4771,9 +4856,10 @@ function placeTyped(p) {
   const text = field?.value.trim();
   if (!text) return false;
   const rect = f.tool === 'rect';
-  const n = distancesOf(text.replace(/[x×*]/gi, ' '));
+  const n = U.readLengths(text.replace(/[x×*]/gi, ' '));
   if (!n || n.some((x) => !(x > 0)) || n.length > (rect ? 2 : 1)) {
-    zoneNote(rect ? 'Type the rectangle\'s size in metres, as 3 × 2.' : 'Type the length in metres, as 2.5.', null, true);
+    const w = U.lengthWord();
+    zoneNote(rect ? `Type the rectangle's size in ${w}, as ${U.lenInput(3)} × ${U.lenInput(2)}.` : `Type the length in ${w}, as ${U.lenInput(2.5)}.`, null, true);
     return true;
   }
   const from = f.at.at(-1);
@@ -4963,12 +5049,6 @@ const sketchMode = {
   },
 };
 
-/** The distances typed: "12; 24,5 37" -> [12, 24.5, 37]; null when one is not a number. */
-function distancesOf(text) {
-  const parts = String(text).trim().split(/\s*;\s*|\s+/).filter(Boolean);
-  const out = parts.map((t) => Number(t.replace(',', '.')));
-  return out.length && out.every((x) => Number.isFinite(x)) ? out : null;
-}
 const numberOf = (text) => { const x = Number(String(text).trim().replace(',', '.')); return String(text).trim() && Number.isFinite(x) ? x : null; };
 
 function setupZones() {
@@ -5013,7 +5093,7 @@ function setupZones() {
   $('#z-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     if (zoneForm?.kind === 'heights') {
-      const from = numberOf($('#z-from').value), to = numberOf($('#z-to').value);
+      const from = U.readLength($('#z-from').value), to = U.readLength($('#z-to').value);
       if (from == null || to == null || from === to) { zoneNote('Type two different heights.', null, true); return; }
       addZones([{ kind: 'heights', from: sceneY(Math.min(from, to)), to: sceneY(Math.max(from, to)) }]);
       return;
@@ -5040,11 +5120,11 @@ function setupZones() {
       let specs;
       try {
         if (how === 'at') {
-          const at = distancesOf($('#z-at').value);
-          if (!at) { zoneNote('Type the distances from the start in metres, as 12; 24.5; 37.', null, true); return; }
+          const at = U.readLengths($('#z-at').value);
+          if (!at) { zoneNote(`Type the distances from the start in ${U.lengthWord()}, as ${[12, 24.5, 37].map(U.lenInput).join('; ')}.`, null, true); return; }
           specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { at });
         } else {
-          specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { every: numberOf($('#z-every').value) });
+          specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { every: U.readLength($('#z-every').value) });
         }
       } catch (err) { zoneNote(`${err.message}.`, null, true); return; }
       if (specs.length > 200) { zoneNote(`That makes ${specs.length} zones: cut less often.`, null, true); return; }
@@ -5158,10 +5238,10 @@ let moveOpen = null;     // the file whose move row is open
 let moving = null;
 
 const fileOf = (key) => models.find((r) => r.key === key);
-const fmtMove = (v) => v.map((x) => (x >= 0 ? '+' : '−') + metres(Math.abs(x))).join(' / ');
+const fmtMove = (v) => `${v.map((x) => (x >= 0 ? '+' : '−') + U.lenN(Math.abs(x))).join(' / ')} ${U.unitOf('length')}`;
 const fmtDeg = (d) => `${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(3)}°`;
 const isMoved = (r) => r.move.some((v) => v !== 0) || !!r.rotate;
-const placedText = (r) => [r.move.some((v) => v !== 0) ? `moved ${fmtMove(r.move)} m` : '', r.rotate ? `rotated ${fmtDeg(r.rotate)}` : '']
+const placedText = (r) => [r.move.some((v) => v !== 0) ? `moved ${fmtMove(r.move)}` : '', r.rotate ? `rotated ${fmtDeg(r.rotate)}` : '']
   .filter(Boolean).join(', ');
 
 function renderFiles() {
@@ -5178,7 +5258,7 @@ function renderFiles() {
     const moved = isMoved(r) ? ` · ${placedText(r)}` : '';
     const axes = r.placedBy === 'survey' ? ['East', 'North', 'Height'] : ['X', 'Y', 'Z'];
     const row = moveOpen === r.key ? `<div class="fl-move">${axes.map((a, k) =>
-      `<label>${a} (m)<input class="field" type="number" step="0.001" data-axis="${k}" value="${r.move[k]}"></label>`).join('')}
+      `<label>${a} (${U.unitOf('length')})<input class="field" type="number" step="${10 ** -U.units.length.decimals}" data-axis="${k}" value="${+U.inUnit('length', r.move[k]).toPrecision(12)}"></label>`).join('')}
       <label title="Anticlockwise seen from above, about the file's centre">Rotate (°)<input class="field" type="number" step="0.01" data-rotate value="${r.rotate}"></label>
       <div class="ctl-row">
         <button type="button" class="ghost" data-a="apply" title="Move and rotate it by the numbers above">Apply</button>
@@ -5330,7 +5410,7 @@ function pickMoveClick(ev) {
   const p = picks.map((a) => frames.moveCoords(a.local, rec));  if (pairs === 1) {
     const delta = p[1].map((v, k) => v - p[0][k]);
     setMove(rec, rec.move.map((v, k) => v + delta[k]));
-    endPickMove(`Moved “${rec.name}” by ${fmtMove(delta)} m.`);
+    endPickMove(`Moved “${rec.name}” by ${fmtMove(delta)}.`);
     return;
   }
   // the file's points are where it is now: rotation about its centre (its pivot) first
@@ -5342,7 +5422,7 @@ function pickMoveClick(ev) {
   }
   const turnBy = normDeg(next.deg - rec.rotate);
   setMove(rec, next.move, next.deg, pivot);
-  endPickMove(`Moved and rotated “${rec.name}” by ${fmtDeg(turnBy)}. The second points are ${metres(next.miss)} m apart` +
+  endPickMove(`Moved and rotated “${rec.name}” by ${fmtDeg(turnBy)}. The second points are ${U.len(next.miss)} apart` +
     (next.miss > 0.01 ? ': check the points (two different lengths?).' : '.'));
 }
 
@@ -5834,7 +5914,7 @@ function setupFiles() {
       renderFiles();
     } else if (a === 'apply') {
       const row = b.closest('.fl-move');
-      const v = [...row.querySelectorAll('input[data-axis]')].map((x) => Number(x.value) || 0);
+      const v = [...row.querySelectorAll('input[data-axis]')].map((x) => U.fromUnit('length', Number(x.value) || 0));
       setMove(rec, v, Number(row.querySelector('input[data-rotate]').value) || 0);
     } else if (a === 'reset') {
       setMove(rec, [0, 0, 0], 0);

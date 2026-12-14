@@ -78,7 +78,7 @@ export function splitAlong(a, b, { every = null, at = null } = {}) {
   let cuts;
   if (at) cuts = [...new Set(at.filter((x) => finite(x) && x > 0))].sort((p, q) => p - q);
   else {
-    if (!(every > 0)) throw new Error('Cut every how many metres?');
+    if (!(every > 0)) throw new Error('Cut every how far?');
     cuts = [];
     for (let k = 1; k * every < length - 1e-9 && cuts.length < 1000; k++) cuts.push(k * every);
   }

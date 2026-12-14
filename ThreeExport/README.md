@@ -35,7 +35,7 @@ Colours come from the materials, not from view overrides.
 | **Tree** (in Files) | each file down to its elements: an IFC by its spatial structure (project, site, building, storey) then IFC class; an export by level (lowest first) then category. Ticks hide by hand (**Undo**, **Show all**); each row can **Isolate** or **Zoom to**; clicking an element in the model opens its branch; arrow keys move, open and close |
 | Click / tap | inspect an element: parameters, materials, **Copy** ID, **Zoom to**. <kbd>Ctrl</kbd>+click (on the model, in the filter's list or the model tree) adds an element or, when it is selected already, takes it out; <kbd>Shift</kbd>+click takes one out; Hide, Isolate, Cut, their keys and <kbd>F</kbd> then act on all of them, and a view keeps them. The details then list them with their total volume: click a name for its properties, × takes it out, **Copy IDs** copies their IDs for Revit's *Select by ID* (elements of linked models and IFC files are left out). On phones the details come up from the bottom: close them with ×, a swipe down on their top edge, or the phone's Back button |
 | ⌄ next to the title | folds the model information away (folded at first on phones). Folded, a long title (several files) is cut off on one line, whole on hover; opened, it shows whole |
-| Grid (by **Fit model**) | shows or hides the grid; a view and Save file keep it |
+| ⚙ **Settings** (by **Fit model**) | open under the title: **Show the grid** (a view and Save file keep it); the **Theme**: Auto (as the system is set), Light or Dark; **Units**: length in m, cm, mm or km, area in m², cm² or mm², volume in m³, dm³ or cm³, weight in kg, g or t, each with its decimals (a unit chosen starts with the same step: 3 decimals of a metre, 0 of a millimetre). The units are for what the viewer measures and works out (Measure, cuts, file moves, the title card's size, element volumes, the Zones' heights, lines, areas and totals, the sketch) and for lengths typed (in the unit chosen, or with their own: `2500 mm`, `2.5 m`); Quantities adds up a column of lengths, areas, volumes or weights in them once that kind is changed from its default (until then each column stays in the unit the file writes it). Point coordinates stay in metres, stations as `1+260`, and parameter values as the file writes them. The theme and the units are kept in this browser for every PB Viewer page; **Metric defaults** goes back to m, m², m³ and kg |
 | Drag / right-drag / scroll | orbit / pan / zoom; double-click or **Fit model** fits the view |
 | <kbd>F</kbd> / <kbd>Esc</kbd> | fit the selection / clear it |
 | **Hide / Isolate** | the bar at the clicked element (in the inspect sheet on phones). ▼ offers this element, same type, family, category or level, and with several files **Same file**. **Undo** and **Show all** appear under the tools |
@@ -95,7 +95,8 @@ a frame, with rebar from 579 to 43 ms.
 `viewer/bench.mjs <file.html>` measures a file; `viewer/repack.mjs <old.html> <new.html>`
 puts the model of an older export into the current viewer, with its saved views.
 
-Measurements are in metres, between the points as built: measuring an exploded model gives
+Measurements are in the length unit of Settings (metres at first; a position always in metres),
+between the points as built: measuring an exploded model gives
 the same numbers as before exploding. Positions use the project's shared (survey) coordinates when it has
 them, as in Revit's survey point; ΔX ΔY ΔZ of a distance are along the project axes. Picking and measuring skip hidden,
 ghosted and cut-away parts.
@@ -335,6 +336,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   with the Zones (Ctrl+Z). Edit sketch: the line drawn and the slab kept with the Zones, a
   Zone renamed and a Part hidden, the line on the face again in Modify, Esc leaving it, then
   moved 3 m from the edge and Finish keeping both Zones, the name and the hidden Part; Ctrl+Z.
+  Settings in millimetres: + Heights from 98500 to 116000, 100000 and `105 m` typed giving the
+  same Zone as 100 and 105 in metres, the list in each; a sketch's grid of 1,000 mm, 2500 typed
+  putting the point 2.5 m on, a wrong length noted in millimetres.
 - `viewer/test/ownfile.test.mjs`: own parameters as an Excel file (`src/ownfile.js`): the sheet
   of definitions, and the values of the elements in the scene when asked; read back, or typed by
   hand (columns in any order, kinds in words, a list with ";", a format as an example, a wrong
@@ -367,8 +371,15 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   the scene, and a file's share taken when it goes and given back when it comes back.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
-  and their errors; a cut Element's Parts a row each), CSV for comma and point regions, and the
-  .xlsx zip (CRCs, parts, cells).
+  and their errors; a cut Element's Parts a row each; columns in the units of Settings: dm³ and
+  m² with 1 decimal, mm in cm, a formula as written, the defaults as without Settings), CSV for
+  comma and point regions, and the .xlsx zip (CRCs, parts, cells).
+- `viewer/test/units.test.mjs`: the units of Settings (`src/units.js`): the defaults as before
+  (metres with 3 decimals, m² with 2, m³ with zeros dropped), mm, cm, km, cm², dm³, t and g with
+  the decimals each starts with, a field's value and a rough size, units and decimals not
+  offered, kept in and taken back from the browser (nothing kept, a broken or blocked store),
+  lengths typed (a decimal comma, their own unit, several with ";" or spaces), and a
+  parameter's number in SI by the unit of its text.
 - `viewer/test/viewer.test.mjs` (Playwright, headless Chromium, `file://`): loading, picking,
   explode and exact Reset, every operator, Isolate/Ghost/Hide, search, facets, the list,
   Copy IDs, Download .glb, hide/isolate from the bar and the keys, property row actions
@@ -383,8 +394,10 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   totals, the filter, columns, grouping, sorting, rows that isolate or hide, formulas, the
   Excel and CSV downloads, remembered setup, resizing), the layout on desktop and phone (icons,
   folding model information, closing the details sheet with ×, a swipe and Back, a page opening
-  on a phone with the Views card and a selection), the grid's button (a view and Save keeping
-  it), drawing only
+  on a phone with the Views card and a selection), Settings (Show the grid: a view and Save
+  keeping it; the units: millimetres in the title card, dm³ in the details and Quantities' total
+  1000 times the m³ one, the areas at their default as written; Dark kept after a reload with
+  the units; Auto; Metric defaults), drawing only
   on changes, views (saved, shown again, Whole model, Update, Delete) and Save file (the copy
   opens as it was left with its views, saving that copy again keeps them, the .glb inside is
   byte for byte the same), the batches following selection / hide / ghost (a Ghost plain grey whatever its colour),

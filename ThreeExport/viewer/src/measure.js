@@ -6,10 +6,14 @@ import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { metres } from './geom.js';
+import * as U from './units.js';
 import { drawnPoint } from './frames.js';
 
 export const AXIS_COLOURS = { X: '#e34948', Y: '#008300', Z: '#2a78d6' };
 const DISTANCE_COLOUR = '#eb6834';
+
+/** A coordinate: always metres (units.js), said so when lengths are shown in another unit. */
+const coord = (v) => `${metres(v)}${U.unitOf('length') === 'm' ? '' : ' m'}`;
 
 /** Where an anchor is drawn now (with the explode offset). */
 export const drawnAt = (a) => drawnPoint(a.e, a.local);
@@ -95,7 +99,7 @@ export class Measure {
       kind: 'distance', anchors: [a, b], d, delta: [rb[0] - ra[0], rb[1] - ra[1], rb[2] - ra[2]],
       lines: [this.line(DISTANCE_COLOUR, a, b)],
       marks: [this.dot(a, DISTANCE_COLOUR), this.dot(b, DISTANCE_COLOUR),
-        { el: this.el('mlabel', `${metres(d)} m`, DISTANCE_COLOUR), at: () => drawnAt(a).lerp(drawnAt(b), 0.5) }],
+        { el: this.el('mlabel', U.len(d), DISTANCE_COLOUR), at: () => drawnAt(a).lerp(drawnAt(b), 0.5), text: () => U.len(d) }],
     };
     return this.add(item);
   }
@@ -103,12 +107,12 @@ export class Measure {
   /** Position: survey coordinates (East, North, elevation) when the model has them, else Revit's. */
   addPoint(a) {
     const r = this.revit(a), sh = this.shared(r);
-    const text = sh
-      ? `E ${metres(sh[0])}\nN ${metres(sh[1])}\nZ ${metres(sh[2])}`
-      : `X ${metres(r[0])}\nY ${metres(r[1])}\nZ ${metres(r[2])}`;
+    const text = () => (sh
+      ? `E ${coord(sh[0])}\nN ${coord(sh[1])}\nZ ${coord(sh[2])}`
+      : `X ${coord(r[0])}\nY ${coord(r[1])}\nZ ${coord(r[2])}`);
     const item = {
       kind: 'point', anchors: [a], at: r, shared: sh, lines: [],
-      marks: [this.dot(a, '#1b222c'), { el: this.el('mlabel mpos', text), at: () => drawnAt(a), above: true }],
+      marks: [this.dot(a, '#1b222c'), { el: this.el('mlabel mpos', text()), at: () => drawnAt(a), above: true, text }],
     };
     return this.add(item);
   }
@@ -129,7 +133,8 @@ export class Measure {
       }
       // where the label goes: b.at = [from, to, t] (default: the middle of the line)
       const [la, lb, t] = b.at ?? [b.from, b.to, 0.5];
-      marks.push({ el: this.el('mlabel', `${b.label} ${metres(b.d)}`, b.colour), at: () => drawnAt(la).lerp(drawnAt(lb), t) });
+      const label = () => `${b.label} ${U.lenN(b.d)}`;
+      marks.push({ el: this.el('mlabel', label(), b.colour), at: () => drawnAt(la).lerp(drawnAt(lb), t), text: label });
     }
     // beams kept as given: a saved view writes them down again
     return this.add({ kind: 'laser', anchors: [origin, ...ends], origin: this.revit(origin), info, beams, lines, marks });
@@ -143,25 +148,30 @@ export class Measure {
 
   clear() { for (const item of [...this.items]) this.remove(item); }
 
+  /** The units changed (units.js): the labels written again. */
+  relabel() {
+    for (const item of this.items) for (const m of item.marks) if (m.text) m.el.textContent = m.text();
+  }
+
   /** One line of text for the list. */
   describe(item) {
     if (item.kind === 'distance') {
-      const [dx, dy, dz] = item.delta.map((v) => metres(Math.abs(v)));
-      return { title: `${metres(item.d)} m`, detail: `ΔX ${dx} · ΔY ${dy} · ΔZ ${dz}` };
+      const [dx, dy, dz] = item.delta.map((v) => U.lenN(Math.abs(v)));
+      return { title: U.len(item.d), detail: `ΔX ${dx} · ΔY ${dy} · ΔZ ${dz}` };
     }
     if (item.kind === 'point') {
       if (item.shared) {
-        const [e, n, z] = item.shared.map((v) => metres(v));
+        const [e, n, z] = item.shared.map(coord);
         return { title: 'Position (survey)', detail: `E ${e} · N ${n} · Z ${z}` };
       }
-      const [x, y, z] = item.at.map((v) => metres(v));
+      const [x, y, z] = item.at.map(coord);
       return { title: 'Position', detail: `X ${x} · Y ${y} · Z ${z}` };
     }
-    const m = (v) => (v == null ? '—' : metres(v));
+    const m = (v) => (v == null ? '—' : U.lenN(v));
     const { along, thickness, clear } = item.info;
     return {
       title: 'Laser',
-      detail: `${along.map((x) => `${x.name} ${m(x.span)}`).join(' · ')} · thickness ${m(thickness)} · clear ${m(clear)} m`,
+      detail: `${along.map((x) => `${x.name} ${m(x.span)}`).join(' · ')} · thickness ${m(thickness)} · clear ${m(clear)} ${U.unitOf('length')}`,
     };
   }
 
@@ -200,7 +210,7 @@ export class Measure {
       this.rubber.userData.ends = [first, anchor];
       this.rubber.userData.mid = () => drawnAt(first).lerp(drawnAt(anchor), 0.5);
       this.placeLine(this.rubber);
-      this.rubberLabel.textContent = `${metres(realAt(first).distanceTo(realAt(anchor)))} m`;
+      this.rubberLabel.textContent = U.len(realAt(first).distanceTo(realAt(anchor)));
     } else if (this.rubber) {
       this.overlay.remove(this.rubber);
       this.rubber.geometry.dispose();

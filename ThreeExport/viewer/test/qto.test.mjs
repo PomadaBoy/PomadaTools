@@ -167,3 +167,30 @@ test("xlsx: a valid zip of the workbook parts; numbers stay numbers with the col
   assert.match(files['xl/workbook.xml'], /<sheet name="Quantities" sheetId="1" r:id="rId1"\/>/);
   for (const [name, text] of Object.entries(files)) assert.ok(!/[\x00-\x08\x0B\x0C\x0E-\x1F]/.test(text), `${name}: no control characters`);
 });
+
+test('Settings > Units: a column of lengths, areas, volumes or weights added up in the unit chosen; at a kind\'s default as written', async () => {
+  const U = await import('../src/units.js');
+  const spec = { groupBy: ['Category'], columns: [{ name: 'Volume' }, { name: 'Area' }, { name: 'Volume (m³)' }, { name: 'Comments' }, { name: '[Volume] * 2', formula: '[Volume] * 2' }] };
+  U.resetUnits();
+  const before = buildQto(ds, spec, { convert: U.columnIn });
+  assert.deepEqual(before.head.map((h) => h.label), ['Category', 'Count', 'Volume (m³)', 'Area (m²)', 'Volume (m³)', 'Comments', '[Volume] * 2']);
+  assert.deepEqual(rowsOf(before), rowsOf(buildQto(ds, spec)), 'at the defaults: as without Settings');
+  U.setUnit('volume', 'dm³');
+  U.setUnit('area', 'm²', 1);
+  const t = buildQto(ds, spec, { convert: U.columnIn });
+  assert.deepEqual(t.head.map((h) => h.label), ['Category', 'Count', 'Volume (dm³)', 'Area (m²)', 'Volume (dm³)', 'Comments', '[Volume] * 2']);
+  assert.deepEqual(t.head.slice(2, 5).map((h) => [h.unit, h.places]), [['dm³', 0], ['m²', 1], ['dm³', 0]]);
+  const total = t.rows.at(-1).cells;
+  assert.equal(total[1], 5);
+  assert.ok(Math.abs(total[2] - 16730) < 1e-9, `Volume ${total[2]}`);
+  assert.ok(Math.abs(total[3] - 184.02) < 1e-9, 'm² with 1 decimal: the same numbers');
+  assert.ok(Math.abs(total[4] - 16730) < 1e-9, 'the volume field too');
+  assert.ok(Math.abs(total[6] - 16.73 * 2) < 1e-9, 'a formula stays in what its parameters are written in');
+  assert.equal(cellText(total[2], t.head[2], 'en'), '16,730');
+  // lengths written in mm, chosen in cm
+  U.setUnit('length', 'cm');
+  const w = buildQto([{ id: 9, category: 'Walls', params: { Width: '300 mm' }, paramNumbers: { Width: 300 } }], { groupBy: [], columns: [{ name: 'Width' }] }, { convert: U.columnIn });
+  assert.equal(w.head.at(-1).label, 'Width (cm)');
+  assert.ok(Math.abs(w.rows.at(-1).cells.at(-1) - 30) < 1e-9);
+  U.resetUnits();
+});

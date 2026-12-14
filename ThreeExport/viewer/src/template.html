@@ -90,14 +90,19 @@
   #head.collapsed h1 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   /* opened: the whole title, wrapped; a very long one scrolls */
   #head:not(.collapsed) h1 { max-height: 30vh; overflow-y: auto; overflow-wrap: anywhere; }
-  /* the grid's button by Fit model: lit while the grid shows */
-  #grid-toggle {
+  /* the Settings button by Fit model: lit while Settings are open under the title */
+  #settings-toggle {
     flex: none; width: 30px; height: 26px; margin-right: -6px; padding: 0; display: grid; place-items: center;
     border: 1px solid var(--line); border-radius: 6px; background: var(--card); color: var(--muted);
   }
-  #grid-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
-  #grid-toggle:hover { border-color: var(--accent); color: var(--accent); }
-  #grid-toggle[aria-pressed="true"] { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+  #settings-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+  #settings-toggle:hover { border-color: var(--accent); color: var(--accent); }
+  #settings-toggle[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+  #settings { display: grid; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12.5px; }
+  #settings h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; font-weight: 600; }
+  #settings .set-row { display: flex; align-items: center; gap: 10px; }
+  #set-units { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px 8px; align-items: center; }
+  #settings .note { max-width: 46ch; }
   /* the chevron that folds the model information away */
   .disclose {
     border: 0; background: none; padding: 0; width: 26px; height: 26px; margin: 0 -6px 0 -8px; flex: none;
@@ -775,12 +780,23 @@
   <div class="row">
     <button id="head-toggle" class="disclose" type="button" aria-expanded="true" aria-controls="head-more" title="Show or hide the model information" data-icon="chevron"><span class="sr">Model information</span></button>
     <h1 id="doc-title">__TITLE__</h1>
-    <button id="grid-toggle" type="button" aria-pressed="true" data-icon="grid" title="Show or hide the grid"><span class="sr">Grid</span></button>
+    <button id="settings-toggle" type="button" aria-expanded="false" aria-controls="settings" data-icon="settings" title="Settings: the grid, the theme and the units"><span class="sr">Settings</span></button>
     <button id="fit" class="ghost" type="button" data-icon="fit" title="Fit the whole model in view (double-click)">Fit model</button>
   </div>
   <div id="head-more">
     <p id="doc-meta"></p>
     <p id="doc-cats"></p>
+  </div>
+  <div id="settings" role="group" aria-label="Settings" hidden>
+    <h3>Settings</h3>
+    <label class="set-row"><input type="checkbox" id="set-grid" checked> Show the grid</label>
+    <div class="set-row"><span>Theme</span><div id="set-theme" class="seg" role="group" aria-label="Theme">
+      <button type="button" data-t="auto" aria-pressed="true" title="As the system is set">Auto</button><button type="button" data-t="light" aria-pressed="false">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button>
+    </div></div>
+    <h3>Units</h3>
+    <div id="set-units"></div>
+    <p class="note">For what the viewer measures and works out, and the lengths you type. Point coordinates stay in metres, stations as 1+260, and parameter values as the file writes them. Kept in this browser, for every PB Viewer page.</p>
+    <div class="set-row"><button id="set-reset" type="button" class="ghost">Metric defaults: m, m², m³, kg</button></div>
   </div>
 </div>
 <div id="hint" class="card">
