@@ -206,3 +206,34 @@ test('a sketch drawn again (Edit Sketch): a piece mostly where a Zone was keeps 
   assert.equal(one({ lines: [{ points: [[0, 0]] }, { points: 'x' }] }).on, undefined);
   assert.deepEqual(one({ lines: [{ points: [[0, 0], [1, 'y']] }, { points: [[0, 0], [1, 1]], closed: true }] }).lines, [{ points: [[0, 0], [1, 1]], closed: false }], 'a damaged line left out, two points not closed');
 });
+
+test('zoneTotals: what each Zone holds added up, each number in SI by the unit of its text; Volume the exporter\'s; mixed kinds left out', async () => {
+  const { zoneTotals, VOLUME_TOTAL } = await import('../src/zones.js');
+  const d = (vol, params) => ({
+    volume_m3: vol,
+    params: Object.fromEntries(Object.entries(params).map(([k, [text]]) => [k, text])),
+    paramNumbers: Object.fromEntries(Object.entries(params).map(([k, [, n]]) => [k, n])),
+  });
+  const items = [
+    { zone: 'z1', d: d(2, { Volume: ['2.00 m³', 2], Area: ['10.00 m²', 10], Length: ['4000 mm', 4000], Mass: ['1.5 t', 1.5], Width: ['300 mm', 300], Mark: ['A1', NaN] }) },
+    { zone: 'z1', d: d(1.5, { Area: ['500000 cm²', 500000], Length: ['2 m', 2], Mass: ['500 kg', 500] }) },
+    { zone: 'z2', d: d(null, { Area: ['3 m²', 3], Perimeter: ['12 m', 12], 'Run length': ['1 m²', 1] }) },
+    { zone: 'z2', d: d(0.25, { 'Run length': ['2 m', 2] }) },
+    { zone: null, d: d(9, { Area: ['99 m²', 99] }) },
+  ];
+  const t = zoneTotals(items);
+  assert.deepEqual([...t.keys()], ['z1', 'z2'], 'nothing for what is in no Zone');
+  const z1 = t.get('z1'), z2 = t.get('z2');
+  assert.equal(z1.n, 2);
+  const si = (z, k) => z.sums.get(k) && [z.sums.get(k).kind, Number(z.sums.get(k).si.toPrecision(12))];
+  assert.deepEqual(si(z1, VOLUME_TOTAL), ['volume', 3.5], 'the exporter\'s volumes; the parameter Volume (the same again) not added to them');
+  assert.deepEqual(si(z1, 'Area'), ['area', 60]);
+  assert.deepEqual(si(z1, 'Length'), ['length', 6], 'mm and m added up in metres');
+  assert.deepEqual(si(z1, 'Mass'), ['weight', 2000]);
+  assert.equal(z1.sums.get('Width'), undefined, 'a width does not add up');
+  assert.equal(z1.sums.get(VOLUME_TOTAL).n, 2);
+  assert.equal(z1.sums.get('Mark'), undefined);
+  assert.deepEqual(si(z2, VOLUME_TOTAL), ['volume', 0.25], 'only those that have a volume');
+  assert.deepEqual(si(z2, 'Perimeter'), ['length', 12]);
+  assert.equal(z2.sums.get('Run length'), undefined, 'm² on one, m on another: left out');
+});

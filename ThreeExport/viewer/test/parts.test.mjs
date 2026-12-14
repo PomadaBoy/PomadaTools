@@ -1395,3 +1395,49 @@ test('Settings > Units in millimetres: + Heights, a sketch\'s length typed and t
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+test('each Zone\'s totals in its row: Volume and Area at first, in the units of Settings; Totals picks them; Quantities by zone gives the same', async () => {
+  const { page, errors } = await open();
+  await addHeights(page, 100, 105);
+  const row = () => page.textContent('#z-list li .z-tot');
+  const num = (t, re) => Number(t.match(re)[1].replace(/,/g, ''));
+  const t0 = await row();
+  assert.match(t0, /^Volume [\d,.]+ m³ · Area [\d,.]+ m²$/);
+  const picks = () => page.$$eval('#z-totals-pick input', (l) => l.map((x) => [x.value, x.checked]));
+  const names = await picks();
+  assert.deepEqual(names.slice(0, 1), [['Volume', true]], 'the exporter\'s volume first');
+  assert.ok(names.some(([n, on]) => n === 'Area' && on));
+  assert.equal(await page.textContent('#z-totals-what'), 'Volume, Area');
+
+  // Quantities by zone: grouped by Zone, a column for each total, the same numbers
+  await page.click('#z-qto');
+  let q = await qto(page);
+  assert.equal(q.open, true);
+  assert.deepEqual(q.spec.groupBy, ['Zone']);
+  assert.deepEqual(q.spec.columns.map((c) => c.name), ['Volume (m³)', 'Area']);
+  const z1 = q.rows.find((r) => r.cells[0] === 'Zone 1');
+  const vol = z1.cells[q.head.indexOf('Volume (m³)')], area = z1.cells[q.head.indexOf('Area (m²)')];
+  assert.ok(Math.abs(num(t0, /^Volume ([\d,.]+) m³/) - vol) <= 0.0005 + 1e-9, `${t0} vs ${vol} m³`);
+  assert.ok(Math.abs(num(t0, /Area ([\d,.]+) m²$/) - area) <= 0.005 + 1e-9, `${t0} vs ${area} m²`);
+
+  // in dm³ and cm²: the row, and the table's columns
+  await page.click('#settings-toggle');
+  await page.selectOption('#set-units select[data-kind="volume"][data-what="unit"]', 'dm³');
+  await page.selectOption('#set-units select[data-kind="area"][data-what="unit"]', 'cm²');
+  await page.click('#settings-toggle');
+  const t1 = await row();
+  assert.ok(Math.abs(num(t1, /^Volume ([\d,]+) dm³/) - vol * 1000) <= 0.5 + 1e-6, `${t1} vs ${vol} m³`);
+  assert.ok(Math.abs(num(t1, /Area ([\d,]+) cm²$/) - area * 10000) <= 0.5 + 1e-6, `${t1} vs ${area} m²`);
+  q = await qto(page);
+  assert.ok(q.head.includes('Volume (dm³)') && q.head.includes('Area (cm²)'), q.head.join(', '));
+
+  // Totals: Volume unticked leaves the Area; kept for the next page in this browser
+  await page.click('#z-totals summary');
+  await page.uncheck('#z-totals-pick input[value="Volume"]');
+  assert.match(await row(), /^Area [\d,]+ cm²$/);
+  assert.equal(await page.textContent('#z-totals-what'), 'Area');
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('rte-zone-totals'))), ['Area']);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+

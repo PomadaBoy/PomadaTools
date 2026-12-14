@@ -635,6 +635,13 @@
   #z-list .z-acts .z-values { margin-right: 4px; font-size: 12px; }
   #panel .z-panel-what { margin: 2px 0 10px; }
   #z-list .z-what { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 12px; padding-left: 6px; color: var(--muted); font-size: 11.5px; }
+  #z-list .z-tot { color: var(--ink); font-variant-numeric: tabular-nums; }
+  #z-totals-row { justify-content: space-between; align-items: start; }
+  #z-totals { margin: 0; border: 0; padding: 0; }
+  #z-totals summary { color: var(--muted); font-weight: 400; padding: 0; }
+  #z-totals-what { color: var(--ink); }
+  #z-totals-pick { display: grid; gap: 2px; padding: 4px 0 2px 14px; max-height: 30vh; overflow-y: auto; }
+  #z-totals-pick label { display: flex; gap: 6px; align-items: center; }
   #zones .z-add { flex-wrap: wrap; }
   .z-form { display: grid; gap: 6px; font-size: 12.5px; }
   .z-form .ctl-row { flex-wrap: wrap; gap: 6px; align-items: center; }
@@ -866,6 +873,10 @@
         <button type="button" data-show="both" aria-pressed="false" title="The parts and the elements">Show Both</button>
       </div>
       <div id="z-labels-row" class="ctl-row" hidden><label title="Each sketched zone's name and area, on the face it was drawn on"><input type="checkbox" id="z-labels" checked> Labels on the faces</label></div>
+      <div id="z-totals-row" class="ctl-row" hidden>
+        <details id="z-totals"><summary title="Which totals each zone shows: what is in it added up, in the units of Settings">Totals: <span id="z-totals-what"></span></summary><div id="z-totals-pick" role="group" aria-label="Totals each zone shows"></div></details>
+        <button id="z-qto" class="link" type="button" title="The Quantities table grouped by zone, with these totals (and its Excel export)">Quantities by zone</button>
+      </div>
       <ol id="z-list" aria-label="Zones: the first wins where they overlap" hidden></ol>
       <div class="ctl-row z-add">
         <button id="z-box" class="ghost" type="button" title="A zone the size of the Box cut (make one first: select elements, then Cut, then Box cut)">+ Box</button>

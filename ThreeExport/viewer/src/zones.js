@@ -22,6 +22,7 @@
 import { ON_PLANE } from './split.js';
 import { prismCells, prismWalls, pieceArea, pieceOverlap } from './sketch.js';
 import { bandOutline } from './stations.js';
+import { toSI } from './units.js';
 
 export const SHOW_MODES = ['parts', 'original', 'both'];
 export const SHOW_LABELS = { parts: 'Show Parts', original: 'Show Original', both: 'Show Both' };
@@ -391,6 +392,44 @@ function sharedText(text, v, x) {
   while (k < t.decimals + 3 && Math.abs(Number(x.toFixed(k)) - x) > 0.005 * Math.abs(x)) k++;
   const s = x.toFixed(k);
   return `${t.comma ? s.replace('.', ',') : s}${t.unit ? ` ${t.unit}` : ''}`;
+}
+
+/** The built-in total every Zone shows first: the exporter's volume of what is in it (m³). */
+export const VOLUME_TOTAL = 'Volume';
+
+/**
+ * What each Zone holds, added up: its Parts and the Elements wholly in it. items: [{ zone (its
+ * id), d (the Part's or the Element's data) }]. Returns Map zone id -> { n, sums }, sums: name ->
+ * { kind, si, n }: 'Volume' the exporter's volume (m³), then each number that adds up over Parts
+ * (a volume, an area, a mass, a length such as Length or Perimeter; see adds) in SI by the unit
+ * its text is written in (units.js toSI). A parameter named Volume is the exporter's volume
+ * again and is left out; one whose items are of different kinds (m² here, m there) too.
+ */
+export function zoneTotals(items) {
+  const out = new Map();
+  const odd = new Set();
+  for (const { zone, d } of items) {
+    if (!zone) continue;
+    let z = out.get(zone);
+    if (!z) out.set(zone, (z = { n: 0, sums: new Map() }));
+    z.n++;
+    const put = (name, kind, si) => {
+      const t = z.sums.get(name);
+      if (!t) z.sums.set(name, { kind, si, n: 1 });
+      else if (t.kind !== kind) odd.add(name);
+      else { t.si += si; t.n++; }
+    };
+    if (finite(d.volume_m3) && d.volume_m3 > 0) put(VOLUME_TOTAL, 'volume', d.volume_m3);
+    for (const [name, v] of Object.entries(d.paramNumbers ?? {})) {
+      if (name.toLowerCase() === 'volume' || !finite(v)) continue;
+      const text = d.params?.[name];
+      if (!adds(name, text)) continue;
+      const si = toSI(v, splitText(text, v).unit);
+      if (si) put(name, si.kind, si.si);
+    }
+  }
+  for (const z of out.values()) for (const name of odd) z.sums.delete(name);
+  return out;
 }
 
 /** A Part with no Zone (the rest of a cut Element), where a Part is named by its Zone. */

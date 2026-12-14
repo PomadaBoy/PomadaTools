@@ -29,7 +29,7 @@ import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
-import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE } from './zones.js';
+import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME_TOTAL } from './zones.js';
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid } from './partscene.js';
 import {
@@ -3968,14 +3968,57 @@ function zoneWhat(z) {
   return `Along a line, ${at(z.from, 'its start')} to ${at(z.to, 'its end')}`;
 }
 
+// ---------- each Zone's totals (zones.js zoneTotals), the ones picked kept in this browser ----------
+const TOTALS_KEY = 'rte-zone-totals';
+let totalsPicked = (() => {
+  try { const v = JSON.parse(localStorage.getItem(TOTALS_KEY) ?? 'null'); if (Array.isArray(v)) return v.map(String); } catch { /* none kept */ }
+  return [VOLUME_TOTAL, 'Area'];
+})();
+const TOTAL_FORMAT = { length: U.len, area: U.area, volume: U.volume, weight: U.weight };
+
+/** What the Zones hold, added up: zone id -> { n, sums }, and the names any of them has (Volume first). */
+function totalsNow() {
+  const items = [];
+  for (const p of parts.byKey.values()) if (p.zone) items.push({ zone: p.zone, d: p.d });
+  for (const e of elements) if (e.zone) items.push({ zone: e.zone, d: e.d });
+  const byZone = zoneTotals(items);
+  const names = new Set();
+  for (const z of byZone.values()) for (const k of z.sums.keys()) names.add(k);
+  return { byZone, names: [...names].sort((a, b) => (b === VOLUME_TOTAL) - (a === VOLUME_TOTAL) || a.localeCompare(b)) };
+}
+
+/** The Totals row: a box for each name any Zone has; Quantities by zone. */
+function renderTotalsPick(names) {
+  $('#z-totals-row').hidden = !zones.list.length || !names.length;
+  const shown = names.filter((n) => totalsPicked.includes(n));
+  $('#z-totals-what').textContent = shown.join(', ') || 'none';
+  $('#z-totals-pick').innerHTML = names.map((n) =>
+    `<label><input type="checkbox" value="${esc(n)}"${totalsPicked.includes(n) ? ' checked' : ''}> ${esc(n)}</label>`).join('');
+}
+
+/** Quantities grouped by Zone, a column for each total picked (the volume: the exporter's field). */
+function quantitiesByZone() {
+  const { names } = totalsNow();
+  const cols = names.filter((n) => totalsPicked.includes(n)).map((n) => ({ name: n === VOLUME_TOTAL ? 'Volume (m³)' : n, agg: 'sum' }));
+  qto.spec = { groupBy: ['Zone'], columns: cols, itemize: false, sort: null };
+  saveQto();
+  if (qtoEl.hidden) togglePanel($('#tb-qto'), qtoEl, true);
+  renderQto();
+}
+
 function renderZones() {
   const list = $('#z-list');
   const counts = new Map(zones.list.map((z) => [z.id, { parts: 0, whole: 0 }]));
   for (const p of parts.byKey.values()) if (p.zone) counts.get(p.zone) && counts.get(p.zone).parts++;
   for (const e of elements) if (e.zone && counts.get(e.zone)) counts.get(e.zone).whole++;
+  const totals = totalsNow();
+  renderTotalsPick(totals.names);
   list.innerHTML = zones.list.map((z, i) => {
     const c = counts.get(z.id);
     const n = [c.parts ? plural(c.parts, 'part') : '', c.whole ? `${plural(c.whole, 'whole element')}` : ''].filter(Boolean).join(', ') || 'nothing in it';
+    const sums = totals.byZone.get(z.id)?.sums;
+    const tot = sums ? totals.names.filter((k) => totalsPicked.includes(k) && sums.has(k))
+      .map((k) => `${k} ${TOTAL_FORMAT[sums.get(k).kind](sums.get(k).si)}`).join(' · ') : '';
     const which = z.only ? `only its ${plural(z.only.length, 'element')}` : 'every element it crosses';
     return `<li data-id="${z.id}"${z.id === zoneShown ? ' aria-current="true"' : ''}>` +
       `<input class="z-name" value="${esc(z.name)}" aria-label="Name of ${esc(z.name)}" maxlength="60" autocomplete="off">` +
@@ -3985,7 +4028,7 @@ function renderZones() {
       `<button type="button" class="icon" data-za="up" title="Up: it wins over the zone above where they overlap" aria-label="Move ${esc(z.name)} up"${i === 0 ? ' disabled' : ''}>↑</button>` +
       `<button type="button" class="icon" data-za="down" title="Down" aria-label="Move ${esc(z.name)} down"${i === zones.list.length - 1 ? ' disabled' : ''}>↓</button>` +
       `<button type="button" class="icon" data-za="remove" title="Remove this zone" aria-label="Remove ${esc(z.name)}">×</button></span>` +
-      `<span class="z-what"><span>${esc(zoneWhat(z))}${z.lines ? ` <button type="button" class="link" data-za="edit" title="Draw ${esc(z.sketch)} again: its lines on the face; Finish cuts again">Edit sketch</button>` : ''}</span><span>${esc(n)}</span><span>Divides ${esc(which)}` +
+      `<span class="z-what"><span>${esc(zoneWhat(z))}${z.lines ? ` <button type="button" class="link" data-za="edit" title="Draw ${esc(z.sketch)} again: its lines on the face; Finish cuts again">Edit sketch</button>` : ''}</span><span>${esc(n)}</span>${tot ? `<span class="z-tot">${esc(tot)}</span>` : ''}<span>Divides ${esc(which)}` +
       (z.only ? ' <button type="button" class="link" data-za="all">every one</button>' : '') +
       (selection.size && !z.only ? ' <button type="button" class="link" data-za="only">only the selected</button>' : '') +
       (selection.size && z.only ? ' <button type="button" class="link" data-za="add">+ the selected</button>' +
@@ -5058,6 +5101,14 @@ function setupZones() {
     const b = ev.target.closest('button[data-show]');
     if (b) setShow(b.dataset.show);
   });
+  $('#z-totals-pick').addEventListener('change', (ev) => {
+    const name = ev.target.value;
+    totalsPicked = totalsPicked.filter((x) => x !== name);
+    if (ev.target.checked) totalsPicked.push(name);
+    try { localStorage.setItem(TOTALS_KEY, JSON.stringify(totalsPicked)); } catch { /* private window */ }
+    renderZones();
+  });
+  $('#z-qto').addEventListener('click', quantitiesByZone);
   $('#z-labels').addEventListener('change', (ev) => {
     zoneLabelsOn = ev.target.checked;
     ev.target.blur();   // the keys back to the model
