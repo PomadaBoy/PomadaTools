@@ -66,6 +66,8 @@ const acadCopyright = acadLicence.split('\n').filter((l) => /^Copyright/i.test(l
 const dwgNotice = `/*! @node-projects/acad-ts ${acadVersion} (a TypeScript port of ACadSharp), used unchanged:\n${acadLicence.replace(/\*\//g, '* /')}\n*/`;
 const dwgWorker = await esbuild.build({
   entryPoints: [path.join(here, 'src', 'dwg', 'worker.js')], bundle: true, minify: true, platform: 'browser',
+  // acad-ts maps DXF and DWG properties by its classes' names: minified away, every point reads as 0, 0, 0
+  keepNames: true,
   target: 'es2020', write: false, logLevel: 'error', format: 'iife', legalComments: 'eof', banner: { js: dwgNotice },
 });
 // the notice also in plain text next to the tags: inside them it is gzipped, unreadable

@@ -596,6 +596,13 @@
   #fl-list .fl-move label { display: grid; gap: 2px; font-size: 11.5px; color: var(--muted); }
   #fl-list .fl-move .field { font: 12px var(--font-mono); }
   #fl-list .fl-move .ctl-row { grid-column: 1 / -1; flex-wrap: wrap; }
+  #fl-list .fl-dwg { padding: 0 4px 4px 0; font-size: 11.5px; color: var(--muted); }
+  #fl-list .fl-dwg > :not(summary) { display: block; margin-top: 3px; }
+  #fl-list .fl-dwg summary { cursor: pointer; }
+  #fl-list .fl-dwg[open] summary { margin-bottom: 2px; }
+  #fl-list .fl-dwg > label { display: flex; gap: 6px; align-items: center; }
+  #fl-list .fl-dwg select.field { font-size: 11.5px; padding: 1px 4px; }
+  #fl-list .fl-dwg .warn { color: var(--warn, #b3541e); }
   #drop {
     position: fixed; inset: 10px; z-index: 50; display: grid; place-items: center; pointer-events: none;
     border: 2px dashed var(--accent); border-radius: 16px; background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
@@ -837,7 +844,7 @@
         <button id="fl-tab-tree" type="button" role="tab" data-tab="tree" aria-selected="false" aria-controls="fl-pane-tree" title="Model tree: each file's levels or IFC structure, down to the elements">Tree</button>
       </div>
       <span style="margin-right: auto"></span>
-      <button id="fl-add" class="ghost" type="button" data-icon="add" title="Add IFC files or our exports (.ifc, .glb, .html). You can also drop files on the page">Add file</button>
+      <button id="fl-add" class="ghost" type="button" data-icon="add" title="Add IFC files, drawings or our exports (.ifc, .dwg, .dxf, .glb, .html). You can also drop files on the page">Add file</button>
       <button id="fl-close" class="icon" type="button" title="Close" aria-label="Close files">×</button>
     </header>
     <div class="f-body">
@@ -849,8 +856,8 @@
       </div>
       <p id="fl-note" class="note" role="status"></p>
     </div>
-    <input id="fl-input" type="file" multiple accept=".ifc,.glb,.html,.htm" hidden>
-    <input id="fl-replace" type="file" accept=".ifc,.glb,.html,.htm" hidden>
+    <input id="fl-input" type="file" multiple accept=".ifc,.dwg,.dxf,.glb,.html,.htm" hidden>
+    <input id="fl-replace" type="file" accept=".ifc,.dwg,.dxf,.glb,.html,.htm" hidden>
   </section>
   <section id="cuts" class="card" aria-label="Cuts" hidden>
     <header class="f-head">
@@ -1082,13 +1089,13 @@
   <p>IFC files and our Revit exports in one 3D scene: several at once, each where its coordinates put it.
     The files stay on this device; nothing is uploaded.</p>
   <button id="start-open" class="primary" type="button" data-icon="add">Open files</button>
-  <p class="note">or drop them anywhere on this page · .ifc, .html, .glb</p>
+  <p class="note">or drop them anywhere on this page · .ifc, .dwg, .dxf, .html, .glb</p>
   <p id="start-note" class="note" role="status"></p>
   <p id="start-update" class="note" hidden>A newer PB Viewer is out: <button id="start-update-save" class="link" type="button">save the new copy</button>
     over this file, then open it.</p>
   <p id="start-offline" class="note" hidden><button id="start-download" class="link" type="button">Download offline copy</button>:
     one file that does all of this with no internet, from a USB stick or an email too.</p>
-  <input id="start-input" type="file" multiple accept=".ifc,.glb,.html,.htm" hidden>
+  <input id="start-input" type="file" multiple accept=".ifc,.dwg,.dxf,.glb,.html,.htm" hidden>
 </section>
 <div id="status" class="card" role="status">
   <span id="status-text">Loading model…</span>

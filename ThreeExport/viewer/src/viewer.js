@@ -23,6 +23,7 @@ import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, AGG
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
+import { LineBatches, pickThreshold } from './lines.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, savedParams, savedZones, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
@@ -38,6 +39,7 @@ import {
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint,
 } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
+import { hasDwgEngine, dwgToGlb, isDrawing } from './dwg/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
 import { Look } from './look.js';
@@ -193,6 +195,7 @@ async function modelBuffer(tag) {
 
 let model = null;        // the loaded files, one placed root each (not drawn itself: see batches)
 let batches = null;      // what is drawn: the models' meshes in a few batched draw calls
+let lineBatches = null;  // and a drawing's lines and points, in a few more (lines.js)
 let grid = null;
 // where things are (frames.js): frames.info is the scene's frame, the first file's root extras
 // (document, view, revitOffsetMetres ...), or a saved page's
@@ -271,9 +274,13 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
   // a rotation needs the line it turns about
   const pivot = Array.isArray(meta.pivot) && meta.pivot.length === 2 && meta.pivot.every(Number.isFinite) ? meta.pivot : null;
   const rotate = pivot && Number.isFinite(meta.rotate) ? normDeg(meta.rotate) : 0;
+  // a drawing placed by survey or by its own coordinates, as picked in Files (placeDrawing)
+  const placement = isDwg(info) && (meta.placement === 'survey' || meta.placement === 'own') ? meta.placement : null;
+  if (placement) placeDrawing(info, placement);
   const rec = {
     key, name: String(meta.name || info.document || (models.length ? `Model ${models.length + 1}` : 'Revit model')),
-    source: info.source ?? 'revit',
+    source: info.source ?? 'revit', placement,
+    file: meta.file ?? null,   // a drawing's own file, while the page is open: read again in other units
     root, info, packed: packed ? Promise.resolve(packed) : gzip(buf), move, rotate, pivot: rotate ? pivot : null, first: elements.length, count: 0,
   };
   placeModel(rec);
@@ -299,7 +306,10 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
       match: true,
     };
     e.center0 = e.box0.getCenter(new THREE.Vector3());
-    o.traverse((m) => { if (m.isMesh) e.meshes.push(m); });
+    o.traverse((m) => {
+      if (m.isMesh) e.meshes.push(m);
+      else if (m.isLine || m.isPoints) (e.lines ??= []).push(m);   // a drawing's
+    });
     elements.push(e);
     byObject.set(o, e);
   });
@@ -317,6 +327,13 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
   root.traverse((o) => { if (o.isMesh) meshes.push(o); });
   batches ??= new Batches(scene);
   batches.build(meshes);
+  const lines = [];
+  root.traverse((o) => { if (o.isLine || o.isPoints) lines.push(o); });
+  if (lines.length) {
+    lineBatches ??= new LineBatches(scene);
+    lineBatches.setDark(darkTheme());
+    lineBatches.build(lines);
+  }
   models.push(rec);
   axes.add(rec);
   return rec;
@@ -351,7 +368,7 @@ async function init() {
     const { glb, gz } = await modelBuffer(tag);
     statusText.textContent = tags.length > 1 ? `Preparing model ${n + 1} of ${tags.length}…` : 'Preparing model…';
     const meta = listed.find((m) => m && m.key === tag.dataset.key) ?? listed[n] ?? {};
-    await loadModel(glb, meta, null, gz);
+    startHidden(await loadModel(glb, meta, null, gz));   // a saved page's own state, if any, comes later (setupViews)
   }
   sceneChanged();
   fit(model, false);
@@ -508,10 +525,12 @@ function fillHeader(info, size) {
   for (const e of elements) counts[e.d.category] = (counts[e.d.category] ?? 0) + 1;
   const m = (v) => U.lenN(v, { rough: true }), unit = U.unitOf('length');
   const ifc = /^ifc$/i.test(models[0]?.info.source ?? '');
+  const dwg = isDwg(models[0]?.info);
   // one file: its own view and date (a newer version keeps the scene's frame, not its date)
   const own = models[0]?.info ?? info;
   const what = many ? `${models.length} files`
     : ifc ? `${own.schema ?? 'IFC'}${own.application ? ` from ${own.application}` : ''}`
+      : dwg ? `${String(own.format ?? 'dwg').toUpperCase()} drawing, ${own.unitless ? `no units, read in ${own.unitless}` : `in ${own.drawingUnits ?? '?'}`}`
       : `Revit view "${own.view ?? '?'}" · exported ${own.exportedAt ?? '?'}`;
   $('#doc-meta').textContent = `${what} · ${m(size.x)} × ${m(size.z)} ${unit} in plan, ${m(size.y)} ${unit} high`;
   $('#doc-cats').textContent = `${elements.length} elements: ` + Object.entries(counts)
@@ -534,7 +553,13 @@ function applyTheme() {
   grid.visible = gridOn;
   overlay.add(grid);
   if (colour.scheme) refreshColourTheme();
+  lineBatches?.setDark(darkTheme());   // a drawing's foreground colour follows the theme
   invalidate(2);
+}
+/** The page is in its dark theme: picked in Settings, or the system's. */
+function darkTheme() {
+  const t = document.documentElement.getAttribute('data-theme');
+  return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
 }
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 new MutationObserver(applyTheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -758,7 +783,21 @@ function rayFrom(ev) {
   const r = renderer.domElement.getBoundingClientRect();
   ndc.set(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
+  // a drawing's lines and points are hit within a few pixels: wide enough here, checked at each hit
+  const far = camera.position.distanceTo(controls.target) + modelRadius;
+  raycaster.params.Line.threshold = raycaster.params.Points.threshold = pickThreshold(camera, viewport.clientHeight, far, LINE_PICK_PX);
   return raycaster;
+}
+
+const LINE_PICK_PX = 6;   // how near a line or point a click hits it
+/** A hit on a line or point: whether it is within LINE_PICK_PX of the click on screen. */
+function nearLine(hit) {
+  const off = raycaster.ray.distanceToPoint(hit.object.isPoints ? vertexOf(hit) : hit.point);
+  return off <= pickThreshold(camera, viewport.clientHeight, hit.distance, LINE_PICK_PX);
+}
+/** The vertex a point hit is on, in the world. */
+function vertexOf(hit) {
+  return new THREE.Vector3().fromBufferAttribute(hit.object.geometry.attributes.position, hit.index).applyMatrix4(hit.object.matrixWorld);
 }
 
 /**
@@ -768,6 +807,7 @@ function rayFrom(ev) {
 function firstHit(min = 0) {
   for (const hit of raycaster.intersectObject(model, true)) {
     if (hit.distance < min) continue;
+    if (!hit.face && (hit.object.isLine || hit.object.isPoints) && !nearLine(hit)) continue;
     let o = hit.object;
     while (o && !byObject.has(o)) o = o.parent;
     const e = o && byObject.get(o);
@@ -777,7 +817,7 @@ function firstHit(min = 0) {
       // the face normal in world space, towards the viewer
       const normal = hit.face ? hit.face.normal.clone().transformDirection(hit.object.matrixWorld) : new THREE.Vector3(0, 1, 0);
       if (normal.dot(raycaster.ray.direction) > 0) normal.negate();
-      return { e, obj: o, mesh: hit.object, face: hit.face, point: hit.point.clone(), normal, distance: hit.distance };
+      return { e, obj: o, mesh: hit.object, face: hit.face, index: hit.index, point: hit.point.clone(), normal, distance: hit.distance };
     }
   }
   return null;
@@ -808,6 +848,23 @@ function surfaceAt(ev) {
     const r = renderer.domElement.getBoundingClientRect();
     const k = nearestWithin(screen, [ev.clientX - r.left, ev.clientY - r.top], 12);
     if (k >= 0) { point = corners[k]; snapped = true; }
+  } else if (hit.mesh.isPoints) {
+    point = vertexOf(hit);   // a drawing's point: on it
+    snapped = true;
+  } else if (hit.mesh.isLine) {
+    // a drawing's line: to the nearer end of the segment, within 12 pixels
+    const g = hit.mesh.geometry, pos = g.attributes.position;
+    const ends = [hit.index, hit.index + 1].map((i) => (g.index ? g.index.getX(i) : i))
+      .map((i) => new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(hit.mesh.matrixWorld));
+    const W = viewport.clientWidth, H = viewport.clientHeight;
+    const screen = ends.map((c) => {
+      if (!cuts.isKept(c)) return null;
+      const v = c.clone().project(camera);
+      return [((v.x + 1) / 2) * W, ((1 - v.y) / 2) * H];
+    });
+    const r = renderer.domElement.getBoundingClientRect();
+    const k = nearestWithin(screen, [ev.clientX - r.left, ev.clientY - r.top], 12);
+    if (k >= 0) { point = ends[k]; snapped = true; }
   }
   return { ...hit, hit: hit.point, point, snapped, anchor: { e: hit.e, local: frames.built(hit.e, point) } };
 }
@@ -1282,6 +1339,7 @@ let moved = false;        // explode moved elements this frame: measurements fol
 function place(e) {
   frames.setNode(e, e.offset);   // what clicks hit
   for (const m of e.meshes) batches.move(m);
+  if (e.lines) for (const m of e.lines) lineBatches.move(m);
   if (e.parts) for (const p of e.parts) for (const m of p.meshes) batches.move(m);   // they hang under its node
   moved = true;
 }
@@ -1371,11 +1429,11 @@ const applyFilterSoon = debounce(applyFilter, 120);
 // ---------- the Look: hidden, ghost or shown (look.js), with hide / isolate on top of the filter ----------
 /** Coloured by a parameter, and the element (or Part) has no value for it (grey "(none)"). */
 const colourless = (e) => !!colour.scheme &&
-  (colour.byMesh ? e.meshes.every((m) => meshTone.get(m) === 'none') : e.tone === 'none');
+  (colour.byMesh ? pieces(e).every((m) => meshTone.get(m) === 'none') : e.tone === 'none');
 /** Colour by parameter's colour for a mesh, or null when it is off (the mesh's own colour). */
 const colourOf = (e, m) => (colour.scheme ? colour.tones[colour.byMesh ? meshTone.get(m) : e.tone] || '#a0a0a0' : null);
 const look = new Look(elements, {
-  draw: (m, l) => batches?.draw(m, l),
+  draw: (m, l) => (m.isMesh ? batches?.draw(m, l) : lineBatches?.draw(m, l)),
   onDraw: () => invalidate(),
   colourOf,
   noColour: colourless,
@@ -2486,7 +2544,7 @@ const TURN_GAIN = 0.97;   // turn only when the box's plan gets at least 3% smal
 function fittedBox(list) {
   const square = { box: new THREE.Box3(), angle: 0 };
   for (const e of list) square.box.union(drawnBox(e));
-  const meshes = list.flatMap((e) => e.meshes);
+  const meshes = list.flatMap(pieces);
   let n = 0;
   for (const m of meshes) n += m.geometry.attributes.position.count;
   if (n < 3) return square;
@@ -2849,6 +2907,8 @@ function pickColour(i, hex) {
 }
 
 const meshMaterialName = (m) => m.material.name || 'Default';
+/** An Element's meshes, and a drawing's lines and points: what has a material. */
+const pieces = (e) => (e.lines ? [...e.meshes, ...e.lines] : e.meshes);
 
 /**
  * Each element's and Part's colour (or none) for Colour by, as it is set now. The legend counts
@@ -2862,14 +2922,14 @@ function colourElements() {
     for (const e of allItems()) { e.tone = null; e.colourEntries = null; }
   } else {
     colour.byMesh = name === 'Material';
-    const keyOf = (e) => (colour.byMesh ? [...new Set(e.meshes.map(meshMaterialName))] : valueKey(fieldValue(e.d, name)));
+    const keyOf = (e) => (colour.byMesh ? [...new Set(pieces(e).map(meshMaterialName))] : valueKey(fieldValue(e.d, name)));
     const s = colourScheme(countedItems().map(keyOf), colour.kind, undefined, ownColourOpts(name));
     colour.scheme = s;
     // a value only what is not counted has (a cut Element's, Show Parts) is grey
     const toneAt = (i) => (i >= 0 ? s.entries[i].tone : 'none');
     for (const e of allItems()) {
       if (colour.byMesh) {
-        for (const m of e.meshes) meshTone.set(m, toneAt(s.entryOf(meshMaterialName(m))));
+        for (const m of pieces(e)) meshTone.set(m, toneAt(s.entryOf(meshMaterialName(m))));
         e.tone = null;
         e.colourEntries = [...new Set(keyOf(e).map((k) => s.entryOf(k)))].filter((i) => i >= 0);
       } else {
@@ -3527,11 +3587,13 @@ async function downloadGlb() {
  * moved), so such a page is written as the exporter wrote it.
  */
 function modelsMeta() {
-  const plain = models.length === 1 && models[0].info === frames.info && !isMoved(models[0]);
+  const plain = models.length === 1 && models[0].info === frames.info && !isMoved(models[0]) && !models[0].placement;
   if (plain) return null;
   return {
     version: 1, scene: sceneFrame(frames.info),
-    models: models.map((r) => ({ key: r.key, name: r.name, move: r.move, ...(r.rotate ? { rotate: r.rotate, pivot: r.pivot } : {}) })),
+    models: models.map((r) => ({
+      key: r.key, name: r.name, move: r.move, ...(r.rotate ? { rotate: r.rotate, pivot: r.pivot } : {}), ...(r.placement ? { placement: r.placement } : {}),
+    })),
   };
 }
 
@@ -5367,15 +5429,88 @@ function renderFiles() {
       `<button type="button" class="icon" data-a="eye" aria-pressed="${!r.hidden}" title="${r.hidden ? 'Show' : 'Hide'} this file">${r.hidden ? ICONS.hide : ICONS.eye}</button>` +
       `<button type="button" class="icon" data-a="zoom" title="Zoom to this file">${ICONS.zoom}</button>` +
       `<button type="button" class="icon" data-a="move" aria-expanded="${moveOpen === r.key}" title="Move this file">${ICONS.move}</button>` +
-      `<button type="button" class="icon" data-a="replace" title="Replace with a newer version (.ifc, .glb or .html): views, hidden elements and measurements carry over" aria-label="Replace ${esc(r.name)}">${ICONS.replace}</button>` +
+      `<button type="button" class="icon" data-a="replace" title="Replace with a newer version (.ifc, .dwg, .dxf, .glb or .html): views, hidden elements and measurements carry over" aria-label="Replace ${esc(r.name)}">${ICONS.replace}</button>` +
       (many ? `<button type="button" class="icon" data-a="remove" title="Take this file out of the scene" aria-label="Remove ${esc(r.name)}">×</button>` : '') +
-      `</div>${row}</li>`;
+      `</div>${isDwg(r.info) ? drawingRow(r) : ''}${row}</li>`;
   }).join('') +
     // taken out: can be put back until the page closes
     removedFiles.map((f) => `<li data-out="${esc(f.key)}" class="out"><div class="fl-row">` +
       `<div class="fl-text"><span class="fl-name" title="${esc(f.name)}">${esc(f.name)}</span>` +
       `<span class="fl-sum">taken out · ${f.count} elements</span></div>` +
       `<button type="button" class="ghost" data-a="putback" title="Bring it back as it was">Put back</button></div></li>`).join('');
+}
+
+// ---------- drawings (.dwg, .dxf): their details in Files ----------
+/** A drawing's File (.dwg, .dxf): by its root extras. */
+function isDwg(info) { return /^dwg$/i.test(info?.source ?? ''); }
+const drawingOpen = new Map();   // a drawing's details in Files opened or closed by hand: file key -> open
+const UNITLESS_NAMES = { m: 'metres', cm: 'centimetres', mm: 'millimetres', km: 'kilometres', ft: 'feet', in: 'inches' };
+const sumOf = (o) => Object.values(o ?? {}).reduce((a, n) => a + n, 0);
+
+/**
+ * A drawing's coordinates taken as survey coordinates (East, North, height: placed by them with
+ * other files that have them) or as its own. The converter decides first (survey: a geolocation,
+ * or far from the origin); Files can change it. Changes the File's root extras.
+ */
+function placeDrawing(info, how) {
+  if (how === 'own' && info.sharedCoordinates) {
+    info.pbSurvey = info.sharedCoordinates;
+    delete info.sharedCoordinates;
+  } else if (how === 'survey' && !info.sharedCoordinates) {
+    info.sharedCoordinates = info.pbSurvey ?? {
+      location: 'Drawing coordinates', from: 'Files: the drawing\u2019s coordinates are survey coordinates',
+      origin: [0, 0, 0], basisX: [1, 0, 0], basisY: [0, 1, 0], basisZ: [0, 0, 1],
+    };
+  }
+}
+
+/** A drawing's details under its row in Files: units, coordinates, what was left out, notes. */
+function drawingRow(r) {
+  const i = r.info;
+  const left = Object.entries(i.skipped ?? {}).sort((a, b) => b[1] - a[1]);
+  const notes = i.notes ?? [];
+  const summary = [`${String(i.format ?? 'dwg').toUpperCase()} drawing`, i.unitless ? 'no units' : `in ${i.drawingUnits ?? '?'}`,
+    left.length ? `${sumOf(i.skipped)} left out` : '', notes.length ? `${notes.length} note${notes.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
+  const units = i.unitless
+    ? `<label>No units in the drawing: read in <select class="field" data-a="unitless"${r.file ? '' : ' disabled title="Add the drawing again to read it in other units"'}>` +
+      Object.entries(UNITLESS_NAMES).map(([k, n]) => `<option value="${k}"${k === i.unitless ? ' selected' : ''}>${n}</option>`).join('') + '</select></label>'
+    : `<span>Units: ${esc(i.drawingUnits ?? '?')}</span>`;
+  const survey = `<label title="Survey coordinates place it with other files that have them (a Revit model's shared coordinates, an IFC's map)">` +
+    `<input type="checkbox" data-a="survey"${hasSurvey(i) ? ' checked' : ''}> Its coordinates are survey coordinates (East, North)</label>`;
+  // open to begin with when there are notes; as the reader left them after that
+  return `<details class="fl-dwg"${(drawingOpen.get(r.key) ?? notes.length > 0) ? ' open' : ''}><summary>${esc(summary)}</summary>${units}${survey}` +
+    (left.length ? `<span>Left out: ${left.map(([k, n]) => `${esc(k)} ${n}`).join(' · ')}</span>` : '') +
+    notes.map((t) => `<span class="warn">${esc(t)}</span>`).join('') + '</details>';
+}
+
+/** Reads a drawing without units again, its numbers in `unitless` ('m', 'mm'…): a newer version of it. */
+async function rereadDrawing(rec, unitless) {
+  const file = rec.file;
+  if (!file || !UNITLESS_NAMES[unitless]) return;
+  endPickMove();
+  filesNote.textContent = `Reading ${file.name} in ${UNITLESS_NAMES[unitless]}…`;
+  let glb;
+  try {
+    ({ glb } = await dwgToGlb(file, rec.name, (t) => { filesNote.textContent = `${file.name}: ${t}`; }, { unitless }));
+  } catch (err) {
+    console.warn(err);
+    filesNote.textContent = `Could not read ${file.name}: ${err?.message ?? err}.`;
+    renderFiles();
+    return;
+  }
+  if (!models.includes(rec)) return;
+  await swapVersion(rec, glb, rec.name, { file });
+  if (fileOf(rec.key)?.info.unitless === unitless) filesNote.textContent = `“${rec.name}” read in ${UNITLESS_NAMES[unitless]}.`;
+}
+
+/** A drawing's coordinates switched between survey and its own: it (or, setting the scene, every file) is placed again. */
+function setDrawingSurvey(rec, on) {
+  const how = on ? 'survey' : 'own';
+  const scene = rec.info === frames.info;
+  placeDrawing(rec.info, how);
+  rec.placement = how;
+  for (const r of scene ? [...models] : [rec]) setMove(r, r.move, r.rotate, r.pivot, true);
+  fit(model);
 }
 
 /** The file's plan centre now, in its move's coordinates: [x, y]. */
@@ -5391,12 +5526,12 @@ function fileCentre(rec) {
  * (about the vertical through its pivot, set to its centre when it starts rotating); its
  * elements and measurements go with it.
  */
-function setMove(rec, move, deg = rec.rotate, pivot = rec.pivot) {
+function setMove(rec, move, deg = rec.rotate, pivot = rec.pivot, again = false) {
   const before = rec.root.matrix.clone();
   const turn = normDeg(deg);
   // the file turns about its centre: the pivot is where the centre would be without the move
   if (turn && !pivot) pivot = fileCentre(rec).map((v, k) => v - rec.move[k]);
-  const turned = turn !== rec.rotate;
+  const turned = again || turn !== rec.rotate;   // again: placed another way (a drawing's survey switch)
   rec.move = move.map((v) => Number(v) || 0);
   rec.rotate = turn;
   rec.pivot = turn ? pivot : null;
@@ -5565,6 +5700,7 @@ function takeOut(rec) {
   const gone = elements.splice(rec.first, rec.count);
   for (const e of gone) { byObject.delete(e.obj); byKey.delete(e.key); }
   batches.remove(gone.flatMap((e) => e.meshes));
+  lineBatches?.remove(gone.flatMap((e) => e.lines ?? []));
   model.remove(rec.root);
   axes.remove(rec);
   const at = models.indexOf(rec);
@@ -5657,7 +5793,7 @@ async function replaceFile(rec, file) {
       'Add file brings them all in.';
     return;
   }
-  await swapVersion(rec, pick[0], pick[1].name, { packed: pick[2] });
+  await swapVersion(rec, pick[0], pick[1].name, { packed: pick[2], file: pick[1].file ?? null });
 }
 
 /**
@@ -5669,7 +5805,7 @@ async function replaceFile(rec, file) {
  * closes, for Undo and "Back to the previous version" (one step per file); fewer than half of
  * the elements found in the new one: the reader is asked first. The steps of Ctrl+Z are dropped.
  */
-async function swapVersion(rec, bytes, name, { back = false, packed = null } = {}) {
+async function swapVersion(rec, bytes, name, { back = false, packed = null, file } = {}) {
   let root;
   try {
     root = await parseModel(bytes);
@@ -5695,7 +5831,11 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null } = {
   const moveWasOpen = moveOpen === rec.key;
   const at = takeOut(rec);
   // back to the version that set the scene's frame: it sets it again (the same numbers)
-  const next = await loadModel(bytes, { key: rec.key, name, move: rec.move, rotate: rec.rotate, pivot: rec.pivot, scene: back && rec.previous?.scene }, root, packed);
+  const next = await loadModel(bytes, {
+    key: rec.key, name, move: rec.move, rotate: rec.rotate, pivot: rec.pivot, scene: back && rec.previous?.scene,
+    // a drawing: how it is placed, and its file (none given: the one it had, unless going back)
+    placement: rec.placement, file: file === undefined ? (back ? null : rec.file) : file,
+  }, root, packed);
   next.hidden = rec.hidden;
   next.previous = back ? null : old;
   moveTo(next, at);
@@ -5743,7 +5883,7 @@ async function pageModels(text, base) {
  * Reads one file: the models in it as [.glb, meta, the .glb gzipped or null], not yet in the
  * scene. None: the reader said no (a big IFC on a phone).
  */
-async function readFile(file, say) {
+async function readFile(file, say, { unitless = 'm' } = {}) {
   const ext = (file.name.match(/\.([^.]+)$/)?.[1] ?? '').toLowerCase();
   const base = file.name.replace(/\.[^.]+$/, '');
   if (ext === 'glb') return [[await file.arrayBuffer(), { name: base }]];
@@ -5758,14 +5898,27 @@ async function readFile(file, say) {
     say(`${file.name}: preparing the model…`);
     return [[glb, { name: base }]];
   }
-  throw new Error('not a file the viewer opens (.ifc, .glb or .html)');
+  if (isDrawing(file.name)) {
+    if (!hasDwgEngine()) throw new Error('this page has no drawing engine (an export made before it): open the drawing in PB Viewer');
+    const { glb } = await dwgToGlb(file, base, (t) => say(`${file.name}: ${t}`), { unitless });
+    say(`${file.name}: preparing the model…`);
+    return [[glb, { name: base, file }]];
+  }
+  throw new Error('not a file the viewer opens (.ifc, .dwg, .dxf, .glb or .html)');
 }
 
 /** Opens one file: the files it adds to the scene. */
 async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
   const recs = [];
-  for (const [buf, meta, gz] of await readFile(file, say)) recs.push(await loadModel(buf, meta, null, gz));
+  for (const [buf, meta, gz] of await readFile(file, say)) recs.push(startHidden(await loadModel(buf, meta, null, gz)));
   return recs;
+}
+
+/** A drawing's Elements on layers switched off or frozen start Hidden, as by Hide (Show all shows them). The file. */
+function startHidden(rec) {
+  const list = elementsOf(rec).filter((e) => e.d.hidden);
+  if (list.length) look.admit({ hidden: list });
+  return rec;
 }
 const PHONE_IFC_BYTES = 100 * 1048576;
 
@@ -6022,6 +6175,19 @@ function setupFiles() {
       backToPrevious(rec);
     }
   });
+  // a drawing's details: kept open or closed as the list is drawn again (toggle does not bubble)
+  $('#fl-list').addEventListener('toggle', (ev) => {
+    const key = ev.target.matches?.('details.fl-dwg') && ev.target.closest('li[data-key]')?.dataset.key;
+    if (key) drawingOpen.set(key, ev.target.open);
+  }, true);
+  // its units, and whether its coordinates are survey coordinates
+  $('#fl-list').addEventListener('change', (ev) => {
+    const t = ev.target;
+    const rec = fileOf(t.closest('li[data-key]')?.dataset.key);
+    if (!rec) return;
+    if (t.dataset.a === 'unitless') rereadDrawing(rec, t.value);
+    else if (t.dataset.a === 'survey') setDrawingSurvey(rec, t.checked);
+  });
   const replaceInput = $('#fl-replace');
   let replacing = null;   // the file the picker replaces
   replaceInput.addEventListener('change', () => {
@@ -6249,6 +6415,7 @@ window.viewer = {
   models: () => models.map((r) => ({
     key: r.key, name: r.name, source: r.source, placedBy: r.placedBy, move: [...r.move], rotate: r.rotate, pivot: r.pivot && [...r.pivot],
     first: r.first, count: r.count, matrix: r.root.matrix.toArray(), hidden: !!r.hidden, previous: r.previous?.name ?? null,
+    placement: r.placement ?? null, unitless: r.info.unitless ?? null,
   })),
   /** Files taken out that can be put back: key, name, where they were in the list. */
   removed: () => removedFiles.map((f) => ({ key: f.key, name: f.name, at: f.at })),
@@ -6265,12 +6432,14 @@ window.viewer = {
     return out;
   },
   elements: () => elements.map((e) => ({
-    id: e.d.id, key: e.key, model: e.model.key, category: e.d.category, link: e.d.link ?? null, match: e.match, shown: look.of(e) !== 'hidden', ghost: look.of(e) === 'ghost',
+    id: e.d.id, key: e.key, model: e.model.key, category: e.d.category, type: e.d.type ?? null, link: e.d.link ?? null, match: e.match, shown: look.of(e) !== 'hidden', ghost: look.of(e) === 'ghost',
     own: { ...(e.d.own ?? {}) },
     position: e.obj.position.toArray(), original: e.orig.toArray(),
     tones: colour.scheme ? [...new Set(e.meshes.map((m) => (colour.byMesh ? meshTone.get(m) : e.tone)))] : null,
     // the colours drawn now (sRGB hex), one per mesh, before the Highlighted tint
     colours: e.meshes.map((m) => `#${(look.of(e) === 'ghost' ? hookColour.setHex(GHOST_COLOUR) : hookColour.set(colourOf(e, m) ?? m.material.color)).getHexString()}`),
+    // a drawing's lines and points, as the line batch draws them now: { colour, alpha }
+    lines: (e.lines ?? []).map((m) => lineBatches.drawnOf(m)),
     box: (() => { const b = drawnBox(e); return [b.min.toArray(), b.max.toArray()]; })(),
   })),
   state: () => ({

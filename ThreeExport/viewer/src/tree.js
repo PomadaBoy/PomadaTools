@@ -3,6 +3,7 @@
 //                 storey ...), then the elements by IFC class; an assembly (a curtain wall, a
 //                 stair) keeps its parts under it
 //   our exports   level (lowest first), then category
+//   drawings      layer (.dwg, .dxf: an Element's category is its layer)
 // Pure: built from the viewer's element records ({ d, model, box0 }) and the files' records.
 //
 // node: { key, kind: 'file' | 'space' | 'group' | 'element' | 'axis', label, sub, kids: node[], els: element[], e?, rec }
@@ -37,6 +38,12 @@ function elementNode(rec, e, ifc) {
   return { key: `e:${rec.key}:${d.id}`, kind: 'element', label: String(label), sub: ifc ? null : String(d.id), kids: [], els: [e], e, rec };
 }
 
+/** A drawing's Element: its block's name or its kind, and its handle. */
+function drawingNode(rec, e) {
+  const d = e.d;
+  return { key: `e:${rec.key}:${d.uniqueId ?? d.id}`, kind: 'element', label: String(d.block || d.type || 'Entity'), sub: String(d.id), kids: [], els: [e], e, rec };
+}
+
 function fileNode(rec, list) {
   const ifc = !!rec.info?.spatial?.nodes;
   const all = rec.info?.alignments ?? [];
@@ -45,7 +52,8 @@ function fileNode(rec, list) {
     key: `x:${keys[i]}`, kind: 'axis', axis: keys[i], label: String(a.name ?? 'Alignment'),
     sub: `${stationText(a.station ?? 0)} – ${stationText((a.station ?? 0) + (a.length ?? 0))}`, kids: [], els: [], rec,
   } : null)).filter(Boolean);
-  const kids = ifc ? ifcKids(rec, list) : exportKids(rec, list);
+  const dwg = /^dwg$/i.test(rec.info?.source ?? '');
+  const kids = ifc ? ifcKids(rec, list) : dwg ? byCategory(`d:${rec.key}`, list.map((e) => drawingNode(rec, e)), rec) : exportKids(rec, list);
   return group(`f:${rec.key}`, 'file', rec.name, null, [...axes, ...kids], rec);
 }
 

@@ -23,8 +23,9 @@ const UNDO_STEPS = 50;
 export class Look {
   /**
    * elements: the scene's Elements, in order. This is the viewer's own list; the Look reads it
-   * and never changes it. Each one has { i, meshes, model: { hidden }, match }.
-   * draw(mesh, look): draws one mesh as look = { visible, ghost, colour, highlighted } says.
+   * and never changes it. Each one has { i, meshes, lines?, model: { hidden }, match }; lines: a
+   * drawing's line and point objects, drawn like its meshes.
+   * draw(mesh, look): draws one mesh (or line or point object) as look = { visible, ghost, colour, highlighted } says.
    *   colour: '#rrggbb' from colour by parameter, or null for the mesh's own colour. The look
    *   object is reused for the next mesh, so draw must not keep it.
    * onDraw(): called once after the Look has drawn, so the frame is drawn again.
@@ -122,6 +123,12 @@ export class Look {
     for (const m of e.meshes) {
       d.colour = d.ghost ? null : this._colourOf(e, m);
       this._draw(m, d);
+    }
+    if (e.lines) {
+      for (const m of e.lines) {
+        d.colour = d.ghost ? null : this._colourOf(e, m);
+        this._draw(m, d);
+      }
     }
   }
 

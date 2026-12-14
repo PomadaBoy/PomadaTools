@@ -31,7 +31,7 @@ Colours come from the materials, not from view overrides.
 
 | | |
 |---|---|
-| **Files** | **Add file** (or drop files on the page): IFC files (.ifc), our exports (.html) and their .glb, one scene with all of them. Each file: show / hide, zoom to, **move and rotate** (typed metres and degrees; **Pick 1 point**: a point on this file, then the same point on another, moves it; **Pick 2 points**: two points on this file, then the same two on another, moves and rotates it), **Replace** with a newer version (any .ifc, .glb or .html: it keeps its place, move and eye, and views, hidden elements, the selection and measurements carry over to the elements still in it, matched by Element key; it asks first when fewer than half are found; a note says how many were kept, new and no longer there, with **Undo**, and **Back to the previous version** stays on the file until the page closes), remove (×: **Undo**, and a dimmed row to **Put back** the file as it was until the page closes; Save file writes only the files in the scene) |
+| **Files** | **Add file** (or drop files on the page): IFC files (.ifc), drawings (.dwg, .dxf), our exports (.html) and their .glb, one scene with all of them. Each file: show / hide, zoom to, **move and rotate** (typed metres and degrees; **Pick 1 point**: a point on this file, then the same point on another, moves it; **Pick 2 points**: two points on this file, then the same two on another, moves and rotates it), **Replace** with a newer version (any .ifc, .dwg, .dxf, .glb or .html: it keeps its place, move and eye, and views, hidden elements, the selection and measurements carry over to the elements still in it, matched by Element key; it asks first when fewer than half are found; a note says how many were kept, new and no longer there, with **Undo**, and **Back to the previous version** stays on the file until the page closes), remove (×: **Undo**, and a dimmed row to **Put back** the file as it was until the page closes; Save file writes only the files in the scene) |
 | **Tree** (in Files) | each file down to its elements: an IFC by its spatial structure (project, site, building, storey) then IFC class; an export by level (lowest first) then category. Ticks hide by hand (**Undo**, **Show all**); each row can **Isolate** or **Zoom to**; clicking an element in the model opens its branch; arrow keys move, open and close |
 | Click / tap | inspect an element: parameters, materials, **Copy** ID, **Zoom to**. <kbd>Ctrl</kbd>+click (on the model, in the filter's list or the model tree) adds an element or, when it is selected already, takes it out; <kbd>Shift</kbd>+click takes one out; Hide, Isolate, Cut, their keys and <kbd>F</kbd> then act on all of them, and a view keeps them. The details then list them with their total volume: click a name for its properties, × takes it out, **Copy IDs** copies their IDs for Revit's *Select by ID* (elements of linked models and IFC files are left out). On phones the details come up from the bottom: close them with ×, a swipe down on their top edge, or the phone's Back button |
 | ⌄ next to the title | folds the model information away (folded at first on phones). Folded, a long title (several files) is cut off on one line, whole on hover; opened, it shows whole |
@@ -166,6 +166,28 @@ A 600 MB IFC (40,000 elements, 4.9 M triangles) took about 16 s on a PC, peaking
 1.4 GB of browser memory; phones have far less, so a phone asks first before opening an IFC over
 100 MB. Better: open it on a PC and **Save file**: the saved page holds the converted model, opens
 quickly anywhere, and needs no IFC.
+
+**Drawings (.dwg, .dxf).** AutoCAD and Civil 3D drawings open in the page too, with no internet:
+the drawing engine (acad-ts 3.10, MIT, a TypeScript port of ACadSharp; about 0.4 MB packed) rides
+in every page and reads model space into the same kind of model. Each entity is an element: its
+**layer** is the category, its kind (Line, Polyline, 3D face, Block …) the type, its handle the
+ID; a block insert is one element named by its block, with its attributes. Lines, arcs, circles,
+ellipses, splines, 2D polylines at their elevation and 3D polylines are drawn as lines, points as
+points, polyface and polygon meshes, 3D faces and meshes as faces, in their colours (ByLayer and
+ByBlock worked out; AutoCAD's colour 7 dark on the light theme and light on the dark one). Lines
+and points are clicked a few pixels off too, hidden, ghosted and coloured like any element, and
+Measure snaps to their ends. Elements on layers switched off or frozen start hidden (**Show all**
+shows them). The **Tree** goes file, layer, element. Civil 3D objects come as the shapes Civil 3D
+saved with them (proxy graphics), one element per object and per layer its parts are on (a
+surface's triangles, its border); their annotation (section and profile views, bands, labels,
+tables) is left out. A surface saved with a style that shows only contours comes as its
+contours, and Files says so: give it a style that shows triangles in Civil 3D and save again.
+Text and hatches are left out for now. Under the file's row in **Files**: the drawing's units
+(a drawing without units is read in metres, with a choice of others while the page is open),
+what was left out, the notes, and **Its coordinates are survey coordinates**: ticked to begin
+with when the drawing has a geolocation or lies more than 10 km from the origin (a state grid),
+so it lands with the Revit model's shared coordinates; untick it for a drawing in its own local
+coordinates. 3D solids (3DSOLID, REGION, BODY) are not read yet.
 
 ### PB Viewer, the app
 
@@ -445,6 +467,15 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   a deploy. Over a real http server with GitHub Pages' caching: a
   new build shows on the first visit after it, even one a minute after the last, and offline
   keeps the newest.
+- `viewer/test/dwg.test.mjs`, `dwg-geom.test.mjs`: drawings to our .glb (`src/dwg/`), on a
+  drawing the tests write with acad-ts (`dwg-sample.mjs`): DXF and DWG, entities, a block with
+  its base point turned and scaled, ByLayer and ByBlock colours, layers off and frozen, units,
+  survey coordinates far from the origin, Civil 3D parts per layer and annotation left out; the
+  .glb through the glTF validator and GLTFLoader. `dwg-page.test.mjs` (Playwright): adding the
+  drawing in the page, its lines drawn in their colours, clicked a few pixels off and tinted,
+  colour 7 following the theme, a layer switched off hidden, the Tree by layer, Files' details,
+  the survey switch placing it with the synthetic model's shared coordinates, and a drawing
+  without units read again in millimetres.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file), and the Tree tab (ticks, Undo, a file's tick,
   Isolate, picking in the model and in the tree, Ctrl+click and Shift+click on rows, arrow keys).
@@ -538,14 +569,15 @@ shared coordinates, the root `extras` also hold `sharedCoordinates` (`location`,
 `<script id="model-glb">`; the others follow it as `<script data-model data-key="m2">` (same
 packing). Every model tag has a `data-key` once the page holds more than one, and a block in
 front of them says what they are:
-`<script id="pb-models" type="application/json">{ version: 1, scene, models: [{ key, name, move, rotate, pivot }] }`.
+`<script id="pb-models" type="application/json">{ version: 1, scene, models: [{ key, name, move, rotate, pivot, placement }] }`.
 `scene` is the frame the scene is in (`document, view, exportedAt, source, revitOffsetMetres,
 sharedCoordinates` of the first file at the time), so a saved page keeps its coordinates even
 after its first file was taken out; `move` is a file's manual move in metres, in the scene's
 survey coordinates when the file is placed by them, else in the scene's Revit axes; `rotate`
 (degrees, anticlockwise seen from above) and `pivot` (`[x, y]`, in the same coordinates) are
 there only for a rotated file: it turns about the vertical through `pivot`, then moves by
-`move`. A plain export (one file, not moved) has no block; its entry is `m1`. In saved views and
+`move`. `placement` (`survey` or `own`) is there only for a drawing whose survey switch was
+changed in Files. A plain export (one file, not moved) has no block; its entry is `m1`. In saved views and
 `start`, `files: { hidden: [keys] }` lists the files hidden with their eye, and
 `axes: { off: [keys] }` the alignment axes switched off, each named `m2:<alignment name>`
 (`m2:<name>#<IFC line number>` when a file has two of the same name), which a newer IFC of the
@@ -571,6 +603,25 @@ SI units), `paramNumbers` (the same keys, numbers in SI), `volume_m3` and `volum
 licence (MPL-2.0) and where its source is, then `<script id="ifc-engine-js">` (the worker:
 web-ifc and the converter, `viewer/src/ifc/`) and `<script id="ifc-engine-wasm">`, both
 gzip + base64. They are only unpacked when an IFC is added.
+
+**Drawings** (.dwg, .dxf, `viewer/src/dwg/`) become the same .glb, with `source: "DWG"`, `format`
+(`dwg` or `dxf`), `drawingUnits` (the drawing's own, or `unitless`), `unitScale` (metres per
+drawing unit), `unitless` (what a drawing without units was read in), `revitOffsetMetres` (the
+drawing coordinates of the model's origin: the middle of everything in it, rounded to the
+metre), `layers` (`[{ name, rgb, on, frozen, elements }]`), `skipped` (`{ kind: count }`: what
+was left out) and `notes` (`[text]`) on the root; `sharedCoordinates` (the identity, `from` saying
+why) when the drawing is placed by survey coordinates. Category nodes are the layers. An element
+has `id` (the handle), `uniqueId` (the handle; for a Civil 3D object's part, the handle and its
+layer: `"1A2B:C-DTM Triangulation"`), `category` (the layer), `type` (the kind), `family` (the
+block, or "Civil 3D" and the like), `block`, `params` (`Drawing.Block`, `Drawing.Length`,
+`Drawing.Elevation`, `Attributes.<TAG>`), `paramNumbers` and `hidden` (true on a layer switched
+off or frozen). Lines are glTF primitives of mode `LINES` (1), points of mode `POINTS` (0), with no
+normals; a material for AutoCAD's colour 7 has `extras.foreground`. A drawing's .glb is written
+compactly: all positions in one buffer view (stride 12) and all indices in another, an element's
+node moved by `translation`, and bounds as the shortest float32 decimals. **The drawing engine**
+follows the IFC engine in every page: an HTML comment with its licence (MIT), then
+`<script id="dwg-engine-js">` (the worker: acad-ts and the converter, gzip + base64, the licence
+also inside it), unpacked only when a drawing is added.
 
 ## Checklist in Revit
 
@@ -598,6 +649,10 @@ gzip + base64. They are only unpacked when an IFC is added.
   triangles, with a link that selects each in Revit.
 - The volume comes from the element's solids, or else the Revit volume parameter.
 - Cut faces are open, not filled: you look into the cut elements.
+- Drawings: 3D solids (3DSOLID, REGION, BODY), text, hatches and dimensions are not read yet,
+  and the shapes of a Civil 3D object are what Civil 3D saved with it: a surface with a contour
+  style comes as contours. A drawing acad-ts cannot open can go through the ODA File Converter
+  (DWG to DXF) first.
 - IFC: the geometry is web-ifc's reading of the file. Elements it cannot make a shape for
   (some complex booleans, unusual curve types) are left out, and an IFC without
   `IfcMapConversion` that was not exported on shared coordinates may need moving by hand.

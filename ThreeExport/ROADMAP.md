@@ -275,7 +275,7 @@ separate converter is not needed now. If a file is too big for the browser, a po
 `PBConvert.exe file.ifc` (the same converter on Node, reading the file in pieces) would write
 the saved page directly.
 
-## 5. DWG and DXF files from Civil 3D: being built
+## 5. DWG and DXF files from Civil 3D: built, but for 3D solids
 
 Asked for on December 10, 2026 (much of the work is in Civil 3D). Researched and decided
 (grilling, December 14, 2026); the research, with a run on real Civil 3D 2022 drawings, is in
@@ -314,23 +314,27 @@ Decided:
   File's details say to give it a style that shows triangles in Civil 3D and save again.
 - Lines and points go into our .glb as glTF line and point primitives, drawn by the viewer in a
   batch of their own: clicked, hidden, ghosted and coloured like any Element, Measure snapping
-  to their ends. New extras: on the root `source: "dwg"`, `units` and `layers` (name, colour,
-  on, frozen); on an Element `handle`, `layer`, `kind`, and `block` for a block insert.
+  to their ends. New extras: on the root `source: "DWG"`, `drawingUnits` and `layers` (name,
+  colour, on, frozen); on an Element the handle, layer and kind in the fields every Element
+  has (`id`, `category`, `type`), and `block` for a block insert (README, File format).
 - Placed by survey coordinates (East, North, height) when the drawing has a geolocation or
   lies more than 10 km from the origin, else by its own coordinates, switchable per File.
   Units from the drawing; a drawing without units is read in metres, with a choice in Files.
 
-Built in this order, each step tested:
+Built in this order, each step tested (December 14, 2026: all but 7):
 
-1. acad-ts packed as the drawing engine, with its notice.
-2. Reading a drawing (`src/dwg/read.js`): entities, blocks, colours, layers, units.
-3. Civil 3D objects (`src/dwg/civil.js`): parts per layer, surfaces as meshes, the skipped
+1. Done: acad-ts packed as the drawing engine, with its notice (built with its class names kept:
+   acad-ts maps properties by them).
+2. Done: reading a drawing (`src/dwg/read.js`): entities, blocks, colours, layers, units.
+3. Done: Civil 3D objects (`src/dwg/civil.js`): parts per layer, surfaces as meshes, the skipped
    kinds, the "contours only" note.
-4. The .glb writer: line and point primitives and the new extras.
-5. The viewer drawing lines and points.
-6. Files: .dwg and .dxf opened, placed, units, the Tree, the File's details.
-7. 3DSOLID, REGION and BODY: the ACIS reader and mesher.
-8. README, the DLL's test pages, a run on real drawings.
+4. Done: the .glb writer: line and point primitives and the new extras.
+5. Done: the viewer drawing lines and points (`src/lines.js`).
+6. Done: Files: .dwg and .dxf opened, placed (the survey switch), units, the Tree, the File's
+   details.
+7. 3DSOLID, REGION and BODY: the ACIS reader and mesher. Waits for which kinds of faces it
+   meshes, and for a drawing with such solids.
+8. Done: README, the DLL's test pages, a run on real drawings.
 
 ## 6. UI optimisation
 
