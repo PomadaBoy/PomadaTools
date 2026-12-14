@@ -275,33 +275,62 @@ separate converter is not needed now. If a file is too big for the browser, a po
 `PBConvert.exe file.ifc` (the same converter on Node, reading the file in pieces) would write
 the saved page directly.
 
-## 5. DWG and DWF files from Civil 3D
+## 5. DWG and DXF files from Civil 3D: being built
 
-Asked for on December 10, 2026 (much of the work is in Civil 3D); its place in this order is
-still to be decided. IFC can be exported from our own Civil 3D work, but many DWG and DWF files
-come from others: the viewer has to open those files themselves.
+Asked for on December 10, 2026 (much of the work is in Civil 3D). Researched and decided
+(grilling, December 14, 2026); the research, with a run on real Civil 3D 2022 drawings, is in
+the private research repo (`docs/dwg/`).
 
-- Open .dwg, .dwf and .dwfx files like an IFC: added to the scene, placed by their
-  coordinates, with what they carry about each object.
-- What was found (December 10, 2026), to check again before building:
-  - DWG has no free reader whose licence fits. LibreDWG (a GNU project) reads DWG in the
-    browser when built to WebAssembly (libredwg-web), but some drawings fail to open, and its
-    GPL licence would cover the whole page. The Open Design Alliance's reader is paid.
-    Autodesk's own translation runs in their cloud, so the file would leave the computer.
-  - Civil 3D objects (corridors, surfaces, alignments, pipes) are its own kinds of objects:
-    other programs see at most the shapes saved with them (proxy graphics), without their
-    data.
-  - DWFx is built on Microsoft's XPS, so its 2D sheets can be read. 3D in DWF and DWFx is
-    Autodesk's W3D stream; the DWF Toolkit that reads it is under Autodesk's own licence, and
-    no open reader for it turned up.
-  - What already works: Civil 3D's IFC 4.3 extension (2024 and later) exports corridors
-    (shapes as solids, links as surfaces), TIN surfaces, alignments, bridges and pipe
-    networks, and PB Viewer opens IFC 4.3 with its alignments.
-- To decide when we get to it: which Civil 3D objects are needed (surfaces, corridors,
-  alignments, pipes, 2D linework), and which reader: libredwg-web (free, but GPL and not every
-  drawing opens), the Open Design Alliance's (paid), or Autodesk's cloud translation (the file
-  leaves the computer). Files from others need a reader; an export button in Civil 3D like
-  Export 3D HTML in Revit, or the IFC 4.3 export, only covers our own drawings.
+Decided:
+
+- Read .dwg and .dxf in the page, offline, with acad-ts (MIT, a TypeScript port of ACadSharp),
+  packed into every page like the IFC engine and unpacked only when a drawing is added, behind a
+  converter of our own (`src/dwg/`) so another reader can replace it. ODA File Converter on the
+  PC (DWG to DXF) is the fallback for a drawing it cannot open.
+- Only free and open source code in the page: MIT, MPL or Apache licences, no GPL.
+- Our own Civil 3D work goes through DWG too: Civil 3D 2022 is in use, without the IFC 4.3
+  export. A Civil 3D add-in button (like Export 3D HTML in Revit) is a later chapter.
+- What is read first: meshes (polyface and polygon meshes, 3DFACE, MESH), linework (lines,
+  arcs, circles, ellipses, splines, 2D polylines at their elevation, 3D polylines), points,
+  blocks, and Civil 3D objects through their proxy graphics (the shapes AutoCAD saves with
+  them). Text comes second. Hatches are left out, counted in the File's details.
+- 3DSOLID, REGION and BODY are read too: acad-ts gives their ACIS data (SAT text or SAB binary)
+  and a reader of our own meshes it (`src/dwg/acis.js`); no free reader does that in the page.
+  Which kinds of faces it meshes is settled with a drawing that has such solids (Revit writes
+  its solids as polyface meshes unless its DWG export is set to ACIS solids).
+- DWF and DWFx are out of this chapter; a 3D DXF covers that case with the same reader.
+- One Element per entity; a block insert is one Element, its block name the Family. Category
+  is the layer, Type the kind of entity; colours ByLayer and ByBlock resolved; layers switched
+  off or frozen start Hidden; the Tree goes File, layer, Element. The Element key is the
+  entity's handle.
+- Civil 3D objects: one Element per object per layer its parts are drawn on (a TIN surface's
+  triangles under C-DTM Triangulation, its border under C-DTM Boundary), the key the handle
+  and that layer. Civil 3D's names are not in the shapes saved, so an Element is named by its
+  kind and handle, Type the kind ("TIN surface"), Family "Civil 3D".
+- Civil 3D annotation (section views, data bands, sheets, label groups, quantity take-off
+  sections) is skipped by its kind and counted in the File's details: it is 2D drawing in plan,
+  far from the model, sometimes at absurd coordinates.
+- A surface saved without triangles (its style showed contours) comes as its contours, and the
+  File's details say to give it a style that shows triangles in Civil 3D and save again.
+- Lines and points go into our .glb as glTF line and point primitives, drawn by the viewer in a
+  batch of their own: clicked, hidden, ghosted and coloured like any Element, Measure snapping
+  to their ends. New extras: on the root `source: "dwg"`, `units` and `layers` (name, colour,
+  on, frozen); on an Element `handle`, `layer`, `kind`, and `block` for a block insert.
+- Placed by survey coordinates (East, North, height) when the drawing has a geolocation or
+  lies more than 10 km from the origin, else by its own coordinates, switchable per File.
+  Units from the drawing; a drawing without units is read in metres, with a choice in Files.
+
+Built in this order, each step tested:
+
+1. acad-ts packed as the drawing engine, with its notice.
+2. Reading a drawing (`src/dwg/read.js`): entities, blocks, colours, layers, units.
+3. Civil 3D objects (`src/dwg/civil.js`): parts per layer, surfaces as meshes, the skipped
+   kinds, the "contours only" note.
+4. The .glb writer: line and point primitives and the new extras.
+5. The viewer drawing lines and points.
+6. Files: .dwg and .dxf opened, placed, units, the Tree, the File's details.
+7. 3DSOLID, REGION and BODY: the ACIS reader and mesher.
+8. README, the DLL's test pages, a run on real drawings.
 
 ## 6. UI optimisation
 

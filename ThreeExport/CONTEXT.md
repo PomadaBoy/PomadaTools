@@ -7,12 +7,20 @@ The 3D viewer used by Export 3D HTML and by the standalone PB Viewer. It is one 
 ### The scene
 
 **File**:
-One model loaded into the scene: a Revit export or an IFC file.
+One model loaded into the scene: a Revit export, an IFC file or a Drawing.
 _Avoid_: model (for one file), document
 
 **Element**:
-One Revit element or IFC product in a File. It is the thing that gets clicked, filtered, coloured and counted.
+One Revit element, IFC product or entity of a Drawing in a File (a Civil 3D object once for each Layer its parts are drawn on). It is the thing that gets clicked, filtered, coloured and counted.
 _Avoid_: object, node, item
+
+**Drawing**:
+A .dwg or .dxf File, from AutoCAD, Civil 3D or another CAD program. Its entities are lines, meshes, points and blocks; a Civil 3D object comes as the shapes Civil 3D saved with it (its proxy graphics), as its style drew it, without its own data.
+_Avoid_: DWG (one of its two formats), plan, sheet
+
+**Layer**:
+A Drawing's layer: the Category of the Elements on it. A Layer switched off or frozen in the Drawing starts Hidden.
+_Avoid_: level (a storey), category (for a Drawing)
 
 **Version**:
 A later export of the same model as a File. Replace puts it into the File's entry, and its Elements are matched to the old ones by Element key: kept, new, or no longer there.
@@ -23,7 +31,7 @@ A File removed from the scene that can still be put back, as it was, until the p
 _Avoid_: deleted, closed
 
 **Element key**:
-The name that saved views and other saved data use for an Element. It is the File's entry in the page plus the Element's own ID: its Revit UniqueId (after the link instance, for an Element of a linked model) or its IFC GlobalId. The key stays the same when the File is replaced by a newer version.
+The name that saved views and other saved data use for an Element. It is the File's entry in the page plus the Element's own ID: its Revit UniqueId (after the link instance, for an Element of a linked model), its IFC GlobalId, or a Drawing entity's handle (with the Layer, for a Civil 3D object's part). The key stays the same when the File is replaced by a newer version.
 _Avoid_: index, element number, id
 
 **Zone**:
