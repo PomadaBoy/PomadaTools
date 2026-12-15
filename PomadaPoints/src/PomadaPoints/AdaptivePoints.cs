@@ -56,8 +56,8 @@ namespace PomadaPoints
             return result;
         }
 
-        /// <summary>A new free PB Point at the position, in place of the old instance (its Comments and Mark are
-        /// kept). Call inside a transaction.</summary>
+        /// <summary>A new free PB Point at the position, in place of the old instance (its Comments, Mark and
+        /// Show Planes are kept). Call inside a transaction.</summary>
         internal static FamilyInstance Replace(Document doc, FamilyInstance old, FamilySymbol symbol, XYZ position)
         {
             FamilyInstance inst = AdaptiveComponentInstanceUtils.CreateAdaptiveComponentInstance(doc, symbol);
@@ -69,6 +69,9 @@ namespace PomadaPoints
                 Parameter target = inst.get_Parameter(bip);
                 if (!string.IsNullOrEmpty(value) && target != null && !target.IsReadOnly) target.Set(value);
             }
+            Parameter oldShow = old.LookupParameter(PointFamily.ShowPlanes);
+            Parameter newShow = inst.LookupParameter(PointFamily.ShowPlanes);
+            if (oldShow != null && newShow != null && !newShow.IsReadOnly) newShow.Set(oldShow.AsInteger());
             doc.Delete(old.Id);
             return inst;
         }

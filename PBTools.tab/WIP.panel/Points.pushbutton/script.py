@@ -3,10 +3,12 @@ __title__ = "Points"
 __doc__ = """Adaptive points: place them where you click, or project them onto surfaces.
 - Place points: Revit's own adaptive placement (you see the point, all snaps work, also on DWGs in 3D); click as
   many as you like, Esc to finish. Each is a 'PB Point' (an adaptive point with a small cross, subcategory
-  'PB Point') that stays fixed in space.
+  'PB Point', and its three planes, subcategory 'PB Point Planes', switched with 'Show Planes' in Properties)
+  that stays fixed in space.
 - Project points onto surfaces: select points or adaptive elements first (all their points), or click the points;
-  then pick the surfaces (in this model or in a linked model) and Finish. Vertical: straight up or down onto the
-  highest surface there. Perpendicular: onto the nearest surface. The points are moved (one Undo).
+  then pick the surfaces (in this model or in a linked model) and Finish - or click whole elements whose faces
+  you cannot click (e.g. long sweeps): all their faces and meshes are used. Vertical: straight up or down onto
+  the highest surface there. Perpendicular: onto the nearest surface. The points are moved (one Undo).
 The Revit work is done by PomadaPoints.dll (C#). Works in Revit 2023 and 2025."""
 
 import os
@@ -34,6 +36,7 @@ PROJECT = "Project points onto surfaces"
 VERTICAL = "Vertical (straight up or down)"
 PERPENDICULAR = "Perpendicular to the surface"
 LINKED = "The surfaces are in a linked model"
+WHOLE = "Click whole elements (all their faces), e.g. long sweeps"
 
 
 def load_dll():
@@ -65,8 +68,8 @@ def select(ids):
 # ---------------- place ----------------
 
 def place(cs):
-    symbol = cs["PointFamily"].Symbol(doc)
-    if symbol is None:
+    if not cs["PointFamily"].IsCurrent(doc):       # missing, or an older PB Point (without the planes)
+        upgrade = cs["PointFamily"].Find(doc) is not None
         template = find_adaptive_template(doc.Application, config, TITLE)
         if not template:
             return
@@ -75,7 +78,10 @@ def place(cs):
         except Exception as ex:
             forms.alert(u"Could not create the family 'PB Point':\n{}".format(ex), title=TITLE)
             return
-        symbol = cs["PointFamily"].Symbol(doc)
+        if upgrade:
+            script.get_output().print_md(u"The family 'PB Point' was updated: every PB Point now has its planes "
+                                         u"(instance parameter **Show Planes**).")
+    symbol = cs["PointFamily"].Symbol(doc)
     with forms.WarningBar(title="Click to place points (all snaps work). Esc to finish"):
         result = cs["AdaptivePoints"].Place(uidoc, symbol)
     if not result.Points.Count:
@@ -102,12 +108,15 @@ def a_3d_view():
 
 def project(cs):
     choice, switches = forms.CommandSwitchWindow.show(
-        [VERTICAL, PERPENDICULAR], switches={LINKED: config.get_option("linked", False)},
+        [VERTICAL, PERPENDICULAR], switches={LINKED: config.get_option("linked", False),
+                                             WHOLE: config.get_option("whole", False)},
         message="Project the points onto surfaces:")
     if not choice:
         return
     linked = bool(switches.get(LINKED))
+    whole = bool(switches.get(WHOLE))
     config.linked = linked
+    config.whole = whole
     script.save_config()
 
     points = cs["AdaptivePoints"].SelectedPoints(uidoc)
@@ -121,10 +130,18 @@ def project(cs):
             view3d = a_3d_view()
             if view3d is not None:
                 uidoc.ActiveView = view3d
-        if linked:
+        if linked and whole:
+            with forms.WarningBar(title="Click the elements in the linked model (all their faces are used), "
+                                        "then Finish"):
+                surfaces = cs["Surface"].PickLinked(uidoc, True)
+        elif linked:
             with forms.WarningBar(title="Click the surfaces in the linked model (the face under the click is "
                                         "used), then Finish"):
-                surfaces = cs["Surface"].PickLinked(uidoc)
+                surfaces = cs["Surface"].PickLinked(uidoc, False)
+        elif whole:
+            with forms.WarningBar(title="Click the elements to project onto (all their faces are used), "
+                                        "then Finish"):
+                surfaces = cs["Surface"].PickElements(uidoc)
         else:
             with forms.WarningBar(title="Pick the surfaces to project onto, then Finish"):
                 surfaces = cs["Surface"].Pick(uidoc)
