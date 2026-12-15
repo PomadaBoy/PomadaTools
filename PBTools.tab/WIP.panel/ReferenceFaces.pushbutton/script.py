@@ -2,7 +2,7 @@
 __title__ = "Reference\nFaces"
 __doc__ = """Place two points with Revit's adaptive placement (you see the points, all snaps work, also on DWGs
 in 3D). You can place several pairs, Esc to finish. For every pair a Generic Model is created with two
-surfaces without thickness:
+surfaces without thickness, both from point 1 to point 2:
 - a vertical surface exactly in the vertical plane through both points,
 - a surface through the line point 1 -> point 2, perpendicular to the vertical one (it tilts with the line).
 Use the faces for Set Work Plane, dimensions or Align. First run builds the small adaptive family
@@ -31,7 +31,7 @@ uidoc = revit.uidoc
 app = doc.Application
 config = script.get_config()
 
-OVERHANG_MM = 500.0       # surfaces extend this far beyond the two points
+OVERHANG_MM = 0.0         # surfaces extend this far beyond the two points (0: from point to point)
 HEIGHT_MM = 1000.0        # vertical surface reaches this far above and below the points
 WIDTH_MM = 1000.0         # the surface along the line reaches this far to both sides of the vertical one
 MATERIAL_NAME = "PB Reference Faces"
