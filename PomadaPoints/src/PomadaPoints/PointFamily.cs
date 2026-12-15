@@ -155,7 +155,9 @@ namespace PomadaPoints
             var profile = new ReferenceArray();
             for (int i = 0; i < pts.Length; i++)
                 profile.Append(Line(fam, null, pts[i], pts[(i + 1) % pts.Length]).GeometryCurve.Reference);
-            Form form = fam.FamilyCreate.NewFormByCap(false, profile);
+            // isSolid true: one closed planar loop becomes a surface form. False would make a void, which has
+            // no Visible, Subcategory or Material parameter ("This parameter cannot be associated").
+            Form form = fam.FamilyCreate.NewFormByCap(true, profile);
             form.Subcategory = subcategory;
             fam.FamilyManager.AssociateElementParameterToFamilyParameter(
                 form.get_Parameter(BuiltInParameter.IS_VISIBLE_PARAM), show);
