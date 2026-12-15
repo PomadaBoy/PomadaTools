@@ -36,10 +36,19 @@ const notices = NOTICES.map((pkg) => {
   const text = fs.readFileSync(file, 'utf8').trim().replace(/\*\//g, '* /');
   return `/*! ${pkg} ${version}\n${text}\n*/`;
 }).join('\n');
+// earcut (Mapbox, ISC) has no package here: three.js carries a copy of it (it cuts polygons into
+// triangles: a zone's sketch, a 3D solid's faces), and its licence text is kept in licences/.
+// three's copy names its version; a three that changes it fails here, so the licence is looked at
+// again
+const earcutVersion = /copy of mapbox\/earcut version ([\d.]+)/.exec(
+  fs.readFileSync(path.join(here, 'node_modules', 'three', 'src', 'extras', 'lib', 'earcut.js'), 'utf8'))?.[1];
+if (earcutVersion !== '3.0.2') throw new Error(`three's earcut is ${earcutVersion}, not 3.0.2: check its licence (licences/earcut-LICENSE.txt)`);
+const earcutLicence = fs.readFileSync(path.join(here, 'licences', 'earcut-LICENSE.txt'), 'utf8').replace(/\r\n/g, '\n').trim();
+const earcutNotice = `/*! earcut ${earcutVersion} (mapbox/earcut, the copy inside three.js), used unchanged:\n${earcutLicence.replace(/\*\//g, '* /')}\n*/`;
 const r = await esbuild.build({
   entryPoints: [path.join(here, 'src', 'viewer.js')], bundle: true, minify: true,
   target: 'es2020', write: false, legalComments: 'eof', logLevel: 'warning', format: 'iife',
-  footer: { js: notices },
+  footer: { js: `${notices}\n${earcutNotice}` },
 });
 // an inlined script must not contain "</script"
 const js = r.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
@@ -64,7 +73,8 @@ const acadVersion = JSON.parse(fs.readFileSync(path.join(acadDir, 'package.json'
 const acadLicence = fs.readFileSync(path.join(acadDir, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n').trim();
 const acadCopyright = acadLicence.split('\n').filter((l) => /^Copyright/i.test(l)).join(', ');
 const dwgNotice = `/*! @node-projects/acad-ts ${acadVersion} (a TypeScript port of ACadSharp), used unchanged:\n${acadLicence.replace(/\*\//g, '* /')}\n` +
-  `\nAlso inside: three.js's Earcut (MIT, the three.js authors), for 3D solids' faces; its licence is in THIRD-PARTY-NOTICES.txt.\n*/`;
+  `\nAlso inside, for 3D solids' faces: three.js's Earcut (MIT, the three.js authors; its licence is in THIRD-PARTY-NOTICES.txt)\n` +
+  `and the copy of earcut ${earcutVersion} (mapbox/earcut) it wraps, used unchanged:\n${earcutLicence.replace(/\*\//g, '* /')}\n*/`;
 const dwgWorker = await esbuild.build({
   entryPoints: [path.join(here, 'src', 'dwg', 'worker.js')], bundle: true, minify: true, platform: 'browser',
   // acad-ts maps DXF and DWG properties by its classes' names: minified away, every point reads as 0, 0, 0
@@ -76,7 +86,7 @@ const engineTags =
   `<!-- IFC engine below: ${ifcNotice.replace(/^\/\*!\s*|\s*\*\/$/g, '').replace(/\s+/g, ' ')} -->\n` +
   `<script id="ifc-engine-js" type="application/octet-stream" data-encoding="gzip-base64">${packed(Buffer.from(worker.outputFiles[0].contents))}</script>\n` +
   `<script id="ifc-engine-wasm" type="application/octet-stream" data-encoding="gzip-base64">${packed(fs.readFileSync(path.join(ifcDir, 'web-ifc.wasm')))}</script>\n` +
-  `<!-- Drawing engine below: @node-projects/acad-ts ${acadVersion}, MIT licence (${acadCopyright}); its full text is inside it and in THIRD-PARTY-NOTICES.txt. With three.js's Earcut (MIT) -->\n` +
+  `<!-- Drawing engine below: @node-projects/acad-ts ${acadVersion}, MIT licence (${acadCopyright}); its full text is inside it and in THIRD-PARTY-NOTICES.txt. With three.js's Earcut (MIT) and Mapbox's earcut ${earcutVersion} (ISC licence, its text inside it too) -->\n` +
   `<script id="dwg-engine-js" type="application/octet-stream" data-encoding="gzip-base64">${packed(Buffer.from(dwgWorker.outputFiles[0].contents))}</script>`;
 
 const modelTag = '<script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64">' +
@@ -99,6 +109,7 @@ if (!dwgWorker.outputFiles[0].text.startsWith('/*! @node-projects/acad-ts')) thr
 if (!worker.outputFiles[0].text.startsWith('/*! web-ifc')) throw new Error('web-ifc licence notice missing');
 if (!/three\.js authors/i.test(js) && !/@license/.test(js)) throw new Error('three.js licence comment missing');
 for (const pkg of NOTICES) if (!js.includes(`/*! ${pkg} `)) throw new Error(`${pkg} licence notice missing`);
+if (!js.includes('/*! earcut ') || !dwgWorker.outputFiles[0].text.includes('mapbox/earcut')) throw new Error('earcut licence notice missing');
 
 fs.mkdirSync(path.dirname(outFile), { recursive: true });
 fs.writeFileSync(outFile, html);
@@ -149,6 +160,8 @@ fs.writeFileSync(path.join(appDir, 'THIRD-PARTY-NOTICES.txt'), [
   licence('three'), licence('three-mesh-bvh'), licence('meshoptimizer'),
   licence('web-ifc', `\nUsed unchanged. Source code: https://github.com/ThatOpen/engine_web-ifc (npm: web-ifc@${ifcVersion}).`),
   licence('@node-projects/acad-ts', '\nUsed unchanged: reads .dwg and .dxf files. A TypeScript port of ACadSharp (MIT).'),
+  `${'='.repeat(72)}\nearcut ${earcutVersion} (ISC)\nThe copy of mapbox/earcut inside three.js, used unchanged: cuts polygons into triangles.\n` +
+  `Source code: https://github.com/mapbox/earcut\n${'='.repeat(72)}\n\n${earcutLicence}\n`,
 ].join('\n'));
 const three = JSON.parse(fs.readFileSync(path.join(here, 'node_modules', 'three', 'package.json'), 'utf8')).version;
 const dwgTag = engineTags.slice(engineTags.indexOf('<!-- Drawing engine'));

@@ -225,7 +225,9 @@ leave them out), `manifest.webmanifest`, `sw.js` (the offline worker: the page c
 network whenever there is one, so a new build shows on the first visit after it, and from the
 worker's cache, named after the page's and the worker's hash, only with no network),
 `version.json` (`{"build": "…"}`, the same name as the page's `<meta name="pb-viewer-build">`,
-which offline copies keep and compare), the icons from `viewer/app/`, and `THIRD-PARTY-NOTICES.txt`.
+which offline copies keep and compare), the icons from `viewer/app/`, and `THIRD-PARTY-NOTICES.txt`
+(the libraries' licences; earcut's, the copy of Mapbox's polygon cutter inside three.js, kept in
+`viewer/licences/`, and in the page too).
 The embedded gzip has a fixed OS byte, so a build is the same bytes on Windows and Linux.
 Every page, Revit exports and offline copies included, carries the tab icon (`viewer/app/icon.svg`)
 inside it as a data URL, so it shows wherever the file goes. A release copies that folder into the `pb-viewer` repository, whose GitHub Pages serve it.
@@ -636,7 +638,7 @@ compactly: all positions in one buffer view (stride 12) and all indices in anoth
 node moved by `translation`, and bounds as the shortest float32 decimals. **The drawing engine**
 follows the IFC engine in every page: an HTML comment with its licence (MIT), then
 `<script id="dwg-engine-js">` (the worker: acad-ts and the converter, gzip + base64, the licence
-also inside it), unpacked only when a drawing is added.
+also inside it, and earcut's, ISC), unpacked only when a drawing is added.
 
 ## Checklist in Revit
 
