@@ -873,6 +873,35 @@ export function convexParts(outline, holes = []) {
 }
 
 /**
+ * How long a piece is (metres): on an upright face (a wall: y up the plane) along it, level; on
+ * any other face the longer side of the smallest rectangle around it (a footing, a slab).
+ */
+export function pieceLength(plane, outline) {
+  if (outline.length < 2) return 0;
+  if (Math.abs(plane.v[1]) > 1 - 1e-6) {
+    const xs = outline.map((q) => q[0]);
+    return Math.max(...xs) - Math.min(...xs);
+  }
+  // the smallest rectangle around a convex piece has a side along one of its edges (tried here
+  // for any piece: near enough for one drawn with straight lines)
+  let best = null;
+  for (let k = 0; k < outline.length; k++) {
+    const a = outline[k], b = outline[(k + 1) % outline.length];
+    const l = dist2(a, b);
+    if (!(l > SAME)) continue;
+    const ux = (b[0] - a[0]) / l, uy = (b[1] - a[1]) / l;
+    let s0 = Infinity, s1 = -Infinity, t0 = Infinity, t1 = -Infinity;
+    for (const q of outline) {
+      const s = q[0] * ux + q[1] * uy, t = -q[0] * uy + q[1] * ux;
+      s0 = Math.min(s0, s); s1 = Math.max(s1, s); t0 = Math.min(t0, t); t1 = Math.max(t1, t);
+    }
+    const w = s1 - s0, h = t1 - t0;
+    if (!best || w * h < best.area - 1e-12) best = { area: w * h, long: Math.max(w, h) };
+  }
+  return best?.long ?? 0;
+}
+
+/**
  * Which edges of a piece's outline are the face's own edges: on none of the drawing's lines
  * ({ points, closed }, as drawn) nor where one is carried on (along its last stretch), to within
  * CRACK. [true/false for each edge, edge k from outline[k] to the next]. An edge along a line

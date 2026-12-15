@@ -36,7 +36,7 @@ import { Parts, asBuiltSolid } from './partscene.js';
 import {
   faceOf, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
-  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint,
+  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceLength,
 } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { hasDwgEngine, dwgToGlb, isDrawing } from './dwg/engine.js';
@@ -78,6 +78,7 @@ const controls = new OrbitControls(camera, renderer.domElement);
 controls.enableDamping = true;
 controls.dampingFactor = 0.12;
 controls.screenSpacePanning = true;
+controls.rotateSpeed = 0.7;   // a little slower than OrbitControls' own
 
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 1.9));
 const sun = new THREE.DirectionalLight(0xffffff, 1.6);
@@ -877,8 +878,10 @@ function surfaceAt(ev) {
 function select(obj, point = null, normal = null, how = 'only') {
   const e = obj ? byObject.get(obj) : null;
   const at = e && point ? { point: frames.built(e, point), normal: normal ? normal.clone() : null } : null;
-  if (selection.click(e, how, at)) selectionChanged();
-  else if (at && selection.current === e) showPick(e);   // the selected element clicked again: the bar moves there
+  if (selection.click(e, how, at)) {
+    selectionChanged();
+    targetToPivot();   // a click: the target to its depth (a view put back keeps its own)
+  } else if (at && selection.current === e) showPick(e);   // the selected element clicked again: the bar moves there
 }
 
 /** The Selection changed: the highlight, the inspect panel, the bar, the list and the tree show it. */
@@ -894,6 +897,7 @@ function selectionChanged() {
     hidePick();
   }
   document.body.classList.toggle('inspecting', !!e);
+  findPivot();
   markListSelection();
   markTreeSelection();
   if (!$('#zones').hidden) renderZones();   // its "only the selected" follows the Selection
@@ -904,6 +908,61 @@ function selectionBox() {
   const box = new THREE.Box3();
   for (const e of selection.all) box.union(drawnBox(e));
   return box;
+}
+
+// Turning the view about the Selection: OrbitControls turns the camera about its target; with
+// something selected, the same turn is moved to be about the Selection's middle (where it is
+// drawn), which then stays where it is on the screen. Only the user's turns (from a drag's start
+// until it has slowed to a stop), in every controls.update(), also those of OrbitControls' own
+// pointer handlers; a view flown to or put back is left as it is. orbit.pivot: that middle, or
+// null; found when the Selection changes and when a drag starts (explode may have moved it).
+const orbit = {
+  pivot: null, user: false, ended: true, tgt: new THREE.Vector3(), quat: new THREE.Quaternion(),
+  turn: new THREE.Quaternion(), a: new THREE.Vector3(), b: new THREE.Vector3(),
+};
+function findPivot() {
+  orbit.pivot = selection.size ? selectionBox().getCenter(new THREE.Vector3()) : null;
+  if (orbit.pivot && !Number.isFinite(orbit.pivot.x)) orbit.pivot = null;
+}
+controls.addEventListener('start', () => { findPivot(); orbit.user = true; orbit.ended = false; });
+controls.addEventListener('end', () => { orbit.ended = true; });
+{
+  const update = controls.update.bind(controls);
+  controls.update = (...args) => {
+    orbitBefore();
+    const changed = update(...args);
+    if (changed && orbit.user) orbitAboutPivot();
+    else if (!changed && orbit.ended) orbit.user = false;   // stopped: the drag over, the turn slowed to nothing
+    return changed;
+  };
+}
+
+/** After a click: the target moved along the line of sight to the Selection's depth; the view stays as it is, and zooming steps by how far the Selection is. */
+function targetToPivot() {
+  if (!orbit.pivot || flight) return;
+  const dir = camera.getWorldDirection(orbit.a);
+  const depth = orbit.b.copy(orbit.pivot).sub(camera.position).dot(dir);
+  if (!(depth > camera.near * 2)) return;
+  controls.target.copy(camera.position).addScaledVector(dir, depth);
+  controls.update();
+}
+
+/** Before controls.update(): where the camera was. */
+function orbitBefore() {
+  orbit.tgt.copy(controls.target);
+  orbit.quat.copy(camera.quaternion);
+}
+
+/** After controls.update() turned the camera by R about its target: moved by (P - target) - R (P - target), it has turned about P instead. */
+function orbitAboutPivot() {
+  if (!orbit.pivot || flight || !selection.size) return;
+  orbit.turn.copy(orbit.quat).invert().premultiply(camera.quaternion);
+  if (1 - Math.abs(orbit.turn.w) < 1e-12) return;   // no turn: a pan or a zoom
+  orbit.a.copy(orbit.pivot).sub(orbit.tgt);
+  orbit.b.copy(orbit.a).applyQuaternion(orbit.turn);
+  orbit.a.sub(orbit.b);
+  camera.position.add(orbit.a);
+  controls.target.add(orbit.a);
 }
 
 // Cut handles: grabbed before OrbitControls sees the pointer (capture on the parent)
@@ -3808,6 +3867,11 @@ let zoneOutline = null;
 // its piece, on the face drawn on), on: the Parts and Elements of the Zone at that face }.
 let zoneLabels = [];
 let zoneLabelsOn = true;             // Labels on the faces, in the Zones card
+const LABEL_KEY = 'rte-zone-label';  // what they show, kept in this browser: area, length or volume
+let zoneLabelWhat = (() => {
+  try { const v = localStorage.getItem(LABEL_KEY); if (['area', 'length', 'volume'].includes(v)) return v; } catch { /* storage blocked */ }
+  return 'area';
+})();
 const zoneSteps = new WeakSet();
 const ZONE_LINE = 0x7048e8;
 
@@ -4178,9 +4242,11 @@ function buildZoneLabels() {
   zoneLabels = [];
   const sketched = zones.list.filter((z) => z.kind === 'sketch');
   $('#z-labels-row').hidden = !sketched.length;
+  $('#z-labels-what').value = zoneLabelWhat;
   const inZone = new Map(sketched.map((z) => [z.id, []]));
   for (const p of parts.byKey.values()) inZone.get(p.zone)?.push(p);
   for (const e of elements) if (e.zone) inZone.get(e.zone)?.push(e);
+  const totals = zoneLabelWhat === 'volume' ? totalsNow().byZone : null;
   for (const z of sketched) {
     const q = labelPoint(z.outline, z.holes), list = inZone.get(z.id);
     if (!q || !list.length) continue;
@@ -4188,13 +4254,23 @@ function buildZoneLabels() {
     const d = list.map((x) => x.box0.distanceToPoint(at)), near = Math.min(...d);
     const el = document.createElement('div');
     el.className = 'zlabel';
-    el.textContent = `${z.name}\n${areaText(z.area)}`;
+    el.textContent = `${z.name}\n${zoneLabelText(z, totals)}`;
     el.hidden = true;
     $('#marks').appendChild(el);
     zoneLabels.push({ id: z.id, el, at, on: list.filter((_, i) => d[i] <= near + 0.01) });
   }
   placeZoneLabels();   // now, not at the next frame: no flicker
   invalidate();
+}
+
+/** A sketched Zone's label under its name: the piece's area on the face, its length (sketch.js pieceLength), or the Zone's volume (what is in it added up; – for none). */
+function zoneLabelText(z, totals) {
+  if (zoneLabelWhat === 'length') return `L ${U.len(pieceLength(z.plane, z.outline))}`;
+  if (zoneLabelWhat === 'volume') {
+    const v = totals?.get(z.id)?.sums.get(VOLUME_TOTAL);
+    return v ? `V ${U.volume(v.si)}` : 'V –';
+  }
+  return areaText(z.area);
 }
 
 /** Every frame drawn: each label where its piece is drawn; hidden while what is at its face does not show, or Labels on the faces is off. */
@@ -5216,6 +5292,13 @@ function setupZones() {
     zoneLabelsOn = ev.target.checked;
     ev.target.blur();   // the keys back to the model
     invalidate();
+  });
+  $('#z-labels-what').addEventListener('change', (ev) => {
+    zoneLabelWhat = ev.target.value;
+    try { localStorage.setItem(LABEL_KEY, zoneLabelWhat); } catch { /* private window */ }
+    if (!zoneLabelsOn) { zoneLabelsOn = true; $('#z-labels').checked = true; }
+    ev.target.blur();
+    buildZoneLabels();
   });
   $('#z-box').addEventListener('click', () => {
     clickModes.end(sketchMode);
@@ -6311,6 +6394,7 @@ renderer.setAnimationLoop((t) => {
   renderer.render(scene, camera);
   renderer.autoClear = false;
   batches?.drawGhosts(renderer, camera);
+  batches?.drawHighlighted(renderer, camera);
   renderer.clippingPlanes = noPlanes;
   renderer.render(overlay, camera);
   renderer.autoClear = true;

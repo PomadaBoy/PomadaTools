@@ -38,7 +38,7 @@ _Avoid_: index, element number, id
 A piece of space that divides Elements into Parts, like Revit's Parts: a box, a band between two heights, a segment between planes along a line, a band between two stations of an alignment axis (cut square to it, so a curved one on a curve), or a piece cut out by lines drawn on an Element. It divides every Element it crosses, or only its own Elements: those selected when it was made, else those shown when the filter, Hide, Isolate or a File switched off left some out (not the Hidden ones, not the Ghosts). An Element wholly inside a Zone is not cut, but counts for it. Where Zones overlap, the one higher in the list wins. A Zone can have values of Own parameters, which its Parts take.
 
 **Sketch**:
-Lines drawn on one flat face of an Element, as Revit's Divide Parts draws them: straight lines across the face, or closing a shape on it; a line that stops short of the face's edge is carried on to it. Each piece of the face between the lines becomes a Zone that cuts straight through, square to that face. Only the lines divide (one from corner to corner too): what sticks out past the face's own edges, a skewed end or a chamfer, goes with the piece it is part of. A sketch divides the selected Elements, else those shown when some are left out, else the Element drawn on. While drawing, the face shows a grid along its own axes (the way its straight edges run most), a line snaps along or square to the face's edges, the lines drawn and those axes, a length can be typed, and a rectangle is drawn by two corners. A line can be picked from an edge at an offset, and moved, its distance typed, or deleted before Finish. After Finish, each piece's Zone is labelled with its name and area on the face, and the sketch can be edited: Finish then cuts again, and a Zone whose piece stays mostly the same (over half of each in the other) stays that Zone.
+Lines drawn on one flat face of an Element, as Revit's Divide Parts draws them: straight lines across the face, or closing a shape on it; a line that stops short of the face's edge is carried on to it. Each piece of the face between the lines becomes a Zone that cuts straight through, square to that face. Only the lines divide (one from corner to corner too): what sticks out past the face's own edges, a skewed end or a chamfer, goes with the piece it is part of. A sketch divides the selected Elements, else those shown when some are left out, else the Element drawn on. While drawing, the face shows a grid along its own axes (the way its straight edges run most), a line snaps along or square to the face's edges, the lines drawn and those axes, a length can be typed, and a rectangle is drawn by two corners. A line can be picked from an edge at an offset, and moved, its distance typed, or deleted before Finish. After Finish, each piece's Zone is labelled on the face with its name and its area, its length or its volume, and the sketch can be edited: Finish then cuts again, and a Zone whose piece stays mostly the same (over half of each in the other) stays that Zone.
 
 **Part**:
 The piece of an Element inside one Zone, or what is left of a cut Element outside every Zone (a Part with no Zone). Like a Revit Part, it has its own Look and its own values; isolating its Element isolates it too. A value set on the Part wins; without one it shows its Zone's value, then its Element's. Its share of the Element's volume is measured exactly. The Element's numbers that add up (volume, area, mass, a length along it) are shared by that share and marked so; its other values (a thickness, a height, the texts) are the Element's. An Element whose shape is not closed is shared by surface area.
@@ -94,7 +94,7 @@ _Avoid_: transparent (glass is transparent too), halftone
 The switch that draws Left out Elements as Ghosts instead of hiding them. It also turns Elements with no value for the colour from grey into Ghosts.
 
 **Highlighted**:
-Tinted blue over whatever colour the Element has: the Selection, or the Elements of the take-off row clicked last.
+Tinted blue over whatever colour the Element has, and see-through, so what is behind or inside it shows: the Selection, or the Elements of the take-off row clicked last.
 _Avoid_: marked
 
 **Look order**:
@@ -107,7 +107,7 @@ What a click on the model does: Select (the default), Measure, or Pick points (t
 _Avoid_: tool (the toolbar's Filter, Colour… are tools that do not change what a click does), input mode
 
 **Selection**:
-The Elements selected: one with a click, or several with Ctrl+click (Shift+click takes one out). The one picked last is the current one: the inspect panel shows its properties and the Hide / Isolate / Cut bar stands where it was clicked. Hide, Isolate and Cut act on the whole Selection, and a View keeps it.
+The Elements selected: one with a click, or several with Ctrl+click (Shift+click takes one out). The one picked last is the current one: the inspect panel shows its properties and the Hide / Isolate / Cut bar stands where it was clicked. Hide, Isolate and Cut act on the whole Selection, and a View keeps it. The view turns about the Selection's middle.
 _Avoid_: picked elements, selection set
 
 ### Views

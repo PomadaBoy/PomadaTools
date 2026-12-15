@@ -857,6 +857,69 @@ test('Cut: dragging the arrow moves the plane and does not orbit', async () => {
   await page.close();
 });
 
+test('the view turns about the Selection: its middle stays where it is on the screen, drawn see-through; with none, about the middle of the view as before', async () => {
+  const { page, errors } = await open();
+  const canvas = await page.locator('#viewport canvas').boundingBox();
+  const centre = [canvas.x + canvas.width / 2, canvas.y + canvas.height / 2];
+  const project = (p) => page.evaluate((q) => window.viewer.project(q), p);
+  const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  // the camera once it has stopped (the turn slows down after the drag)
+  const still = async () => {
+    let a = JSON.stringify(await page.evaluate(() => window.viewer.camera()));
+    for (;;) {
+      await page.waitForTimeout(150);
+      const b = JSON.stringify(await page.evaluate(() => window.viewer.camera()));
+      if (a === b) return JSON.parse(b);
+      a = b;
+    }
+  };
+  const turn = async () => {
+    const x = canvas.x + canvas.width * 0.6, y = canvas.y + canvas.height * 0.75;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x + 140, y - 40, { steps: 8 });
+    await page.mouse.up();
+    return still();
+  };
+  const span = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  // an element clicked off the middle of the view
+  const cam = await still();
+  await page.mouse.click(canvas.x + canvas.width * 0.3, canvas.y + canvas.height * 0.55);
+  const id = (await page.evaluate(() => window.viewer.state())).selected;
+  const picked = (await els(page)).find((e) => e.id === id);
+  assert.ok(picked, 'an element selected');
+  const mid = picked.box[0].map((v, i) => (v + picked.box[1][i]) / 2);
+  let st = (await page.evaluate(() => window.viewer.stats())).batches;
+  assert.ok(st.highlighted > 0 && st.litInScene === 0, `drawn see-through, in a pass of its own: ${JSON.stringify(st)}`);
+  const cam0 = await still();
+  // the view as it was; the target moved along the line of sight to the element's depth
+  assert.ok(span(cam0.position, cam.position) < 1e-9, 'the camera did not move');
+  assert.ok(apart(await project(cam0.target), centre) < 1);
+  const dir = [0, 1, 2].map((i) => cam0.target[i] - cam0.position[i]), len = Math.hypot(...dir);
+  const depth = [0, 1, 2].reduce((n, i) => n + (mid[i] - cam0.position[i]) * dir[i] / len, 0);
+  assert.ok(Math.abs(len - depth) < 1e-6, `the target at the element's depth: ${len} / ${depth}`);
+  const at0 = await project(mid);
+  assert.ok(apart(at0, centre) > 50, `the element aside: ${at0}`);
+  const cam1 = await turn();
+  assert.ok(apart(cam1.position, cam0.position) > 1, 'it turned');
+  const at1 = await project(mid);
+  assert.ok(apart(at1, at0) < 1, `the element stays where it is on the screen: ${at0} → ${at1}`);
+  assert.ok(apart(await project(cam1.target), centre) < 1, 'the target still in the middle');
+
+  // none selected: about the target, in the middle of the view, as before: a point beside it moves
+  await page.keyboard.press('Escape');
+  assert.equal((await page.evaluate(() => window.viewer.stats())).batches.highlighted, 0);
+  const cam2 = await still();
+  const beside = [cam2.target[0] + 3, cam2.target[1], cam2.target[2]];
+  const at2 = await project(beside);
+  const cam3 = await turn();
+  assert.ok(span(cam3.target, cam2.target) < 1e-6, 'about the target');
+  assert.ok(apart(await project(cam3.target), centre) < 1);
+  assert.ok(apart(await project(beside), at2) > 5, 'a point beside it moved on the screen');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('Cut: Box cut around an element; arrows resize the box; Remove all', async () => {
   const { page, errors } = await open();
   const column = (await els(page)).find((e) => e.category === 'Structural Columns');

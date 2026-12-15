@@ -9,7 +9,7 @@ import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceOverlap,
-  faceEdges,
+  faceEdges, pieceLength,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -330,6 +330,19 @@ test('the face\'s own edges: on none of the lines drawn nor where one is carried
   const one = divide(t, [zs.find((z, i) => k.pieces[i].outline.some((q) => to3(g.plane, q)[0] > 3))]);
   assert.deepEqual(one.parts.map((x) => x.zone), [0, -1]);
   near(one.parts[0].volume, 2 * 3 * 0.3 + foot * 0.3 / 2 * 3, 1e-6);
+});
+
+test('a piece\'s length: on a wall along it, level; else the longer side of the smallest rectangle around it', () => {
+  const wall = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] }, floor = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, -1] };
+  near(pieceLength(wall, [[0, 0], [4, 0], [4, 6], [0, 6]]), 4, 1e-12);
+  near(pieceLength(wall, [[0, 0], [4, 0], [5, 6], [-1, 6]]), 6, 1e-12);
+  near(pieceLength(floor, [[0, 0], [4, 0], [4, 6], [0, 6]]), 6, 1e-12);
+  // a rectangle 10 × 2 turned 30°: 10, not its width in x
+  const c = Math.cos(Math.PI / 6), s = Math.sin(Math.PI / 6);
+  const turned = [[0, 0], [10, 0], [10, 2], [0, 2]].map(([x, y]) => [x * c - y * s, x * s + y * c]);
+  near(pieceLength(floor, turned), 10, 1e-9);
+  near(pieceLength(floor, [[0, 0], [3, 0], [0, 4]]), 4, 1e-12);   // a 3-4-5 triangle: 3 × 4 along its legs (5 × 2.4 along the long side is no smaller)
+  assert.equal(pieceLength(floor, [[0, 0]]), 0);
 });
 
 test('a big face with a curved edge bent in and lines across it: cut in moments, every Part closed, each its piece × the thickness', { timeout: 20000 }, () => {

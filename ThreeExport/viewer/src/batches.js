@@ -8,13 +8,16 @@
 // Ghost, Highlighted). move() follows where the mesh is (explode moves the meshes).
 //
 // Ghosts have no copy of their own: drawGhosts() draws the same batches a second time, faint
-// grey, with only their Ghost instances shown.
+// grey, with only their Ghost instances shown. Highlighted ones the same way, last, tinted blue
+// and see-through (drawHighlighted): what is behind and inside the Selection shows through it.
 import * as THREE from 'three';
 
 const HIGHLIGHT = new THREE.Color(0x1f6feb);
 /** How a Ghost is drawn: faint grey, see-through, both sides. */
 export const GHOST_COLOUR = 0xc3c8cf;
 const GHOST_OPACITY = 0.1;
+/** How see-through the Highlighted are (the Selection): what is behind them shows. */
+export const HIGHLIGHT_OPACITY = 0.45;
 const _color = new THREE.Color();
 const _sphere = new THREE.Sphere();
 
@@ -43,6 +46,13 @@ export class Batches {
     this.ghostMaterial.onBeforeCompile = (shader) => {
       shader.fragmentShader = shader.fragmentShader.replace('#include <color_fragment>', '');
     };
+    // the instances' own colours (tinted blue), see-through
+    this.highlightMaterial = new THREE.MeshStandardMaterial({
+      color: 0xffffff, transparent: true, opacity: HIGHLIGHT_OPACITY, depthWrite: false, roughness: 0.9, metalness: 0,
+    });
+    this.highlightMaterial.name = 'batch highlighted';
+    this.highlightBoth = this.highlightMaterial.clone();   // for open shapes, drawn both sides
+    this.highlightBoth.side = THREE.DoubleSide;
     this.meshes = [];
     this.batches = [];
     this.skipping = false;
@@ -122,13 +132,16 @@ export class Batches {
     return g;
   }
 
-  /** Shown in the scene: visible, not a Ghost, not left out while moving. */
+  /** Shown in the scene: visible, not a Ghost, not Highlighted (their own pass), not left out while moving. */
   _apply(s) {
-    s.batch.setVisibleAt(s.id, s.visible && !s.ghost && !s.small);
+    s.batch.setVisibleAt(s.id, s.visible && !s.ghost && !s.highlighted && !s.small);
   }
 
   /** Drawn in the Ghost pass. */
   static _ghostly(s) { return s.visible && s.ghost && !s.small; }
+
+  /** Drawn in the Highlighted pass: also while the view moves, small or not. */
+  static _lit(s) { return s.visible && !s.ghost && !!s.highlighted; }
 
   /**
    * Draws the Ghosts, after the scene was drawn (renderer.autoClear off): the batches that have
@@ -149,6 +162,27 @@ export class Batches {
   }
 
   /**
+   * Draws the Highlighted (the Selection), after the scene and the Ghosts: the batches that have
+   * any, again, with only those instances shown, see-through and writing no depth, so what is
+   * behind them shows; then as they were. False when there is none.
+   */
+  drawHighlighted(renderer, camera) {
+    const lit = new Set();
+    for (const s of this.slots.values()) if (Batches._lit(s)) lit.add(s.batch);
+    if (!lit.size) return false;
+    const was = this.batches.map((b) => [b, b.material, b.visible]);
+    for (const [b, material] of was) {
+      b.visible = lit.has(b);
+      b.material = material.side === THREE.DoubleSide ? this.highlightBoth : this.highlightMaterial;
+    }
+    for (const s of this.slots.values()) if (lit.has(s.batch)) s.batch.setVisibleAt(s.id, Batches._lit(s));
+    renderer.render(this.scene, camera);
+    for (const s of this.slots.values()) if (lit.has(s.batch)) this._apply(s);
+    for (const [b, material, visible] of was) { b.material = material; b.visible = visible; }
+    return true;
+  }
+
+  /**
    * Draws a mesh as the Look decided. visible: shown at all; ghost: faint, in the Ghost pass;
    * colour: '#rrggbb', or null for the colour of the mesh's own material; highlighted: tinted blue.
    */
@@ -162,6 +196,7 @@ export class Batches {
       if (highlighted) _color.lerp(HIGHLIGHT, 0.5);
       s.batch.setColorAt(s.id, _color);
     }
+    s.highlighted = !ghost && !!highlighted;
     this._apply(s);
   }
 
@@ -285,8 +320,13 @@ export class Batches {
   /** Draw calls the batches need at most, and how many meshes they hold. */
   get info() {
     const levels = this.lods.reduce((n, l) => n + (l.current >= 0 ? 1 : 0), 0);
-    let ghost = false;
-    for (const s of this.slots.values()) if (Batches._ghostly(s)) { ghost = true; break; }
-    return { batches: this.batches.length, instances: this.slots.size, ghost, lods: this.lods.length, lighter: levels };
+    let ghost = false, highlighted = 0, inScene = 0;
+    for (const s of this.slots.values()) {
+      if (Batches._ghostly(s)) ghost = true;
+      if (Batches._lit(s)) highlighted++;
+      if (s.highlighted && s.batch.getVisibleAt(s.id)) inScene++;
+    }
+    // highlighted: drawn in their see-through pass; litInScene: of them, also drawn opaque in the scene (none)
+    return { batches: this.batches.length, instances: this.slots.size, ghost, lods: this.lods.length, lighter: levels, highlighted, litInScene: inScene };
   }
 }

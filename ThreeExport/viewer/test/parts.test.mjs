@@ -1177,7 +1177,7 @@ test('+ Sketch: Modify, a line clicked shows its distance to the parallel edge; 
   await page.close();
 });
 
-test('+ Sketch: labels on the face after Finish, each Zone\'s name and area inside its piece, with the slab drawn on where it is exploded; off and on, gone with Show Original, as Ghosts or its Part hidden; renamed; gone with Undo', async () => {
+test('+ Sketch: labels on the face after Finish, each Zone\'s name and area (or length, or volume) inside its piece, with the slab drawn on where it is exploded; off and on, gone with Show Original, as Ghosts or its Part hidden; renamed; gone with Undo', async () => {
   const { page, errors } = await open();
   // the floors (the filter); exploded from their centre, the top slab moves up and aside
   await page.click('#tb-filter');
@@ -1221,6 +1221,20 @@ test('+ Sketch: labels on the face after Finish, each Zone\'s name and area insi
     assert.ok(l.on.length && l.on.every((key) => key.startsWith(`${slab.key}~`)), `only the slab drawn on's Parts: ${l.on}`);
   }
   assert.deepEqual(L.map((l) => Math.sign(inPlane(l.at)[1] + 1)).sort(), [-1, 1], 'one on each side of the line');
+  // Length or Volume under the name instead, kept in this browser
+  const nameOf = (l) => zs.find((x) => x.id === l.id).name;
+  await page.selectOption('#z-labels-what', 'length');
+  for (const l of await labels()) assert.equal(l.text, `${nameOf(l)}\nL 10.000 m`, 'a piece of the slab\'s top: its longer side, 10 m');
+  await page.selectOption('#z-labels-what', 'volume');
+  const pv = await page.evaluate(() => window.viewer.parts());
+  for (const l of await labels()) {
+    const v = pv.filter((p) => p.zone === l.id).reduce((n, p) => n + p.volume, 0);
+    const m = /^Zone \d+\nV ([\d.]+) m³$/.exec(l.text);
+    assert.ok(v > 0 && m && Math.abs(Number(m[1]) - v) < 1e-3, `${l.text}: ${v}`);
+  }
+  assert.equal(await page.evaluate(() => localStorage.getItem('rte-zone-label')), 'volume');
+  await page.selectOption('#z-labels-what', 'area');
+  assert.deepEqual((await labels()).map((l) => l.text), L.map((l) => l.text));
   // off and on
   await page.uncheck('#z-labels');
   await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => !l.shown));
