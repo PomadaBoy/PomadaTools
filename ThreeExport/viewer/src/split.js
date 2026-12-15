@@ -551,11 +551,15 @@ export function crosses(s, wall, eps = ON_PLANE, sliver = 0) {
   // where the solid's section by the plane is along w: the stretches of the triangles crossing it
   const lo = w ? wall.ta + eps : -Infinity, hi = w ? wall.tb - eps : Infinity;
   const along = w ? (i) => w[0] * p[3 * i] + w[1] * p[3 * i + 1] + w[2] * p[3 * i + 2] : () => 0;
+  // A triangle that only touches the plane counts too, on its side: a line drawn from corner to
+  // corner runs along the edges of the face's triangles where they meet it there, and no
+  // triangle crosses it, yet the solid is on both sides of it.
   let neg = 0, pos = 0;
   for (let k = 0; k < t.length; k += 3) {
     const a = t[k], b = t[k + 1], c = t[k + 2];
     const da = dist[a], db = dist[b], dc = dist[c];
-    if (!((da < 0 || db < 0 || dc < 0) && (da > 0 || db > 0 || dc > 0))) continue;
+    const least = Math.min(da, db, dc), most = Math.max(da, db, dc);
+    if (least > 0 || most < 0 || (least === 0 && most === 0)) continue;   // clear of the plane, or in it
     let min = Infinity, max = -Infinity;
     const at = (x) => { if (x < min) min = x; if (x > max) max = x; };
     for (const [u, du, v, dv] of [[a, da, b, db], [b, db, c, dc], [c, dc, a, da]]) {
@@ -635,9 +639,11 @@ export function uniqueWalls(walls) {
 /**
  * A point of the solid's surface clear of every wall by more than margin (where the wall is): the
  * middle of its biggest triangle that has one, else of the one furthest from them. The solid
- * crosses no wall (by more than a sliver), so where that point is, the solid is.
+ * crosses no wall (by more than a sliver), so where that point is, the solid is. want(q), when
+ * given: such a point that it takes first, where there is one (where a Zone is: a piece that
+ * reaches past the face's edge is known by where it is on the face).
  */
-export function pointClear(s, walls, margin = CRACK) {
+export function pointClear(s, walls, margin = CRACK, want = null) {
   const { p, t } = s;
   const order = [];
   for (let k = 0; k < t.length; k += 3) {
@@ -661,14 +667,17 @@ export function pointClear(s, walls, margin = CRACK) {
     }
     return least;
   };
-  let best = null, most = -1;
+  let best = null, most = -1, clear = null;
   for (const [a2, k] of order.slice(0, 256)) {
     if (!(a2 > 0)) break;
     const q = middle(k), c = clearance(q);
-    if (c > margin) return q;
+    if (c > margin) {
+      if (!want || want(q)) return q;
+      clear ??= q;
+    }
     if (c > most) { most = c; best = q; }
   }
-  return best ?? middle(order[0][1]);
+  return clear ?? best ?? middle(order[0][1]);
 }
 /** A wedge thinner than this (metres) past a wall is not cut off: it goes with the rest of its piece. */
 export const SLIVER = 0.03;
@@ -707,16 +716,16 @@ export function divide(s, zones, eps = ON_PLANE) {
       continue;
     }
     // Zones with walls side by side (a sketch's pieces): cut where their walls cross, then each
-    // piece to the first of them it lies in
+    // piece to the first of them it lies in. Not on the face's own edges (edge: true): what
+    // sticks out past them, a skewed end or a chamfer, goes with the piece it is part of.
     let zj = zi;
     while (zj < zones.length && zones[zj].walls) zj++;
-    const walls = uniqueWalls(zones.slice(zi, zj).flatMap((z) => z.walls));
+    const walls = uniqueWalls(zones.slice(zi, zj).flatMap((z) => z.walls.filter((wall) => !wall.edge)));
+    const zoneAt = (q) => { let k = zi; while (k < zj && !inCells(zones[k].cells, q, eps)) k++; return k; };
     const next = [];
     for (const piece of rest) {
       for (const x of cutByWalls(piece, walls, Math.max(eps, CRACK), SLIVER)) {
-        const q = pointClear(x, walls, SLIVER);
-        let k = zi;
-        while (k < zj && !inCells(zones[k].cells, q, eps)) k++;
+        const k = zoneAt(pointClear(x, walls, SLIVER, (q) => zoneAt(q) < zj));
         if (k < zj) got[k].push(x); else next.push(x);
       }
     }

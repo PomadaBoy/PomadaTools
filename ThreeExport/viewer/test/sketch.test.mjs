@@ -9,6 +9,7 @@ import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceOverlap,
+  faceEdges,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -259,7 +260,7 @@ test('a piece\'s walls: one for each edge of its outline and holes, square to th
   nearPt([walls[0].ta, walls[0].tb], [2, 4]);
 });
 
-test('cut by the pieces\' walls: the same Parts as cell by cell; a slab a little wider at its foot is not shaved, a much wider one keeps what is past the face apart', () => {
+test('cut by the pieces\' walls: the same Parts as cell by cell; a slab a little wider at its foot is not shaved, a much wider one keeps what is past the face apart (its face\'s edges not known)', () => {
   const s = box([0, 0, 0], [4, 0.3, 3]);
   const f = faceOf(s, [1, 0.3, 1], [0, 1, 0]);
   const P = (x, z) => to2(f.plane, [x, 0.3, z]);
@@ -291,6 +292,44 @@ test('cut by the pieces\' walls: the same Parts as cell by cell; a slab a little
       near(v[1], 2 * 3 * 0.3 + foot * 0.3 / 2 * 3, 1e-6);
     }
   }
+});
+
+test('the face\'s own edges: on none of the lines drawn nor where one is carried on; they do not cut, so what is past the face goes with its piece', () => {
+  // a line across (carried on to both edges) and one stopping short (carried on along its last stretch)
+  const out = [[0, 0], [4, 0], [4, 3], [0, 3]];
+  assert.deepEqual(faceEdges([[0, 1], [4, 1], [4, 3], [0, 3]], [{ points: [[0, 1], [4, 1]] }]), [false, true, true, true], 'the line along y = 1; the sides and the top');
+  assert.deepEqual(faceEdges([[2, 1], [4, 1], [4, 3], [2, 3]], [{ points: [[0.5, 1], [3, 1]] }, { points: [[2, 2.5], [2, 1]] }]),
+    [false, true, true, false], 'y = 1 carried on to x = 4; x = 2 carried on to the top');
+  assert.deepEqual(faceEdges(out, [{ points: [[1, 1], [2, 1], [2, 2], [1, 2]], closed: true }]), [true, true, true, true]);
+  assert.deepEqual(faceEdges([[1, 1], [2, 1], [2, 2], [1, 2]], [{ points: [[1, 1], [2, 1], [2, 2], [1, 2]], closed: true }]), [false, false, false, false]);
+  assert.deepEqual(faceEdges(out, [{ points: [[0, 0.001], [4, 0.001]] }]), [false, true, true, true], 'a line drawn along an edge (within 2 mm) counts as drawn');
+  assert.deepEqual(faceEdges(out, []), [true, true, true, true]);
+  const w = prismWalls({ origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] }, out, [], [true, false, true, true]);
+  assert.deepEqual(w.map((x) => !!x.edge), [true, false, true, true]);
+  const h = prismWalls({ origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] }, out, [[[1, 1], [1, 2], [2, 2], [2, 1]]], [true, true, true, true]);
+  assert.deepEqual(h.map((x) => !!x.edge), [true, true, true, true, false, false, false, false], 'a hole\'s edges are drawn: a shape drawn inside');
+
+  // the slab of the test above, its +x side leaning out 20 cm at the foot: with its face's edges
+  // known, the Parts are the whole slab, the one by that side with the wedge
+  const foot = 0.2, t = box([0, 0, 0], [4, 0.3, 3], foot);
+  const g = faceOf(t, [1, 0.3, 1], [0, 1, 0]);
+  const Q = (x, z) => to2(g.plane, [x, 0.3, z]);
+  const lines = [{ points: [Q(2, -1), Q(2, 4)] }];
+  const k = sketchPieces(g, lines);
+  const zs = k.pieces.map((p) => ({ cells: prismCells(g.plane, p.outline, p.holes), walls: prismWalls(g.plane, p.outline, p.holes, faceEdges(p.outline, lines)) }));
+  assert.ok(zs.every((z) => z.walls.filter((x) => !x.edge).length === 1), 'one wall each that cuts: the line');
+  const d = divide(t, zs);
+  assert.deepEqual(d.parts.map((x) => x.zone), [0, 1]);
+  assert.ok(d.parts.every((x) => isClosed(x.solid)));
+  near(d.parts[0].volume + d.parts[1].volume, volume(t), 1e-9);
+  const v = d.parts.map((x) => x.volume).sort((x, y) => x - y);
+  near(v[0], 2 * 3 * 0.3, 1e-6);
+  near(v[1], 2 * 3 * 0.3 + foot * 0.3 / 2 * 3, 1e-6);
+
+  // a piece in no Zone (its Zone removed) keeps the rest apart all the same
+  const one = divide(t, [zs.find((z, i) => k.pieces[i].outline.some((q) => to3(g.plane, q)[0] > 3))]);
+  assert.deepEqual(one.parts.map((x) => x.zone), [0, -1]);
+  near(one.parts[0].volume, 2 * 3 * 0.3 + foot * 0.3 / 2 * 3, 1e-6);
 });
 
 test('a big face with a curved edge bent in and lines across it: cut in moments, every Part closed, each its piece × the thickness', { timeout: 20000 }, () => {

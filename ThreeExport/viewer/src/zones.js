@@ -20,7 +20,7 @@
 // of Element keys (its own Elements). The cut itself is split.js; this is the list, which
 // Zones each Element needs, and what a Part carries. Pure: testable in Node.
 import { ON_PLANE } from './split.js';
-import { prismCells, prismWalls, pieceArea, pieceOverlap } from './sketch.js';
+import { prismCells, prismWalls, faceEdges, pieceArea, pieceOverlap } from './sketch.js';
 import { bandOutline } from './stations.js';
 import { toSI } from './units.js';
 
@@ -61,9 +61,13 @@ export function zoneCells(z) {
   return [];
 }
 
-/** A Zone's walls (split.js cutByWalls), Scene coordinates: a sketch's piece's edges, a band's sides and ends; null for the other kinds. */
+/**
+ * A Zone's walls (split.js cutByWalls), Scene coordinates: a sketch's piece's edges, a band's
+ * sides and ends; null for the other kinds. A sketch's piece kept with its drawing's lines marks
+ * the walls on the face's own edges (sketch.js faceEdges): they do not cut.
+ */
 export function zoneWalls(z) {
-  if (z.kind === 'sketch') return prismWalls(z.plane, z.outline, z.holes);
+  if (z.kind === 'sketch') return prismWalls(z.plane, z.outline, z.holes, Array.isArray(z.lines) ? faceEdges(z.outline, z.lines) : null);
   return z.kind === 'stations' ? prismWalls(PLAN, bandOutline(z)) : null;
 }
 

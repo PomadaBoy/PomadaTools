@@ -63,7 +63,7 @@ export class Parts {
   async update(list, elements, { pause = null, progress = null } = {}) {
     const zones = list.map((z) => ({
       id: z.id, name: z.name, cells: zoneCells(z), walls: zoneWalls(z), only: z.only ? new Set(z.only) : null,
-      shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir, z.plane, z.outline, z.holes, z.path, z.width]),
+      shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir, z.plane, z.outline, z.holes, z.lines, z.path, z.width]),
     }));
     const byId = new Map(zones.map((z) => [z.id, z]));
     const out = { made: [], gone: [], meshesIn: [], meshesOut: [] };
@@ -137,7 +137,10 @@ export class Parts {
     const at = (v) => v[0] * c.x + v[1] * c.y + v[2] * c.z;
     const local = zones.map((z) => ({
       cells: z.cells.map((cell) => cell.map(({ n, d }) => ({ n, d: d - at(n) }))),
-      walls: z.walls?.map(({ n, d, w, ta, tb }) => ({ n, d: d - at(n), w, ta: ta - at(w), tb: tb - at(w) })) ?? null,
+      walls: z.walls?.map((wall) => {
+        const { n, d, w, ta, tb } = wall;
+        return { ...wall, d: d - at(n), ...(w ? { ta: ta - at(w), tb: tb - at(w) } : {}) };
+      }) ?? null,
     }));
     const r = divide(s, local);
     if (r.whole !== undefined) return { whole: r.whole >= 0 ? zones[r.whole].id : null };

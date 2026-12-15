@@ -873,13 +873,33 @@ export function convexParts(outline, holes = []) {
 }
 
 /**
- * A piece's walls (split.js cutByWalls): one for each edge of its outline and holes, square to
- * the plane, facing out of the piece, kept to the edge's length along it.
+ * Which edges of a piece's outline are the face's own edges: on none of the drawing's lines
+ * ({ points, closed }, as drawn) nor where one is carried on (along its last stretch), to within
+ * CRACK. [true/false for each edge, edge k from outline[k] to the next]. An edge along a line
+ * drawn on the face's edge counts as drawn.
  */
-export function prismWalls(plane, outline, holes = []) {
+export function faceEdges(outline, lines) {
+  const stretches = lines.flatMap(segmentsOf).filter(([a, b]) => dist2(a, b) > SAME);
+  const offLine = (q, [a, b]) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1];
+    return Math.abs(cross2(dx, dy, q[0] - a[0], q[1] - a[1])) / Math.hypot(dx, dy);
+  };
+  return outline.map((a, k) => {
+    const b = outline[(k + 1) % outline.length];
+    return !stretches.some((s) => offLine(a, s) <= CRACK && offLine(b, s) <= CRACK);
+  });
+}
+
+/**
+ * A piece's walls (split.js cutByWalls): one for each edge of its outline and holes, square to
+ * the plane, facing out of the piece, kept to the edge's length along it. edges: faceEdges of the
+ * outline, or null; a wall on the face's own edge is marked edge: true (it bounds the piece, it
+ * divides nothing: split.js divide does not cut there).
+ */
+export function prismWalls(plane, outline, holes = [], edges = null) {
   const { u, v } = plane;
   const out = [];
-  for (const ring of [outline, ...holes]) {
+  for (const [r, ring] of [outline, ...holes].entries()) {
     for (let k = 0; k < ring.length; k++) {
       const a = ring[k], b = ring[(k + 1) % ring.length];
       const dx = b[0] - a[0], dy = b[1] - a[1];
@@ -887,7 +907,9 @@ export function prismWalls(plane, outline, holes = []) {
       const n = unit([0, 1, 2].map((i) => dy * u[i] - dx * v[i]));
       const w = unit([0, 1, 2].map((i) => dx * u[i] + dy * v[i]));
       const A = to3(plane, a), B = to3(plane, b);
-      out.push({ n, d: dot(n, A), w, ta: dot(w, A), tb: dot(w, B) });
+      const wall = { n, d: dot(n, A), w, ta: dot(w, A), tb: dot(w, B) };
+      if (r === 0 && edges?.[k]) wall.edge = true;
+      out.push(wall);
     }
   }
   return out;

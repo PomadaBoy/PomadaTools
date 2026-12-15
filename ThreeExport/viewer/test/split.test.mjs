@@ -231,6 +231,40 @@ test('a wall crosses a solid only where it is: not past its ends, not along its 
   assert.equal(crosses(s, { n: [1, 0, 0], d: 4 }), false);
 });
 
+test('a wall from corner to corner crosses, also where the face\'s triangles meet along it (none crosses it then)', () => {
+  // a 4 × 2 slab 0.5 thick, in x and z; its top and bottom two triangles each, split along one diagonal or the other
+  const slab = (along) => {
+    const P = [[0, 0, 0], [4, 0, 0], [4, 0, 2], [0, 0, 2], [0, 0.5, 0], [4, 0.5, 0], [4, 0.5, 2], [0, 0.5, 2]];
+    const quad = (a, b, c, d, other) => (other ? [a, b, d, b, c, d] : [a, b, c, a, c, d]);
+    const index = [
+      ...quad(0, 1, 2, 3, !along), ...quad(4, 7, 6, 5, !along),
+      ...quad(0, 4, 5, 1), ...quad(1, 5, 6, 2), ...quad(2, 6, 7, 3), ...quad(3, 7, 4, 0),
+    ];
+    // each triangle facing out
+    for (let k = 0; k < index.length; k += 3) {
+      const [a, b, c] = [P[index[k]], P[index[k + 1]], P[index[k + 2]]];
+      const u = [0, 1, 2].map((i) => b[i] - a[i]), v = [0, 1, 2].map((i) => c[i] - a[i]);
+      const n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+      const m = [0, 1, 2].map((i) => (a[i] + b[i] + c[i]) / 3 - [2, 0.25, 1][i]);
+      if (n[0] * m[0] + n[1] * m[1] + n[2] * m[2] < 0) [index[k + 1], index[k + 2]] = [index[k + 2], index[k + 1]];
+    }
+    return one({ positions: new Float32Array(P.flat()), index: new Uint32Array(index) });
+  };
+  // square to the top, along its diagonal from (0, 0) to (4, 2)
+  const L = Math.hypot(4, 2), w = [4 / L, 0, 2 / L], n = [-2 / L, 0, 4 / L];
+  const diagonal = { n, d: 0, w, ta: 0, tb: L };
+  for (const along of [true, false]) {
+    const s = slab(along);
+    assert.equal(crosses(s, diagonal, CRACK, SLIVER), true, along ? 'the triangles meet along it' : 'the triangles cross it');
+    const pieces = cutByWalls(s, [diagonal], CRACK, SLIVER);
+    assert.equal(pieces.length, 2);
+    pieces.forEach((x) => { assert.ok(isClosed(x)); near(volume(x), 2, 1e-6); });
+  }
+  // touching it from one side only is no crossing: the wall along the slab's side, or through a corner from outside
+  assert.equal(crosses(slab(true), { n: [0, 0, 1], d: 2, w: [1, 0, 0], ta: 0, tb: 4 }, CRACK, SLIVER), false);
+  assert.equal(crosses(slab(true), { n: [1 / Math.SQRT2, 0, 1 / Math.SQRT2], d: 6 / Math.SQRT2, w: [-1 / Math.SQRT2, 0, 1 / Math.SQRT2], ta: -10, tb: 10 }, CRACK, SLIVER), false);
+});
+
 test('cut by walls: along the whole plane of each wall that crosses, until none does; every piece closed', () => {
   const s = one(box([0, 0, 0], [4, 1, 2]));
   // x = 2 cuts it through, past its stretch; x = 4 runs along its side, x = 1 past its end; x = 3 cuts the half beyond x = 2
@@ -274,6 +308,11 @@ test('a point to tell a piece\'s Zone by: on it, clear of every wall; for a sliv
   // a tall thin block a hair (1 cm) past a wall goes where the rest of it is, though its biggest face is past the wall
   const u = one(box([0, 0, 0], [0.5, 3, 2]));
   assert.deepEqual(divide(u, [{ cells: [[{ n: [1, 0, 0], d: 0.49 }]], walls: [wallX(0.49, -10, 10)] }]), { whole: 0 });
+  // past a face's own edge (a wall marked edge: it does not cut): known by the part of it on the
+  // face, though its biggest faces are past the edge
+  const v = one(box([0, 0, 0], [4, 1, 2]));
+  assert.deepEqual(divide(v, [{ cells: [[{ n: [1, 0, 0], d: 1 }]], walls: [{ ...wallX(1, -10, 10), edge: true }] }]), { whole: 0 });
+  assert.deepEqual(divide(v, [{ cells: [[{ n: [1, 0, 0], d: -1 }]], walls: [{ ...wallX(-1, -10, 10), edge: true }] }]), { whole: -1 }, 'none of it in the Zone');
 });
 
 /** A unit box as Revit writes some: the top face has a corner on the middle of an edge of the

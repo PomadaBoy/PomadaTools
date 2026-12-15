@@ -95,6 +95,10 @@ test('a sketch\'s piece as a Zone: an endless prism square to its face, kept as 
   const walls = zoneWalls(piece);
   assert.equal(walls.length, 8);
   assert.deepEqual(walls[0].n.map((x) => Math.round(x * 1e9) / 1e9 + 0), [0, -1, 0], 'its bottom edge, facing down');
+  assert.ok(walls.every((w) => !w.edge), 'kept without its lines: every edge cuts, as before');
+  // kept with its drawing's lines: the edges on none of them are the face's own, and do not cut
+  const drawn = zoneWalls({ ...piece, lines: [{ points: [[2, -1], [2, 4]] }, { points: [[0.5, 1], [0.5, 2], [1.5, 2], [1.5, 1]], closed: true }], on: 'm1/1' });
+  assert.deepEqual(drawn.map((w) => !!w.edge), [true, false, true, true, false, false, false, false]);
   assert.equal(zoneWalls({ kind: 'heights', from: 0, to: 1 }), null);
   const zones = new Zones();
   assert.equal(zones.nextSketch(), 'Sketch 1');
