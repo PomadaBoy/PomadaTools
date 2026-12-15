@@ -47,7 +47,7 @@ export function convertDrawing(acad, bytes, { name = 'Drawing', unitless = 'm', 
   onProgress('Reading the drawing');
   const { doc, format } = readDrawing(acad, bytes);
   onProgress('Converting');
-  const walk = walkDrawing(doc);
+  const walk = walkDrawing(doc, { unitlessMetres: UNITLESS[unitless] ?? 1 });
   const scene = drawingScene(walk, { name, format, unitless, geolocated: hasGeolocation(doc) });
   onProgress('Writing the model');
   const { glb, stats } = writeGlb(scene);
@@ -90,7 +90,10 @@ export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', geolo
         }
       }
     }
-    items.push({ ...it, parts, length: (it.length ?? 0) * scale, elevation: it.elevation === undefined ? undefined : it.elevation * scale });
+    items.push({
+      ...it, parts, length: (it.length ?? 0) * scale, elevation: it.elevation === undefined ? undefined : it.elevation * scale,
+      volume: it.volume === undefined ? undefined : it.volume * scale ** 3,
+    });
   }
   const empty = !items.length;
   const centre = empty ? [0, 0, 0] : [0, 1, 2].map((k) => Math.round((lo[k] + hi[k]) / 2));
@@ -170,6 +173,8 @@ function extrasOf(it) {
   if (Object.keys(params).length) extras.params = params;
   if (Object.keys(numbers).length) extras.paramNumbers = numbers;
   if (it.hidden) extras.hidden = true;
+  // a closed solid's volume, as an IFC element's computed one
+  if (it.volume > 0) { extras.volume_m3 = round(it.volume, 6); extras.volumeSource = 'computed'; }
   return extras;
 }
 

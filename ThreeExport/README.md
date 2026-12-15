@@ -187,7 +187,14 @@ Text and hatches are left out for now. Under the file's row in **Files**: the dr
 what was left out, the notes, and **Its coordinates are survey coordinates**: ticked to begin
 with when the drawing has a geolocation or lies more than 10 km from the origin (a state grid),
 so it lands with the Revit model's shared coordinates; untick it for a drawing in its own local
-coordinates. 3D solids (3DSOLID, REGION, BODY) are not read yet.
+coordinates. 3D solids (3DSOLID, REGION, BODY) come as their faces, read from the ACIS data the
+drawing keeps by a reader of our own (`src/dwg/acis.js`, `acismesh.js`): flat faces, cylinders
+and cones, spheres, tori, and spline faces kept as a B-spline, to within 1 mm; other spline
+faces are left out and counted. The faces of a solid meet edge to edge, so a closed solid has a
+volume: the element's `volume_m3` (computed, as an IFC element's), for Filter, Quantities and
+Zone totals, worked out from the faces themselves rather than their triangles. A region, or a
+solid with a face left out, has none. Revit writes its solids into a DWG as polyface meshes
+unless its DWG export is set to ACIS solids.
 
 ### PB Viewer, the app
 
@@ -475,7 +482,14 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   drawing in the page, its lines drawn in their colours, clicked a few pixels off and tinted,
   colour 7 following the theme, a layer switched off hidden, the Tree by layer, Files' details,
   the survey switch placing it with the synthetic model's shared coordinates, and a drawing
-  without units read again in millimetres.
+  without units read again in millimetres. 3D solids in a drawing: a box's `volume_m3` to the
+  last digit, a block of them inserted scaled and mirrored (facing out), a region and a solid
+  with a face left out without one.
+- `viewer/test/acis.test.mjs`: 3D solids' ACIS data (`src/dwg/acis.js`, `acismesh.js`), in its
+  text form and AutoCAD's binary one, on solids written in `acis-sample.mjs` (a box, a cylinder,
+  cones, a hemisphere, a block with a round hole, half a torus, blocks with a Bézier top):
+  meshed closed, every triangle side meeting one other the other way round, the volume to 1 part
+  in 10,000; a face that cannot be meshed counted.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file), and the Tree tab (ticks, Undo, a file's tick,
   Isolate, picking in the model and in the tree, Ctrl+click and Shift+click on rows, arrow keys).
@@ -614,8 +628,9 @@ why) when the drawing is placed by survey coordinates. Category nodes are the la
 has `id` (the handle), `uniqueId` (the handle; for a Civil 3D object's part, the handle and its
 layer: `"1A2B:C-DTM Triangulation"`), `category` (the layer), `type` (the kind), `family` (the
 block, or "Civil 3D" and the like), `block`, `params` (`Drawing.Block`, `Drawing.Length`,
-`Drawing.Elevation`, `Attributes.<TAG>`), `paramNumbers` and `hidden` (true on a layer switched
-off or frozen). Lines are glTF primitives of mode `LINES` (1), points of mode `POINTS` (0), with no
+`Drawing.Elevation`, `Attributes.<TAG>`), `paramNumbers`, `hidden` (true on a layer switched
+off or frozen), and `volume_m3` with `volumeSource: "computed"` for an element of closed 3D
+solids. Lines are glTF primitives of mode `LINES` (1), points of mode `POINTS` (0), with no
 normals; a material for AutoCAD's colour 7 has `extras.foreground`. A drawing's .glb is written
 compactly: all positions in one buffer view (stride 12) and all indices in another, an element's
 node moved by `translation`, and bounds as the shortest float32 decimals. **The drawing engine**
@@ -649,9 +664,10 @@ also inside it), unpacked only when a drawing is added.
   triangles, with a link that selects each in Revit.
 - The volume comes from the element's solids, or else the Revit volume parameter.
 - Cut faces are open, not filled: you look into the cut elements.
-- Drawings: 3D solids (3DSOLID, REGION, BODY), text, hatches and dimensions are not read yet,
-  and the shapes of a Civil 3D object are what Civil 3D saved with it: a surface with a contour
-  style comes as contours. A drawing acad-ts cannot open can go through the ODA File Converter
+- Drawings: text, hatches and dimensions are not read yet. A 3D solid's spline faces that ACIS
+  keeps by how they were made (a loft, a sweep) rather than as a B-spline are left out and
+  counted, and that solid has no volume. The shapes of a Civil 3D object are what Civil 3D saved
+  with it: a surface with a contour style comes as contours. A drawing acad-ts cannot open can go through the ODA File Converter
   (DWG to DXF) first.
 - IFC: the geometry is web-ifc's reading of the file. Elements it cannot make a shape for
   (some complex booleans, unusual curve types) are left out, and an IFC without

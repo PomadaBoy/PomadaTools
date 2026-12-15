@@ -275,7 +275,7 @@ separate converter is not needed now. If a file is too big for the browser, a po
 `PBConvert.exe file.ifc` (the same converter on Node, reading the file in pieces) would write
 the saved page directly.
 
-## 5. DWG and DXF files from Civil 3D: built, but for 3D solids
+## 5. DWG and DXF files from Civil 3D: built
 
 Asked for on December 10, 2026 (much of the work is in Civil 3D). Researched and decided
 (grilling, December 14, 2026); the research, with a run on real Civil 3D 2022 drawings, is in
@@ -295,9 +295,19 @@ Decided:
   blocks, and Civil 3D objects through their proxy graphics (the shapes AutoCAD saves with
   them). Text comes second. Hatches are left out, counted in the File's details.
 - 3DSOLID, REGION and BODY are read too: acad-ts gives their ACIS data (SAT text or SAB binary)
-  and a reader of our own meshes it (`src/dwg/acis.js`); no free reader does that in the page.
-  Which kinds of faces it meshes is settled with a drawing that has such solids (Revit writes
-  its solids as polyface meshes unless its DWG export is set to ACIS solids).
+  and a reader of our own meshes it (`src/dwg/acis.js`, `acismesh.js`); no free reader does
+  that in the page. Revit writes its solids as polyface meshes unless its DWG export is set to
+  ACIS solids. Decided December 15, 2026, with a real drawing of such solids: flat faces,
+  cylinders and cones, spheres and tori are meshed, and spline faces kept as an exact B-spline;
+  other kinds of spline face (kept by how they were made, a loft, a sweep) are left out and
+  counted in the File's details.
+- Solids are for quantities too: each edge is sampled once and the faces on either side share
+  its points, so a solid stays closed, and a closed solid's volume is its Element's computed
+  volume (`volume_m3`, as an IFC element's), for Filter, Quantities and Zone totals: from the
+  faces themselves (the triangles' volume and what the faces bulge out of them), not off by the
+  1 mm the triangles may stray. A region, or a solid with a face left out, has none.
+- Civil 3D corridors come as solids through Civil 3D's Extract Corridor Solids. Waits for a
+  drawing of that, to see whether their property sets come along.
 - DWF and DWFx are out of this chapter; a 3D DXF covers that case with the same reader.
 - One Element per entity; a block insert is one Element, its block name the Family. Category
   is the layer, Type the kind of entity; colours ByLayer and ByBlock resolved; layers switched
@@ -321,7 +331,7 @@ Decided:
   lies more than 10 km from the origin, else by its own coordinates, switchable per File.
   Units from the drawing; a drawing without units is read in metres, with a choice in Files.
 
-Built in this order, each step tested (December 14, 2026: all but 7):
+Built in this order, each step tested (December 14, 2026; 7 on December 15):
 
 1. Done: acad-ts packed as the drawing engine, with its notice (built with its class names kept:
    acad-ts maps properties by them).
@@ -332,8 +342,9 @@ Built in this order, each step tested (December 14, 2026: all but 7):
 5. Done: the viewer drawing lines and points (`src/lines.js`).
 6. Done: Files: .dwg and .dxf opened, placed (the survey switch), units, the Tree, the File's
    details.
-7. 3DSOLID, REGION and BODY: the ACIS reader and mesher. Waits for which kinds of faces it
-   meshes, and for a drawing with such solids.
+7. Done: 3DSOLID, REGION and BODY: the ACIS reader and mesher (`src/dwg/acis.js`,
+   `acismesh.js`, `nurbs.js`): flat faces, cylinders and cones, spheres, tori and B-spline faces,
+   and closed solids' volumes.
 8. Done: README, the DLL's test pages, a run on real drawings.
 
 ## 6. UI optimisation

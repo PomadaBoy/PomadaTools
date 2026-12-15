@@ -5,6 +5,8 @@
 // and points (geom.js Parts). What is not read is counted by kind. Pure: testable in Node.
 import { IDENTITY, mul, translation, scaling, rotationZ, ocs, pushPoint, arcPoints, bulgePoints, Parts, hex } from './geom.js';
 import { customItems } from './civil.js';
+import { readAcis } from './acis.js';
+import { meshAcis, volume6 } from './acismesh.js';
 
 /** $INSUNITS to metres; 0 (unitless) is not here: the page decides (metres unless chosen). */
 export const UNIT_METRES = {
@@ -119,10 +121,11 @@ export function kindOf(e) {
 /**
  * Walks model space. Returns { items, skipped: { kind: count }, notes: [text], layers, units:
  * { insUnits, name } }. Each item: { handle, key, kind, name, layer, family, block?, hidden,
- * parts: [{ rgb, fg, tri, seg, pts }], length, elevation?, attributes? }.
+ * parts: [{ rgb, fg, tri, seg, pts }], length, elevation?, attributes?, volume? (closed solids'
+ * only, in drawing units) }. options: { unitlessMetres }: a unit's metres, without units.
  */
-export function walkDrawing(doc) {
-  const env = drawingEnv(doc);
+export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
+  const env = drawingEnv(doc, { unitlessMetres });
   const { layers, layerByName, skipped, notes } = env;
   const skip = env.skip;
   const items = [];
@@ -154,6 +157,10 @@ export function walkDrawing(doc) {
     }
     item.parts = item.parts.list();
     if (!item.parts.length) continue;
+    // a volume only when all its faces are closed solids'
+    const tris = item.parts.reduce((n, p) => n + p.tri.length, 0);
+    if (!(item.volume > 0) || item.volumeOpen || tris !== item.solidTris) delete item.volume;
+    delete item.volumeOpen; delete item.solidTris;
     items.push(item);
   }
   const units = { insUnits: Number(doc.header?.insUnits ?? 0), name: UNIT_NAMES[Number(doc.header?.insUnits ?? 0)] ?? 'unitless' };
@@ -165,15 +172,19 @@ export const MODEL = Object.freeze({ m: IDENTITY, layer: null, colour: null, dep
 
 /**
  * What the walk and civil.js share: the layers (in the drawing's order, and by name), what was
- * skipped and noted, the colour index's colours, and how layers and colours resolve.
+ * skipped and noted, the colour index's colours, and how layers and colours resolve, and how far
+ * a solid's triangles may stray from its faces (sag, 1 mm in the drawing's units).
  */
-export function drawingEnv(doc) {
+export function drawingEnv(doc, { unitlessMetres = 1 } = {}) {
   const layers = layerTable(doc);
   const skipped = {};
   // the AutoCAD colour index's colours, from acad-ts (for the colours in Civil 3D objects' shapes)
   const Color = layers[0]?.layer?.color?.constructor;
+  const insUnits = Number(doc.header?.insUnits ?? 0);
+  const metres = insUnits === 0 ? unitlessMetres : (UNIT_METRES[insUnits] ?? 1);
   return {
     doc, layers, layerByName: new Map(layers.map((l) => [l.name, l])), skipped, notes: [], notedXrefs: new Set(),
+    sag: 0.001 / metres,
     skip: (kind, n = 1) => { skipped[kind] = (skipped[kind] ?? 0) + n; },
     aci: (i) => (Color?.getIndexRGB ? Color.getIndexRGB(i).slice(0, 3) : [255, 255, 255]),
     layerFor, entityColour,
@@ -305,6 +316,7 @@ function draw(e, ctx, item, env) {
       return true;
     }
     case 'INSERT': return drawInsert(e, ctx, item, colour, env);
+    case '3DSOLID': case 'REGION': case 'BODY': return drawSolid(e, ctx, item, colour, env);
     default: return false;
   }
 }
@@ -374,6 +386,38 @@ function drawPolyline(e, ctx, item, colour, env) {
     }
   }
 }
+
+/**
+ * A 3D solid, region or body: its ACIS data (acis.js) meshed (acismesh.js). Its faces that
+ * could not be meshed are counted; a closed solid adds its volume to the item's.
+ */
+function drawSolid(e, ctx, item, colour, env) {
+  let data = null;
+  try { data = e.isBinaryAcisData ? e.acisData : (e.getAcisText?.() ?? e.acisData); } catch { data = null; }
+  if (!data?.length) return false;
+  let body, mesh;
+  try {
+    body = readAcis(data);
+    mesh = meshAcis(body, { sag: env.sag });
+  } catch { return false; }
+  for (const [kind, n] of Object.entries(mesh.skipped)) env.skip(kind, n);
+  if (!mesh.tri.length) return false;
+  const m = body.transform ? mul(ctx.m, body.transform) : ctx.m;
+  const t = item.parts.part(colour.rgb, colour.fg).tri;
+  const flat = transformFlat(m, mesh.tri);
+  const det = det3(m);
+  // mirrored (a block inserted with a negative scale): each triangle turned back to face out
+  if (det < 0) for (let i = 0; i < flat.length; i += 9) for (let k = 0; k < 3; k++) [flat[i + 3 + k], flat[i + 6 + k]] = [flat[i + 6 + k], flat[i + 3 + k]];
+  for (let i = 0; i < flat.length; i++) t.push(flat[i]);
+  if (mesh.closed && e.objectName !== 'REGION') {
+    item.volume = (item.volume ?? 0) + Math.abs(((volume6(mesh.tri) + mesh.bulge6) / 6) * det);
+    item.solidTris = (item.solidTris ?? 0) + flat.length;
+  } else item.volumeOpen = true;
+  return true;
+}
+
+/** How a row-major 4×4 matrix scales volumes. */
+const det3 = (m) => m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
 
 const MAX_DEPTH = 16;
 

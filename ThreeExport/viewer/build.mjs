@@ -63,7 +63,8 @@ const acadDir = path.join(here, 'node_modules', '@node-projects', 'acad-ts');
 const acadVersion = JSON.parse(fs.readFileSync(path.join(acadDir, 'package.json'), 'utf8')).version;
 const acadLicence = fs.readFileSync(path.join(acadDir, 'LICENSE'), 'utf8').replace(/\r\n/g, '\n').trim();
 const acadCopyright = acadLicence.split('\n').filter((l) => /^Copyright/i.test(l)).join(', ');
-const dwgNotice = `/*! @node-projects/acad-ts ${acadVersion} (a TypeScript port of ACadSharp), used unchanged:\n${acadLicence.replace(/\*\//g, '* /')}\n*/`;
+const dwgNotice = `/*! @node-projects/acad-ts ${acadVersion} (a TypeScript port of ACadSharp), used unchanged:\n${acadLicence.replace(/\*\//g, '* /')}\n` +
+  `\nAlso inside: three.js's Earcut (MIT, the three.js authors), for 3D solids' faces; its licence is in THIRD-PARTY-NOTICES.txt.\n*/`;
 const dwgWorker = await esbuild.build({
   entryPoints: [path.join(here, 'src', 'dwg', 'worker.js')], bundle: true, minify: true, platform: 'browser',
   // acad-ts maps DXF and DWG properties by its classes' names: minified away, every point reads as 0, 0, 0
@@ -75,7 +76,7 @@ const engineTags =
   `<!-- IFC engine below: ${ifcNotice.replace(/^\/\*!\s*|\s*\*\/$/g, '').replace(/\s+/g, ' ')} -->\n` +
   `<script id="ifc-engine-js" type="application/octet-stream" data-encoding="gzip-base64">${packed(Buffer.from(worker.outputFiles[0].contents))}</script>\n` +
   `<script id="ifc-engine-wasm" type="application/octet-stream" data-encoding="gzip-base64">${packed(fs.readFileSync(path.join(ifcDir, 'web-ifc.wasm')))}</script>\n` +
-  `<!-- Drawing engine below: @node-projects/acad-ts ${acadVersion}, MIT licence (${acadCopyright}); its full text is inside it and in THIRD-PARTY-NOTICES.txt -->\n` +
+  `<!-- Drawing engine below: @node-projects/acad-ts ${acadVersion}, MIT licence (${acadCopyright}); its full text is inside it and in THIRD-PARTY-NOTICES.txt. With three.js's Earcut (MIT) -->\n` +
   `<script id="dwg-engine-js" type="application/octet-stream" data-encoding="gzip-base64">${packed(Buffer.from(dwgWorker.outputFiles[0].contents))}</script>`;
 
 const modelTag = '<script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64">' +

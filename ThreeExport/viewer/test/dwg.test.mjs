@@ -11,6 +11,8 @@ import { customItems, customKind, isAnnotation } from '../src/dwg/civil.js';
 import { convertDrawing, drawingScene, SURVEY_DISTANCE } from '../src/dwg/convert.js';
 
 import { makeDrawing, dxfBytes, dwgBytes } from './dwg-sample.mjs';
+import { boxSat, cylinderSat, toSab } from './acis-sample.mjs';
+import { volume6 } from '../src/dwg/acismesh.js';
 
 const { XYZ } = acad;
 
@@ -121,6 +123,47 @@ test('a shape far outside the model is left out and counted', () => {
   doc.entities.add(new acad.Line(new XYZ(0, 0, 0), new XYZ(0, 0, 4_500_000)));
   const scene = drawingScene(walkDrawing(readDrawing(acad, dxfBytes(doc)).doc), { name: 'x' });
   assert.equal(scene.rootExtras.skipped['Far outside the model'], 1);
+});
+
+test('3D solids: meshed closed, their volume a computed volume; a region, an open solid: none', async () => {
+  for (const bytesOf of [dwgBytes, dxfBytes]) {
+    const doc = new acad.CadDocument();
+    doc.header.insUnits = 4; // millimetres
+    const solid = (Kind, sat, binary) => { const s = new Kind(); s.acisData = binary ? toSab(sat) : new TextEncoder().encode(sat); return s; };
+    const named = (e, layer) => { const l = new acad.Layer(layer); doc.layers.add(l); e.layer = l; return e; };
+    doc.entities.add(named(solid(acad.Solid3D, boxSat(2000, 3000, 4000), true), 'BOX'));
+    doc.entities.add(named(solid(acad.Region, boxSat(1000, 1000, 1000), false), 'REGION'));
+    const open = cylinderSat(1000, 1000).replace(/cone-surface \$-1 -1 \$-1 [^#]*#/, 'law-surface $-1 -1 $-1 #');
+    doc.entities.add(named(solid(acad.Solid3D, open, false), 'OPEN'));
+    // in a block, inserted twice as large
+    const block = new acad.BlockRecord('PIER');
+    block.entities.add(solid(acad.Solid3D, cylinderSat(500, 1000), true));
+    doc.blockRecords.add(block);
+    const ins = named(new acad.Insert(block), 'PIERS');
+    ins.xScale = 2; ins.yScale = 2; ins.zScale = 2;
+    doc.entities.add(ins);
+    // and mirrored: its triangles still face out
+    const mirrored = named(new acad.Insert(block), 'MIRRORED');
+    mirrored.xScale = -2; mirrored.yScale = 2; mirrored.zScale = 2;
+    doc.entities.add(mirrored);
+    const walked = walkDrawing(readDrawing(acad, bytesOf(doc)).doc).items.find((i) => i.layer === 'MIRRORED');
+    assert.ok(volume6(walked.parts[0].tri) > 0, 'a mirrored solid faces out');
+
+    const { glb, stats } = convertDrawing(acad, bytesOf(doc), { name: 'solids' });
+    assert.deepEqual(stats.skipped, { '3D solid face, not drawn': 1 });
+    const report = await validator.validateBytes(glb, { maxIssues: 20 });
+    assert.equal(report.issues.numErrors, 0, JSON.stringify(report.issues.messages));
+    const gltf = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), '');
+    const root = gltf.scene.children[0];
+    const element = (layer) => root.children.find((c) => c.name === layer).children[0].userData;
+    const box = element('BOX');
+    assert.equal(box.type, '3D solid');
+    assert.equal(box.volume_m3, 24);
+    assert.equal(box.volumeSource, 'computed');
+    for (const layer of ['PIERS', 'MIRRORED']) assert.ok(Math.abs(element(layer).volume_m3 - 2 * Math.PI) < 2 * Math.PI * 3e-3, `${layer}: ${element(layer).volume_m3}`);
+    assert.equal(element('REGION').volume_m3, undefined, 'a region holds no volume');
+    assert.equal(element('OPEN').volume_m3, undefined, 'nor a solid with a face left out');
+  }
 });
 
 // ---- Civil 3D objects, through the shapes saved with them (proxy graphics) ----
