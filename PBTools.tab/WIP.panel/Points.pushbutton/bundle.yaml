@@ -1,0 +1,3 @@
+title: "Points"
+tooltip: Place adaptive points where you click (Revit's own placement, all snaps, Esc to finish) - each a 'PB Point', fixed in space, with a small cross. Or project adaptive points onto surfaces you pick (this model or a linked one), vertically onto the highest surface or perpendicular onto the nearest; the points are moved. Selected adaptive elements project all their points.
+author: Slobodan Vesovic

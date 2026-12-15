@@ -1,0 +1,3 @@
+# build output
+src/**/bin/
+src/**/obj/
