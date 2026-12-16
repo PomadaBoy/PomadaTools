@@ -686,6 +686,12 @@
   }
   .mlabel.mpos { font: 500 11.5px var(--font-mono); border-left-color: #fff; }
   .mlabel.live { opacity: .85; }
+  #cut-move {
+    position: fixed; left: 0; top: 0; z-index: 30; display: flex; align-items: center; gap: 6px;
+    padding: 6px 8px; border-radius: 8px; background: var(--card-solid); color: var(--ink);
+    font: 500 12.5px var(--font-body); box-shadow: var(--shadow); border-left: 3px solid #eb6834;
+  }
+  #cut-move input { width: 6em; }
   /* alignment stations */
   .axlabel {
     background: rgba(255, 255, 255, .92); color: #9c1f4d; font: 600 11px var(--font-mono); font-variant-numeric: tabular-nums;

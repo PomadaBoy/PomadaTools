@@ -14,6 +14,25 @@ const MIN_BOX = 0.05;        // the box never gets thinner than 5 cm
 const Y = new THREE.Vector3(0, 1, 0);
 const DEG = Math.PI / 180;
 
+/**
+ * Where planes ({ n, d }: n·p = d; a Zone's cells, zones.js zoneCells) square to dir (a unit
+ * vector, as an arrow of the section box points) sit along it: the values p·dir of their
+ * points, each once. The box's sides are p·dir in its turned frame, so a side set to one of
+ * these lies in that plane.
+ */
+export function sideValues(cells, dir) {
+  const out = [];
+  for (const cell of cells) {
+    for (const { n, d } of cell) {
+      const k = n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2];
+      if (Math.abs(Math.abs(k) - 1) > 1e-9) continue;
+      const v = d / k;
+      if (!out.some((x) => Math.abs(x - v) < 1e-9)) out.push(v);
+    }
+  }
+  return out;
+}
+
 /** An angle in (-180, 180] degrees, in radians. */
 export function normaliseAngle(a) {
   const t = a - 2 * Math.PI * Math.floor((a + Math.PI) / (2 * Math.PI));
@@ -320,7 +339,12 @@ export class Cuts {
     return true;
   }
 
-  dragTo(ray) {
+  /**
+   * The handle dragged on to where ray points. snap(v, drag): an arrow's side at v (its
+   * coordinate along the arrow) may be put somewhere else (the viewer's snapping); drag has
+   * { handle, origin, dir, v0 }: at the drag's start the side's centre was at origin, at v0.
+   */
+  dragTo(ray, snap = null) {
     const d = this.drag;
     if (!d) return;
     if (d.handle.turn) {
@@ -332,7 +356,15 @@ export class Cuts {
       return;
     }
     const t = axisParam(d.origin, d.dir, ray.origin, ray.direction);
-    if (t != null) d.handle.set(d.v0 + (t - d.t0));
+    if (t == null) return;
+    const v = d.v0 + (t - d.t0);
+    d.handle.set(snap ? snap(v, d) : v);
+  }
+
+  /** An arrow's side moved by `by` (m) outwards (less than 0: in), as typed. */
+  moveSide(handle, by) {
+    if (!handle || handle.turn || !Number.isFinite(by)) return;
+    handle.set(handle.get() + (handle.side === 'max' ? by : -by));
   }
 
   endDrag() { this.drag = null; }

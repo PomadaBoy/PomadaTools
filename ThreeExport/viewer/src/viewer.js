@@ -14,7 +14,7 @@ import {
 } from './filter.js';
 import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText } from './colour.js';
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
-import { Cuts } from './cuts.js';
+import { Cuts, sideValues } from './cuts.js';
 import { Measure } from './measure.js';
 import { snapNormal, nearestWithin, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
 import * as U from './units.js';
@@ -965,28 +965,131 @@ function orbitAboutPivot() {
   controls.target.add(orbit.a);
 }
 
-// Cut handles: grabbed before OrbitControls sees the pointer (capture on the parent)
+// Cut handles: grabbed before OrbitControls sees the pointer (capture on the parent). A
+// section box's side dragged snaps (boxSnap; Shift: not); an arrow clicked without moving asks
+// how far to move its side (openCutMove).
+let cutPress = null;   // the arrow pressed: { x, y, moved }
 viewport.addEventListener('pointerdown', (ev) => {
   if (!model || ev.button !== 0 || !cuts.count) return;
   const h = cuts.handleAt(rayFrom(ev));
   if (!h || !cuts.beginDrag(h, raycaster.ray)) return;
+  closeCutMove();
+  cutPress = { x: ev.clientX, y: ev.clientY, moved: false };
   ev.stopPropagation();
   ev.preventDefault();
   viewport.setPointerCapture?.(ev.pointerId);
   viewport.classList.add('dragging');
 }, { capture: true });
 viewport.addEventListener('pointermove', (ev) => {
-  if (cuts.drag) { cuts.dragTo(rayFrom(ev).ray); return; }
+  if (cuts.drag) {
+    if (!cutPress.moved && Math.hypot(ev.clientX - cutPress.x, ev.clientY - cutPress.y) < 3) return;   // a click's jitter
+    cutPress.moved = true;
+    const d = cuts.drag;
+    boxSnapped = null;
+    cuts.dragTo(rayFrom(ev).ray, d.handle.turn || ev.shiftKey ? null : (v, dd) => boxSnap(v, dd, ev));
+    if (!boxSnapped) measure?.preview(null);
+    boxDrag = d.handle.turn ? null : { v0: d.v0, v: d.handle.get(), side: d.handle.side };
+    cutTipAt(ev);
+    return;
+  }
   if (!ev.buttons) hoverAt = ev;   // handled once per frame; not while orbiting
 });
-const endDrag = (ev) => {
+const endDrag = (ev, open = true) => {
   if (!cuts.drag) return;
+  const h = cuts.drag.handle, click = !cutPress?.moved;
   cuts.endDrag();
+  cutPress = null;
+  boxSnapped = boxDrag = null;
+  cutTipAt(null);
+  measure?.preview(null);
   viewport.releasePointerCapture?.(ev.pointerId);
   viewport.classList.remove('dragging');
+  if (open && click && !h.turn) openCutMove(h, ev);
 };
-viewport.addEventListener('pointerup', endDrag);
-viewport.addEventListener('pointercancel', endDrag);
+viewport.addEventListener('pointerup', (ev) => endDrag(ev));
+viewport.addEventListener('pointercancel', (ev) => endDrag(ev, false));
+
+// ---------- the section box's arrows: snapping while dragged, a distance typed after a click ----------
+const BOX_SNAP_PX = 10;   // a zone's side this near on the screen takes the side dragged
+let boxSnapped = null;    // what the side dragged went to: { v, what, anchor?, corner? }
+let boxDrag = null;       // the side dragged: { v0, v, side }, for the label by the pointer
+let cutTip = null;        // that label
+let cutMove = null;       // the field for how far an arrow's side moves: { el, handle }
+
+/**
+ * A section box's side dragged to v (its coordinate along the arrow; d: cuts.js's drag) goes to
+ * the corner under the pointer, the level of a face under it square to the arrow, or a zone's
+ * side square to the arrow: the one where the side would be nearest where it is dragged, within
+ * BOX_SNAP_PX on the screen (so dragging over the model does not stick to every face below);
+ * else it stays at v.
+ */
+function boxSnap(v, d, ev) {
+  const dir = d.dir, at = (x) => d.origin.clone().addScaledVector(dir, x - d.v0);
+  const W = viewport.clientWidth, H = viewport.clientHeight;
+  const scr = (p) => { const q = p.project(camera); return [((q.x + 1) / 2) * W, ((1 - q.y) / 2) * H]; };
+  const here = scr(at(v));
+  const off = (x) => { const q = scr(at(x)); return Math.hypot(q[0] - here[0], q[1] - here[1]); };
+  let best = null, near = BOX_SNAP_PX;
+  const s = surfaceAt(ev);
+  if (s && (s.snapped || Math.abs(s.normal.dot(dir)) > 1 - 1e-6)) {
+    const x = s.point.dot(dir), px = off(x);
+    if (px <= near) { near = px; best = { v: x, what: s.snapped ? 'a corner' : 'a face', anchor: s.anchor, corner: s.snapped }; }
+  }
+  const dv = dir.toArray();
+  for (const z of zones.list) {
+    for (const x of sideValues(zoneCells(z), dv)) {
+      const px = off(x);
+      if (px < near) { near = px; best = { v: x, what: `${z.name}'s side` }; }
+    }
+  }
+  boxSnapped = best;
+  measure?.preview(best?.anchor ?? null, best?.corner);
+  return best ? best.v : v;
+}
+
+/** The label by the pointer while a side is dragged: how far it has moved out (− in), and what it went to. ev null: none. */
+function cutTipAt(ev) {
+  if (!cutTip) {
+    cutTip = document.createElement('div');
+    cutTip.className = 'mlabel live';
+    cutTip.id = 'cut-tip';
+    $('#marks').appendChild(cutTip);
+  }
+  const b = ev && boxDrag;
+  cutTip.hidden = !b;
+  if (!b) return;
+  const by = (b.v - b.v0) * (b.side === 'max' ? 1 : -1);
+  cutTip.textContent = `${by >= 0 ? '+' : '−'}${U.len(Math.abs(by))}${boxSnapped ? ` · to ${boxSnapped.what}` : ''}`;
+  cutTip.style.transform = `translate(${Math.round(ev.clientX + 16)}px, ${Math.round(ev.clientY + 18)}px)`;
+}
+
+/** An arrow clicked: a field by it for how far to move its side out (less than 0: in); Enter moves it, Esc or a click elsewhere closes it. */
+function openCutMove(handle, ev) {
+  closeCutMove();
+  const el = document.createElement('label');
+  el.id = 'cut-move';
+  el.innerHTML = `Move this side out by <input class="field narrow" inputmode="decimal" autocomplete="off" placeholder="${U.lenInput(0.5)}"` +
+    ` aria-label="How far to move this side of the section box out (less than 0: in), in ${U.lengthWord()}"> ${U.unitOf('length')}`;
+  el.style.transform = `translate(${Math.round(ev.clientX + 12)}px, ${Math.round(ev.clientY + 12)}px)`;
+  document.body.appendChild(el);
+  const field = el.querySelector('input');
+  cutMove = { el, handle };
+  field.addEventListener('keydown', (e) => {   // (the viewer's own keys leave a field alone)
+    if (e.key === 'Escape') closeCutMove();
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    const by = U.readLength(field.value);
+    if (by == null) { field.select(); return; }
+    cuts.moveSide(handle, by);
+    closeCutMove();
+  });
+  field.addEventListener('blur', () => setTimeout(() => { if (cutMove?.el === el) closeCutMove(); }, 0));
+  field.focus();
+}
+function closeCutMove() {
+  cutMove?.el.remove();
+  cutMove = null;
+}
 viewport.addEventListener('pointerleave', () => { hoverAt = null; clickModes.leave(); });
 
 /**
@@ -2645,7 +2748,7 @@ function renderCuts() {
       `<output></output><button type="button" class="ghost" data-a="flip" title="Keep the other side">Flip</button>` +
       `<button type="button" class="icon" data-a="remove" title="Remove this cut" aria-label="Remove cut ${n + 1}">×</button></li>`).join('') +
       (cuts.box ? '<li data-id="box"><span class="cl">Box</span>' +
-        '<label class="turn" title="Turn the box about the vertical, anticlockwise seen from above. Or drag the round arrow on its top corner; the straight arrows resize it.">' +
+        '<label class="turn" title="Turn the box about the vertical, anticlockwise seen from above. Or drag the round arrow on its top corner; the straight arrows resize it: a side dragged goes to a corner or a face square to it under the pointer, or a zone\'s side, when it comes near (Shift: freely); an arrow clicked asks how far to move its side.">' +
         `${ICONS.turn}<input type="number" step="1" min="-180" max="180" aria-label="Turn the section box, degrees"><span>°</span></label>` +
         '<button type="button" class="ghost" data-a="fit">Zoom to</button>' +
         '<button type="button" class="icon" data-a="remove" title="Remove the section box" aria-label="Remove the section box">×</button></li>' : '');

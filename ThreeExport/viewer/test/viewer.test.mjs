@@ -957,6 +957,95 @@ test('Cut: Box cut around an element; arrows resize the box; Remove all', async 
   await page.close();
 });
 
+test('Cut: a side of the section box dragged goes to a face square to it or a zone\'s side when it comes near; Shift drags freely; an arrow clicked takes a distance typed', async () => {
+  const { page, errors } = await open();
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await selectById(page, slab.id);
+  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  await page.keyboard.press('Escape');   // nothing selected: the Hide / Isolate / Cut bar off the top arrow
+  await page.waitForTimeout(100);
+  const c0 = await cutState(page);
+  assert.ok(c0.box[1][1] > slab.box[1][1] + 0.01, 'the box over the slab\'s top');
+  const top = async () => (await page.evaluate(() => window.viewer.handles())).find((h) => h.axis === 'y' && h.side === 'max');
+  const mid = [(c0.box[0][0] + c0.box[1][0]) / 2, (c0.box[0][2] + c0.box[1][2]) / 2];   // the arrow's line, up through the box's middle
+  const onLine = (y) => page.evaluate((p) => window.viewer.project(p), [mid[0], y, mid[1]]);
+  /** The top arrow dragged until the pointer is at `to` (client px), Shift held or not; the label by the pointer at the end. */
+  const drag = async (to, shift = false) => {
+    const h = await top();
+    await page.mouse.move(...h.at);
+    if (shift) await page.keyboard.down('Shift');
+    await page.mouse.down();
+    await page.mouse.move(to[0], to[1], { steps: 10 });
+    const tip = await page.textContent('#cut-tip');
+    await page.mouse.up();
+    if (shift) await page.keyboard.up('Shift');
+    return tip;
+  };
+
+  // down to a hair over the slab's top, the pointer on it: the side at its level exactly
+  const at = await onLine(slab.box[1][1]);
+  let tip = await drag([at[0], at[1] - 2]);
+  let c = await cutState(page);
+  assert.ok(Math.abs(c.box[1][1] - slab.box[1][1]) < 1e-6, `at the slab's top: ${c.box[1][1]} vs ${slab.box[1][1]}`);
+  assert.match(tip, /^−\d.* · to a face$/);
+  assert.deepEqual(c.box[0], c0.box[0], 'the other sides stay');
+
+  // a zone from 1 m under the slab's top to 0.4 m over it: its top takes the side dragged near it
+  // (+ Heights takes heights as the survey has them: one added first tells how far they are from the scene's)
+  const heights = async (from, to) => {
+    await page.click('#z-heights');
+    await page.fill('#z-from', from.toFixed(3));
+    await page.fill('#z-to', to.toFixed(3));
+    await page.locator('#z-to').press('Enter');
+    return (await page.evaluate(() => window.viewer.zones())).zones[0];
+  };
+  await page.click('#tb-zones');
+  const k = 10 - (await heights(0, 10)).to;
+  await page.click('#z-list li [data-za="remove"]');
+  const zt = (await heights(slab.box[1][1] - 1 + k, slab.box[1][1] + 0.4 + k)).to;
+  assert.ok(Math.abs(zt - (slab.box[1][1] + 0.4)) < 1e-3);
+  await page.click('#tb-zones');
+  const near = await onLine(zt);
+  tip = await drag([near[0] + 1, near[1] + 4]);
+  c = await cutState(page);
+  assert.ok(Math.abs(c.box[1][1] - zt) < 1e-9, `at the zone's top: ${c.box[1][1]} vs ${zt}`);
+  assert.match(tip, /^\+0\.40\d m · to Zone 2's side$/);
+  // the same with Shift: where the pointer is, a little off it
+  await drag([near[0] + 1, near[1] + 6], true);
+  c = await cutState(page);
+  assert.ok(Math.abs(c.box[1][1] - zt) > 1e-4, `Shift: not snapped (${c.box[1][1]})`);
+  // up, over the slab's top far below: the side goes up with the pointer, not down to it
+  const up = await top();
+  const was = c.box[1][1];
+  tip = await drag([up.at[0], up.at[1] - 30]);
+  c = await cutState(page);
+  assert.ok(c.box[1][1] > was + 0.05, `up: ${was} -> ${c.box[1][1]}`);
+  assert.doesNotMatch(tip, / · to /);
+
+  // a click on the arrow (no drag): a field; 0.25 and Enter moves the side out by that; Esc closes it
+  const before = c.box[1][1];
+  const h = await top();
+  await page.mouse.click(...h.at);
+  assert.equal(await page.isVisible('#cut-move'), true);
+  assert.deepEqual((await cutState(page)).box[1][1], before, 'a click does not move it');
+  await page.keyboard.type('0.25');
+  await page.keyboard.press('Enter');
+  assert.equal(await page.isVisible('#cut-move'), false);
+  assert.ok(Math.abs((await cutState(page)).box[1][1] - (before + 0.25)) < 1e-9);
+  // Esc closes it, and goes no further: the slab selected stays so
+  await selectById(page, slab.id);
+  const side = (await page.evaluate(() => window.viewer.handles())).find((x) => x.axis === 'x' && x.side === 'max');
+  await page.mouse.click(...side.at);
+  assert.equal(await page.isVisible('#cut-move'), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.isVisible('#cut-move'), false);
+  assert.ok(Math.abs((await cutState(page)).box[1][1] - (before + 0.25)) < 1e-9);
+  assert.equal((await state(page)).selected, slab.id, 'Esc in the field: still selected');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 /** The centre of the section box in viewer space: its own centre, turned by its angle. */
 const boxCentre = (c) => {
   const m = [0, 1, 2].map((k) => (c.box[0][k] + c.box[1][k]) / 2), a = (c.boxAngle * Math.PI) / 180;

@@ -525,6 +525,38 @@ test('Cuts: a turned section box keeps what is inside it; turning keeps its cent
   assert.equal(cuts.handleObjects().length, 7);
 });
 
+test('Cuts: a side dragged goes where snap puts it; moved by a distance typed, out or in; the sides of zones square to an arrow', async () => {
+  const { Cuts, sideValues } = await import('../src/cuts.js');
+  const { Scene, Box3, Ray } = await import('three');
+  const cuts = new Cuts(new Scene(), () => {});
+  cuts.setBox(new Box3(new Vector3(-1, 0, -2), new Vector3(1, 1, 2)), 0);
+  const handle = (axis, side) => cuts.handleObjects().map((h) => h.userData.grab.userData.handle).find((h) => h.axis === axis && h.side === side);
+  const top = handle('y', 'max');
+  // a ray looking along -z at the top's middle, then half a metre higher: dragged to 1.5, snapped to 1.25
+  const ray = (y) => new Ray(new Vector3(0, y, 10), new Vector3(0, 0, -1));
+  assert.ok(cuts.beginDrag(top, ray(1)));
+  let seen = null;
+  cuts.dragTo(ray(1.5), (v, d) => { seen = [v, d.v0, d.dir.y]; return 1.25; });
+  assert.deepEqual(seen.map((x) => +x.toFixed(9)), [1.5, 1, 1]);
+  assert.equal(cuts.box.box.max.y, 1.25);
+  cuts.dragTo(ray(1.7));
+  assert.ok(Math.abs(cuts.box.box.max.y - 1.7) < 1e-9, 'no snap: where the pointer is');
+  cuts.endDrag();
+  // typed: out for more than 0, in for less; a min side's out is down
+  cuts.moveSide(top, 0.3);
+  assert.ok(Math.abs(cuts.box.box.max.y - 2) < 1e-9);
+  cuts.moveSide(handle('y', 'min'), 0.5);
+  assert.ok(Math.abs(cuts.box.box.min.y + 0.5) < 1e-9);
+  cuts.moveSide(handle('x', 'max'), -0.5);
+  assert.ok(Math.abs(cuts.box.box.max.x - 0.5) < 1e-9);
+  // the sides of zones along an arrow: a box's top and bottom up, its x sides along x; a turned side not; each once
+  const cell = [{ n: [1, 0, 0], d: 4 }, { n: [-1, 0, 0], d: 2 }, { n: [0, 1, 0], d: 3 }, { n: [0, -1, 0], d: -1 }];
+  assert.deepEqual(sideValues([cell], [0, 1, 0]), [3, 1]);
+  assert.deepEqual(sideValues([cell], [1, 0, 0]), [4, -2]);
+  assert.deepEqual(sideValues([[{ n: [Math.cos(0.3), 0, -Math.sin(0.3)], d: 1 }]], [1, 0, 0]), []);
+  assert.deepEqual(sideValues([[{ n: [0, 1, 0], d: 3 }], [{ n: [0, 1, 0], d: 3 }]], [0, 1, 0]), [3]);
+});
+
 test('Save file: the views go in front of the model; their JSON cannot end the script element', async () => {
   const { jsonForScript, pageParts, viewsTag } = await import('../src/page.js');
   const data = { views: [{ name: 'a</script><script>alert(1)</script><!-- b' }] };
