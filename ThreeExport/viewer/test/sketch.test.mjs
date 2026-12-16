@@ -9,7 +9,7 @@ import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceOverlap,
-  faceEdges, pieceLength, planeFace,
+  faceEdges, pieceLength, planeFace, chainsOf,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -283,6 +283,28 @@ test('a shape over the corner of a slab with a foot: its Zone takes the corner w
   // the corner: 1 × 2 × 0.3, and the foot's wedge under it (1 m of the 3 m side ... z 1 to 3: 2 m)
   near(by.get(1), 1 * 2 * 0.3 + foot * 0.3 / 2 * 2, 1e-6);
   assert.ok(!by.has(-1), 'no rest');
+});
+
+test('a drawing\'s stretches joined into lines: a polyline in any order, a ring closed, one drawn twice once, three meeting stop it, ends within a hair one', () => {
+  const s = (pts, closed = false) => { const out = []; for (let i = 0; i + 1 < pts.length; i++) out.push([pts[i], pts[i + 1]]); if (closed) out.push([pts.at(-1), pts[0]]); return out; };
+  // a polyline's stretches out of order and some backwards
+  const [a] = chainsOf([[[2, 0], [2, 1]], [[1, 0], [0, 0]], [[1, 0], [2, 0]]]);
+  assert.equal(a.closed, false);
+  assert.ok(JSON.stringify(a.points) === '[[0,0],[1,0],[2,0],[2,1]]' || JSON.stringify(a.points) === '[[2,1],[2,0],[1,0],[0,0]]', JSON.stringify(a.points));
+  // a rectangle: closed, its four corners once; a stretch drawn twice and one with no length make no difference
+  const r = chainsOf([...s([[0, 0], [4, 0], [4, 2], [0, 2]], true), [[4, 0], [4, 2]], [[1, 1], [1, 1]]]);
+  assert.equal(r.length, 1);
+  assert.deepEqual([r[0].closed, r[0].points.length], [true, 4]);
+  near(Math.abs(ringArea(r[0].points)), 8);
+  // a circle in 64 chords, its last point a hair off its first: one ring
+  const c = [...Array(64)].map((_, i) => [Math.cos((i * Math.PI) / 32), Math.sin((i * Math.PI) / 32)]);
+  const ring = chainsOf(s([...c, [c[0][0] + 2e-7, c[0][1]]]));
+  assert.deepEqual([ring.length, ring[0].closed, ring[0].points.length], [1, true, 64]);
+  // a T: three lines from where they meet; two rings and a line apart
+  assert.equal(chainsOf([[[0, 0], [2, 0]], [[2, 0], [4, 0]], [[2, 0], [2, 3]]]).length, 3);
+  const two = chainsOf([...s([[0, 0], [1, 0], [1, 1]], true), ...s([[5, 5], [6, 5], [6, 6]], true), [[9, 9], [10, 9]]]);
+  assert.deepEqual(two.map((x) => [x.closed, x.points.length]).sort(), [[false, 2], [true, 3], [true, 3]]);
+  assert.deepEqual(chainsOf([]), []);
 });
 
 test('convex parts tile the piece: an L, a square with a hole', () => {

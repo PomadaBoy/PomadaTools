@@ -34,7 +34,7 @@ import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid } from './partscene.js';
 import {
-  faceOf, planeFace, sketchPlane, inFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
+  faceOf, planeFace, sketchPlane, inFace, chainsOf, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceLength,
 } from './sketch.js';
@@ -4430,7 +4430,9 @@ function chooseAxis(key) {
 // zoneForm { kind: 'sketch', e: the Element drawn on, face: sketch.js faceOf (its plane as
 // built), axes: the face's own axes (faceAxes), lines: [{ points, closed }] ended, at: the points
 // of the line being drawn (a rectangle: its first corner), result: sketchPieces of them all,
-// tool: 'line', 'rect', 'edge' (Pick edge) or 'modify', rectX: the way a rectangle's sides run,
+// tool: 'line', 'rect', 'edge' (Pick edge), 'dwg' (Pick line: a drawing's) or 'modify', layerAll:
+// Pick line takes every closed line on the layer, chains: a drawing's lines on the plane, kept
+// by Element (sketch.js chainsOf), rectX: the way a rectangle's sides run,
 // offsetText: Pick edge's offset as typed, snapGrid, step: the grid's step (m; [x, y] when typed), ref: the
 // edge or line the pointer passed over last ({ a, b, kind }), aim: the pointer's sketchPoint
 // (Pick edge: its edgeAt), sel: the stretch Modify selected ({ line, k }), dim: its distance
@@ -4676,6 +4678,76 @@ function pickLine(f, pick) {
   return kept ? { points: kept, closed: false } : null;
 }
 
+/** An Element's lines (a drawing's) laid on the sketch's plane, straight along its normal, joined end to end: [{ points, closed }]; kept for the sketch. */
+function drawingChains(f, e) {
+  f.chains ??= new Map();
+  let out = f.chains.get(e);
+  if (out) return out;
+  const pl = f.face.plane, v = new THREE.Vector3(), segs = [];
+  for (const o of e.lines ?? []) {
+    if (!o.isLine) continue;
+    const pos = o.geometry.getAttribute('position'), idx = o.geometry.index;
+    const n = idx ? idx.count : pos.count, at = (k) => (idx ? idx.getX(k) : k);
+    const P = (k) => to2(pl, frames.built(e, v.fromBufferAttribute(pos, at(k)).applyMatrix4(o.matrixWorld)).toArray());
+    if (o.isLineSegments) for (let k = 0; k + 1 < n; k += 2) segs.push([P(k), P(k + 1)]);
+    else {
+      for (let k = 0; k + 1 < n; k++) segs.push([P(k), P(k + 1)]);
+      if (o.isLineLoop && n > 2) segs.push([P(n - 1), P(0)]);
+    }
+  }
+  out = chainsOf(segs);
+  f.chains.set(e, out);
+  return out;
+}
+
+/**
+ * Pick line: the line of a drawing under the pointer (within a few pixels, whatever is in front
+ * of it), laid on the sketch's plane: { e, layer, chains: [{ points, closed }]: the one nearest
+ * the pointer, or with Every closed line on its layer the closed ones on that layer of its file };
+ * null when none is near.
+ */
+function drawingLineAt(ev) {
+  const f = zoneForm;
+  rayFrom(ev);
+  for (const hit of raycaster.intersectObject(model, true)) {
+    if (!hit.object.isLine || !nearLine(hit)) continue;
+    let o = hit.object;
+    while (o && !byObject.has(o)) o = o.parent;
+    const e = o && byObject.get(o);
+    if (!e || look.of(e) !== 'shown' || !cuts.isKept(hit.point)) continue;
+    const layer = e.d.category || 'its layer';
+    if (f.layerAll) {
+      const on = elements.filter((x) => x.model === e.model && x.d.category === e.d.category && x.lines?.length && look.of(x) === 'shown');
+      return { e, layer, chains: on.flatMap((x) => drawingChains(f, x)).filter((c) => c.closed) };
+    }
+    const q = to2(f.face.plane, frames.built(e, hit.point).toArray());
+    let best = null, near = Infinity;
+    for (const c of drawingChains(f, e)) {
+      for (const [a, b] of sketchPairs(c.points, c.closed)) {
+        const d = nearestOn(q, a, b).d;
+        if (d < near) { near = d; best = c; }
+      }
+    }
+    return best ? { e, layer, chains: [best] } : null;
+  }
+  return null;
+}
+
+/** A click (or Enter) with Pick line: the drawing's line under the pointer (or every closed one on its layer) a line of the sketch each. */
+function pickDrawingLine(pick) {
+  const f = zoneForm;
+  if (!pick) {
+    const any = elements.some((e) => e.lines?.some((o) => o.isLine) && look.of(e) === 'shown');
+    zoneNote(any ? 'Click a line of a drawing.' : 'Add a drawing (DWG or DXF) with Files first, then click its lines.', null, true);
+    return;
+  }
+  if (!pick.chains.length) { zoneNote(`No closed line on ${pick.layer}.`, null, true); return; }
+  f.lines.push(...pick.chains.map((c) => ({ points: c.points.map((q) => [...q]), closed: c.closed })));
+  sketchChanged();
+  drawSketchAim(pick);
+  if (pick.chains.length > 1) zoneNote(`Added ${plural(pick.chains.length, 'closed line')} from ${pick.layer}.`);
+}
+
 /** A click (or Enter) with Pick edge: the line along the edge or line picked, at the offset typed. */
 function pickEdge(pick) {
   const f = zoneForm;
@@ -4865,6 +4937,11 @@ function gridText(step) {
 /** The label by the pointer: the way's angle from the face's x and what it snaps to, a rectangle's size, what is typed. */
 function sketchTipText(f, p) {
   if (f.tool === 'modify') return p?.point ? 'drag to move the point' : p?.stretch ? 'click to select, drag to move the line' : '';
+  if (f.tool === 'dwg') {
+    if (!p?.chains) return '';
+    if (f.layerAll) return p.chains.length ? `${plural(p.chains.length, 'closed line')} on ${p.layer}` : `no closed line on ${p.layer}`;
+    return `${p.layer}: ${p.chains[0].closed ? 'closed, a shape' : 'a line'}`;
+  }
   if (f.tool === 'edge') {
     if (!p?.on) return '';
     const d = offsetTyped();
@@ -4910,6 +4987,19 @@ function drawSketchAim(p, ev = null) {
   const pl = f.face.plane, from = f.at.at(-1);
   let pts = null, dashed = false;
   if (f.tool === 'modify') { invalidate(); return; }
+  if (f.tool === 'dwg') {
+    if (!p.chains?.length) { invalidate(); return; }
+    const pairs = p.chains.flatMap((c) => sketchPairs(c.points, c.closed));
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pairs.flatMap(([a, b]) => [...to3(pl, a), ...to3(pl, b)]), 3));
+    const m = new THREE.LineSegments(g, sketchMat('line', { color: 0xeb6834, depthTest: false, transparent: true, opacity: 1 }));
+    m.renderOrder = 12;
+    m.position.copy(skOff(f));
+    overlay.add(m);
+    sketchAim = m;
+    invalidate();
+    return;
+  }
   if (f.tool === 'edge') {
     if (!p.on) { invalidate(); return; }
     const group = new THREE.Group();
@@ -5020,15 +5110,17 @@ function renderSketchForm(form) {
       '<div class="ctl-row"><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
     return;
   }
-  const n = f.result.pieces.length, ok = sketchOk(f), rect = f.tool === 'rect', edge = f.tool === 'edge', mod = f.tool === 'modify';
+  const n = f.result.pieces.length, ok = sketchOk(f), rect = f.tool === 'rect', edge = f.tool === 'edge', mod = f.tool === 'modify', dwg = f.tool === 'dwg';
   const tool = (t, label) => `<button type="button" data-tool="${t}" aria-pressed="${f.tool === t}">${label}</button>`;
   const w = U.lengthWord(), size = `${U.lenInput(3)} × ${U.lenInput(2)}`;
   form.innerHTML = (f.edit ? `<p class="note"><strong>Editing ${esc(f.edit)}</strong>: Finish cuts again; a zone whose piece stays mostly the same keeps its name, values and hidden parts. Esc leaves it as it was.</p>` : '') +
-    `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}${tool('edge', 'Pick edge')}${tool('modify', 'Modify')}</div>` +
-    `<label>${rect ? 'Size' : edge ? 'Offset' : mod ? 'Distance' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? size : mod && f.dim ? U.lenN(f.dim.d) : U.unitOf('length')}"` +
-    ` aria-label="${rect ? `The rectangle's size in ${w}, as ${size}` : edge ? `The offset from the edge picked, in ${w}` : mod ? `The selected line's distance to the parallel edge or line shown, in ${w}` : `The next stretch's length in ${w}`}"${mod && !f.sel ? ' disabled' : ''}></label></div>` +
+    `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}${tool('edge', 'Pick edge')}${tool('dwg', 'Pick line')}${tool('modify', 'Modify')}</div>` +
+    (dwg ? `<label title="All the closed lines on the layer of the one clicked, in its file"><input type="checkbox" id="z-sk-layer"${f.layerAll ? ' checked' : ''}> Every closed line on its layer</label>` : `<label>${rect ? 'Size' : edge ? 'Offset' : mod ? 'Distance' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? size : mod && f.dim ? U.lenN(f.dim.d) : U.unitOf('length')}"` +
+    ` aria-label="${rect ? `The rectangle's size in ${w}, as ${size}` : edge ? `The offset from the edge picked, in ${w}` : mod ? `The selected line's distance to the parallel edge or line shown, in ${w}` : `The next stretch's length in ${w}`}"${mod && !f.sel ? ' disabled' : ''}></label>`) + '</div>' +
     `<p class="note">${rect
       ? 'Click a corner, then the one across; its sides run along the edge it starts on, else the face\'s axes. Or type its size (3 × 2), then Enter or click the way to go. '
+      : dwg
+        ? 'Click a line of a drawing (a DWG or DXF added with Files): it is laid on the plane, straight along its normal; a closed one (a closed polyline, a circle) is a shape, so a zone. With Every closed line on its layer, all the closed lines of that layer in its file at once. '
       : edge
         ? 'Type the offset, then click an edge of the face (a curve is taken whole) or a line drawn: a line along it that far into the face (from a line drawn: on the side clicked). '
         : mod
@@ -5298,6 +5390,7 @@ const sketchMode = {
     if (f?.kind !== 'sketch') return;
     if (!f.face) { pickSketchFace(ev); return; }
     if (f.tool === 'edge') { pickEdge(edgeAt(ev)); return; }
+    if (f.tool === 'dwg') { pickDrawingLine(drawingLineAt(ev)); return; }
     if (f.tool === 'modify') { f.sel = null; drawSketch(); renderZoneForm(); return; }   // a line or point pressed is taken by the drag above
     const p = sketchPoint(ev);
     if (!p) return;
@@ -5321,6 +5414,11 @@ const sketchMode = {
       const s = onHandle ? null : surfaceAt(ev);
       measure?.preview(s?.anchor ?? null, s?.snapped);
       if (f.face) { f.aim = null; drawSketchAim(null); }
+    } else if (f.tool === 'dwg') {
+      const p = drawingLineAt(ev);
+      f.aim = p;
+      measure?.preview(null);
+      drawSketchAim(p, ev);
     } else if (f.tool === 'edge') {
       const p = edgeAt(ev);
       f.aim = p;
@@ -5356,6 +5454,7 @@ const sketchMode = {
     if (ev.key === 'Enter') {
       if (f.tool === 'line') endSketchLine();
       else if (f.tool === 'edge') pickEdge(f.aim);
+      else if (f.tool === 'dwg') pickDrawingLine(f.aim);
       return true;
     }
     if (f.tool === 'modify' && f.sel && (ev.key === 'Delete' || ev.key === 'Backspace')) { deleteSelected(); return true; }
@@ -5483,6 +5582,7 @@ function setupZones() {
   $('#z-form').addEventListener('change', (ev) => {
     // Snap to the grid: the keys back to the model (Ctrl+Z, a length typed)
     if (ev.target.id === 'z-sk-grid' && zoneForm?.kind === 'sketch') { zoneForm.snapGrid = ev.target.checked; ev.target.blur(); }
+    if (ev.target.id === 'z-sk-layer' && zoneForm?.kind === 'sketch') { zoneForm.layerAll = ev.target.checked; zoneForm.aim = null; drawSketchAim(null); ev.target.blur(); }
     if ((ev.target.id === 'z-sk-gx' || ev.target.id === 'z-sk-gy') && zoneForm?.kind === 'sketch') setSketchGrid();
     if (ev.target.id === 'z-axis' && ev.target.value && zoneForm?.kind === 'split') chooseAxis(ev.target.value);
   });
@@ -6559,6 +6659,7 @@ window.viewer = {
     grid: sketchGrid?.group.children.reduce((n, m) => n + m.geometry.getAttribute('position').count / 2, 0) ?? 0,
     pieces: zoneForm.result?.pieces.map((x) => x.area) ?? [], extensions: zoneForm.result?.extensions ?? [],
     free: !!zoneForm.face?.free, shapes: zoneForm.result?.pieces.map((x) => !!x.shape) ?? [],
+    picked: zoneForm.tool === 'dwg' && zoneForm.aim ? { layer: zoneForm.aim.layer, chains: zoneForm.aim.chains.map((c) => [c.points.length, c.closed]) } : null,
     ask: zoneForm.ask ? { others: zoneForm.ask.others.map((e) => e.key), missed: zoneForm.ask.missed } : null,
   } : null),
   /** Screen position (client px) of a point [x, y] on the sketch's plane, where it is drawn now. */

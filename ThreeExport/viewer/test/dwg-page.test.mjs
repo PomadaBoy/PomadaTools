@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import * as acad from '@node-projects/acad-ts';
 import { makeDrawing, dxfBytes } from './dwg-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -131,5 +132,84 @@ test('a drawing in Files: what was left out, survey coordinates switched, a draw
   near([length(after.find((e) => e.category === 'WALLS' && e.type === 'Line').box)], [0.01], 1e-6, 'read in millimetres');
   assert.equal(after.find((e) => e.category === 'OFF').shown, false, 'still Hidden');
   assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);   // the internet is shut off
+  await page.close();
+});
+
+test('zones from a drawing: + Sketch, Pick line lays a drawing\'s line on the plane; a closed one is a shape; every closed line on its layer at once', async () => {
+  // a drawing of pours: two closed outlines and a line on ZONES, a closed outline on OTHER
+  const doc = new acad.CadDocument();
+  doc.header.insUnits = 6;
+  const layer = (name) => { const l = new acad.Layer(name); doc.layers.add(l); return l; };
+  const zonesL = layer('ZONES'), otherL = layer('OTHER');
+  const outline = (pts, l) => {
+    const e = new acad.LwPolyline(pts.map(([x, y]) => new acad.XY(x, y)));
+    e.isClosed = true;
+    e.layer = l;
+    doc.entities.add(e);
+  };
+  outline([[0, 0], [4, 0], [4, 3], [0, 3]], zonesL);
+  outline([[6, 0], [10, 0], [10, 2], [6, 2]], zonesL);
+  outline([[0, 10], [1, 10], [1, 11]], otherL);
+  const open = new acad.Line(new acad.XYZ(0, 5, 0), new acad.XYZ(10, 5, 0));
+  open.layer = zonesL;
+  doc.entities.add(open);
+  const file = path.join(out, 'pours.dxf');
+  fs.writeFileSync(file, dxfBytes(doc));
+  const { page, errors } = await openPage();
+  const { els } = await addDrawing(page, file, 2);
+  const zl = els.filter((e) => e.category === 'ZONES');
+  assert.equal(zl.length, 3);
+  const big = zl.find((e) => Math.abs(e.box[1][0] - e.box[0][0] - 4) < 1e-6 && Math.abs(e.box[1][2] - e.box[0][2] - 3) < 1e-6);
+  assert.ok(big, 'the 4 × 3 outline, in plan (x, z)');
+  const level = big.box[0][1];
+
+  // + Sketch in the open, on the grid's level, from a point beside everything on the camera's side
+  const all = await page.evaluate(() => window.viewer.elements());
+  const lo = [0, 1, 2].map((i) => Math.min(...all.map((e) => e.box[0][i]))), hi = [0, 1, 2].map((i) => Math.max(...all.map((e) => e.box[1][i])));
+  const cam = await page.evaluate(() => window.viewer.camera());
+  let d = [cam.position[0] - cam.target[0], cam.position[2] - cam.target[2]];
+  d = d.map((x) => x / Math.hypot(...d));
+  const R = Math.hypot(hi[0] - lo[0], hi[2] - lo[2]) / 2 + 6;
+  const P = [(lo[0] + hi[0]) / 2 + d[0] * R, lo[1] - 0.01, (lo[2] + hi[2]) / 2 + d[1] * R];
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [lo.map((v, i) => Math.min(v, P[i]) - 2), hi.map((v, i) => Math.max(v, P[i]) + 2)]);
+  await page.click('#tb-files');   // closed
+  await page.click('#tb-zones');
+  await page.click('#z-sketch');
+  const at = await page.evaluate((p) => window.viewer.project(p), P);
+  await page.mouse.click(at[0], at[1]);
+  let k = await page.evaluate(() => window.viewer.sketch());
+  assert.equal(k.free, true);
+  await page.click('#z-form [data-tool="dwg"]');
+  assert.match(await page.textContent('#z-form'), /Click a line of a drawing/);
+
+  // nothing there: a note; over the 4 × 3 outline's side: it, closed; a click lays it on the plane
+  await page.mouse.click(at[0], at[1]);
+  assert.match(await page.textContent('#z-note'), /^Click a line of a drawing\./);
+  const side = await page.evaluate((p) => window.viewer.project(p), [big.box[0][0], level, (big.box[0][2] + big.box[1][2]) / 2]);
+  await page.mouse.move(side[0], side[1]);
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual(k.picked, { layer: 'ZONES', chains: [[4, true]] });
+  assert.equal(k.tip, 'ZONES: closed, a shape');
+  await page.mouse.click(side[0], side[1]);
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual(k.lines.map((l) => [l.points.length, l.closed]), [[4, true]]);
+  assert.deepEqual(k.pieces.map((a) => +a.toFixed(6)), [12], 'laid on the grid\'s level, straight down: its plan area');
+  // Backspace takes it back; every closed line on its layer: the two outlines, not the line, not OTHER's
+  await page.keyboard.press('Backspace');
+  await page.check('#z-sk-layer');
+  await page.mouse.move(side[0] + 1, side[1]);
+  await page.mouse.move(side[0], side[1]);
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual(k.picked.chains, [[4, true], [4, true]]);
+  assert.equal(k.tip, '2 closed lines on ZONES');
+  await page.mouse.click(side[0], side[1]);
+  assert.match(await page.textContent('#z-note'), /^Added 2 closed lines from ZONES\./);
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual(k.pieces.map((a) => +a.toFixed(6)), [8, 12]);
+  await page.click('#z-form [data-za="finish"]');
+  assert.match(await page.textContent('#z-note'), /^Added Zones 1 to 2 from Sketch 1\. They divide every element they cross\./);
+  const z = await page.evaluate(() => window.viewer.zones());
+  assert.deepEqual(z.zones.map((x) => [+x.area.toFixed(6), x.only, x.on]), [[8, null, null], [12, null, null]]);
+  assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);
   await page.close();
 });

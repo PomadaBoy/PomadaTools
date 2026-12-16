@@ -472,6 +472,59 @@ export function planeFace(plane) {
   return { plane, tris: [], edges: [], area: 0, free: true };
 }
 
+/**
+ * Stretches ([[a, b], ...], points [x, y]) joined end to end into lines, as a drawing's line
+ * (a polyline, an arc in chords, a circle) is drawn: [{ points, closed }]. Ends within tol are
+ * one point; a line stops where three or more stretches meet; a stretch drawn twice counts once;
+ * one with no length is none.
+ */
+export function chainsOf(segs, tol = 1e-6) {
+  const pts = [], at = new Map();
+  const id = (q) => {
+    const k = `${Math.round(q[0] / tol)},${Math.round(q[1] / tol)}`;
+    let i = at.get(k);
+    if (i === undefined) { i = pts.length; pts.push([q[0], q[1]]); at.set(k, i); }
+    return i;
+  };
+  const edges = [], seen = new Set(), adj = new Map();
+  for (const [a, b] of segs) {
+    const i = id(a), j = id(b);
+    if (i === j) continue;
+    const k = i < j ? `${i},${j}` : `${j},${i}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const e = edges.length;
+    edges.push([i, j]);
+    for (const v of [i, j]) { if (!adj.has(v)) adj.set(v, []); adj.get(v).push(e); }
+  }
+  const used = edges.map(() => false), out = [];
+  const walk = (start, e0) => {
+    const ids = [start];
+    let v = start, e = e0;
+    while (e != null && !used[e]) {
+      used[e] = true;
+      const [a, b] = edges[e];
+      v = a === v ? b : a;
+      ids.push(v);
+      const list = adj.get(v);
+      e = list.length === 2 ? list.find((x) => !used[x]) ?? null : null;
+    }
+    return ids;
+  };
+  // open lines from their ends (and where three or more meet), then the rings left
+  for (const [v, list] of adj) {
+    if (list.length === 2) continue;
+    for (const e of list) if (!used[e]) out.push({ points: walk(v, e).map((i) => pts[i]), closed: false });
+  }
+  for (let e = 0; e < edges.length; e++) {
+    if (used[e]) continue;
+    const ids = walk(edges[e][0], e);
+    ids.pop();   // back where it started
+    out.push({ points: ids.map((i) => pts[i]), closed: ids.length >= 3 });
+  }
+  return out;
+}
+
 // ---------- drawing aids: the face's axes, its grid, snapping a direction ----------
 /** Directions of edges this close (radians) count as one when finding the face's axes. */
 const AXIS_WINDOW = 0.2 * ANGLE;
