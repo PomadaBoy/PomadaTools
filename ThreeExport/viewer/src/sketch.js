@@ -272,17 +272,19 @@ function rayHit(q, dir, segs) {
 }
 
 /**
- * Where the open lines' ends inside the face are carried on: along their last stretch to the
- * first edge or line they meet. [[from, to], ...].
+ * Where the open lines' ends inside the face or inside a closed shape are carried on: along
+ * their last stretch to the first edge or line they meet (not an edge of the face inside a
+ * shape: the shape is whole). inShape(q): whether q is inside a closed shape. [[from, to], ...].
  */
-function carryOn(face, outline, lines) {
+function carryOn(face, outline, lines, inShape) {
   const out = [];
+  outline = outline.filter(([a, b]) => !inShape([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]));
   lines.forEach((line, li) => {
     if (line.closed) return;
     const q = line.points;
     const ends = [[q[0], q[1], 0], [q.at(-1), q.at(-2), q.length - 2]];
     for (const [end, before, own] of ends) {
-      if (!inFace(face, end)) continue;
+      if (!inFace(face, end) && !inShape(end)) continue;
       const others = [];
       lines.forEach((l, k) => segmentsOf(l).forEach((s, i) => { if (k !== li || i !== own) others.push(s); }));
       others.push(...out);
@@ -321,17 +323,24 @@ export function triangles(outline, holes = []) {
 
 /**
  * The face divided by lines ({ points: [[x, y], ...], closed }, on the face's plane). An open
- * line's end inside the face is carried on along its last stretch to the first edge or line it
- * meets. Returns { pieces, lines, extensions }:
+ * line's end inside the face (or inside a closed shape) is carried on along its last stretch to
+ * the first edge or line it meets. A closed shape is a piece as drawn, also where it goes past
+ * the face (the face's edges inside it divide nothing); lines across it divide it. The face
+ * outside the shapes gives pieces too, unless nothing cut into it: then it is none (a shape
+ * drawn beside the face, or on a plane with no face: planeFace). Returns { pieces, lines,
+ * extensions }:
  *   pieces      [{ outline: [[x, y], ...] anticlockwise, holes: [ring, ...] clockwise (shapes
  *               drawn inside it, pieces of their own; a hole in the face itself stays in the
- *               piece), area (on the face) }], smallest first
+ *               piece), area (on the face; a shape's, all of it), shape: whether it is inside
+ *               a closed shape drawn }], smallest first
  *   lines       the lines as they were used (met to the outline and each other)
  *   extensions  [[from, to], ...]: the ends carried on
  */
 export function sketchPieces(face, lines) {
   const settled = settle(face, lines);
-  const extensions = carryOn(face, settled.outline, settled.lines);
+  const shapes = settled.lines.filter((l) => l.closed).map((l) => l.points);
+  const inShape = (q) => shapes.some((r) => inRing(q, r));
+  const extensions = carryOn(face, settled.outline, settled.lines, inShape);
   const drawn = [...settled.lines.flatMap(segmentsOf), ...extensions];
   const all = [...settled.outline.map((s) => ({ s, mine: false })), ...drawn.map((s) => ({ s, mine: true }))];
 
@@ -362,15 +371,21 @@ export function sketchPieces(face, lines) {
     }
   }
   const P = index.pts;
-  const edges = new Map();   // "a,b" (a < b) -> [a, b]
-  for (const c of cuts) {
+  const edges = new Map();   // "a,b" (a < b) -> [a, b], drawn: on a line drawn (or carried on)
+  cuts.forEach((c, i) => {
     c.sort((x, y) => x[0] - y[0]);
     for (let k = 0; k + 1 < c.length; k++) {
       const a = c[k][1], b = c[k + 1][1];
       if (a === b) continue;
       const key = a < b ? `${a},${b}` : `${b},${a}`;
-      if (!edges.has(key)) edges.set(key, a < b ? [a, b] : [b, a]);
+      const was = edges.get(key);
+      if (!was) edges.set(key, Object.assign(a < b ? [a, b] : [b, a], { drawn: all[i].mine }));
+      else if (all[i].mine) was.drawn = true;
     }
+  });
+  // the face's edges inside a closed shape divide nothing: the shape is whole
+  for (const [key, ed] of edges) {
+    if (!ed.drawn && inShape([(P[ed[0]][0] + P[ed[1]][0]) / 2, (P[ed[0]][1] + P[ed[1]][1]) / 2])) edges.delete(key);
   }
   // loose ends go: they divide nothing
   const adj = new Map();
@@ -422,7 +437,7 @@ export function sketchPieces(face, lines) {
     for (const r of bounded) if (r.group !== h.group && (!home || r.area < home.area) && inRing(h.ring[0], r.ring)) home = r;
     if (home) (home.holes ??= []).push(h);
   }
-  // a region is a piece when it lies on the face: tried at the middle of its biggest triangle
+  // a region is a piece when it lies on the face or in a closed shape: tried at the middle of its biggest triangle
   for (const r of bounded) {
     const { all: pts, tris } = triangles(r.ring, (r.holes ?? []).map((h) => h.ring));
     let big = null, most = 0;
@@ -430,7 +445,9 @@ export function sketchPieces(face, lines) {
       const s = cross2(pts[b][0] - pts[a][0], pts[b][1] - pts[a][1], pts[c][0] - pts[a][0], pts[c][1] - pts[a][1]);
       if (s > most) { most = s; big = [a, b, c]; }
     }
-    r.piece = !!big && inFace(face, [(pts[big[0]][0] + pts[big[1]][0] + pts[big[2]][0]) / 3, (pts[big[0]][1] + pts[big[1]][1] + pts[big[2]][1]) / 3]);
+    const mid = big && [(pts[big[0]][0] + pts[big[1]][0] + pts[big[2]][0]) / 3, (pts[big[0]][1] + pts[big[1]][1] + pts[big[2]][1]) / 3];
+    r.shape = !!big && inShape(mid);
+    r.piece = !!big && (r.shape || inFace(face, mid));
   }
   // holes that are pieces (shapes drawn inside) are left out of the piece around them; holes in
   // the face itself are kept in it, so what lies under a recess goes with it
@@ -439,10 +456,20 @@ export function sketchPieces(face, lines) {
     const holes = (r.holes ?? []).filter((h) => pieceGroups.has(h.group)).map((h) => h.ring.map((q) => [q[0], q[1]]));
     const outline = r.ring.map((q) => [q[0], q[1]]);
     // its area on the face: less every hole, the face's own too
-    return { outline, holes, area: pieceArea(r.ring, (r.holes ?? []).map((h) => h.ring)) };
+    return { outline, holes, area: pieceArea(r.ring, (r.holes ?? []).map((h) => h.ring)), shape: r.shape };
   }).filter((x) => x.area > TINY);
+  // with shapes drawn, the face outside them is no piece when nothing cut into it (all of it is left)
+  const rest = pieces.filter((x) => !x.shape);
+  if (rest.length === 1 && rest.length < pieces.length && face.area > 0 && Math.abs(rest[0].area - face.area) <= 1e-6 * Math.max(1, face.area)) {
+    pieces.splice(pieces.indexOf(rest[0]), 1);
+  }
   pieces.sort((x, y) => x.area - y.area);
   return { pieces, lines: settled.lines, extensions };
+}
+
+/** A plane with no face on it (drawing in the open, as on the grid's level): no edges, nothing on it; only the shapes drawn make pieces. */
+export function planeFace(plane) {
+  return { plane, tris: [], edges: [], area: 0, free: true };
 }
 
 // ---------- drawing aids: the face's axes, its grid, snapping a direction ----------
@@ -520,8 +547,14 @@ export function gridSnap(ax, q, step) {
  * [[a, b], ...], major: [...] }, or null when one way would take more than max lines.
  */
 export function gridLines(face, ax, step, { around = null, reach = Infinity, max = 2000 } = {}) {
-  const segs = face.edges.map(([x1, y1, x2, y2]) => [inAxes(ax, [x1, y1]), inAxes(ax, [x2, y2])]);
   const [sx, sy] = steps(step);
+  if (!face.edges.length && around && Number.isFinite(reach) && sx > 0 && sy > 0) {
+    // no face (planeFace): the square within reach of around, edge to edge
+    const c = inAxes(ax, around);
+    return gridLines({ edges: [[-1, -1, 1, -1], [1, -1, 1, 1], [1, 1, -1, 1], [-1, 1, -1, -1]].map(([a, b, x, y]) => [
+      ...fromAxes(ax, [c[0] + a * reach, c[1] + b * reach]), ...fromAxes(ax, [c[0] + x * reach, c[1] + y * reach])]) }, ax, step, { max });
+  }
+  const segs = face.edges.map(([x1, y1, x2, y2]) => [inAxes(ax, [x1, y1]), inAxes(ax, [x2, y2])]);
   if (!segs.length || !(sx > 0) || !(sy > 0)) return { minor: [], major: [] };
   const lo = [Infinity, Infinity], hi = [-Infinity, -Infinity];
   for (const s of segs) for (const q of s) for (const k of [0, 1]) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); }

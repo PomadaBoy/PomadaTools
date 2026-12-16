@@ -30,11 +30,11 @@ import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
-import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME_TOTAL } from './zones.js';
+import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME_TOTAL, zoneCells, solidMeets } from './zones.js';
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid } from './partscene.js';
 import {
-  faceOf, sketchPieces, to2, to3, normalOf, triangles, ringArea,
+  faceOf, planeFace, sketchPlane, inFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceLength,
 } from './sketch.js';
@@ -4434,8 +4434,10 @@ function chooseAxis(key) {
 // offsetText: Pick edge's offset as typed, snapGrid, step: the grid's step (m; [x, y] when typed), ref: the
 // edge or line the pointer passed over last ({ a, b, kind }), aim: the pointer's sketchPoint
 // (Pick edge: its edgeAt), sel: the stretch Modify selected ({ line, k }), dim: its distance
-// shown ({ at, text }), history: the steps for Ctrl+Z and Ctrl+Y ({ states, at }) }; e and face
-// are null until a face is clicked.
+// shown ({ at, text }), history: the steps for Ctrl+Z and Ctrl+Y ({ states, at }), ask: Finish's
+// question when the zones reach past their own Elements ({ others, missed, n, what, sel }) };
+// e and face are null until a face is clicked. Drawing in the open (a click on no Element) e
+// stays null and face is sketch.js planeFace, on the level of the grid.
 let sketchDraw = null;          // the drawing in the overlay
 let sketchGrid = null;          // the face's grid in the overlay: { group, step, around, show }
 let sketchGridSet = null;       // the grid's spacing typed, [x, y] (m) along the face's axes; null: by the zoom
@@ -4449,6 +4451,16 @@ const GRID_STEPS = [0.1, 1, 10, 100];
 const GRID_LINES = 200;         // the grid drawn this many lines across around the view's centre, at most
 const SKETCH_FILLS = [0x7048e8, 0x12b886, 0xf59f00, 0x1c7ed6, 0xe64980, 0x74b816];
 
+const NO_OFFSET = new THREE.Vector3();
+/** Where the sketch is drawn from where it is built: the explode offset of the Element drawn on; none in the open. */
+const skOff = (f) => f.e?.offset ?? NO_OFFSET;
+/** About how big the sketch is (m), for its dashes and guides: the face's size; in the open, a quarter of how far the view looks. */
+function sketchSize(f) {
+  return f.face.free ? Math.max(camera.position.distanceTo(controls.target) / 4, 0.01) : Math.sqrt(Math.max(f.face.area, 0.0001));
+}
+/** Whether Finish makes zones: two pieces or more, or a closed shape's. */
+const sketchOk = (f) => { const p = f.result?.pieces ?? []; return p.length > 1 || p.some((x) => x.shape); };
+
 /** A sketch's stretches: [[a, b], ...]. */
 function sketchPairs(points, closed = false) {
   const out = [];
@@ -4460,7 +4472,7 @@ function sketchPairs(points, closed = false) {
 /** Where a point of the sketch ([x, y] on its plane) is on the canvas, px. */
 function sketchScreen(q) {
   const f = zoneForm, r = renderer.domElement.getBoundingClientRect();
-  const v = new THREE.Vector3(...to3(f.face.plane, q)).add(f.e.offset).project(camera);
+  const v = new THREE.Vector3(...to3(f.face.plane, q)).add(skOff(f)).project(camera);
   return [((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height];
 }
 
@@ -4469,12 +4481,12 @@ function planeHit(ev) {
   const f = zoneForm, pl = f.face.plane;
   const ray = rayFrom(ev).ray;
   const n = new THREE.Vector3(...normalOf(pl));
-  const o = new THREE.Vector3(...pl.origin).add(f.e.offset);
+  const o = new THREE.Vector3(...pl.origin).add(skOff(f));
   const den = ray.direction.dot(n);
   if (Math.abs(den) < 1e-9) return null;
   const t = o.sub(ray.origin).dot(n) / den;
   if (t < 0) return null;
-  return to2(pl, ray.origin.clone().addScaledVector(ray.direction, t).sub(f.e.offset).toArray());
+  return to2(pl, ray.origin.clone().addScaledVector(ray.direction, t).sub(skOff(f)).toArray());
 }
 
 /** The face's edges and the sketch's stretches: [{ a, b, kind: 'edge' | 'line', i: the edge's index | line: the line's (-1: the one being drawn), k: the stretch's in it }]. */
@@ -4660,7 +4672,7 @@ function pickLine(f, pick) {
   if (!pick?.on || !d) return null;
   const pts = offsetLine(pick.chain.points, pick.side * d, pick.chain.closed);
   if (pick.chain.closed) return { points: pts, closed: true };
-  const kept = trimToFace(f.face, pts);
+  const kept = f.face.free ? pts : trimToFace(f.face, pts);
   return kept ? { points: kept, closed: false } : null;
 }
 
@@ -4776,7 +4788,7 @@ function setSketchGrid() {
 function sketchGridFollow() {
   const f = zoneForm;
   if (f?.kind !== 'sketch' || !f.face) return;
-  const c = to2(f.face.plane, controls.target.clone().sub(f.e.offset).toArray());
+  const c = to2(f.face.plane, controls.target.clone().sub(skOff(f)).toArray());
   const s0 = sketchScreen(c);
   const ppm = Math.min(...[f.axes.x, f.axes.y].map((d) => {
     const s1 = sketchScreen([c[0] + d[0], c[1] + d[1]]);
@@ -4809,7 +4821,7 @@ function sketchMat(kind, opts) {
 
 /** Whether the Element drawn on is dark: the grid and the aids are drawn white on it. */
 function darkFace(f) {
-  const own = f.e.meshes[0]?.material?.color;
+  const own = f.e?.meshes[0]?.material?.color;
   return own ? 0.2126 * own.r + 0.7152 * own.g + 0.0722 * own.b < 0.2 : false;
 }
 
@@ -4822,7 +4834,7 @@ function drawSketchGrid(f, step = null, around = null, reach = Infinity, show = 
   }
   if (!f) { invalidate(); return; }
   const group = new THREE.Group();
-  group.position.copy(f.e.offset);
+  group.position.copy(skOff(f));
   const g = step && show ? gridLines(f.face, f.axes, step, { around, reach }) : null;
   if (g) {
     const dark = darkFace(f);
@@ -4901,7 +4913,7 @@ function drawSketchAim(p, ev = null) {
   if (f.tool === 'edge') {
     if (!p.on) { invalidate(); return; }
     const group = new THREE.Group();
-    group.position.copy(f.e.offset);
+    group.position.copy(skOff(f));
     const add = (ring, closed, material) => {
       const pairs = sketchPairs(ring, closed);
       const g = new THREE.BufferGeometry();
@@ -4913,7 +4925,7 @@ function drawSketchAim(p, ev = null) {
     };
     add(p.chain.points, p.chain.closed, sketchMat('line', { color: 0xeb6834, depthTest: false, transparent: true, opacity: 1 }));
     const line = pickLine(f, p);
-    const size = Math.sqrt(Math.max(f.face.area, 1e-4));
+    const size = sketchSize(f);
     if (line) add(line.points, line.closed, sketchMat('dashed', { color: darkFace(f) ? 0xffffff : ZONE_LINE, depthTest: false, transparent: true, opacity: 0.9, dashSize: size / 80, gapSize: size / 80 }));
     overlay.add(group);
     sketchAim = group;
@@ -4925,7 +4937,7 @@ function drawSketchAim(p, ev = null) {
     pts = ring.flatMap((q, i) => [q, ring[(i + 1) % 4]]);
   } else if (p.guide) {
     const { from: o, dir } = p.guide;
-    const size = Math.sqrt(Math.max(f.face.area, 1e-4));
+    const size = sketchSize(f);
     const end = rayOut(f.face, o, dir) ?? [o[0] + size * dir[0], o[1] + size * dir[1]];
     pts = [o, end];
     dashed = true;
@@ -4934,11 +4946,11 @@ function drawSketchAim(p, ev = null) {
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pts.flatMap((q) => to3(pl, q)), 3));
   const ink = { color: darkFace(f) ? 0xffffff : ZONE_LINE, depthTest: false, transparent: true, opacity: 0.85 };
-  const size = Math.sqrt(Math.max(f.face.area, 1e-4));
+  const size = sketchSize(f);
   const m = new THREE.LineSegments(g, dashed ? sketchMat('dashed', { ...ink, dashSize: size / 80, gapSize: size / 80 }) : sketchMat('line', ink));
   if (dashed) m.computeLineDistances();
   m.renderOrder = 12;
-  m.position.copy(f.e.offset);
+  m.position.copy(skOff(f));
   overlay.add(m);
   sketchAim = m;
   invalidate();
@@ -4955,7 +4967,7 @@ function drawSketch() {
   if (f?.kind !== 'sketch' || !f.face) { placeSketchDim(); invalidate(); return; }
   const pl = f.face.plane, P = (q) => to3(pl, q);
   const group = new THREE.Group();
-  group.position.copy(f.e.offset);
+  group.position.copy(skOff(f));
   const add = (o, order) => { o.renderOrder = order; group.add(o); };
   f.result.pieces.forEach((piece, i) => {
     const { all, tris } = triangles(piece.outline, piece.holes);
@@ -4976,7 +4988,7 @@ function drawSketch() {
   const drawn = { ...ink, color: darkFace(f) ? 0xffffff : ZONE_LINE };
   lines(f.face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]), sketchMat('line', { ...ink, opacity: 1 }));
   lines(f.result.lines.flatMap((l) => sketchPairs(l.points, l.closed)), sketchMat('line', { ...drawn, opacity: 1 }));
-  const size = Math.sqrt(Math.max(f.face.area, 1e-4));
+  const size = sketchSize(f);
   lines(f.result.extensions, sketchMat('dashed', { ...drawn, opacity: 1, dashSize: size / 40, gapSize: size / 60 }));
   f.dim = null;
   if (f.sel) {
@@ -5004,11 +5016,11 @@ function drawSketch() {
 function renderSketchForm(form) {
   const f = zoneForm;
   if (!f.face) {
-    form.innerHTML = '<p class="note">Click a flat face of an element to draw on. Esc cancels.</p>' +
+    form.innerHTML = '<p class="note">Click a flat face of an element to draw on, or empty space to draw in the open on the level of the grid (there the shapes drawn are the zones). Esc cancels.</p>' +
       '<div class="ctl-row"><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
     return;
   }
-  const n = f.result.pieces.length, rect = f.tool === 'rect', edge = f.tool === 'edge', mod = f.tool === 'modify';
+  const n = f.result.pieces.length, ok = sketchOk(f), rect = f.tool === 'rect', edge = f.tool === 'edge', mod = f.tool === 'modify';
   const tool = (t, label) => `<button type="button" data-tool="${t}" aria-pressed="${f.tool === t}">${label}</button>`;
   const w = U.lengthWord(), size = `${U.lenInput(3)} × ${U.lenInput(2)}`;
   form.innerHTML = (f.edit ? `<p class="note"><strong>Editing ${esc(f.edit)}</strong>: Finish cuts again; a zone whose piece stays mostly the same keeps its name, values and hidden parts. Esc leaves it as it was.</p>` : '') +
@@ -5028,15 +5040,70 @@ function renderSketchForm(form) {
     ['x', 'y'].map((a, i) => `<label>${a.toUpperCase()} <input id="z-sk-g${a}" class="field narrow" inputmode="decimal" autocomplete="off" placeholder="auto"` +
       ` value="${sketchGridSet ? U.lenInput(sketchGridSet[i]) : ''}" aria-label="The grid's spacing along the face's ${a}, in ${w}"></label>`).join('') +
     `<span>${U.unitOf('length')}</span></div>` +
-    `<p class="note" id="z-sketch-n">${n > 1 ? `${n} pieces: each becomes a zone.` : 'Draw a line across the face, or a closed shape on it.'}</p>` +
-    `<div class="ctl-row"><button type="button" class="ghost" data-za="finish"${n > 1 ? '' : ' disabled'}>Finish</button>` +
-    '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+    `<p class="note" id="z-sketch-n">${ok ? (n > 1 ? `${n} pieces: each becomes a zone.` : '1 piece: it becomes a zone.')
+      : f.face.free ? 'Draw a closed shape: a rectangle, or a line back to its first point.' : 'Draw a line across the face, or a closed shape on it or past it.'}</p>` +
+    (f.ask ? sketchAskHtml(f)
+      : `<div class="ctl-row"><button type="button" class="ghost" data-za="finish"${ok ? '' : ' disabled'}>Finish</button>` +
+        '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>');
   if (edge) $('#z-sk-len').value = f.offsetText ?? '';
+}
+
+/**
+ * Finish's question: a shape drawn past the face reaches Elements besides its zone's own (the
+ * selected, or the one drawn on), or a zone misses them: those zones divide everything they
+ * cross, or only their own; Back to draw on.
+ */
+function sketchAskHtml(f) {
+  const { others, missed, n, what, sel, wide } = f.ask;
+  const many = wide.filter(Boolean).length > 1;
+  const out = [];
+  if (others.length) {
+    const by = new Map();
+    for (const e of others) { const c = e.d.category || 'Other'; by.set(c, (by.get(c) ?? 0) + 1); }
+    const cats = [...by].sort((a, b) => b[1] - a[1]);
+    const list = cats.slice(0, 3).map(([c, k]) => `${c} ${k}`).join(', ') + (cats.length > 3 ? ', …' : '');
+    const are = others.length === 1 ? 'is' : 'are';
+    const shapes = f.ask.reach.filter(Boolean).length;
+    out.push(`${shapes === 1 ? `The shape ${f.face.free ? 'drawn' : 'drawn past the face'} also crosses` : `The shapes ${f.face.free ? 'drawn' : 'drawn past the face'} also cross`} ${plural(others.length, 'element')} that ${are} not ${sel ? 'selected' : 'the one drawn on'} (${list}).`);
+  }
+  if (missed) out.push(n === 1 ? `It does not cross ${what}.` : `${missed} of them ${missed === 1 ? 'does' : 'do'} not cross ${what}.`);
+  return `<p class="note" id="z-sketch-ask">${esc(out.join(' '))} ${many ? 'They' : 'It'} divide${many ? '' : 's'}:</p>` +
+    `<div class="ctl-row"><button type="button" class="ghost" data-za="finish-all">Everything ${many ? 'they cross' : 'it crosses'}</button>` +
+    `<button type="button" class="ghost" data-za="finish-own">Only ${esc(what)}</button>` +
+    '<button type="button" class="ghost" data-za="back">Back</button></div>';
+}
+
+/**
+ * Which Elements new Zones (specs) reach into: { others: the Elements shown, not of own, that one
+ * of those marked past reaches into; reach: for each, whether it is one of those; hit: for each,
+ * whether it reaches one of own; missed: how many reach none of own }. By each Element's box,
+ * then where the box crosses by its triangles (zones.js solidMeets).
+ */
+function zoneReach(specs, own, past) {
+  const mine = new Set(own), cells = specs.map(zoneCells), hit = specs.map(() => false), reach = specs.map(() => false), others = [];
+  for (const e of elements) {
+    const isOwn = mine.has(e.key);
+    if (!e.meshes?.length || (!isOwn && !elementShown(e))) continue;
+    const b = e.box0, box = { min: b.min.toArray(), max: b.max.toArray() };
+    let solid = null;
+    const meets = (i) => {
+      if (!solid) { const a = asBuiltSolid(e); solid = { s: a.s, c: a.c.toArray() }; }
+      return solidMeets(cells[i], solid.s, solid.c, box);
+    };
+    if (isOwn) cells.forEach((_, i) => { if (!hit[i] && meets(i)) hit[i] = true; });
+    else {
+      let any = false;
+      cells.forEach((_, i) => { if (past[i] && meets(i)) { reach[i] = true; any = true; } });
+      if (any) others.push(e);
+    }
+  }
+  return { others, reach, hit, missed: hit.filter((x) => !x).length };
 }
 
 /** The lines or the face changed: the pieces again, drawn, the form, and a step for Ctrl+Z (record false: not, as while a drag is on its way). */
 function sketchChanged(record = true) {
   const f = zoneForm;
+  f.ask = null;
   const l = f.sel && f.lines[f.sel.line];
   if (f.sel && !(l && f.sel.k < sketchPairs(l.points, l.closed).length)) f.sel = null;
   f.result = sketchPieces(f.face, [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])]);
@@ -5057,13 +5124,24 @@ function endSketchLine() {
 /** The first click: the face to draw on, of the Element clicked (a Part: its Element's). */
 function pickSketchFace(ev) {
   const s = surfaceAt(ev);
-  if (!s) return;
+  if (!s) { pickOpenPlane(ev); return; }
   const e = s.e.part ? s.e.of : s.e;
   const { s: solid, c } = asBuiltSolid(e);
   const face = faceOf(solid, frames.built(s.e, s.hit).sub(c).toArray(), s.normal.toArray());
   if (!face?.tris.length) { zoneNote('No flat face of the element there (a cut face is none): click another.', null, true); return; }
   face.plane.origin = face.plane.origin.map((x, i) => x + c.getComponent(i));
   Object.assign(zoneForm, { e, face, axes: faceAxes(face), lines: [], at: [], ref: null, aim: null, sel: null, dim: null, history: null });
+  measure?.preview(null);
+  sketchChanged();
+}
+
+/** The first click on no Element: drawing in the open, on the level plane of the grid where the click meets it. */
+function pickOpenPlane(ev) {
+  const ray = rayFrom(ev).ray, y = grid?.position.y ?? 0;
+  const t = Math.abs(ray.direction.y) > 1e-9 ? (y - ray.origin.y) / ray.direction.y : -1;
+  if (!(t > 0)) { zoneNote('Click a flat face of an element, or empty space where the view looks down on the level of the grid.', null, true); return; }
+  const face = planeFace(sketchPlane(ray.origin.clone().addScaledVector(ray.direction, t).toArray(), [0, 1, 0]));
+  Object.assign(zoneForm, { e: null, face, axes: faceAxes(face), lines: [], at: [], ref: null, aim: null, sel: null, dim: null, history: null });
   measure?.preview(null);
   sketchChanged();
 }
@@ -5123,18 +5201,24 @@ function rectClick(p) {
   sketchChanged();
 }
 
-/** Finish: each piece a Zone, dividing the selected, else what is shown when some are not, else the Element drawn on. */
-function finishSketch() {
+/**
+ * Finish: each piece a Zone, dividing the selected, else what is shown when some are not, else
+ * the Element drawn on; in the open (none drawn on), every Element they cross. When one of them
+ * misses the selected (or the Element drawn on), or a shape drawn past the face (or in the open)
+ * crosses others, it asks first: choice 'all' (those zones divide everything they cross; the
+ * others still their own) or 'own' answers.
+ */
+function finishSketch(choice = null) {
   const f = zoneForm;
   if (f?.kind !== 'sketch' || !f.face) return;
   const pieces = f.result.pieces;
-  if (pieces.length < 2) { zoneNote('Draw a line across the face first.', null, true); return; }
+  if (!sketchOk(f)) { zoneNote(f.face.free ? 'Draw a closed shape first.' : 'Draw a line across the face first.', null, true); return; }
   const pl = f.face.plane;
   const plane = { origin: [...pl.origin], u: [...pl.u], v: [...pl.v] };
   // the drawing's lines (the one being drawn too) and the Element drawn on, kept for Edit Sketch
   const lines = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])]
     .map((l) => ({ points: l.points.map((q) => [...q]), closed: !!l.closed }));
-  const spec = (x) => ({ kind: 'sketch', plane, outline: x.outline, holes: x.holes, area: x.area, lines, on: f.e.key });
+  const spec = (x) => ({ kind: 'sketch', plane, outline: x.outline, holes: x.holes, area: x.area, lines, on: f.e?.key ?? null });
   if (f.edit) {
     clickModes.end(sketchMode);
     const r = zones.editSketch(f.edit, pieces.map(spec));
@@ -5143,12 +5227,29 @@ function finishSketch() {
     return;
   }
   const only = newZoneOnly();
-  const keys = only.keys ?? [f.e.key];
+  const own = only.keys ?? (f.e ? [f.e.key] : null);
+  const what = only.what ?? (f.e ? 'the element drawn on' : null);
+  if (own && !choice && (selection.size || !only.keys)) {
+    const past = pieces.map((x) => x.shape && (f.face.free || x.outline.some((q) => !inFace(f.face, q, 0.002))));
+    const r = zoneReach(pieces.map(spec), own, past);
+    if (r.others.length || r.missed) {
+      f.ask = { ...r, n: pieces.length, what, sel: selection.size > 0, wide: r.reach.map((x, i) => x || !r.hit[i]) };
+      renderZoneForm();
+      return;
+    }
+  }
+  const wide = pieces.map((_, i) => choice === 'all' && !!f.ask?.wide[i]);
   const name = zones.nextSketch();
-  const specs = pieces.map((x) => ({ ...spec(x), sketch: name, only: keys }));
+  const specs = pieces.map((x, i) => ({ ...spec(x), sketch: name, only: wide[i] || !own ? null : own }));
   clickModes.end(sketchMode);
   const r = zones.add(specs);
-  zoneDone(r.step, ` They divide ${only.what ?? 'the element drawn on'}.`);
+  const one = specs.length === 1, all = (k) => `every element ${k === 1 ? 'it crosses' : 'they cross'}`;
+  const wideNames = r.added.filter((_, i) => wide[i]).map((z) => z.name), restNames = r.added.filter((_, i) => !wide[i]).map((z) => z.name);
+  let text;
+  if (!own || !restNames.length) text = ` ${one ? 'It divides' : 'They divide'} ${all(specs.length)}.`;
+  else if (!wideNames.length) text = ` ${one ? 'It divides' : 'They divide'} ${what}.`;
+  else text = ` ${wideNames.join(', ')} ${wideNames.length === 1 ? 'divides' : 'divide'} ${all(wideNames.length)}; ${restNames.join(', ')} ${what}.`;
+  zoneDone(r.step, text);
 }
 
 /**
@@ -5158,13 +5259,16 @@ function finishSketch() {
 function editSketchOf(name) {
   const z0 = zones.list.find((z) => z.sketch === name && z.lines);
   if (!z0) { zoneNote(`${name} was drawn before sketches kept their lines: draw it again with + Sketch.`, null, true); return; }
-  const e = elements.find((x) => x.key === z0.on);
-  if (!e) { zoneNote(`The element ${name} was drawn on is not in the scene.`, null, true); return; }
-  const { s: solid, c } = asBuiltSolid(e);
   const pl = z0.plane;
-  const face = faceOf(solid, pl.origin.map((x, i) => x - c.getComponent(i)), normalOf(pl));
-  if (!face?.tris.length) { zoneNote(`The face ${name} was drawn on is not on its element any more.`, null, true); return; }
-  face.plane.origin = face.plane.origin.map((x, i) => x + c.getComponent(i));
+  let e = null, face;
+  if (z0.on) {
+    e = elements.find((x) => x.key === z0.on);
+    if (!e) { zoneNote(`The element ${name} was drawn on is not in the scene.`, null, true); return; }
+    const { s: solid, c } = asBuiltSolid(e);
+    face = faceOf(solid, pl.origin.map((x, i) => x - c.getComponent(i)), normalOf(pl));
+    if (!face?.tris.length) { zoneNote(`The face ${name} was drawn on is not on its element any more.`, null, true); return; }
+    face.plane.origin = face.plane.origin.map((x, i) => x + c.getComponent(i));
+  } else face = planeFace({ origin: [...pl.origin], u: [...pl.u], v: [...pl.v] });   // drawn in the open
   clickModes.end(sketchMode);
   zoneForm = {
     kind: 'sketch', edit: name, e, face, axes: faceAxes(face), lines: z0.lines.map((l) => ({ points: l.points.map((q) => [...q]), closed: l.closed })),
@@ -5414,6 +5518,9 @@ function setupZones() {
       drawSketchAim(null);
     }
     if (ev.target.closest('[data-za="finish"]')) finishSketch();
+    if (ev.target.closest('[data-za="finish-all"]')) finishSketch('all');
+    if (ev.target.closest('[data-za="finish-own"]')) finishSketch('own');
+    if (ev.target.closest('[data-za="back"]') && zoneForm?.ask) { zoneForm.ask = null; renderZoneForm(); }
     if (ev.target.closest('[data-za="cancel"]')) {
       clickModes.end(zonePickMode);
       clickModes.end(sketchMode);
@@ -6451,6 +6558,8 @@ window.viewer = {
     sel: zoneForm.sel, dim: zoneForm.dim?.text ?? null, steps: zoneForm.history ? [zoneForm.history.at, zoneForm.history.states.length] : null,
     grid: sketchGrid?.group.children.reduce((n, m) => n + m.geometry.getAttribute('position').count / 2, 0) ?? 0,
     pieces: zoneForm.result?.pieces.map((x) => x.area) ?? [], extensions: zoneForm.result?.extensions ?? [],
+    free: !!zoneForm.face?.free, shapes: zoneForm.result?.pieces.map((x) => !!x.shape) ?? [],
+    ask: zoneForm.ask ? { others: zoneForm.ask.others.map((e) => e.key), missed: zoneForm.ask.missed } : null,
   } : null),
   /** Screen position (client px) of a point [x, y] on the sketch's plane, where it is drawn now. */
   sketchAt(q) {

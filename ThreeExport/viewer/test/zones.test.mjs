@@ -2,7 +2,7 @@
 // needs, the list kept with one Undo per change and saved, and what a Part carries.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Zones, zoneCells, zoneWalls, boxAgainst, zonesFor, splitAlong, partData, partKey } from '../src/zones.js';
+import { Zones, zoneCells, zoneWalls, boxAgainst, zonesFor, splitAlong, partData, partKey, solidMeets } from '../src/zones.js';
 import { solidOf, divide, volume } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -157,6 +157,25 @@ test('together with the cut: a deck crossing two pours is divided as zonesFor sa
   assert.deepEqual(r.parts.map((p) => [p.zone, Math.round(p.volume)]), [[0, 120], [1, 180]]);
 });
 
+test('whether a solid reaches into a Zone: a beam through a shape\'s prism with no corner in it, one beside it or only touching it, one under a band; by its box at once', () => {
+  // a beam 10 m along x, 1 × 1, from x 0; at c it starts at x 100
+  const positions = new Float32Array([0, 0, 0, 10, 0, 0, 10, 1, 0, 0, 1, 0, 0, 0, -1, 10, 0, -1, 10, 1, -1, 0, 1, -1]);
+  const index = new Uint32Array([0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7, 1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0]);
+  const beam = solidOf([{ positions, index }]);
+  const plan = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, -1] };   // seen from above: x, north
+  const shape = (x0, x1) => zoneCells({ kind: 'sketch', plane: plan, outline: [[x0, -5], [x1, -5], [x1, 5], [x0, 5]], holes: [] });
+  assert.equal(solidMeets(shape(104, 106), beam, [100, 0, 0]), true, 'through the middle: none of its corners in it');
+  assert.equal(solidMeets(shape(111, 115), beam, [100, 0, 0]), false, 'beside it');
+  assert.equal(solidMeets(shape(110, 115), beam, [100, 0, 0]), false, 'touching its end');
+  assert.equal(solidMeets(shape(109.5, 115), beam, [100, 0, 0]), true, 'over its end');
+  assert.equal(solidMeets(zoneCells({ kind: 'heights', from: 2, to: 3 }), beam, [100, 0, 0]), false);
+  assert.equal(solidMeets(zoneCells({ kind: 'heights', from: 0.5, to: 3 }), beam, [100, 0, 0]), true);
+  // by its box: wholly in, or clear, at once (no triangles looked at)
+  const none = { p: [], t: [] };
+  assert.equal(solidMeets(shape(0, 200), none, [100, 0, 0], box([100, 0, -1], [110, 1, 0])), true);
+  assert.equal(solidMeets(shape(150, 200), none, [100, 0, 0], box([100, 0, -1], [110, 1, 0])), false);
+});
+
 test('a sketch drawn again (Edit Sketch): a piece mostly where a Zone was keeps it, its name, place and Elements; others are added or removed; one Undo; its lines kept and saved', () => {
   const plane = { origin: [0, 3, 0], u: [1, 0, 0], v: [0, 0, -1] };   // a floor's top, x and north
   const rect = (x0, x1) => ({ kind: 'sketch', plane, outline: [[x0, 0], [x1, 0], [x1, 10], [x0, 10]], holes: [], area: 10 * (x1 - x0), sketch: 'Sketch 1',
@@ -204,10 +223,12 @@ test('a sketch drawn again (Edit Sketch): a piece mostly where a Zone was keeps 
   // no such sketch, or nothing drawn: no step
   assert.equal(zones.editSketch('Sketch 9', [rect(0, 1)]).step, null);
   assert.equal(zones.editSketch('Sketch 1', []).step, null);
-  // lines without the Element drawn on, or damaged lines: neither kept
+  // lines without the Element drawn on: drawn in the open (on null), kept; damaged lines: none, nor the Element
   const one = (x) => new Zones({ zones: [{ ...rect(0, 4), ...x }] }).list[0];
-  assert.equal(one({ on: null }).lines, undefined);
+  assert.deepEqual([one({ on: null }).lines.length, one({ on: null }).on], [1, null]);
+  assert.deepEqual([one({ on: 7 }).lines.length, one({ on: 7 }).on], [1, null]);
   assert.equal(one({ lines: [{ points: [[0, 0]] }, { points: 'x' }] }).on, undefined);
+  assert.equal(one({ lines: [{ points: [[0, 0]] }, { points: 'x' }] }).lines, undefined);
   assert.deepEqual(one({ lines: [{ points: [[0, 0], [1, 'y']] }, { points: [[0, 0], [1, 1]], closed: true }] }).lines, [{ points: [[0, 0], [1, 1]], closed: false }], 'a damaged line left out, two points not closed');
 });
 

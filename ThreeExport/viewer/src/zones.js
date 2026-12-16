@@ -8,10 +8,11 @@
 //   segment   { origin: [x, z], dir: [x, z] (level, unit), from, to }: between two planes square
 //             to a line, at distances along it from origin; null: open on that side
 //   sketch    { plane: { origin, u, v }, outline, holes, area, sketch, lines?, on? }: a piece
-//             of a face that lines drawn on it made (sketch.js), cut straight through, square
-//             to the face; sketch: the name of the drawing it came from ("Sketch 1"); lines:
-//             that drawing's lines ([{ points: [[x, y], ...], closed }] on the plane) and on:
-//             the Element drawn on, kept for Edit Sketch (none in files saved before)
+//             that lines drawn on a face made, or a shape drawn (sketch.js), cut straight
+//             through, square to the plane; sketch: the name of the drawing it came from
+//             ("Sketch 1"); lines: that drawing's lines ([{ points: [[x, y], ...], closed }] on
+//             the plane) and on: the Element drawn on (null: drawn in the open, on no face),
+//             kept for Edit Sketch (none in files saved before)
 //   stations  { axis, from, to, path: [[x, z, heading], ...], width: [left, right] }: between two
 //             stations of an alignment axis (its name), cut square to it in plan (stations.js);
 //             path: its own stretch of the axis, from where it starts to where it ends; from,
@@ -111,6 +112,53 @@ export function boxAgainst(cells, { min, max }) {
 }
 
 /**
+ * Whether a solid (split.js solidOf: p, t) at c (Scene coordinates as built: a point of it is at
+ * c + its coordinates) reaches into a Zone's cells: one of its triangles has a part inside one,
+ * more than ON_PLANE in. For a Zone that runs on without end (a sketch's prism, a band, a
+ * segment), which a solid it crosses cannot hold whole; box, its box as built, says out or in at
+ * once. A solid touching the Zone from outside does not reach in.
+ */
+export function solidMeets(cells, s, c = [0, 0, 0], box = null) {
+  if (box) {
+    const where = boxAgainst(cells, box);
+    if (where !== 'cross') return where === 'in';
+  }
+  const { p, t } = s;
+  let poly = [], next = [];
+  for (const cell of cells) {
+    for (let f = 0; f < t.length / 3; f++) {
+      poly.length = 0;
+      for (let j = 0; j < 3; j++) { const i = t[3 * f + j]; poly.push([c[0] + p[3 * i], c[1] + p[3 * i + 1], c[2] + p[3 * i + 2]]); }
+      // the triangle clipped to the cell, ON_PLANE inside each of its planes
+      for (const { n, d } of cell) {
+        next = [];
+        for (let k = 0; k < poly.length; k++) {
+          const a = poly[k], b = poly[(k + 1) % poly.length];
+          const da = n[0] * a[0] + n[1] * a[1] + n[2] * a[2] - d + ON_PLANE, db = n[0] * b[0] + n[1] * b[1] + n[2] * b[2] - d + ON_PLANE;
+          if (da <= 0) next.push(a);
+          if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
+            const k2 = da / (da - db);
+            next.push([a[0] + k2 * (b[0] - a[0]), a[1] + k2 * (b[1] - a[1]), a[2] + k2 * (b[2] - a[2])]);
+          }
+        }
+        poly = next;
+        if (poly.length < 3) break;
+      }
+      if (poly.length < 3) continue;
+      // something of it left, not a sliver: its area
+      let x = 0, y = 0, z = 0;
+      for (let k = 1; k + 1 < poly.length; k++) {
+        const u = [poly[k][0] - poly[0][0], poly[k][1] - poly[0][1], poly[k][2] - poly[0][2]];
+        const v = [poly[k + 1][0] - poly[0][0], poly[k + 1][1] - poly[0][1], poly[k + 1][2] - poly[0][2]];
+        x += u[1] * v[2] - u[2] * v[1]; y += u[2] * v[0] - u[0] * v[2]; z += u[0] * v[1] - u[1] * v[0];
+      }
+      if (Math.hypot(x, y, z) / 2 > 1e-9) return true;
+    }
+  }
+  return false;
+}
+
+/**
  * The Zones an Element needs, from its box: { whole: id } when it lies wholly in one Zone
  * (null: in none), or { zones: [id, ...] } to cut it by, in order. zones: [{ id, cells, only
  * (a Set of keys, or null) }], in the list's order.
@@ -168,12 +216,12 @@ function cleanZone(z) {
       area: finite(z.area) && z.area > 0 ? z.area : pieceArea(outline, holes),
       sketch: String(z.sketch ?? '').trim() || 'Sketch',
     });
-    // the drawing's lines and the Element drawn on, for Edit Sketch: both, or neither
+    // the drawing's lines and the Element drawn on (null: none, drawn in the open), for Edit Sketch
     const lines = Array.isArray(z.lines)
       ? z.lines.filter((l) => Array.isArray(l?.points) && l.points.length >= 2 && l.points.every(point2))
         .map((l) => ({ points: l.points.map((q) => [q[0], q[1]]), closed: !!l.closed && l.points.length >= 3 }))
       : [];
-    if (lines.length && typeof z.on === 'string' && z.on) Object.assign(out, { lines, on: z.on });
+    if (lines.length) Object.assign(out, { lines, on: typeof z.on === 'string' && z.on ? z.on : null });
   }
   out.only = Array.isArray(z.only) ? z.only.filter((k) => typeof k === 'string') : null;
   return out;

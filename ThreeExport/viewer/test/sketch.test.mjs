@@ -9,7 +9,7 @@ import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceOverlap,
-  faceEdges, pieceLength,
+  faceEdges, pieceLength, planeFace,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -200,6 +200,89 @@ test('a face with a hole: the hole is no piece and stays in the piece around it,
   assert.deepEqual(areas(r), [1.5, 6.5]);
   assert.equal(r.pieces[1].holes.length, 0, 'the face\'s own hole is not cut out of it');
   near(pieceArea(r.pieces[1].outline, r.pieces[1].holes), 7.5);
+});
+
+test('a closed shape is a piece as drawn, also past the face; the face outside it a piece when the shape cut into it', () => {
+  const f = faceFrom(square(0, 0, 2, 2));
+  // over the face's corner: the whole rectangle (the face's edges inside it divide nothing), and the face less that corner
+  const r = sketchPieces(f, [{ points: square(1, 1, 4, 3), closed: true }]);
+  assert.deepEqual(areas(r), [3, 6]);
+  assert.deepEqual(r.pieces.map((p) => p.shape), [false, true]);
+  const onRect = (q) => q[0] >= 1 && q[0] <= 4 && q[1] >= 1 && q[1] <= 3 && (q[0] === 1 || q[0] === 4 || q[1] === 1 || q[1] === 3);
+  assert.ok(r.pieces[1].outline.every(onRect) && r.pieces[1].holes.length === 0, 'the rectangle as drawn: all of it, nothing cut out');
+  // beside the face: the shape only (the face, all of it left, is none); round all of it: the shape only
+  const b = sketchPieces(f, [{ points: square(3, 0, 5, 1), closed: true }]);
+  assert.deepEqual(areas(b), [2]);
+  assert.equal(b.pieces[0].shape, true);
+  assert.deepEqual(areas(sketchPieces(f, [{ points: square(-1, -1, 3, 3), closed: true }])), [16]);
+  // inside the face, as before: the shape and the face with a hole there
+  assert.deepEqual(areas(sketchPieces(f, [{ points: square(0.5, 0.5, 1, 1), closed: true }])), [0.25, 3.75]);
+  // beside it, and a line across the face: the face's two pieces and the shape
+  assert.deepEqual(areas(sketchPieces(f, [{ points: square(3, 0, 5, 1), closed: true }, { points: [[1, -1], [1, 3]] }])), [2, 2, 2]);
+  // along the face's edge: that stretch both the face's and the shape's, kept
+  const e = sketchPieces(f, [{ points: square(1, 0, 3, 1), closed: true }]);
+  assert.deepEqual(areas(e), [2, 3]);
+  assert.deepEqual(e.pieces.map((p) => p.shape), [true, false]);
+  // over the face's own hole: the shape takes it in, whole
+  const h = faceFrom(square(0, 0, 3, 3), [square(1, 2, 2, 1)]);
+  const w = sketchPieces(h, [{ points: square(0.5, 0.5, 2.5, 2.5), closed: true }]);
+  assert.deepEqual(areas(w), [4, 5]);
+  assert.deepEqual(w.pieces.map((p) => [p.shape, p.holes.length]), [[true, 0], [false, 1]]);
+});
+
+test('a line across a shape past the face divides it; one short of its edges is carried on to them; one off every shape and the face divides nothing', () => {
+  const f = faceFrom(square(0, 0, 2, 2));
+  const r = sketchPieces(f, [{ points: square(3, 0, 7, 2), closed: true }, { points: [[5, 0.5], [5, 1.5]] }]);
+  assert.deepEqual(areas(r), [4, 4]);
+  assert.equal(r.extensions.length, 2);
+  nearPt(r.extensions[0][1], [5, 0]);
+  nearPt(r.extensions[1][1], [5, 2]);
+  assert.deepEqual(areas(sketchPieces(f, [{ points: square(3, 0, 7, 2), closed: true }, { points: [[8, 0.5], [8, 1.5]] }])), [8]);
+  // a line from the face into a shape over its corner: carried on to the face's edge, not to one inside the shape
+  const c = sketchPieces(f, [{ points: square(1, 1, 4, 3), closed: true }, { points: [[0.5, 1.5], [2.5, 1.5]] }]);
+  assert.deepEqual(areas(c), [0.5, 1.5, 2.5, 4.5], 'the shape 1.5 under it and 4.5 over; the face outside it 2.5 under and 0.5 over');
+  // one in the shape off the face, short of it: carried on past the face's edge inside the shape, to the shape's own
+  const o = sketchPieces(f, [{ points: square(1, 1, 4, 3), closed: true }, { points: [[3.5, 1.5], [2.5, 1.5]] }]);
+  assert.deepEqual(areas(o), [1.5, 3, 4.5]);
+  nearPt(o.extensions.find((x) => x[0][0] === 2.5)[1], [1, 1.5]);
+});
+
+test('on a plane with no face: only the shapes drawn are pieces, lines across them divide them; its axes the plane\'s, its grid round the pointer', () => {
+  const f = planeFace({ origin: [0, 5, 0], u: [1, 0, 0], v: [0, 0, -1] });
+  assert.deepEqual(areas(sketchPieces(f, [])), []);
+  assert.deepEqual(areas(sketchPieces(f, [{ points: [[0, 0], [4, 0]] }])), []);
+  const r = sketchPieces(f, [{ points: square(0, 0, 4, 2), closed: true }, { points: [[1, -1], [1, 3]] }, { points: square(10, 10, 11, 11), closed: true }]);
+  assert.deepEqual(areas(r), [1, 2, 6]);
+  assert.ok(r.pieces.every((p) => p.shape));
+  const n = sketchPieces(f, [{ points: square(0, 0, 4, 4), closed: true }, { points: square(1, 1, 2, 2), closed: true }]);
+  assert.deepEqual(areas(n), [1, 15]);
+  assert.equal(n.pieces[1].holes.length, 1, 'a shape in a shape: a hole in the one round it');
+  const ax = faceAxes(f);
+  assert.deepEqual([ax.angle, ax.origin], [0, [0, 0]]);
+  const g = gridLines(f, ax, 1, { around: [10.2, 0.4], reach: 3 });
+  assert.equal(g.minor.length + g.major.length, 12, 'x 8 to 13, y -2 to 3');
+  assert.equal(g.major.length, 2, 'x = 10 and y = 0');
+  for (const [a, b] of [...g.minor, ...g.major]) near(Math.hypot(b[0] - a[0], b[1] - a[1]), 6, 1e-9);
+  assert.deepEqual(gridLines(f, ax, 1), { minor: [], major: [] }, 'no pointer: none');
+});
+
+test('a shape over the corner of a slab with a foot: its Zone takes the corner whole, the rest of the slab with its foot goes with the face\'s piece', () => {
+  const foot = 0.2, t = box([0, 0, 0], [4, 0.3, 3], foot);
+  const g = faceOf(t, [1, 0.3, 1], [0, 1, 0]);
+  const Q = (x, z) => to2(g.plane, [x, 0.3, z]);
+  // a rectangle from x 3 to 6 and z 1 to 5 (on the face from x 3 to 4, z 1 to 3)
+  const lines = [{ points: [Q(3, 1), Q(6, 1), Q(6, 5), Q(3, 5)], closed: true }];
+  const k = sketchPieces(g, lines);
+  assert.deepEqual(k.pieces.map((p) => [+p.area.toFixed(9), p.shape]), [[10, false], [12, true]]);
+  const zs = k.pieces.map((p) => ({ cells: prismCells(g.plane, p.outline, p.holes), walls: prismWalls(g.plane, p.outline, p.holes, faceEdges(p.outline, lines)) }));
+  assert.ok(zs[1].walls.every((x) => !x.edge), 'the shape\'s walls all cut');
+  const d = divide(t, zs);
+  assert.ok(d.parts.every((x) => isClosed(x.solid)));
+  const by = new Map(d.parts.map((x) => [x.zone, x.volume]));
+  near(by.get(0) + by.get(1), volume(t), 1e-9);
+  // the corner: 1 × 2 × 0.3, and the foot's wedge under it (1 m of the 3 m side ... z 1 to 3: 2 m)
+  near(by.get(1), 1 * 2 * 0.3 + foot * 0.3 / 2 * 2, 1e-6);
+  assert.ok(!by.has(-1), 'no rest');
 });
 
 test('convex parts tile the piece: an L, a square with a hole', () => {
