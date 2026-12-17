@@ -584,6 +584,7 @@ test('+ Sketch on a slab\'s top: short ends carried on, a closed shape; each pie
   await page.locator('#f-search').press('Enter');
   await page.click('#f-close');
   const slab = (await els(page)).find((e) => e.id === 100221);
+  await page.click('#tb-zones');   // docked first: the slab framed in the view as it is while sketching
   await frame(page, [slab]);
   let k = await sketchOn(page, 100221);
   assert.equal(k.element, slab.key);
