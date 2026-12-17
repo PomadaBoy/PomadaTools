@@ -1464,6 +1464,84 @@ test('+ Sketch: labels on the face after Finish, each Zone\'s name and area (or 
   await page.close();
 });
 
+test('labels for every Zone: + Heights and + Split on top of the largest of what is in them; Length along the line or up (H), Volume as the row; where they would lie over one another, the one higher in the list shows', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-zones');
+  assert.equal(await page.isVisible('#z-labels-row'), false, 'no Zone yet');
+  await addHeights(page, 100, 105);
+  // a split along the roofs, every 4 m, under it in the list
+  await page.click('#z-split');
+  const roofs = (await els(page)).filter((e) => e.category === 'Roofs').sort((a, b) => a.box[0][0] - b.box[0][0]);
+  const topOf = (e) => page.evaluate((q) => window.viewer.project(q), [(e.box[0][0] + e.box[1][0]) / 2, e.box[1][1], (e.box[0][2] + e.box[1][2]) / 2]);
+  await page.mouse.click(...await topOf(roofs[0]));
+  await page.mouse.click(...await topOf(roofs.at(-1)));
+  await page.fill('#z-every', '4');
+  await page.click('#z-form [type="submit"]');
+  const zs = (await zones(page)).zones;
+  assert.ok(zs.length >= 4 && zs[0].kind === 'heights' && zs.slice(1).every((z) => z.kind === 'segment'), `${zs.length} zones`);
+  const ps = await parts(page), whole = await zoneOf(page), all = await els(page);
+  const inZone = (id) => [...ps.filter((p) => p.zone === id).map((p) => ({ key: p.key, box: p.box })),
+    ...whole.filter((w) => w.zone === id).map((w) => ({ key: w.key, box: all.find((e) => e.key === w.key).box }))];
+  await page.waitForFunction((n) => window.viewer.zoneLabels().length === n, zs.length);
+  assert.equal(await page.isVisible('#z-labels-row'), true);
+  const labels = () => page.evaluate(() => window.viewer.zoneLabels());
+  let L = await labels();
+  // on top of the largest in plan of what is in it, in its middle
+  const plan = (b) => (b[1][0] - b[0][0]) * (b[1][2] - b[0][2]);
+  for (const l of L) {
+    const list = inZone(l.id).sort((a, b) => plan(b.box) - plan(a.box));
+    assert.equal(l.on.length, list.length, `${l.id}: may go with any of what is in it`);
+    assert.equal(l.on[0], list[0].key, `${l.id}: the largest in plan first`);
+    const b = list[0].box;
+    nearPt(l.at, [(b[0][0] + b[1][0]) / 2, b[1][1], (b[0][2] + b[1][2]) / 2], 1e-6, `${l.id}: on its top, in the middle`);
+    assert.match(l.text, new RegExp(`^${zs.find((z) => z.id === l.id).name}\\n`));
+  }
+  // Length: up between the heights (H), along the line between two cuts (all of it filled: 4 m)
+  await page.selectOption('#z-labels-what', 'length');
+  L = await labels();
+  assert.equal(L[0].text, 'Zone 1\nH 5.000 m');
+  const closed = zs.filter((z) => z.kind === 'segment' && z.from != null && z.to != null);
+  assert.ok(closed.length >= 2);
+  for (const z of closed) assert.equal(L.find((l) => l.id === z.id).text, `${z.name}\nL 4.000 m`);
+  // an open end: as far as what is in it reaches past the cut
+  const first = zs.find((z) => z.kind === 'segment' && z.from == null), firstText = L.find((l) => l.id === first.id).text;
+  const reach = Number(/\nL ([\d.]+) m$/.exec(firstText)?.[1]);
+  assert.ok(reach > 0 && reach < 40, firstText);
+  // Volume: what is in it added up, as its row says
+  await page.selectOption('#z-labels-what', 'volume');
+  for (const l of await labels()) {
+    const v = /\nV ([\d.,]+ m³)$/.exec(l.text)?.[1];
+    assert.ok(v, l.text);
+    assert.ok((await page.textContent(`#z-list li[data-id="${l.id}"] .z-tot`)).includes(`Volume ${v}`), `${l.id}: ${l.text}`);
+  }
+  // Area: their Area values added up (the synthetic model has none: –)
+  await page.selectOption('#z-labels-what', 'area');
+  for (const l of await labels()) assert.match(l.text, /\n(A –|[\d.,]+ m²)$/);
+  // the labels shown never lie over one another; far out, they would all: only Zone 1's shows
+  const boxes = () => page.$$eval('#marks .zlabel:not([hidden])', (l) => l.map((x) => { const r = x.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }));
+  const apart = (bs) => bs.every((a, i) => bs.every((b, j) => j <= i || a[2] <= b[0] || b[2] <= a[0] || a[3] <= b[1] || b[3] <= a[1]));
+  await page.waitForFunction(() => window.viewer.zoneLabels().filter((l) => l.shown).length >= 2);
+  assert.ok(apart(await boxes()), 'fitted: none over another');
+  const box = await page.locator('#viewport canvas').boundingBox();
+  await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  for (let i = 0; i < 12; i++) await page.mouse.wheel(0, 300);   // small, still in view
+  await page.waitForFunction(() => { const l = window.viewer.zoneLabels(); return l[0].shown && l.slice(1).every((x) => !x.shown && x.covered); });
+  assert.ok(apart(await boxes()));
+  await page.click('#fit');
+  await page.waitForFunction(() => window.viewer.zoneLabels().filter((l) => l.shown).length >= 2);
+  // off with the switch; gone with the Zones (Undo twice)
+  await page.uncheck('#z-labels');
+  await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => !l.shown));
+  await page.check('#z-labels');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => window.viewer.zoneLabels().length === 1);
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => window.viewer.zoneLabels().length === 0);
+  assert.equal(await page.isVisible('#z-labels-row'), false);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('+ Sketch, Edit sketch after Finish: its lines on the face again, one moved; Finish keeps each Zone whose piece stays mostly the same, its name and hidden Part; Esc leaves it; Ctrl+Z', async () => {
   const { page, errors } = await open();
   await page.click('#tb-filter');

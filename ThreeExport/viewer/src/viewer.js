@@ -4088,8 +4088,10 @@ let zoneForm = null;                 // the form under the list: { kind: 'height
                                      // split: { a, b } the two points, or { axis: { key, plan } } along an axis
 let zoneShown = null;                // the Zone whose outline is drawn: its id
 let zoneOutline = null;
-// The labels on the faces, one for each sketched Zone: { id, el, at: where it goes as built (in
-// its piece, on the face drawn on), on: the Parts and Elements of the Zone at that face }.
+// The labels, one for each Zone: { id, el, spots: [{ x, at }], size }: where it may go as built
+// (at), each with the Part or Element it goes with (x), the first of them shown taken: a sketched
+// Zone's in its piece, on the face drawn on; another kind's on top of each of its Parts and
+// Elements, the largest in plan first. size: its [width, height] on screen, once shown.
 let zoneLabels = [];
 let zoneLabelsOn = true;             // Labels on the faces, in the Zones card
 const LABEL_KEY = 'rte-zone-label';  // what they show, kept in this browser: area, length or volume
@@ -4458,63 +4460,135 @@ function sceneBox() {
 }
 
 /**
- * The labels on the faces again, after the Zones or their Parts changed. A sketched Zone cuts
- * straight through, so its Parts may lie on several Elements, each exploded its own way: its
- * label goes with those at the face it was drawn on (the nearest to its point).
+ * The labels again, after the Zones or their Parts changed: one for each Zone with something in
+ * it. A sketched Zone cuts straight through, so its Parts may lie on several Elements, each
+ * exploded its own way: its label goes with those at the face it was drawn on (the nearest to its
+ * point). Another kind's goes on top of its largest Part or Element in plan (a deck's piece over
+ * the piers under it), else the next largest shown.
  */
 function buildZoneLabels() {
   for (const l of zoneLabels) l.el.remove();
   zoneLabels = [];
-  const sketched = zones.list.filter((z) => z.kind === 'sketch');
-  $('#z-labels-row').hidden = !sketched.length;
+  $('#z-labels-row').hidden = !zones.list.length;
   $('#z-labels-what').value = zoneLabelWhat;
-  const inZone = new Map(sketched.map((z) => [z.id, []]));
+  const inZone = new Map(zones.list.map((z) => [z.id, []]));
   for (const p of parts.byKey.values()) inZone.get(p.zone)?.push(p);
   for (const e of elements) if (e.zone) inZone.get(e.zone)?.push(e);
-  const totals = zoneLabelWhat === 'volume' ? totalsNow().byZone : null;
-  for (const z of sketched) {
-    const q = labelPoint(z.outline, z.holes), list = inZone.get(z.id);
-    if (!q || !list.length) continue;
-    const at = new THREE.Vector3(...to3(z.plane, q));
-    const d = list.map((x) => x.box0.distanceToPoint(at)), near = Math.min(...d);
+  const totals = zoneLabelWhat === 'length' ? null : totalsNow().byZone;
+  for (const z of zones.list) {
+    const list = inZone.get(z.id), spots = labelSpots(z, list);
+    if (!spots.length) continue;
     const el = document.createElement('div');
     el.className = 'zlabel';
-    el.textContent = `${z.name}\n${zoneLabelText(z, totals)}`;
+    el.textContent = `${z.name}\n${zoneLabelText(z, totals, list)}`;
     el.hidden = true;
     $('#marks').appendChild(el);
-    zoneLabels.push({ id: z.id, el, at, on: list.filter((_, i) => d[i] <= near + 0.01) });
+    zoneLabels.push({ id: z.id, el, spots, size: null });
   }
   placeZoneLabels();   // now, not at the next frame: no flicker
   invalidate();
 }
 
-/** A sketched Zone's label under its name: the piece's area on the face, its length (sketch.js pieceLength), or the Zone's volume (what is in it added up; – for none). */
-function zoneLabelText(z, totals) {
-  if (zoneLabelWhat === 'length') return `L ${U.len(pieceLength(z.plane, z.outline))}`;
-  if (zoneLabelWhat === 'volume') {
-    const v = totals?.get(z.id)?.sums.get(VOLUME_TOTAL);
-    return v ? `V ${U.volume(v.si)}` : 'V –';
+/** Where a Zone's label may go, as built, each with the Part or Element it goes with (see zoneLabels). */
+function labelSpots(z, list) {
+  if (!list.length) return [];
+  if (z.kind === 'sketch') {
+    const q = labelPoint(z.outline, z.holes);
+    if (!q) return [];
+    const at = new THREE.Vector3(...to3(z.plane, q));
+    const d = list.map((x) => x.box0.distanceToPoint(at)), near = Math.min(...d);
+    return list.filter((_, i) => d[i] <= near + 0.01).map((x) => ({ x, at }));
   }
-  return areaText(z.area);
+  const plan = (b) => (b.max.x - b.min.x) * (b.max.z - b.min.z);
+  return [...list].sort((a, b) => plan(b.box0) - plan(a.box0))
+    .map((x) => ({ x, at: x.box0.getCenter(new THREE.Vector3()).setY(x.box0.max.y) }));
 }
 
-/** Every frame drawn: each label where its piece is drawn; hidden while what is at its face does not show, or Labels on the faces is off. */
+/**
+ * A Zone's label under its name. Area: a sketched piece's on the face, else what is in the Zone
+ * added up (its Area values). Length: a sketched piece's (sketch.js pieceLength); else how far
+ * what is in it reaches within the Zone: along its line or axis, the longer way in a box's plan,
+ * or up between two heights (H). Volume: what is in it added up. – for none.
+ */
+function zoneLabelText(z, totals, list) {
+  const sum = (k) => totals?.get(z.id)?.sums.get(k);
+  if (zoneLabelWhat === 'volume') {
+    const v = sum(VOLUME_TOTAL);
+    return v ? `V ${U.volume(v.si)}` : 'V –';
+  }
+  if (zoneLabelWhat === 'length') {
+    const l = zoneLength(z, list);
+    return `${z.kind === 'heights' ? 'H' : 'L'} ${l == null ? '–' : U.len(l)}`;
+  }
+  if (z.kind === 'sketch') return areaText(z.area);
+  const a = sum('Area');
+  return a?.kind === 'area' ? U.area(a.si) : 'A –';
+}
+
+/** A Zone's length for its label (zoneLabelText), as built; null when nothing tells it. */
+function zoneLength(z, list) {
+  if (z.kind === 'sketch') return pieceLength(z.plane, z.outline);
+  if (z.kind === 'stations') {
+    let n = 0;
+    for (let i = 1; i < z.path.length; i++) n += Math.hypot(z.path[i][0] - z.path[i - 1][0], z.path[i][1] - z.path[i - 1][1]);
+    return n;
+  }
+  // how far the boxes of what is in it reach along f, kept between the Zone's ends (null: open)
+  const reach = (f, lo, hi) => {
+    let a = Infinity, b = -Infinity;
+    for (const { box0: B } of list) {
+      for (const x of [B.min.x, B.max.x]) for (const y of [B.min.y, B.max.y]) for (const w of [B.min.z, B.max.z]) {
+        const t = f(x, y, w);
+        if (t < a) a = t;
+        if (t > b) b = t;
+      }
+    }
+    const l = Math.min(hi ?? Infinity, b) - Math.max(lo ?? -Infinity, a);
+    return Number.isFinite(l) && l > 0 ? l : null;
+  };
+  if (z.kind === 'heights') return reach((x, y) => y, z.from, z.to);
+  if (z.kind === 'segment') {
+    const [ox, oz] = z.origin, [ux, uz] = z.dir, at = ux * ox + uz * oz;
+    return reach((x, y, w) => ux * x + uz * w - at, z.from, z.to);
+  }
+  if (z.kind === 'box') {
+    // in the box's own frame: world = R(angle) * local, turned about +Y as three.js turns (zones.js)
+    const c = Math.cos(z.angle ?? 0), sn = Math.sin(z.angle ?? 0);
+    const lx = reach((x, y, w) => x * c - w * sn, z.min[0], z.max[0]), lz = reach((x, y, w) => x * sn + w * c, z.min[2], z.max[2]);
+    return Math.max(lx ?? 0, lz ?? 0) || null;
+  }
+  return null;
+}
+
+/**
+ * Every frame drawn: each label where what it goes with is drawn; hidden while none of that
+ * shows, or Labels on the faces is off. Where labels would lie over one another, the Zone higher
+ * in the list keeps its label (as it wins where Zones overlap); zoomed in, the others come back.
+ */
 const zoneLabelNdc = new THREE.Vector3();
 function placeZoneLabels() {
   if (!zoneLabels.length) return;
-  const r = renderer.domElement.getBoundingClientRect();
+  const r = renderer.domElement.getBoundingClientRect(), taken = [];
   for (const l of zoneLabels) {
-    const x = zoneLabelsOn ? l.on.find((y) => look.of(y) === 'shown') : null;
-    let show = !!x;
+    const s = zoneLabelsOn ? l.spots.find((y) => look.of(y.x) === 'shown') : null;
+    let show = !!s;
+    l.covered = false;
     if (show) {
-      zoneLabelNdc.copy(frames.drawn(x, l.at)).project(camera);
+      zoneLabelNdc.copy(frames.drawn(s.x, s.at)).project(camera);
       show = zoneLabelNdc.z < 1 && Math.abs(zoneLabelNdc.x) <= 1.05 && Math.abs(zoneLabelNdc.y) <= 1.05;
     }
-    l.el.hidden = !show;
     if (show) {
       const sx = ((zoneLabelNdc.x + 1) / 2) * r.width, sy = ((1 - zoneLabelNdc.y) / 2) * r.height;   // in #marks, over the view
-      l.el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
+      if (!l.size) { l.el.hidden = false; l.size = [l.el.offsetWidth, l.el.offsetHeight]; }
+      const [w, h] = l.size, b = [sx - w / 2 - 2, sy - h / 2 - 2, sx + w / 2 + 2, sy + h / 2 + 2];
+      l.covered = taken.some((t) => b[0] < t[2] && t[0] < b[2] && b[1] < t[3] && t[1] < b[3]);
+      show = !l.covered;
+      if (show) {
+        taken.push(b);
+        l.el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
+      }
     }
+    l.el.hidden = !show;
   }
 }
 
@@ -6862,13 +6936,17 @@ window.viewer = {
   })),
   /** Each Element's Zone (the one it lies wholly in), whether it is cut, and its Look. */
   zoneOf: () => elements.map((e) => ({ key: e.key, zone: e.zone ?? null, cut: !!e.parts, look: look.of(e) })),
-  /** The labels on the faces: each sketched Zone's text, its point as built and drawn now (null: nothing at its face shows), whether it is shown and where (its middle, client px). */
+  /**
+   * The labels: each Zone's text, its point as built and drawn now (null: nothing it goes with
+   * shows), whether it is shown and where (its middle, client px), whether a label higher in the
+   * list covers it, and the Parts and Elements it may go with (the first shown taken).
+   */
   zoneLabels: () => zoneLabels.map((l) => {
-    const x = l.on.find((y) => look.of(y) === 'shown');
+    const s = l.spots.find((y) => look.of(y.x) === 'shown');
     const r = l.el.hidden ? null : l.el.getBoundingClientRect();
     return {
-      id: l.id, text: l.el.textContent, at: l.at.toArray(), drawn: x ? frames.drawn(x, l.at).toArray() : null, shown: !l.el.hidden,
-      screen: r && [r.left + r.width / 2, r.top + r.height / 2], on: l.on.map((y) => y.key),
+      id: l.id, text: l.el.textContent, at: (s ?? l.spots[0]).at.toArray(), drawn: s ? frames.drawn(s.x, s.at).toArray() : null, shown: !l.el.hidden,
+      covered: !!l.covered, screen: r && [r.left + r.width / 2, r.top + r.height / 2], on: l.spots.map((y) => y.x.key),
     };
   }),
   /** The sketch being drawn: the Element, its plane, the lines, the pieces' areas, the ends carried on; null when none. */
