@@ -818,14 +818,17 @@ function vertexOf(hit) {
 /**
  * The first hit along the raycaster's ray on what can be seen: the raycaster also hits
  * hidden, ghosted and cut-away geometry, so skip those. min: ignore hits closer than this.
+ * other: only another element than this one, and only its faces (what stands in a laser's way).
  */
-function firstHit(min = 0) {
+function firstHit(min = 0, other = null) {
   for (const hit of raycaster.intersectObject(model, true)) {
     if (hit.distance < min) continue;
+    if (other && !hit.face) continue;
     if (!hit.face && (hit.object.isLine || hit.object.isPoints) && !nearLine(hit)) continue;
     let o = hit.object;
     while (o && !byObject.has(o)) o = o.parent;
     const e = o && byObject.get(o);
+    if (other && e === other) continue;
     // cuts apply where the element is drawn: exploded, while rays are cast in the model as built
     const drawnAt = e && frames.raysAsBuilt ? frames.drawn(e, hit.point) : hit.point;
     if (e && look.of(e) === 'shown' && cuts.isKept(drawnAt)) {
@@ -2901,7 +2904,7 @@ const mState = { mode: 'distance', active: false, first: null, note: '' };
 const MEASURE_NOTES = {
   distance: 'Click two points. A corner within a few pixels is snapped to.',
   distance2: 'Click the second point. Esc starts again.',
-  laser: 'Click a surface: the laser measures along it to its edges, through the element (thickness) and out to the next surface.',
+  laser: 'Click a surface: the laser measures along it to its edges or to the first element standing in the way, through the element (thickness) and out to the next surface.',
   point: 'Click a point for its coordinates: survey (East, North) when the model has them, else Revit internal.',
 };
 
@@ -2966,6 +2969,7 @@ function measureClick(ev) {
 }
 
 const LASER = { a: '#e34948', b: '#2a78d6', clear: '#008300', thickness: '#eda100' };
+const LASER_LIFT = 0.01;   // m above the clicked face: the ray along it that other elements stop
 
 /** The triangle corners of a mesh in world space, for faceEdgeDirection (three reused vectors). */
 function meshCorners(mesh) {
@@ -2983,7 +2987,10 @@ function meshCorners(mesh) {
  *   along the face's nearest edge and square to it (so a skewed footing is measured along its
  *   own sides, not the project grid); on a wall: along it and up it. These rays run half way
  *   into the element, so they leave it at its edges and don't graze small steps on the face,
- *   and curved faces don't end them early. Shown as one total each: length, width or height.
+ *   and curved faces don't end them early. A second ray just above the face (LASER_LIFT) stops
+ *   each one sooner at another element standing in the way, as a laser on the surface would (a
+ *   wall on a footing): to the element's own edges only where nothing stands on it, so with it
+ *   isolated, all the way. Shown as one total each: length, width or height.
  * - through the element: its thickness there;
  * - straight out: the clear distance to the next surface in front.
  */
@@ -3011,13 +3018,14 @@ function laserAsBuilt(s) {
     a = new THREE.Vector3().crossVectors(up, n).normalize();   // walls: along the face
   }
   const b = new THREE.Vector3().crossVectors(n, a).normalize();  // square to a, in the face
-  const cast = (from, dir) => {
+  const cast = (from, dir, other = null) => {
     raycaster.set(from, dir);
     raycaster.far = modelRadius * 8;
-    const h = firstHit(1e-4);
+    const h = firstHit(1e-4, other);
     raycaster.far = Infinity;
     return h;
   };
+  const lifted = P.clone().addScaledVector(n, LASER_LIFT);
   const anchorAt = (p, e) => ({ e, local: p.clone() });   // points as built are already local
   const origin = anchorAt(P, s.e);
   const beams = [];
@@ -3040,9 +3048,13 @@ function laserAsBuilt(s) {
   for (const [dir, colour] of [[a, LASER.a], [b, LASER.b]]) {
     const end = {}, half = {};
     for (const sign of [1, -1]) {
-      const h = cast(Q, dir.clone().multiplyScalar(sign));
+      const way = dir.clone().multiplyScalar(sign);
+      const h = cast(Q, way);
       half[sign] = h ? h.distance : null;
-      end[sign] = h ? anchorAt(h.point.clone().addScaledVector(n, inset), s.e) : origin;
+      // another element in the way before the edge: the laser stops at it
+      const block = h ? cast(lifted, way, s.e) : null;
+      if (block && block.distance < h.distance) half[sign] = block.distance;
+      end[sign] = h ? anchorAt(P.clone().addScaledVector(way, half[sign]), s.e) : origin;
     }
     const span = half[1] != null || half[-1] != null ? (half[1] ?? 0) + (half[-1] ?? 0) : null;
     along.push({ dir, colour, plus: half[1], minus: half[-1], span, from: end[-1], to: end[1] });

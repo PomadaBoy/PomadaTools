@@ -1839,6 +1839,68 @@ test('Measure: the laser measures along the clicked surface to its edges, its th
   await page.close();
 });
 
+test('Measure: the laser along a surface stops at an element standing on it; the element isolated, it goes to its own edges', async () => {
+  const { page, errors } = await open();
+  const all = await els(page);
+  // hide the roofs: the top floor's slabs open to the sky, with tables standing on them
+  await selectById(page, frontRoof(all).id);
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('h');
+  await page.keyboard.press('c');
+  await page.click('#fit');
+  await page.waitForTimeout(700);
+  const laserMode = async () => {
+    await page.click('#tb-measure');
+    await page.click('#m-mode [data-mode="laser"]');
+  };
+  await laserMode();
+  const lastLaser = async () => (await page.evaluate(() => window.viewer.measures())).filter((m) => m.kind === 'laser').at(-1);
+  const top = Math.max(...all.filter((x) => x.category === 'Floors').map((x) => x.box[1][1]));
+  const on = (e, s) => e.box[0][0] >= s.box[0][0] - 1e-6 && e.box[1][0] <= s.box[1][0] + 1e-6 && e.box[0][2] >= s.box[0][2] - 1e-6 && e.box[1][2] <= s.box[1][2] + 1e-6;
+  /** The laser from point P (viewer space) of the top face, if the click lands there. */
+  const laserAt = async (P) => {
+    await page.mouse.click(...(await page.evaluate((q) => window.viewer.project(q), P)));
+    const l = await lastLaser();
+    const want = await page.evaluate((q) => window.viewer.toRevit(q), P);
+    return l && l.origin.every((v, k) => Math.abs(v - want[k]) < 1e-3) ? l : null;
+  };
+  // a top floor slab with two tables side by side along x, clicked half way between them
+  let found = null;
+  for (const s of all.filter((e) => e.category === 'Floors' && Math.abs(e.box[1][1] - top) < 1e-4)) {
+    const tables = all.filter((e) => e.type === 'Sto 120x80' && Math.abs(e.box[0][1] - top) < 1e-4 && on(e, s))
+      .sort((p, q) => p.box[0][0] - q.box[0][0]);
+    for (let i = 0; i + 1 < tables.length && !found; i++) {
+      const [t1, t2] = [tables[i], tables[i + 1]];
+      if (Math.abs(t1.box[0][2] - t2.box[0][2]) > 1e-6) continue;   // in one row
+      const P = [(t1.box[1][0] + t2.box[0][0]) / 2, top, (t1.box[0][2] + t1.box[1][2]) / 2];
+      const l = await laserAt(P);
+      if (l) found = { s, gap: t2.box[0][0] - t1.box[1][0], P, laser: l };
+    }
+    if (found) break;
+  }
+  assert.ok(found, 'a laser from between two tables on a top floor slab');
+  const spans = (l) => l.info.along.map((x) => x.span);
+  assert.ok(found.gap > 1 && found.gap < 9, `the tables ${found.gap} m apart`);
+  assert.ok(spans(found.laser).some((d) => Math.abs(d - found.gap) < 1e-4), `along x, from table to table (${found.gap} m): ${spans(found.laser)}`);
+  assert.ok(Math.abs(found.laser.info.thickness - 0.3) < 1e-4, 'the slab\'s thickness as before');
+  // its ends are on the slab's top, at the tables' sides
+  assert.equal(found.laser.points.slice(1).filter((q) => Math.abs(q[2] - 12) < 1e-4).length, 4, 'the ends on the top face');
+
+  // the slab isolated: nothing stands on it, so the laser reaches its edges, 10 × 10 m
+  await selectById(page, found.s.id);
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('h');
+  await page.keyboard.press('i');
+  assert.equal((await state(page)).isolated, 1);
+  await laserMode();
+  const alone = await laserAt(found.P);
+  assert.ok(alone, 'the laser from the same point');
+  assert.ok(spans(alone).every((d) => Math.abs(d - 10) < 1e-4), `edge to edge: ${spans(alone)}`);
+  assert.match(alone.text.detail, /^length 10\.000 · width 10\.000 · thickness 0\.300 · clear — m$/);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('Measure: the laser on an exploded model measures it as built', async () => {
   const { page, errors } = await open();
   const built = await els(page);
