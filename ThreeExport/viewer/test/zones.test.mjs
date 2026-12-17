@@ -232,6 +232,33 @@ test('a sketch drawn again (Edit Sketch): a piece mostly where a Zone was keeps 
   assert.deepEqual(one({ lines: [{ points: [[0, 0], [1, 'y']] }, { points: [[0, 0], [1, 1]], closed: true }] }).lines, [{ points: [[0, 0], [1, 1]], closed: false }], 'a damaged line left out, two points not closed');
 });
 
+test('a box Zone edited (Edit box): its box and turn change, the same Zone (id, name, place, Elements); nothing changed: no step; not a box: none; one Undo', () => {
+  const zones = new Zones();
+  zones.add([{ kind: 'heights', from: 0, to: 1 }]);
+  zones.add([{ kind: 'box', min: [0, 0, 0], max: [4, 3, 2], angle: 0, only: ['m1/wall'] }]);
+  zones.add([{ kind: 'heights', from: 5, to: 6 }]);
+  zones.rename('z2', 'Pour A');
+  const r = zones.editBox('z2', { min: [-1, 0, 0], max: [5, 3, 2], angle: Math.PI / 6 });
+  assert.equal(r.step.text, "Edited Pour A's box");
+  assert.deepEqual(zones.list.map((z) => `${z.id} ${z.name}`), ['z1 Zone 1', 'z2 Pour A', 'z3 Zone 3'], 'its place in the list');
+  const z = zones.get('z2');
+  assert.deepEqual([z.kind, z.min, z.max, z.angle, z.only], ['box', [-1, 0, 0], [5, 3, 2], Math.PI / 6, ['m1/wall']]);
+  // the cells follow: a point 4.5 m along the turned x is in it now
+  const c = Math.cos(Math.PI / 6), sn = Math.sin(Math.PI / 6);
+  assert.ok(inside(zoneCells(z), [4.5 * c + 1 * sn, 1, -4.5 * sn + 1 * c]));
+  // saved and read as it is
+  const saved = JSON.parse(JSON.stringify(zones.save()));
+  assert.deepEqual(new Zones(saved).save(), saved);
+  // nothing changed (within a hair), not a box, no such Zone, a damaged box: no step
+  assert.equal(zones.editBox('z2', { min: [-1, 0, 1e-12], max: [5, 3, 2], angle: Math.PI / 6 }).step, null);
+  assert.equal(zones.editBox('z1', { min: [0, 0, 0], max: [1, 1, 1] }).step, null);
+  assert.equal(zones.editBox('z9', { min: [0, 0, 0], max: [1, 1, 1] }).step, null);
+  assert.equal(zones.editBox('z2', { min: [0, 0], max: [1, 1, 1] }).step, null);
+  // Undo: the box as it was, the name kept
+  zones.undo(r.step);
+  assert.deepEqual([zones.get('z2').min, zones.get('z2').max, zones.get('z2').angle, zones.get('z2').name], [[0, 0, 0], [4, 3, 2], 0, 'Pour A']);
+});
+
 test('zoneTotals: what each Zone holds added up, each number in SI by the unit of its text; Volume the exporter\'s; mixed kinds left out', async () => {
   const { zoneTotals, VOLUME_TOTAL } = await import('../src/zones.js');
   const d = (vol, params) => ({

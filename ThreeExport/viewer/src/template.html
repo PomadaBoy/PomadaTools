@@ -653,7 +653,7 @@
   #z-totals-pick { display: grid; gap: 2px; padding: 4px 0 2px 14px; max-height: 30vh; overflow-y: auto; }
   #z-totals-pick label { display: flex; gap: 6px; align-items: center; }
   #zones .z-add { flex-wrap: wrap; }
-  /* drawing a sketch: only its commands and, editing one, its own zones, their names (not moved, removed or shown while drawing) */
+  /* drawing a sketch or editing a box: only its commands and, editing, its own zones, their names (not moved, removed or shown meanwhile) */
   #zones.sketching .z-add, #zones.sketching #z-show, #zones.sketching #z-labels-row, #zones.sketching #z-totals-row { display: none; }
   #zones.sketching #z-list li:not(.of-sketch), #zones.sketching:not(.sketch-edit) #z-list { display: none; }
   #zones.sketching #z-list :is([data-za="up"], [data-za="down"], [data-za="remove"], [data-za="show"], .z-what [data-za]) { display: none; }

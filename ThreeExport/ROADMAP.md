@@ -373,14 +373,12 @@ Done December 16 and 17, 2026, as the user asked:
   - while a sketch is drawn or edited, the Zones panel shows only its commands (Finish first)
     and its own zones, and the + buttons sit above the list;
   - Cuts on the rail, with Remove cuts in the top bar.
+- Then, the same day: a right-click shows only its menu (the bubble back when it closes); Edit
+  box on a box zone: its box with the Box cut's arrows, snapping as they do and cutting
+  nothing, or turned by degrees typed; Finish cuts again, the zone keeping its name, values and
+  hidden parts (one Undo), Esc leaves it.
 
 Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so ask first).
-
-Asked for later (December 17, 2026):
-
-- Box zones edited after they are made: their box moved, resized and turned with arrows like
-  the Box cut's (snapping as it does), then cut again, each zone keeping its name, values and
-  hidden parts, as Edit sketch does.
 
 ## Smaller things noted on the way
 

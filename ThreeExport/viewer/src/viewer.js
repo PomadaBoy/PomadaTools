@@ -94,6 +94,8 @@ const marksY = (ev) => ev.clientY - marks.getBoundingClientRect().top;
 let measure = null;      // set up after loading (needs the model's Revit offset)
 const axes = new Axes(overlay, marks);   // IFC 4.3 alignment axes, with stations
 const cuts = new Cuts(overlay, () => renderCuts());
+// a box Zone's box being edited (Edit box): the Box cut's arrows, cutting nothing
+const boxEdit = new Cuts(overlay, () => boxEditChanged());
 
 let fitted = null;   // the whole model, when the camera was last fitted to it (loading, Fit model) and not moved since
 function resize() {
@@ -986,10 +988,14 @@ function orbitAboutPivot() {
 // section box's side dragged snaps (boxSnap; Shift: not); an arrow clicked without moving asks
 // how far to move its side (openCutMove).
 let cutPress = null;   // the arrow pressed: { x, y, moved }
+let cutTool = null;    // whose arrow is dragged: the cuts, or the box Zone being edited (boxEdit)
+/** The arrows' owners: the box Zone being edited first (its arrows over the Box cut's), then the cuts. */
+const cutTools = () => (boxEdit.count ? [boxEdit, cuts] : [cuts]);
 viewport.addEventListener('pointerdown', (ev) => {
-  if (!model || ev.button !== 0 || !cuts.count) return;
-  const h = cuts.handleAt(rayFrom(ev));
-  if (!h || !cuts.beginDrag(h, raycaster.ray)) return;
+  if (!model || ev.button !== 0) return;
+  let h = null;
+  cutTool = cutTools().find((t) => t.count && (h = t.handleAt(rayFrom(ev)))) ?? null;
+  if (!h || !cutTool.beginDrag(h, raycaster.ray)) { cutTool = null; return; }
   closeCutMove();
   cutPress = { x: ev.clientX, y: ev.clientY, moved: false };
   ev.stopPropagation();
@@ -998,12 +1004,12 @@ viewport.addEventListener('pointerdown', (ev) => {
   viewport.classList.add('dragging');
 }, { capture: true });
 viewport.addEventListener('pointermove', (ev) => {
-  if (cuts.drag) {
+  if (cutTool?.drag) {
     if (!cutPress.moved && Math.hypot(ev.clientX - cutPress.x, ev.clientY - cutPress.y) < 3) return;   // a click's jitter
     cutPress.moved = true;
-    const d = cuts.drag;
+    const d = cutTool.drag;
     boxSnapped = null;
-    cuts.dragTo(rayFrom(ev).ray, d.handle.turn || ev.shiftKey ? null : (v, dd) => boxSnap(v, dd, ev));
+    cutTool.dragTo(rayFrom(ev).ray, d.handle.turn || ev.shiftKey ? null : (v, dd) => boxSnap(v, dd, ev));
     if (!boxSnapped) measure?.preview(null);
     boxDrag = d.handle.turn ? null : { v0: d.v0, v: d.handle.get(), side: d.handle.side };
     cutTipAt(ev);
@@ -1012,16 +1018,17 @@ viewport.addEventListener('pointermove', (ev) => {
   if (!ev.buttons) hoverAt = ev;   // handled once per frame; not while orbiting
 });
 const endDrag = (ev, open = true) => {
-  if (!cuts.drag) return;
-  const h = cuts.drag.handle, click = !cutPress?.moved;
-  cuts.endDrag();
+  if (!cutTool?.drag) return;
+  const tool = cutTool, h = tool.drag.handle, click = !cutPress?.moved;
+  tool.endDrag();
+  cutTool = null;
   cutPress = null;
   boxSnapped = boxDrag = null;
   cutTipAt(null);
   measure?.preview(null);
   viewport.releasePointerCapture?.(ev.pointerId);
   viewport.classList.remove('dragging');
-  if (open && click && !h.turn) openCutMove(h, ev);
+  if (open && click && !h.turn) openCutMove(h, ev, tool);
 };
 viewport.addEventListener('pointerup', (ev) => endDrag(ev));
 viewport.addEventListener('pointercancel', (ev) => endDrag(ev, false));
@@ -1036,7 +1043,7 @@ let cutMove = null;       // the field for how far an arrow's side moves: { el, 
 /**
  * A section box's side dragged to v (its coordinate along the arrow; d: cuts.js's drag) goes to
  * the corner under the pointer, the level of a face under it square to the arrow, or a zone's
- * side square to the arrow: the one where the side would be nearest where it is dragged, within
+ * side square to the arrow (not the box Zone being edited's own): the one where the side would be nearest where it is dragged, within
  * BOX_SNAP_PX on the screen (so dragging over the model does not stick to every face below);
  * else it stays at v.
  */
@@ -1054,6 +1061,7 @@ function boxSnap(v, d, ev) {
   }
   const dv = dir.toArray();
   for (const z of zones.list) {
+    if (zoneForm?.kind === 'box' && z.id === zoneForm.id) continue;   // the box being edited: its own sides move
     for (const x of sideValues(zoneCells(z), dv)) {
       const px = off(x);
       if (px < near) { near = px; best = { v: x, what: `${z.name}'s side` }; }
@@ -1080,8 +1088,8 @@ function cutTipAt(ev) {
   cutTip.style.transform = `translate(${Math.round(marksX(ev) + 16)}px, ${Math.round(marksY(ev) + 18)}px)`;
 }
 
-/** An arrow clicked: a field by it for how far to move its side out (less than 0: in); Enter moves it, Esc or a click elsewhere closes it. */
-function openCutMove(handle, ev) {
+/** An arrow clicked (of tool: the cuts, or the box Zone being edited): a field by it for how far to move its side out (less than 0: in); Enter moves it, Esc or a click elsewhere closes it. */
+function openCutMove(handle, ev, tool = cuts) {
   closeCutMove();
   const el = document.createElement('label');
   el.id = 'cut-move';
@@ -1097,7 +1105,7 @@ function openCutMove(handle, ev) {
     e.preventDefault();
     const by = U.readLength(field.value);
     if (by == null) { field.select(); return; }
-    cuts.moveSide(handle, by);
+    tool.moveSide(handle, by);
     closeCutMove();
   });
   field.addEventListener('blur', () => setTimeout(() => { if (cutMove?.el === el) closeCutMove(); }, 0));
@@ -1122,7 +1130,7 @@ function hover() {
   lastHover = now;
   const ev = hoverAt;
   hoverAt = null;
-  const onHandle = cuts.count > 0 && !!cuts.handleAt(rayFrom(ev));
+  const onHandle = cutTools().some((t) => t.count > 0 && !!t.handleAt(rayFrom(ev)));
   viewport.classList.toggle('on-handle', onHandle);
   clickModes.hover(ev, onHandle);
 }
@@ -4402,7 +4410,7 @@ function renderZones() {
       `<button type="button" class="icon" data-za="up" title="Up: it wins over the zone above where they overlap" aria-label="Move ${esc(z.name)} up"${i === 0 ? ' disabled' : ''}>↑</button>` +
       `<button type="button" class="icon" data-za="down" title="Down" aria-label="Move ${esc(z.name)} down"${i === zones.list.length - 1 ? ' disabled' : ''}>↓</button>` +
       `<button type="button" class="icon" data-za="remove" title="Remove this zone" aria-label="Remove ${esc(z.name)}">×</button></span>` +
-      `<span class="z-what"><span>${esc(zoneWhat(z))}${z.lines ? ` <button type="button" class="link" data-za="edit" title="Draw ${esc(z.sketch)} again: its lines on the face; Finish cuts again">Edit sketch</button>` : ''}</span><span>${esc(n)}</span>${tot ? `<span class="z-tot">${esc(tot)}</span>` : ''}<span>Divides ${esc(which)}` +
+      `<span class="z-what"><span>${esc(zoneWhat(z))}${z.lines ? ` <button type="button" class="link" data-za="edit" title="Draw ${esc(z.sketch)} again: its lines on the face; Finish cuts again">Edit sketch</button>` : ''}${z.kind === 'box' ? ' <button type="button" class="link" data-za="edit-box" title="Move, resize or turn its box with arrows, as the Box cut does; Finish cuts again">Edit box</button>' : ''}</span><span>${esc(n)}</span>${tot ? `<span class="z-tot">${esc(tot)}</span>` : ''}<span>Divides ${esc(which)}` +
       (z.only ? ' <button type="button" class="link" data-za="all">every one</button>' : '') +
       (selection.size && !z.only ? ' <button type="button" class="link" data-za="only">only the selected</button>' : '') +
       (selection.size && z.only ? ' <button type="button" class="link" data-za="add">+ the selected</button>' +
@@ -4428,15 +4436,17 @@ function renderZones() {
 
 function renderZoneForm() {
   const form = $('#z-form');
-  // drawing a sketch, the card shows only its commands and, editing one, its own zones (the CSS)
-  const card = $('#zones'), drawing = zoneForm?.kind === 'sketch', was = card.classList.contains('sketching');
+  // drawing a sketch or editing a box, the card shows only its commands and, editing, its own zones (the CSS)
+  const card = $('#zones'), drawing = zoneForm?.kind === 'sketch' || zoneForm?.kind === 'box', was = card.classList.contains('sketching');
   card.classList.toggle('sketching', drawing);
   card.classList.toggle('sketch-edit', drawing && !!zoneForm.edit);
-  for (const li of $('#z-list').children) li.classList.toggle('of-sketch', drawing && !!zoneForm.edit && zones.get(li.dataset.id)?.sketch === zoneForm.edit);
+  const mine = (id) => (zoneForm.kind === 'box' ? id === zoneForm.id : zones.get(id)?.sketch === zoneForm.edit);
+  for (const li of $('#z-list').children) li.classList.toggle('of-sketch', drawing && !!zoneForm.edit && mine(li.dataset.id));
   if (drawing && !was) card.querySelector('.f-body').scrollTop = 0;
   if (!zoneForm) { form.hidden = true; form.innerHTML = ''; return; }
   form.hidden = false;
   if (zoneForm.kind === 'sketch') { renderSketchForm(form); return; }
+  if (zoneForm.kind === 'box') { renderBoxForm(form); return; }
   if (zoneForm.kind === 'heights') {
     const box = selection.size ? selectionBox() : sceneBox();
     form.innerHTML = '<div class="ctl-row"><label>From <input id="z-from" class="field" inputmode="decimal" autocomplete="off"></label>' +
@@ -5698,6 +5708,62 @@ function editSketchOf(name) {
   sketchChanged();
 }
 
+// ---------- Edit box: a box Zone's box moved, resized and turned with the Box cut's arrows ----------
+/** Edit box: the Zone's box with arrows to drag (snapping as the Box cut's) and its turn; Finish cuts again, Esc leaves it as it was. */
+function editBoxOf(id) {
+  const z = zones.get(id);
+  if (!z || z.kind !== 'box') return;
+  clickModes.end(sketchMode);
+  clickModes.end(zonePickMode);
+  zoneForm = { kind: 'box', edit: z.name, id };
+  if (zoneShown === id) zoneShown = null;   // its box with the arrows instead of its outline
+  boxEdit.setBox(new THREE.Box3(new THREE.Vector3(...z.min), new THREE.Vector3(...z.max)), z.angle ?? 0, { color: ZONE_LINE });
+  clickModes.start(boxEditMode);
+  renderZones();
+}
+
+const boxEditMode = {
+  name: 'box-edit',
+  start() { hidePick(); },   // a click on the model does nothing while the box is edited
+  end() {
+    closeCutMove();
+    boxEdit.removeBox();
+    if (zoneForm?.kind === 'box') { zoneForm = null; renderZoneForm(); }
+    if (selection.current) showPick(selection.current);
+  },
+  escape() { clickModes.end(boxEditMode); },
+};
+
+/** The box being edited changed: its size and turn in the form; drawn again. */
+function boxEditChanged() {
+  invalidate(2);
+  const b = boxEdit.box;
+  if (!b || zoneForm?.kind !== 'box') return;
+  const size = $('#z-box-size'), turn = $('#z-box-turn');
+  if (size) size.textContent = zoneBox({ min: b.box.min.toArray(), max: b.box.max.toArray() });
+  if (turn && document.activeElement !== turn) turn.value = String(degrees(b.angle));
+}
+
+/** The form while a box Zone is edited: Finish and Cancel first, its turn and size, how the arrows work. */
+function renderBoxForm(form) {
+  form.innerHTML = `<p class="note"><strong>Editing ${esc(zoneForm.edit)}</strong>: Finish cuts again; the zone keeps its name, values and hidden parts. Esc leaves it as it was.</p>` +
+    '<div class="ctl-row z-finish"><button type="button" class="ghost" data-za="finish-box">Finish</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>' +
+    '<div class="ctl-row"><label title="Turn the box about the vertical through its middle, anticlockwise seen from above">Turn <input id="z-box-turn" class="field narrow" type="number" step="1" min="-180" max="180" aria-label="Turn the zone\'s box, degrees"> °</label> <span class="note" id="z-box-size"></span></div>' +
+    '<p class="note">Drag an orange arrow to move its side, the round arrow on the top corner to turn the box. A side dragged goes to a corner or a face square to it under the pointer, or another zone\'s side, when it comes near (Shift: freely); an arrow clicked asks how far to move its side.</p>';
+  boxEditChanged();
+}
+
+/** Finish: the Zone takes the box as it is now and is cut again (one Undo). */
+function finishBoxEdit() {
+  const f = zoneForm, b = boxEdit.box;
+  if (f?.kind !== 'box' || !b) return;
+  const spec = { min: b.box.min.toArray(), max: b.box.max.toArray(), angle: b.angle };
+  clickModes.end(boxEditMode);
+  const r = zones.editBox(f.id, spec);
+  if (!r.step) { zoneNote(`${f.edit}'s box is as it was.`); return; }
+  zoneDone(r.step, ' It keeps its name, values and hidden parts.');
+}
+
 const sketchMode = {
   name: 'sketch',
   start() {
@@ -5946,15 +6012,20 @@ function setupZones() {
       drawSketchAim(null);
     }
     if (ev.target.closest('[data-za="finish"]')) finishSketch();
+    if (ev.target.closest('[data-za="finish-box"]')) finishBoxEdit();
     if (ev.target.closest('[data-za="finish-all"]')) finishSketch('all');
     if (ev.target.closest('[data-za="finish-own"]')) finishSketch('own');
     if (ev.target.closest('[data-za="back"]') && zoneForm?.ask) { zoneForm.ask = null; renderZoneForm(); }
     if (ev.target.closest('[data-za="cancel"]')) {
       clickModes.end(zonePickMode);
       clickModes.end(sketchMode);
+      clickModes.end(boxEditMode);
       zoneForm = null;
       renderZoneForm();
     }
+  });
+  $('#z-form').addEventListener('input', (ev) => {   // Edit box's turn, in degrees
+    if (ev.target.id === 'z-box-turn' && ev.target.value.trim() !== '') boxEdit.setBoxAngle(THREE.MathUtils.degToRad(Number(ev.target.value)));
   });
   const list = $('#z-list');
   list.addEventListener('click', (ev) => {
@@ -5964,6 +6035,7 @@ function setupZones() {
     const act = b.dataset.za;
     if (act === 'values') showZonePanel(id);
     else if (act === 'edit') editSketchOf(zones.get(id).sketch);
+    else if (act === 'edit-box') editBoxOf(id);
     else if (act === 'up') zoneDone(zones.move(id, -1).step);
     else if (act === 'down') zoneDone(zones.move(id, 1).step);
     else if (act === 'remove') { if (zoneShown === id) zoneShown = null; zoneDone(zones.remove(id).step); }
@@ -6902,7 +6974,7 @@ renderer.setAnimationLoop((t) => {
     moving = true;
   }
   if (controls.update() && cameraShiftPx() > 0.5) moving = true;
-  if (cuts.drag) moving = true;
+  if (cuts.drag || boxEdit.drag) moving = true;
   hover();
   sketchGridFollow();
   if (moving || moved) { invalidate(); setMoving(true, now); }
@@ -6922,6 +6994,7 @@ renderer.setAnimationLoop((t) => {
   if (axes.items.length) axes.place(camera, viewport.clientWidth, viewport.clientHeight);
   moved = false;
   cuts.scaleHandles(camera, viewport.clientHeight);
+  boxEdit.scaleHandles(camera, viewport.clientHeight);
   // the model with the cuts; then the grid, cut handles and measurements, uncut, on top
   renderer.info.reset();
   drawnCam.pos.copy(camera.position);
@@ -7142,8 +7215,18 @@ window.viewer = {
         out.push({ kind: 'box', axis, side, at: scr(h) });
       }
     }
+    if (boxEdit.box) {
+      for (const h of [...boxEdit.box.handles, boxEdit.box.turn]) {
+        const { axis, side } = h.userData.grab.userData.handle;
+        out.push({ kind: 'zone-box', axis, side, at: scr(h) });
+      }
+    }
     return out;
   },
+  /** The box Zone being edited (Edit box): its id and box now (in its own frame, the turn in degrees); null when none. */
+  boxEdit: () => (zoneForm?.kind === 'box' && boxEdit.box ? {
+    id: zoneForm.id, min: boxEdit.box.box.min.toArray(), max: boxEdit.box.box.max.toArray(), angle: THREE.MathUtils.radToDeg(boxEdit.box.angle),
+  } : null),
   /** Screen position (client px) of an element's current centre. */
   screenPoint(id) {
     syncSize();

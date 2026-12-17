@@ -250,6 +250,119 @@ test('the Zones card: + Box from the Box cut divides the selected; rename, reord
   await page.close();
 });
 
+test('Edit box: a box Zone\'s box with the Box cut\'s arrows, cutting nothing; a side moved by a distance typed or dragged, turned; Finish cuts again, the Zone keeping its name, Elements and hidden Part; Esc leaves it; Ctrl+Z', async () => {
+  const { page, errors } = await open();
+  const all = await els(page);
+  const wall = all.find((e) => e.category === 'Walls');
+  const selectById = async (id, text = null) => {
+    if (!(await page.isVisible('#filter'))) await page.click('#tb-filter');
+    await page.fill('#f-search', String(id));
+    await page.locator('#f-search').press('Enter');
+    await (text ? page.locator('#f-list button[data-k]', { hasText: text }) : page.locator('#f-list button[data-i]')).first().click();   // a Part: by its key
+    await page.click('#f-clear');
+  };
+  // a box zone around a wall (it divides only the wall, wholly in it); the Box cut taken away
+  await selectById(wall.id);
+  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  await page.click('#tb-zones');
+  await page.click('#z-box');
+  await page.click('#vis-cuts');
+  await page.keyboard.press('Escape');
+  const name = page.locator('#z-list li[data-id="z1"] .z-name');
+  await name.fill('Pour A');
+  await name.press('Enter');
+  const made = (await zones(page)).zones[0];
+  let z = made;
+  assert.deepEqual([z.kind, z.name, z.only], ['box', 'Pour A', [wall.key]]);
+  assert.deepEqual((await zoneOf(page)).find((x) => x.key === wall.key), { key: wall.key, zone: 'z1', cut: false, look: 'shown' });
+
+  // Edit box: only this zone, Finish first; its box with seven arrows; nothing cut away
+  await page.click('#z-list li[data-id="z1"] [data-za="edit-box"]');
+  let b = await page.evaluate(() => window.viewer.boxEdit());
+  assert.deepEqual([b.id, b.min, b.max, b.angle], ['z1', z.min, z.max, 0]);
+  assert.equal((await page.evaluate(() => window.viewer.handles())).filter((h) => h.kind === 'zone-box').length, 7);
+  const c = (await state(page)).cuts;
+  assert.deepEqual([c.planes.length, c.box], [0, null], 'not a cut');
+  assert.equal(await page.isVisible('#tb-cuts-n'), false);
+  assert.match(await page.textContent('#z-form'), /Editing Pour A/);
+  assert.equal(await page.isVisible('#z-box'), false, 'only its commands');
+  assert.ok((await page.locator('#z-form [data-za="finish-box"]').boundingBox()).y < (await page.locator('#z-box-turn').boundingBox()).y, 'Finish first');
+  assert.match(await page.textContent('#z-box-size'), /^Box [\d.]+ × [\d.]+ m, [\d.]+ m high$/);
+  // the arrow along the wall's length clicked: 2 m in, typed
+  const k = wall.box[1][0] - wall.box[0][0] >= wall.box[1][2] - wall.box[0][2] ? 0 : 2;
+  const arrowOf = async (axis, side) => (await page.evaluate(() => window.viewer.handles())).find((h) => h.kind === 'zone-box' && h.axis === axis && h.side === side);
+  const xMax = await arrowOf(k ? 'z' : 'x', 'max');
+  await page.mouse.click(...xMax.at);
+  await page.fill('#cut-move input', '-2');
+  await page.press('#cut-move input', 'Enter');
+  b = await page.evaluate(() => window.viewer.boxEdit());
+  assert.ok(Math.abs(b.max[k] - (z.max[k] - 2)) < 1e-9, `2 m in: ${b.max[k]}`);
+  assert.match(await page.textContent('#z-box-size'), new RegExp(`${(z.max[0] - z.min[0] - (k ? 0 : 2)).toFixed(3)} × ${(z.max[2] - z.min[2] - (k ? 2 : 0)).toFixed(3)} m`));
+  // its top dragged up (freely, with Shift): the view does not turn
+  const top = await arrowOf('y', 'max');
+  const ref = await page.evaluate((id) => window.viewer.screenPoint(id), wall.id);
+  await page.keyboard.down('Shift');
+  await page.mouse.move(...top.at);
+  await page.mouse.down();
+  await page.mouse.move(top.at[0], top.at[1] - 40, { steps: 8 });
+  await page.mouse.up();
+  await page.keyboard.up('Shift');
+  const b2 = await page.evaluate(() => window.viewer.boxEdit());
+  assert.ok(b2.max[1] > b.max[1] + 0.1, `top up: ${b.max[1]} -> ${b2.max[1]}`);
+  assert.deepEqual(await page.evaluate((id) => window.viewer.screenPoint(id), wall.id), ref, 'no orbit');
+  assert.deepEqual((await zones(page)).zones[0].max, z.max, 'the zone as it was until Finish');
+  // Finish: the zone takes the box and cuts the wall; its name and Elements kept
+  await page.click('#z-form [data-za="finish-box"]');
+  assert.match(await note(page), /^Edited Pour A's box\. It keeps its name, values and hidden parts\. Undo$/);
+  z = (await zones(page)).zones[0];
+  assert.deepEqual([z.name, z.only, z.max, z.angle], ['Pour A', [wall.key], b2.max, 0]);
+  assert.equal(await page.evaluate(() => window.viewer.boxEdit()), null);
+  assert.equal((await page.evaluate(() => window.viewer.handles())).length, 0, 'the arrows gone');
+  assert.equal(await page.isVisible('#z-box'), true);
+  await parts(page);
+  assert.equal((await zoneOf(page)).find((x) => x.key === wall.key).cut, true, 'the wall reaches past it now: cut');
+  const inZone = (await parts(page)).find((p) => p.of === wall.key && p.zone === 'z1');
+  assert.ok(inZone);
+
+  // its Part hidden; edited again (turned 5°), Finish: still hidden
+  await selectById(wall.id, 'Pour A');
+  await page.click('#pk-hide');
+  const lookOf = async (key) => (await parts(page)).find((p) => p.key === key)?.look;
+  assert.equal(await lookOf(inZone.key), 'hidden');
+  await page.keyboard.press('Escape');
+  await page.click('#tb-zones');
+  await page.click('#z-list li[data-id="z1"] [data-za="edit-box"]');
+  await page.fill('#z-box-turn', '5');
+  assert.ok(Math.abs((await page.evaluate(() => window.viewer.boxEdit())).angle - 5) < 1e-9);
+  await page.click('#z-form [data-za="finish-box"]');
+  assert.ok(Math.abs((await zones(page)).zones[0].angle - 5 * Math.PI / 180) < 1e-12);
+  await page.waitForFunction((key) => window.viewer.parts().some((p) => p.key === key), inZone.key);
+  assert.equal(await lookOf(inZone.key), 'hidden', 'the hidden Part kept');
+  // Esc: as it was; nothing changed and Finish: no step
+  await page.click('#z-list li[data-id="z1"] [data-za="edit-box"]');
+  await page.fill('#z-box-turn', '30');
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.viewer.boxEdit()), null);
+  assert.ok(Math.abs((await zones(page)).zones[0].angle - 5 * Math.PI / 180) < 1e-12, 'Esc: not turned');
+  await page.click('#z-list li[data-id="z1"] [data-za="edit-box"]');
+  await page.click('#z-form [data-za="finish-box"]');
+  assert.match(await note(page), /^Pour A's box is as it was\.$/);
+  // Ctrl+Z: the turn back; the Part shown again; the box as made
+  await page.keyboard.press('Control+z');
+  assert.equal((await zones(page)).zones[0].angle, 0);
+  assert.equal(await lookOf(inZone.key), 'hidden');
+  await page.keyboard.press('Control+z');
+  assert.equal(await lookOf(inZone.key), 'shown');
+  await page.keyboard.press('Control+z');
+  z = (await zones(page)).zones[0];
+  assert.deepEqual([z.min, z.max, z.angle, z.name], [made.min, made.max, 0, 'Pour A']);
+  await page.waitForFunction((key) => window.viewer.zoneOf().find((x) => x.key === key)?.cut === false, wall.key);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('+ Split: two points on the model, then every 4 m; the segments are Zones', async () => {
   const { page, errors } = await open();
   await page.click('#tb-zones');

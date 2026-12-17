@@ -369,6 +369,23 @@ export class Zones {
     return { step: { kind: 'sketch', before, after: [...this.list], text }, added, removed };
   }
 
+  /**
+   * A box Zone's box changed (Edit box): its extent in its own frame and its turn, as the Box
+   * cut's. The same Zone (id, name, place in the list, Elements), so its Parts keep their names,
+   * own values and looks where they stay. Nothing changed: no step.
+   */
+  editBox(id, { min, max, angle = 0 }) {
+    const z = this.get(id);
+    if (!z || z.kind !== 'box') return { step: null };
+    const next = cleanZone({ ...z, min, max, angle });
+    if (!next) return { step: null };
+    const near = (a, b) => Math.abs(a - b) < 1e-9;
+    if ([0, 1, 2].every((k) => near(next.min[k], z.min[k]) && near(next.max[k], z.max[k])) && near(next.angle, z.angle ?? 0)) return { step: null };
+    const before = [...this.list];
+    this.list = before.map((x) => (x === z ? next : x));
+    return { step: { kind: 'box', before, after: [...this.list], text: `Edited ${z.name}'s box` } };
+  }
+
   /** The Parts visibility switch: 'parts', 'original' or 'both'. Part of a View, not an Undo step. */
   setShow(mode) {
     if (!SHOW_MODES.includes(mode) || mode === this.show) return false;
@@ -386,7 +403,7 @@ export class Zones {
       if (i >= 0) { const [z] = this.list.splice(i, 1); this.list.splice(step.from, 0, z); }
     } else if (step.kind === 'only') { const z = this.get(step.id); if (z) z.only = step.before; }
     else if (step.kind === 'remove') this.list.splice(Math.min(step.at, this.list.length), 0, step.zone);
-    else if (step.kind === 'sketch') this.list = [...step.before];
+    else if (step.kind === 'sketch' || step.kind === 'box') this.list = [...step.before];
   }
 
   /** For Save file: { version, show, zones }. */

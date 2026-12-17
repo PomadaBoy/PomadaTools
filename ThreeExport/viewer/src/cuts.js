@@ -154,13 +154,14 @@ export class Cuts {
 
   /**
    * The section box; replaces an earlier one. box: its extent in its own frame, turned by
-   * angle (radians) about the vertical; with angle 0 it is the box in viewer space.
+   * angle (radians) about the vertical; with angle 0 it is the box in viewer space. color: its
+   * edges' (a box Zone being edited draws its own).
    */
-  setBox(box, angle = 0) {
+  setBox(box, angle = 0, { color = LINE } = {}) {
     if (this.box) this.removeBox(false);
     const group = new THREE.Group();
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
-      new THREE.LineBasicMaterial({ color: LINE, transparent: true, opacity: 0.8 }));
+      new THREE.LineBasicMaterial({ color, transparent: true, opacity: 0.8 }));
     group.add(edges);
     const b = {
       kind: 'box', box: box.clone(), angle: normaliseAngle(angle), group, edges, handles: [], turn: null,
