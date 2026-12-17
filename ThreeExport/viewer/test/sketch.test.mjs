@@ -9,7 +9,7 @@ import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceOverlap,
-  faceEdges, pieceLength, planeFace, chainsOf, reachesFace,
+  faceEdges, pieceLength, planeFace, chainsOf, reachesFace, isSliver, joinSlivers,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -311,6 +311,32 @@ test('a drawing\'s stretches joined into lines: a polyline in any order, a ring 
   assert.deepEqual([hair.length, hair[0].points.length], [1, 4]);
   // ends further apart than tol stay apart
   assert.equal(chainsOf([[[0, 0], [1, 0]], [[1 + 2 * t, 0], [2, 0]]], t).length, 2);
+});
+
+test('slivers: a piece under 0.5 m wide on average and ten times as long, between two lines drawn nearly on each other, joined to the piece it shares its longest side with; a small square drawn is none', () => {
+  const f = faceFrom(square(0, 0, 10, 10));
+  // across at x = 4; at x = 6 twice, the second leaning off it: 0.1 m apart at the bottom, 0.2 m at the top
+  const lines = [{ points: [[4, -1], [4, 11]] }, { points: [[6, -1], [6, 11]] }, { points: [[6.1, 0], [6.2, 10]] }, { points: square(1, 1, 1.3, 1.3), closed: true }];
+  const r = sketchPieces(f, lines);
+  const areas = (ps) => ps.map((x) => +x.area.toFixed(6));
+  assert.deepEqual(areas(r.pieces), [0.09, 1.5, 20, 38.5, 39.91]);
+  assert.deepEqual(r.pieces.map((x) => isSliver(x)), [false, true, false, false, false], 'the strip a sliver; the 0.3 m square drawn is no sliver, small as it is');
+  const j = joinSlivers(r.pieces);
+  assert.equal(j.joined, 1);
+  assert.deepEqual(areas(j.pieces), [0.09, 20, 39.91, 40]);
+  // joined to the piece past it (the leaning side, a hair longer than the straight one): one ring, as big as both
+  const big = j.pieces.find((x) => Math.abs(x.area - 40) < 1e-6);
+  near(ringArea(big.outline), 40, 1e-9);
+  assert.deepEqual(big.holes, []);
+  assert.ok(big.outline.some((q) => q[0] === 6 && q[1] === 0) && big.outline.some((q) => q[0] === 6 && q[1] === 10), 'out to the straight line');
+  // nothing to join: as it was
+  const none = joinSlivers(sketchPieces(f, [lines[0]]).pieces);
+  assert.deepEqual([none.joined, areas(none.pieces)], [0, [40, 60]]);
+  // a strip cut off a closed shape drawn is one too: it joins the piece around the shape, three of its sides on it
+  const inShape = sketchPieces(f, [{ points: square(1, 1, 3, 3), closed: true }, { points: [[1.1, 1], [1.1, 3]] }]).pieces;
+  assert.deepEqual([areas(inShape), inShape.map((x) => isSliver(x))], [[0.2, 3.8, 96], [true, false, false]]);
+  const j2 = joinSlivers(inShape);
+  assert.deepEqual([j2.joined, areas(j2.pieces), j2.pieces.map((x) => x.shape)], [1, [3.8, 96.2], [true, false]]);
 });
 
 test('a drawing\'s line comes onto the face: a point on it, a stretch across its edge, or all of it inside a closed one; not one in a hole or beside it', () => {

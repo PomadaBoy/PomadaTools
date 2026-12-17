@@ -230,6 +230,11 @@ test('a sketch drawn again (Edit Sketch): a piece mostly where a Zone was keeps 
   assert.equal(one({ lines: [{ points: [[0, 0]] }, { points: 'x' }] }).on, undefined);
   assert.equal(one({ lines: [{ points: [[0, 0]] }, { points: 'x' }] }).lines, undefined);
   assert.deepEqual(one({ lines: [{ points: [[0, 0], [1, 'y']] }, { points: [[0, 0], [1, 1]], closed: true }] }).lines, [{ points: [[0, 0], [1, 1]], closed: false }], 'a damaged line left out, two points not closed');
+  // its slivers joined (Join slivers): kept with the lines, saved and read; anything but true is none; no lines, no use for it
+  assert.equal(one({ joined: true }).joined, true);
+  assert.equal(new Zones(JSON.parse(JSON.stringify(new Zones({ zones: [{ ...rect(0, 4), joined: true }] }).save()))).list[0].joined, true);
+  assert.deepEqual([one({ joined: 'yes' }).joined, one({}).joined], [undefined, undefined]);
+  assert.equal(one({ joined: true, lines: 'x' }).joined, undefined);
 });
 
 test('a box Zone edited (Edit box): its box and turn change, the same Zone (id, name, place, Elements); nothing changed: no step; not a box: none; one Undo', () => {

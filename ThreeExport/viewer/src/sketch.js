@@ -530,6 +530,92 @@ export function chainsOf(segs, tol = 1e-6) {
   return out;
 }
 
+// ---------- slivers: pieces too thin to be meant ----------
+/**
+ * A piece narrower than this (m) on average (twice its area over its perimeter), and long for it
+ * (its perimeter over 20 times that: a strip ten times as long as wide), is a sliver: what two
+ * lines drawn nearly on each other, or meeting at a hair's angle, leave between them.
+ */
+export const SLIVER_WIDTH = 0.5;
+
+const ringLength = (r) => r.reduce((n, q, i) => { const p = r[(i + 1) % r.length]; return n + Math.hypot(p[0] - q[0], p[1] - q[1]); }, 0);
+const edgeKey = (p, q) => `${p[0]},${p[1]};${q[0]},${q[1]}`;
+const pieceEdges = (x) => [x.outline, ...(x.holes ?? [])].flatMap((r) => r.map((q, i) => [q, r[(i + 1) % r.length]]));
+
+/** Whether a piece (sketchPieces) is a sliver (SLIVER_WIDTH): a small square drawn is none, small as it is. */
+export function isSliver(piece, width = SLIVER_WIDTH) {
+  const p = ringLength(piece.outline) + (piece.holes ?? []).reduce((n, h) => n + ringLength(h), 0);
+  const w = p > 0 ? (2 * Math.max(piece.area, 0)) / p : 0;
+  return p > 0 && w < width && p > 20 * w;
+}
+
+/** How long a side two pieces of one sketch share (their edges run the same points, opposite ways). */
+function sharedLength(a, b) {
+  const back = new Set(pieceEdges(b).map(([p, q]) => edgeKey(q, p)));
+  return pieceEdges(a).reduce((n, [p, q]) => n + (back.has(edgeKey(p, q)) ? Math.hypot(q[0] - p[0], q[1] - p[1]) : 0), 0);
+}
+
+/** Two pieces side by side as one (into's flags kept), its sides traced again; null when they do not make one ring. */
+function mergePieces(into, x) {
+  const all = [...pieceEdges(into), ...pieceEdges(x)];
+  const keys = new Set(all.map(([p, q]) => edgeKey(p, q)));
+  const left = all.filter(([p, q]) => !keys.has(edgeKey(q, p)));   // a side they share goes
+  const pk = (p) => `${p[0]},${p[1]}`, from = new Map();
+  for (const e of left) { const k = pk(e[0]); if (!from.has(k)) from.set(k, []); from.get(k).push(e); }
+  const used = new Set(), rings = [];
+  for (const e0 of left) {
+    if (used.has(e0)) continue;
+    const ring = [];
+    let e = e0;
+    while (e && !used.has(e)) {
+      used.add(e);
+      ring.push(e[0]);
+      const [p, q] = e, next = (from.get(pk(q)) ?? []).filter((y) => !used.has(y) || y === e0);
+      // where its sides touch at a point: the first way on clockwise from the way back, as sketchPieces traces
+      const back = Math.atan2(p[1] - q[1], p[0] - q[0]);
+      let best = null, least = Infinity;
+      for (const y of next) {
+        const d = (((back - Math.atan2(y[1][1] - q[1], y[1][0] - q[0])) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+        if (d < least) { least = d; best = y; }
+      }
+      e = best;
+    }
+    if (e !== e0) return null;
+    rings.push(ring);
+  }
+  const outer = rings.filter((r) => ringArea(r) > 0);
+  if (outer.length !== 1) return null;
+  return { ...into, outline: outer[0], holes: rings.filter((r) => ringArea(r) < 0), area: into.area + x.area };
+}
+
+/**
+ * The pieces (sketchPieces) with each sliver joined to the piece it shares the longest side
+ * with, the smallest first (a sliver sharing no side stays): { pieces: smallest first, joined:
+ * how many slivers were joined }.
+ */
+export function joinSlivers(pieces, width = SLIVER_WIDTH) {
+  const list = [...pieces];
+  let joined = 0;
+  for (;;) {
+    const order = list.map((_, i) => i).filter((i) => isSliver(list[i], width)).sort((a, b) => list[a].area - list[b].area);
+    let done = false;
+    for (const i of order) {
+      let best = -1, most = 0;
+      list.forEach((y, j) => { if (j !== i) { const l = sharedLength(list[i], y); if (l > most) { most = l; best = j; } } });
+      const m = best >= 0 && mergePieces(list[best], list[i]);
+      if (!m) continue;
+      list[best] = m;
+      list.splice(i, 1);
+      joined++;
+      done = true;
+      break;
+    }
+    if (!done) break;
+  }
+  list.sort((x, y) => x.area - y.area);
+  return { pieces: list, joined };
+}
+
 /** Whether the segments a b and c d cross or touch. */
 function crosses(a, b, c, d) {
   const side = (p, q, r) => Math.sign(cross2(q[0] - p[0], q[1] - p[1], r[0] - p[0], r[1] - p[1]));

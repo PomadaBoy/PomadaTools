@@ -377,6 +377,11 @@ Done December 16 and 17, 2026, as the user asked:
   box on a box zone: its box with the Box cut's arrows, snapping as they do and cutting
   nothing, or turned by degrees typed; Finish cuts again, the zone keeping its name, values and
   hidden parts (one Undo), Esc leaves it.
+- With a real drawing of pour joints (many short lines, rarely closed): Pick line's Every line
+  on its layer takes all the lines of the layer, open ones too, joined end to end, those that
+  come onto the face, so a slab is divided into its pours at one click; slivers (where a joint
+  is drawn twice a few cm apart) show red, and Join them (the user's choice of three) joins
+  each to the piece beside it, kept with the sketch.
 
 Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so ask first).
 

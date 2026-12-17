@@ -12,7 +12,8 @@
 //             through, square to the plane; sketch: the name of the drawing it came from
 //             ("Sketch 1"); lines: that drawing's lines ([{ points: [[x, y], ...], closed }] on
 //             the plane) and on: the Element drawn on (null: drawn in the open, on no face),
-//             kept for Edit Sketch (none in files saved before)
+//             kept for Edit Sketch (none in files saved before); joined: true when its slivers
+//             were joined to the pieces beside them (sketch.js joinSlivers), for Edit Sketch too
 //   stations  { axis, from, to, path: [[x, z, heading], ...], width: [left, right] }: between two
 //             stations of an alignment axis (its name), cut square to it in plan (stations.js);
 //             path: its own stretch of the axis, from where it starts to where it ends; from,
@@ -221,7 +222,7 @@ function cleanZone(z) {
       ? z.lines.filter((l) => Array.isArray(l?.points) && l.points.length >= 2 && l.points.every(point2))
         .map((l) => ({ points: l.points.map((q) => [q[0], q[1]]), closed: !!l.closed && l.points.length >= 3 }))
       : [];
-    if (lines.length) Object.assign(out, { lines, on: typeof z.on === 'string' && z.on ? z.on : null });
+    if (lines.length) Object.assign(out, { lines, on: typeof z.on === 'string' && z.on ? z.on : null }, z.joined === true ? { joined: true } : {});
   }
   out.only = Array.isArray(z.only) ? z.only.filter((k) => typeof k === 'string') : null;
   return out;

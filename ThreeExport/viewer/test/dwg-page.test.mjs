@@ -214,7 +214,7 @@ test('zones from a drawing: + Sketch, Pick line lays a drawing\'s line on the pl
   await page.close();
 });
 
-test('zones from a drawing on a slab: every line on a layer of joints, short open lines in pieces, joined; one short of an edge carried on, one past it, one off the slab left out', async () => {
+test('zones from a drawing on a slab: every line on a layer of joints, short open lines in pieces, joined; one short of an edge carried on, one past it, one off the slab left out; slivers joined', async () => {
   const { page, errors } = await openPage();
   // where a drawing at the survey origin (6 600 000 E, 4 700 000 N) lands: points at it, 1 m east, 1 m north
   const E0 = 6600000, N0 = 4700000;
@@ -249,6 +249,8 @@ test('zones from a drawing on a slab: every line on a layer of joints, short ope
   // one from 1 mm beside it out past the far edge, drawn as two; one from where they meet, 0.5 m short of the edge
   line([4.001, 5], [7, 5]); line([7, 5], [10.5, 5]);
   line([7, 5], [7, 9.5]);
+  // the joint across it drawn again, leaning off it (3.5 to 18.5 cm): slivers
+  line([4.02, -1], [4.2, 11]);
   // one off the slab; a closed one on it; a line of another layer across it
   line([12, 0], [14, 0]);
   const sq = new acad.LwPolyline([[1, 1], [2, 1], [2, 2], [1, 2]].map((q) => { const p = XY(q); return new acad.XY(p.x, p.y); }));
@@ -259,7 +261,7 @@ test('zones from a drawing on a slab: every line on a layer of joints, short ope
   const file = path.join(out, 'joints.dxf');
   fs.writeFileSync(file, dxfBytes(doc));
   const { els } = await addDrawing(page, file, 3);
-  assert.equal(els.filter((e) => e.category === 'JOINTS').length, 8);
+  assert.equal(els.filter((e) => e.category === 'JOINTS').length, 9);
   await page.click(`#fl-list li[data-key="${(await page.evaluate(() => window.viewer.models()))[1].key}"] [data-a="eye"]`);   // the mark out of the way
   await page.click('#tb-files');   // closed
   // the model's floors alone (the drawings' layers stay): nothing over the slab
@@ -291,19 +293,48 @@ test('zones from a drawing on a slab: every line on a layer of joints, short ope
   await page.mouse.move(over[0], over[1]);
   k = await page.evaluate(() => window.viewer.sketch());
   assert.equal(k.picked.layer, 'JOINTS');
-  assert.deepEqual(k.picked.chains.sort(), [[2, false], [2, false], [2, false], [4, false], [4, true]], 'the three lines across it one, those meeting where three meet apart, the one off it left out');
-  assert.equal(k.tip, '5 lines (1 closed) on JOINTS');
+  assert.deepEqual(k.picked.chains.sort(), [[2, false], [2, false], [2, false], [2, false], [4, false], [4, true]], 'the three lines across it one, those meeting where three meet apart, the one off it left out');
+  assert.equal(k.tip, '6 lines (1 closed) on JOINTS');
   await page.mouse.click(over[0], over[1]);
-  assert.match(await page.textContent('#z-note'), /^Added 5 lines \(1 closed\) from JOINTS\./);
+  assert.match(await page.textContent('#z-note'), /^Added 6 lines \(1 closed\) from JOINTS\./);
   k = await page.evaluate(() => window.viewer.sketch());
-  // 40 | 60 across, the 60 halved, one half split by the line carried on to the edge; the square a piece of its own
-  assert.deepEqual(k.pieces.map((a) => +a.toFixed(4)), [1, 15, 15, 30, 39]);
+  // 40 | 60 across, the 60 halved, one half split by the line carried on to the edge; the square a piece of its own;
+  // between the joint and the one leaning off it two slivers (red), the line from beside it dividing them
+  const pieces = (x) => x.pieces.map((a) => +a.toFixed(3));
+  assert.equal(k.pieces.length, 7);
+  near(k.pieces, [0.3625, 0.7375, 1, 14.2625, 15, 29.6375, 39], 1e-4, 'the pieces, slivers first');
+  assert.deepEqual([k.slivers, k.joined, k.joinedN], [2, false, 0]);
+  assert.match(await page.textContent('#z-sk-slivers'), /^2 of them are slivers \(red\)/);
+  // Join them: each to the piece it shares its longest side with (the leaning side, not the joint's)
+  await page.click('#z-form [data-za="join-slivers"]');
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual([pieces(k), k.joined, k.joinedN], [[1, 15, 15, 30, 39], true, 2]);
+  assert.match(await page.textContent('#z-sk-slivers'), /^2 slivers joined, each to the piece beside it\./);
+  assert.match(await page.textContent('#z-sketch-n'), /^5 pieces/);
+  // Ctrl+Z apart again, Ctrl+Y joined
+  await page.keyboard.press('Control+z');
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual([k.pieces.length, k.joined], [7, false]);
+  await page.keyboard.press('Control+y');
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual([pieces(k), k.joined], [[1, 15, 15, 30, 39], true]);
   assert.equal(k.extensions.length, 1, 'only the line short of the edge carried on');
   near(k.extensions[0][1], k.extensions[0][0], 0.5 + 1e-6, 'carried on 0.5 m');
   await page.click('#z-form [data-za="finish"]');
   assert.match(await page.textContent('#z-note'), /^Added Zones 1 to 5 from Sketch 1\./);
   const z = await page.evaluate(() => window.viewer.zones());
-  assert.deepEqual(z.zones.map((x) => +x.area.toFixed(4)), [1, 15, 15, 30, 39]);
+  assert.deepEqual(z.zones.map((x) => [+x.area.toFixed(4), x.joined]), [[1, true], [15, true], [15, true], [30, true], [39, true]]);
+  // Edit sketch: joined again; Keep apart, the slivers back; Esc leaves it as it was
+  await page.click('#z-list li[data-id="z1"] [data-za="edit"]');
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual([k.edit, pieces(k), k.joined], ['Sketch 1', [1, 15, 15, 30, 39], true]);
+  await page.click('#z-form [data-za="slivers-apart"]');
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual([k.pieces.length, k.joined, k.slivers], [7, false, 2]);
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.viewer.sketch()), null);
+  assert.equal((await page.evaluate(() => window.viewer.zones())).zones.length, 5);
   assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);
   await page.close();
 });

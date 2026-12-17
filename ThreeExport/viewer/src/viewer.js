@@ -37,6 +37,7 @@ import {
   faceOf, planeFace, sketchPlane, inFace, chainsOf, reachesFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceLength,
+  isSliver, joinSlivers, SLIVER_WIDTH,
 } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { hasDwgEngine, dwgToGlb, isDrawing } from './dwg/engine.js';
@@ -4774,7 +4775,9 @@ function chooseAxis(key) {
 // edge or line the pointer passed over last ({ a, b, kind }), aim: the pointer's sketchPoint
 // (Pick edge: its edgeAt), sel: the stretch Modify selected ({ line, k }), dim: its distance
 // shown ({ at, text }), history: the steps for Ctrl+Z and Ctrl+Y ({ states, at }), ask: Finish's
-// question when the zones reach past their own Elements ({ others, missed, n, what, sel }) };
+// question when the zones reach past their own Elements ({ others, missed, n, what, sel }),
+// joined: its slivers joined to the pieces beside them (Join slivers; result: the pieces as
+// joined, result.joined how many), slivers: how many of the pieces drawn are slivers };
 // e and face are null until a face is clicked. Drawing in the open (a click on no Element) e
 // stays null and face is sketch.js planeFace, on the level of the grid.
 let sketchDraw = null;          // the drawing in the overlay
@@ -4789,6 +4792,7 @@ const GRID_PX = 12;             // px: the grid's lines at least this far apart 
 const GRID_STEPS = [0.1, 1, 10, 100];
 const GRID_LINES = 200;         // the grid drawn this many lines across around the view's centre, at most
 const SKETCH_FILLS = [0x7048e8, 0x12b886, 0xf59f00, 0x1c7ed6, 0xe64980, 0x74b816];
+const SLIVER_FILL = 0xe03131;   // a sliver, before Join slivers
 
 const NO_OFFSET = new THREE.Vector3();
 /** Where the sketch is drawn from where it is built: the explode offset of the Element drawn on; none in the open. */
@@ -4905,10 +4909,10 @@ function deleteSelected() {
   sketchChanged();
 }
 
-/** The sketch's steps for Ctrl+Z and Ctrl+Y: its lines and the line being drawn after each change. */
+/** The sketch's steps for Ctrl+Z and Ctrl+Y: its lines, the line being drawn and whether its slivers are joined, after each change. */
 function sketchRecord(f) {
   const h = (f.history ??= { states: [], at: -1 });
-  const now = JSON.stringify({ lines: f.lines, at: f.at });
+  const now = JSON.stringify({ lines: f.lines, at: f.at, joined: !!f.joined });
   if (h.states[h.at] === now) return;
   h.states.splice(h.at + 1);
   h.states.push(now);
@@ -4923,7 +4927,7 @@ function sketchStep(by) {
   if (!h || h.at + by < 0 || h.at + by >= h.states.length) return true;   // no step further: the key is still the sketch's
   h.at += by;
   const st = JSON.parse(h.states[h.at]);
-  Object.assign(f, { lines: st.lines, at: st.at, sel: null });
+  Object.assign(f, { lines: st.lines, at: st.at, joined: !!st.joined, sel: null });
   sketchChanged(false);
   drawSketchAim(null);
   return true;
@@ -5427,11 +5431,16 @@ function drawSketch() {
   const group = new THREE.Group();
   group.position.copy(skOff(f));
   const add = (o, order) => { o.renderOrder = order; group.add(o); };
+  const slivers = [];   // their outlines, red over the lines: seen however thin they are
   f.result.pieces.forEach((piece, i) => {
     const { all, tris } = triangles(piece.outline, piece.holes);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat().flatMap((k) => P(all[k])), 3));
-    add(new THREE.Mesh(g, sketchMat('fill', { color: SKETCH_FILLS[i % SKETCH_FILLS.length], transparent: true, opacity: 0.25, depthTest: false, side: THREE.DoubleSide })), 9);
+    const sliver = !f.joined && isSliver(piece);   // red, to be joined or kept
+    if (sliver) slivers.push(...[piece.outline, ...piece.holes].flatMap((ring) => sketchPairs(ring, true)));
+    add(new THREE.Mesh(g, sketchMat('fill', sliver
+      ? { color: SLIVER_FILL, transparent: true, opacity: 0.7, depthTest: false, side: THREE.DoubleSide }
+      : { color: SKETCH_FILLS[i % SKETCH_FILLS.length], transparent: true, opacity: 0.25, depthTest: false, side: THREE.DoubleSide })), 9);
   });
   const lines = (pairs, material) => {
     if (!pairs.length) return;
@@ -5448,6 +5457,11 @@ function drawSketch() {
   lines(f.result.lines.flatMap((l) => sketchPairs(l.points, l.closed)), sketchMat('line', { ...drawn, opacity: 1 }));
   const size = sketchSize(f);
   lines(f.result.extensions, sketchMat('dashed', { ...drawn, opacity: 1, dashSize: size / 40, gapSize: size / 60 }));
+  if (slivers.length) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(slivers.flatMap(([a, b]) => [...P(a), ...P(b)]), 3));
+    add(new THREE.LineSegments(g, sketchMat('line', { color: SLIVER_FILL, depthTest: false, transparent: true, opacity: 1 })), 11);
+  }
   f.dim = null;
   if (f.sel) {
     const orange = { color: 0xeb6834, depthTest: false, transparent: true, opacity: 1 };
@@ -5471,6 +5485,18 @@ function drawSketch() {
 }
 
 /** The form while drawing: what to do, how many pieces, Finish. */
+/** The slivers among the pieces, red, and the button that joins them (or keeps them apart again); '' when there are none. */
+function sliverRow(f) {
+  const k = f.slivers ?? 0, j = f.result?.joined ?? 0;
+  if (f.joined && j) {
+    return `<div class="ctl-row" id="z-sk-slivers"><span class="note">${j === 1 ? '1 sliver joined to the piece beside it' : `${j} slivers joined, each to the piece beside it`}.</span>` +
+      '<button type="button" class="ghost" data-za="slivers-apart" title="Each sliver a piece of its own again, so a zone">Keep apart</button></div>';
+  }
+  if (!k) return '';
+  return `<div class="ctl-row" id="z-sk-slivers"><span class="note">${k === 1 ? '1 of them is a sliver' : `${k} of them are slivers`} (red): narrower than ${U.len(SLIVER_WIDTH)} on average, as lines drawn nearly on each other leave.</span>` +
+    `<button type="button" class="ghost" data-za="join-slivers" title="Each sliver joined to the piece it shares its longest side with">Join ${k === 1 ? 'it' : 'them'}</button></div>`;
+}
+
 function renderSketchForm(form) {
   const f = zoneForm;
   if (!f.face) {
@@ -5484,8 +5510,8 @@ function renderSketchForm(form) {
   // what Finish makes, and Finish, first: in view without scrolling past the tools
   const finish = `<p class="note" id="z-sketch-n">${ok ? (n > 1 ? `${n} pieces: each becomes a zone.` : '1 piece: it becomes a zone.')
       : f.face.free ? 'Draw a closed shape: a rectangle, or a line back to its first point.' : 'Draw a line across the face, or a closed shape on it or past it.'}</p>` +
-    (f.ask ? sketchAskHtml(f)
-      : `<div class="ctl-row z-finish"><button type="button" class="ghost" data-za="finish"${ok ? '' : ' disabled'}>Finish</button>` +
+    (f.ask ? sketchAskHtml(f) : sliverRow(f) +
+      `<div class="ctl-row z-finish"><button type="button" class="ghost" data-za="finish"${ok ? '' : ' disabled'}>Finish</button>` +
         '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>');
   form.innerHTML = (f.edit ? `<p class="note"><strong>Editing ${esc(f.edit)}</strong>: Finish cuts again; a zone whose piece stays mostly the same keeps its name, values and hidden parts. Esc leaves it as it was.</p>` : '') +
     finish +
@@ -5568,7 +5594,9 @@ function sketchChanged(record = true) {
   f.ask = null;
   const l = f.sel && f.lines[f.sel.line];
   if (f.sel && !(l && f.sel.k < sketchPairs(l.points, l.closed).length)) f.sel = null;
-  f.result = sketchPieces(f.face, [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])]);
+  const r = sketchPieces(f.face, [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])]);
+  f.slivers = r.pieces.filter((x) => isSliver(x)).length;
+  f.result = f.joined && f.slivers ? { ...r, ...joinSlivers(r.pieces) } : { ...r, joined: 0 };
   if (record) sketchRecord(f);
   drawSketch();
   renderZoneForm();
@@ -5680,7 +5708,7 @@ function finishSketch(choice = null) {
   // the drawing's lines (the one being drawn too) and the Element drawn on, kept for Edit Sketch
   const lines = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])]
     .map((l) => ({ points: l.points.map((q) => [...q]), closed: !!l.closed }));
-  const spec = (x) => ({ kind: 'sketch', plane, outline: x.outline, holes: x.holes, area: x.area, lines, on: f.e?.key ?? null });
+  const spec = (x) => ({ kind: 'sketch', plane, outline: x.outline, holes: x.holes, area: x.area, lines, on: f.e?.key ?? null, ...(f.joined ? { joined: true } : {}) });
   if (f.edit) {
     clickModes.end(sketchMode);
     const r = zones.editSketch(f.edit, pieces.map(spec));
@@ -5734,7 +5762,7 @@ function editSketchOf(name) {
   clickModes.end(sketchMode);
   zoneForm = {
     kind: 'sketch', edit: name, e, face, axes: faceAxes(face), lines: z0.lines.map((l) => ({ points: l.points.map((q) => [...q]), closed: l.closed })),
-    at: [], result: null, tool: 'modify', rectX: null, offsetText: '', snapGrid: false, step: null, ref: null, aim: null, sel: null, dim: null, history: null,
+    joined: !!z0.joined, at: [], result: null, tool: 'modify', rectX: null, offsetText: '', snapGrid: false, step: null, ref: null, aim: null, sel: null, dim: null, history: null,
   };
   clickModes.start(sketchMode);
   sketchChanged();
@@ -6044,6 +6072,8 @@ function setupZones() {
       drawSketchAim(null);
     }
     if (ev.target.closest('[data-za="finish"]')) finishSketch();
+    const sl = ev.target.closest('[data-za="join-slivers"], [data-za="slivers-apart"]');
+    if (sl && zoneForm?.kind === 'sketch' && zoneForm.face) { zoneForm.joined = sl.dataset.za === 'join-slivers'; sketchChanged(); }
     if (ev.target.closest('[data-za="finish-box"]')) finishBoxEdit();
     if (ev.target.closest('[data-za="finish-all"]')) finishSketch('all');
     if (ev.target.closest('[data-za="finish-own"]')) finishSketch('own');
@@ -7099,6 +7129,7 @@ window.viewer = {
     pieces: zoneForm.result?.pieces.map((x) => x.area) ?? [], extensions: zoneForm.result?.extensions ?? [],
     free: !!zoneForm.face?.free, shapes: zoneForm.result?.pieces.map((x) => !!x.shape) ?? [],
     picked: zoneForm.tool === 'dwg' && zoneForm.aim ? { layer: zoneForm.aim.layer, chains: zoneForm.aim.chains.map((c) => [c.points.length, c.closed]) } : null,
+    slivers: zoneForm.slivers ?? 0, joined: !!zoneForm.joined, joinedN: zoneForm.result?.joined ?? 0,
     ask: zoneForm.ask ? { others: zoneForm.ask.others.map((e) => e.key), missed: zoneForm.ask.missed } : null,
   } : null),
   /** Screen position (client px) of a point [x, y] on the sketch's plane, where it is drawn now. */
