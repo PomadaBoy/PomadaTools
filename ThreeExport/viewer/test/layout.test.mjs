@@ -244,7 +244,7 @@ test('the bubble keeps clear of the panel on the left where the panel reaches; u
   await page.close();
 });
 
-test('Properties on a narrower PC screen: the panel on the left narrows to stay clear of it', async () => {
+test('Properties on a narrower PC screen: the panel on the left narrows to stay clear of it; the Filter\'s rows, IDs and buttons keep inside it', async () => {
   const { page, errors } = await open({ width: 800, height: 700 });
   await page.click('#tb-filter');
   const e = await spot(page);
@@ -254,6 +254,29 @@ test('Properties on a narrower PC screen: the panel on the left narrows to stay 
   assert.ok(await page.isVisible('#panel'));
   assert.ok(!overlap(await box(page, '#filter'), await box(page, '#panel')), 'the filter narrower, clear of the parameters');
   assert.ok((await box(page, '#filter')).width >= 220, 'not narrower than 220 px');
+  // what is in it keeps inside it, a long name shortened: each element's ID, the buttons, a property's values and counts
+  await page.click('#f-facets details.facet summary');
+  const fits = () => page.evaluate(() => {
+    const f = document.querySelector('#filter').getBoundingClientRect(), body = document.querySelector('#filter .f-body');
+    const inside = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.left >= f.left - 0.5 && r.right <= f.right + 0.5; };
+    const ids = [...document.querySelectorAll('#f-list li button code')], counts = [...document.querySelectorAll('#f-facets .fl .c')];
+    const names = [...document.querySelectorAll('#f-list li button .nm, #f-list li button .cat')];
+    return {
+      over: body.scrollWidth - body.clientWidth, ids: ids.length, idsOut: ids.filter((c) => !inside(c)).length,
+      counts: counts.length, countsOut: counts.filter((c) => !inside(c)).length,
+      buttons: ['#f-search', '#f-mode', '#f-add', '#f-set', '#f-copy', '#f-clear', '#f-close'].filter((x) => !inside(document.querySelector(x))),
+      shortened: names.filter((n) => n.scrollWidth > n.clientWidth + 0.5).length,
+    };
+  });
+  let fit = await fits();
+  assert.ok(fit.ids > 5 && fit.counts > 0, JSON.stringify(fit));
+  assert.deepEqual([fit.over, fit.idsOut, fit.countsOut, fit.buttons], [0, 0, 0, []], JSON.stringify(fit));
+  // narrower still: the names shorten, the IDs stay
+  await page.setViewportSize({ width: 740, height: 700 });
+  await settle(page);
+  fit = await fits();
+  assert.deepEqual([fit.over, fit.idsOut, fit.countsOut, fit.buttons], [0, 0, 0, []], JSON.stringify(fit));
+  assert.ok(fit.shortened > 0, `some too long for it now: shortened (${JSON.stringify(fit)})`);
   assert.deepEqual(errors, []);
   await page.close();
 });
