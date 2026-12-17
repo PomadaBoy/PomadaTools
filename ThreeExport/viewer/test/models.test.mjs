@@ -226,15 +226,16 @@ test('two files: a long title stays inside the header, whole when opened; Hide a
     const fit = document.querySelector('#fit').getBoundingClientRect();
     return { inside: t.left >= head.left && t.right <= head.right && fit.right <= head.right, height: t.height, cut: h1.scrollWidth > h1.clientWidth };
   });
-  // opened (wide screens at first): the whole name, wrapped
+  // one line in the top bar, cut off inside it (the whole name on hover); the information drops down under it
   let t = await title();
-  assert.ok(t.inside, 'opened: inside the header');
-  assert.ok(t.height > 40 && !t.cut, `opened: wrapped, nothing cut (${t.height}px)`);
-  // folded: one line, cut off inside the card
+  assert.ok(t.inside, 'inside the top bar');
+  assert.ok(t.height < 40 && t.cut, `one line, cut off (${t.height}px)`);
+  assert.ok(await page.isHidden('#doc-meta'), 'the information folded at first');
   await page.click('#head-toggle');
+  assert.ok(await page.isVisible('#doc-meta'));
   t = await title();
-  assert.ok(t.inside, 'folded: inside the header');
-  assert.ok(t.height < 40 && t.cut, `folded: one line, cut off (${t.height}px)`);
+  assert.ok(t.inside && t.height < 40, 'opened: the title still one line');
+  await page.click('#head-toggle');
 
   // one element of the first file, picked from the filter's list
   const all = await els(page);
@@ -249,7 +250,7 @@ test('two files: a long title stays inside the header, whole when opened; Hide a
   };
   const shownBy = async () => (await els(page)).reduce((n, e) => { if (e.shown) n[e.model]++; return n; }, { m1: 0, m2: 0 });
   await pickFromList(3);
-  await page.click('#pick .pk-more[data-act="isolate"]');
+  await page.click('#panel .pk-more[data-act="isolate"]');
   assert.equal(await page.textContent('#pk-menu [data-scope="file"]'), 'Same file305');
   assert.equal(await page.getAttribute('#pk-menu [data-scope="file"]', 'title'), `Isolate: ${names.models[0].name}`);
   await page.click('#pk-menu [data-scope="file"]');
@@ -259,7 +260,7 @@ test('two files: a long title stays inside the header, whole when opened; Hide a
   assert.deepEqual(await shownBy(), { m1: 305, m2: 305 });
   // its copy in the second file: Hide ▼ Same file hides that file only
   await pickFromList(308);
-  await page.click('#pick .pk-more[data-act="hide"]');
+  await page.click('#panel .pk-more[data-act="hide"]');
   assert.equal(await page.getAttribute('#pk-menu [data-scope="file"]', 'title'), `Hide: ${names.models[1].name}`);
   await page.click('#pk-menu [data-scope="file"]');
   assert.deepEqual(await shownBy(), { m1: 305, m2: 0 }, 'Hide: the second file');
@@ -273,7 +274,7 @@ test('two files: a long title stays inside the header, whole when opened; Hide a
   await page.fill('#f-search', '');
   await page.locator('#f-search').press('Enter');
   await page.click('#f-close');
-  await page.click('#pick .pk-more[data-act="isolate"]');
+  await page.click('#panel .pk-more[data-act="isolate"]');
   assert.equal(await page.textContent('#pk-menu [data-scope="file"] .n'), '610');
   assert.equal(await page.getAttribute('#pk-menu [data-scope="file"]', 'title'), 'Isolate');
   assert.deepEqual(errors(), []);
@@ -314,7 +315,7 @@ test('two files: Save file writes both, with the files\' block; the copy opens w
   await first.page.mouse.click(...at);
   const picked = (await first.page.evaluate(() => window.viewer.state())).selected;
   assert.ok(picked != null, 'an element was picked');
-  await first.page.click('#pk-hide');
+  await first.page.click('#panel .pk-main[data-act="hide"]');
   const hiddenBefore = (await els(first.page)).filter((e) => !e.shown).map((e) => [e.model, e.id]);
   assert.equal(hiddenBefore.length, 1);
   await first.page.click('#tb-views');
@@ -358,6 +359,10 @@ function exportPage(name, model) {
   return file;
 }
 const fileRow = (key) => `#fl-list li[data-key="${key}"]`;
+/** Files opened, if another panel took its place in the dock (one at a time). */
+const filesOpen = async (page) => { if (await page.isHidden('#files')) await page.click('#tb-files'); };
+/** One panel at a time: Views back, if another took its place. */
+const viewsOpen = async (page) => { if (await page.isHidden('#views')) await page.click('#tb-views'); };
 const roofOf = (all, key) => all.filter((e) => e.model === key && e.category === 'Roofs')
   .sort((p, q) => q.box[1][2] - p.box[1][2] || q.box[0][0] - p.box[0][0])[0];
 
@@ -374,23 +379,28 @@ test('Views: a view with a filter, colours and a file switched off is drawn in o
   await page.click('#c-quick [data-field="Type"]');
   await page.click('#c-close');
   if (await page.isHidden('#files')) await page.click('#tb-files');
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   const shownThen = (await els(page)).filter((e) => e.shown).map((e) => e.key);
   assert.equal(shownThen.length, walls / 2);
   if (await page.isHidden('#views')) await page.click('#tb-views');
+  await viewsOpen(page);
   await page.fill('#v-name', 'Walls by type');
   await page.press('#v-name', 'Enter');
 
   const draws = () => page.evaluate(() => window.viewer.visibilityDraws());
   let n = await draws();
+  await viewsOpen(page);
   await page.click('#v-home');
   assert.equal(await draws() - n, 1, 'Whole model draws once');
   const home = await els(page);
   assert.ok(home.every((e) => e.match && !e.tones), 'no filter, no colours');
   assert.deepEqual(home.filter((e) => !e.shown).map((e) => e.model), Array(305).fill('m2'), 'the file switched off stays off');
   // the file comes back on by hand; the view switches it off again, in the same one pass
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   n = await draws();
+  await viewsOpen(page);
   await page.click('#v-list [data-a="go"]');
   assert.equal(await draws() - n, 1, 'the view draws once');
   const back = await els(page);
@@ -445,16 +455,20 @@ test('Add file: an export\'s .glb and .html join the scene; File facet, hide a f
   await page.click('#f-close');
 
   // hide a file and show it again
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   all = await els(page);
   assert.ok(all.filter((e) => e.model === 'm2').every((e) => !e.shown) && all.filter((e) => e.model !== 'm2').every((e) => e.shown));
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   assert.ok((await els(page)).every((e) => e.shown));
 
   // move the west copy back by numbers: 20 m east
+  await filesOpen(page);
   await page.click(`${fileRow('m3')} [data-a="move"]`);
   const inputs = page.locator(`${fileRow('m3')} .fl-move input`);
   await inputs.nth(0).fill('20');
+  await filesOpen(page);
   await page.click(`${fileRow('m3')} [data-a="apply"]`);
   all = await els(page);
   for (const i of [0, 9, 200]) close(all[610 + i].box[0], all[i].box[0], 1e-6, `west copy moved onto the first, element ${i}`);
@@ -471,19 +485,25 @@ test('Add file: an export\'s .glb and .html join the scene; File facet, hide a f
   assert.match(await page.textContent(`${fileRow('m3')} .fl-move label`), /\(mm\)/);
   assert.match(await page.textContent(`${fileRow('m3')} .fl-sum`), /moved \+20,000 \/ \+0 \/ \+0 mm/);
   await inputs.nth(0).fill('20500');
+  await filesOpen(page);
   await page.click(`${fileRow('m3')} [data-a="apply"]`);
   close((await page.evaluate(() => window.viewer.models())).find((r) => r.key === 'm3').move, [20.5, 0, 0], 1e-9, '20500 mm');
   await inputs.nth(0).fill('20000');
+  await filesOpen(page);
   await page.click(`${fileRow('m3')} [data-a="apply"]`);
   await lengthIn('m');
 
   // move the east copy by two points: a roof corner on it, then the same corner on the first file
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="move"]`);
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="pick"]`);
   for (const k of ['m1', 'm3']) await page.click(`${fileRow(k)} [data-a="eye"]`);   // only the east copy can be hit
   await clickCorner(page, roofOf(all, 'm2'));
   await page.waitForFunction(() => /same point on another file/.test(document.querySelector('#fl-note').textContent));
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  await filesOpen(page);
   await page.click(`${fileRow('m1')} [data-a="eye"]`);
   await clickCorner(page, roofOf(all, 'm1'));
   await page.waitForFunction(() => /^Moved/.test(document.querySelector('#fl-note').textContent));
@@ -504,7 +524,9 @@ test('Click modes: one at a time; opening Measure ends picking points, Pick poin
     measuring: window.viewer.state().measure.active, measureOpen: !document.querySelector('#measure').hidden,
   }));
   if (await page.isHidden('#files')) await page.click('#tb-files');
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="move"]`);
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="pick"]`);
   assert.deepEqual(await modeNow(), { picking: true, measuring: false, measureOpen: false });
   // Measure opened while picking: the picking ends, and a click measures
@@ -514,6 +536,7 @@ test('Click modes: one at a time; opening Measure ends picking points, Pick poin
   await clickCorner(page, roofOf(all, 'm1'));
   assert.equal((await page.evaluate(() => window.viewer.state())).measure.first, true, 'the click is the first point of a distance');
   // Pick points again: Measure closes, its half-made distance with it
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="pick"]`);
   assert.deepEqual(await modeNow(), { picking: true, measuring: false, measureOpen: false });
   assert.equal((await page.evaluate(() => window.viewer.state())).measure.first, false);
@@ -585,8 +608,10 @@ test('Rotate: typed degrees turn a file about its centre, anticlockwise; Pick 2 
 
   // typed: 90° about its centre; a point east of the centre goes north (viewer: x -> -z)
   await page.click('#tb-files');
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="move"]`);
   await page.locator(`${fileRow('m2')} .fl-move input[data-rotate]`).fill('90');
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="apply"]`);
   const quarter = await els(page);
   const [b0, b1] = [unionOf(mine(start)), unionOf(mine(quarter))];
@@ -601,6 +626,7 @@ test('Rotate: typed degrees turn a file about its centre, anticlockwise; Pick 2 
   assert.match(await page.textContent(`${fileRow('m2')} .fl-sum`), /rotated \+90\.000°/);
   assert.ok(!/moved/.test(await page.textContent(`${fileRow('m2')} .fl-sum`)), 'not moved');
   // Reset puts it back
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="reset"]`);
   const back = await els(page);
   for (const i of [305, 400, 609]) close(back[i].box[0], start[i].box[0], 1e-6, `reset, element ${i}`);
@@ -613,21 +639,28 @@ test('Rotate: typed degrees turn a file about its centre, anticlockwise; Pick 2 
   const p2 = [roof.box[0][0], roof.box[1][1], roof.box[0][2]], in2 = top;
   // where the copy has these points: its placement in the first file's scene
   const onCopy = placement(extrasOf(glb), extrasOf(copy), [0, 0, 0]);
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="pick2"]`);   // (its move row is still open)
   await page.waitForFunction(() => /Click two points/.test(document.querySelector('#fl-note').textContent));
   // (the copy is kilometres away: its survey map turns about the survey origin) zoom to each file to pick on it
+  await filesOpen(page);
   await page.click(`${fileRow('m1')} [data-a="eye"]`);
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="zoom"]`);
   for (const [p, inner] of [[p1, in1], [p2, in2]]) await clickTowards(page, apply(onCopy, p), apply(onCopy, inner));
   await page.waitForFunction(() => /first point on another file/.test(document.querySelector('#fl-note').textContent));
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
+  await filesOpen(page);
   await page.click(`${fileRow('m1')} [data-a="eye"]`);
+  await filesOpen(page);
   await page.click(`${fileRow('m1')} [data-a="zoom"]`);
   await clickTowards(page, p1, in1);
   await page.waitForFunction(() => /second point on another file/.test(document.querySelector('#fl-note').textContent));
   await clickTowards(page, p2, in2);
   await page.waitForFunction(() => /^Moved and rotated/.test(document.querySelector('#fl-note').textContent));
   assert.match(await page.textContent('#fl-note'), /by −30\.000°\. The second points are 0\.000 m apart\.$/);
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   const laid = await els(page);
   for (const i of [0, 9, 17, 200, 304]) {
@@ -639,6 +672,7 @@ test('Rotate: typed degrees turn a file about its centre, anticlockwise; Pick 2 
 
   // Save file keeps the rotation and where it turns about
   await page.click('#tb-views');
+  await viewsOpen(page);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
   const saved = path.join(out, 'two-models-rotate-saved.html');
   await dl.saveAs(saved);
@@ -670,21 +704,27 @@ test('Remove a file: the others stay where they are, hidden elements and views f
   assert.ok(await page.isHidden('#drop'));
   const before = await els(page);
   // hide an element of the third file (with the others hidden, a click can only hit it)
+  await filesOpen(page);
   await page.click(`${fileRow('m1')} [data-a="eye"]`);
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   const roof = roofOf(before, 'm3');
   const at = await page.evaluate((p) => window.viewer.project(p), centre(roof.box));
   await page.mouse.click(...at);
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
+  await filesOpen(page);
   await page.click(`${fileRow('m1')} [data-a="eye"]`);
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   const hidden = (await els(page)).filter((e) => !e.shown);
   assert.deepEqual(hidden.map((e) => e.model), ['m3']);
   await page.click('#tb-views');
+  await viewsOpen(page);
   await page.fill('#v-name', 'With the west copy');
   await page.press('#v-name', 'Enter');
 
   // the first file goes: the scene keeps its frame, the others do not move
+  await filesOpen(page);
   await page.click(`${fileRow('m1')} [data-a="remove"]`);
   const models = await page.evaluate(() => window.viewer.models());
   assert.deepEqual(models.map((m) => [m.key, m.first, m.count]), [['m2', 0, 305], ['m3', 305, 305]]);
@@ -693,11 +733,14 @@ test('Remove a file: the others stay where they are, hidden elements and views f
   for (const i of [0, 9, 304]) close(after[i].box[0], before[305 + i].box[0], 1e-9, `east copy stays, element ${i}`);
   assert.deepEqual(after.filter((e) => !e.shown).map((e) => [e.model, e.id]), hidden.map((e) => [e.model, e.id]));
   // the view still hides the same element
+  await viewsOpen(page);
   await page.click('#v-home');
   assert.ok((await els(page)).every((e) => e.shown));
+  await viewsOpen(page);
   await page.click('#v-list [data-a="go"]');
   assert.deepEqual((await els(page)).filter((e) => !e.shown).map((e) => [e.model, e.id]), hidden.map((e) => [e.model, e.id]));
   assert.equal(await page.locator(`${fileRow('m2')} [data-a="remove"]`).count(), 1);
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="remove"]`);
   assert.equal(await page.locator('#fl-list [data-a="remove"]').count(), 0, 'the last file stays');
   assert.equal((await els(page)).length, 305);
@@ -720,9 +763,10 @@ test('Remove a file: Undo and Put back bring it back as it was; views keep it, S
   const roofs = before.filter((e) => e.model === 'm1' && e.category === 'Roofs').sort((p, q) => q.box[1][2] - p.box[1][2] || q.box[0][0] - p.box[0][0]);
   // on the first file, with the second's eye off so a click can only hit it: a roof hidden by hand, a position marker on another
   if (await page.isHidden('#files')) await page.click('#tb-files');
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   await page.mouse.click(...await page.evaluate((p) => window.viewer.project(p), centre(roofs[0].box)));
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
   await page.click('#tb-measure');
   await page.click('#m-mode [data-mode="point"]');
   await page.mouse.click(...await page.evaluate((p) => window.viewer.project(p), centre(roofs[1].box)));
@@ -734,6 +778,7 @@ test('Remove a file: Undo and Put back bring it back as it was; views keep it, S
   const marker = await page.evaluate(() => window.viewer.measures());
   assert.equal(marker.length, 1);
   await page.click('#tb-views');
+  await viewsOpen(page);
   await page.fill('#v-name', 'Both');
   await page.press('#v-name', 'Enter');
   const asWas = async () => {
@@ -748,6 +793,7 @@ test('Remove a file: Undo and Put back bring it back as it was; views keep it, S
     assert.equal(await page.locator('#fl-list li.out').count(), 0);
   };
   const takeOut = async () => {
+    await filesOpen(page);
     await page.click(`${fileRow('m1')} [data-a="remove"]`);
     assert.deepEqual((await page.evaluate(() => window.viewer.models())).map((m) => [m.key, m.first]), [['m2', 0]]);
     assert.deepEqual(await page.evaluate(() => window.viewer.removed()), [{ key: 'm1', name: 'Bridge', at: 0 }]);
@@ -763,12 +809,14 @@ test('Remove a file: Undo and Put back bring it back as it was; views keep it, S
   await page.waitForFunction(() => window.viewer.models().length === 2);
   await asWas();
   await takeOut();
+  await filesOpen(page);
   await page.click('#fl-list li[data-out="m1"] [data-a="putback"]');
   await page.waitForFunction(() => window.viewer.models().length === 2);
   await asWas();
   assert.equal(await page.textContent('#fl-note'), 'Put “Bridge” back.');
 
   // a file added while one is out gets a new entry: the one taken out keeps its own
+  await filesOpen(page);
   await page.click(`${fileRow('m1')} [data-a="remove"]`);
   await page.evaluate(async (b64) => {
     const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
@@ -781,6 +829,7 @@ test('Remove a file: Undo and Put back bring it back as it was; views keep it, S
   assert.deepEqual((await page.evaluate(() => window.viewer.models())).map((m) => m.key), ['m2', 'm3']);
 
   // saved with the first file out: the view and the start have only the files in the scene
+  await viewsOpen(page);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
   const saved = path.join(out, 'two-models-putback-saved.html');
   await dl.saveAs(saved);
@@ -791,10 +840,13 @@ test('Remove a file: Undo and Put back bring it back as it was; views keep it, S
   assert.deepEqual(files(block.views[0].state), [], 'the view loses the first file\'s hidden element and marker');
   assert.deepEqual(block.views[0].state.files.hidden, ['m2']);
   // in this page the view still has them: put back, it hides the element again
+  await filesOpen(page);
   await page.click('#fl-list li[data-out="m1"] [data-a="putback"]');
   await page.waitForFunction(() => window.viewer.models().length === 3);
+  await viewsOpen(page);
   await page.click('#v-home');
   assert.ok((await els(page)).filter((e) => e.model !== 'm2').every((e) => e.shown), 'all shown but the file with its eye off');
+  await viewsOpen(page);
   await page.click('#v-list [data-a="go"]');
   assert.deepEqual((await els(page)).filter((e) => !e.shown && e.model === 'm1').map((e) => e.key), hidden);
   assert.equal((await page.evaluate(() => window.viewer.measures())).length, 1);
@@ -898,12 +950,15 @@ test('Replace a file with a newer version: kept, new and gone elements; what was
   assert.equal(await page.textContent(`${fileRow('m1')} [data-a="back"]`), 'Back to the previous version');
   // the view: the element still there hides again, the gone one is skipped
   if (await page.isHidden('#views')) await page.click('#tb-views');
+  await viewsOpen(page);
   await page.click('#v-home');
   assert.deepEqual(await hiddenNow(), []);
+  await viewsOpen(page);
   await page.click('#v-list [data-a="go"]');
   assert.deepEqual(await hiddenNow(), [hiddenKept]);
 
   // Save file writes only the new version; the copy opens with it in the same place
+  await viewsOpen(page);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
   const saved = path.join(out, 'replace-saved.html');
   await dl.saveAs(saved);
@@ -954,6 +1009,7 @@ test('Replace: another model asks first; Back to the previous version; from a pa
   // the entry keeps its place and survey placement: the other model lands where the first file is
   const models = await page.evaluate(() => window.viewer.models());
   assert.deepEqual(models.map((m) => [m.key, m.name, m.previous]), [['m1', 'Bridge', null], ['m2', 'Other model', 'Bridge, 10 m east']]);
+  await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="back"]`);
   await waitNote(page, 'Back to');
   assert.deepEqual((await els(page)).map((e) => e.key), before.map((e) => e.key));

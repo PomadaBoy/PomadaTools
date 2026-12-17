@@ -128,7 +128,7 @@ test('Own parameters: made in the details panel, filled in on one or several (va
   assert.deepEqual((await ownOf(page, [a.id, b.id, c.id])).map((o) => o.Done), [undefined, undefined, undefined]);
 
   // one Undo history: Hide, then Ctrl+Z takes back the Hide first, then the own changes
-  await page.click('#pick .pk-main[data-act="hide"]');
+  await page.click('#panel .pk-main[data-act="hide"]');
   assert.equal((await state(page)).hidden, 3);
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('Control+z');
@@ -597,6 +597,7 @@ test('own parameter rows have the row buttons on their name: Copy, Colour by, Fi
   assert.deepEqual(spec.columns.filter((c) => c.name === 'Pour'), [{ name: 'Pour', agg: 'sum' }], 'a number: a column');
 
   // two selected, the values differ: Filter on value finds the elements that have one
+  await page.click('#c-close');   // the view as wide as when b was found
   await clickAt(page, b, 'Control');
   assert.equal(await field(page, 'Status').getAttribute('placeholder'), 'varies');
   await act('Status', 'filter');

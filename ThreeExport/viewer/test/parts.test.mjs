@@ -121,11 +121,14 @@ test('+ Heights cuts the Elements it crosses into Parts that add up; Show Parts 
     };
   };
   assert.deepEqual(await looks(), { cut: ['hidden'], parts: ['shown'] });
+  await openZones(page);
   await page.click('#z-show [data-show="original"]');
   assert.deepEqual(await looks(), { cut: ['shown'], parts: ['hidden'] });
+  await openZones(page);
   await page.click('#z-show [data-show="both"]');
   assert.deepEqual(await looks(), { cut: ['shown'], parts: ['shown'] });
   assert.equal(await page.getAttribute('#z-show [data-show="both"]', 'aria-pressed'), 'true');
+  await openZones(page);
   await page.click('#z-show [data-show="parts"]');
   assert.deepEqual(errors(), []);
   await page.close();
@@ -140,7 +143,7 @@ test('a Part is clicked, inspected and hidden by itself; Ctrl+Z; the Zone undone
   assert.equal(await page.getAttribute('#panel tr[data-f="Zone"]', 'data-v'), 'Zone 1');
   assert.match(await page.textContent('#panel tr[data-f="Volume"] .val'), /m³ \(shared\)$/);
   // hidden by itself: the other Part of its Element stays
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
   let list = await parts(page);
   const sibling = list.find((x) => x.of === p.of && x.key !== p.key);
   assert.equal(list.find((x) => x.key === p.key).look, 'hidden');
@@ -177,7 +180,7 @@ test('the Zones card: + Box from the Box cut divides the selected; rename, reord
     assert.equal((await state(page)).selected, id);
   };
   await selectById(wall.id);
-  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#panel .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   if (!(await page.isVisible('#zones'))) await page.click('#tb-zones');
   await page.click('#z-box');
@@ -252,10 +255,13 @@ test('+ Split: two points on the model, then every 4 m; the segments are Zones',
   await page.click('#tb-zones');
   await page.click('#z-split');
   assert.match(await page.textContent('#z-form'), /Click two points on the model/);
-  const box = await page.locator('#viewport canvas').boundingBox();
-  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.62);
+  // the tops of the first and the last roof slab along x, where they are on the screen now
+  const roofs = (await els(page)).filter((e) => e.category === 'Roofs').sort((a, b) => a.box[0][0] - b.box[0][0]);
+  const topOf = (e) => page.evaluate((q) => window.viewer.project(q), [(e.box[0][0] + e.box[1][0]) / 2, e.box[1][1], (e.box[0][2] + e.box[1][2]) / 2]);
+  const p1 = await topOf(roofs[0]), p2 = await topOf(roofs.at(-1));
+  await page.mouse.click(...p1);
   assert.match(await page.textContent('#z-form'), /Now the second point/);
-  await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.62);
+  await page.mouse.click(...p2);
   assert.match(await page.textContent('#z-form'), /The line is [\d.,]+ m long in plan\./);
   await page.fill('#z-every', '4');
   await page.click('#z-form [type="submit"]');
@@ -268,8 +274,8 @@ test('+ Split: two points on the model, then every 4 m; the segments are Zones',
   for (const [, t] of byElement(list)) assert.ok(Math.abs(t.share - 1) < 1e-6);
   // "at" distances, typed with a comma or a dot
   await page.click('#z-split');
-  await page.mouse.click(box.x + box.width * 0.4, box.y + box.height * 0.62);
-  await page.mouse.click(box.x + box.width * 0.6, box.y + box.height * 0.62);
+  await page.mouse.click(...p1);
+  await page.mouse.click(...p2);
   await page.fill('#z-at', 'x');
   await page.click('#z-form [type="submit"]');
   assert.match(await note(page), /^Type the distances/);
@@ -284,28 +290,36 @@ test('a View keeps Show Original and hidden Parts; Save file keeps the Zones and
   const { page, errors } = await open();
   const first = await addHeights(page, 100, 105);
   const p = await clickPart(page);
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
   await page.click('#tb-views');
+  await viewsOpen(page);
   await page.fill('#v-name', 'Hidden part');
   await page.click('#v-add [type="submit"]');
   // Show Original and the Part shown again, then the View back
+  await openZones(page);
   await page.click('#z-show [data-show="original"]');
   await page.keyboard.press('Control+z');
   assert.equal((await parts(page)).find((x) => x.key === p.key).look, 'hidden', 'Show Original: not in the scene');
+  await openZones(page);
   await page.click('#z-show [data-show="parts"]');
   assert.equal((await parts(page)).find((x) => x.key === p.key).look, 'shown', 'Undo showed it again');
+  await openZones(page);
   await page.click('#z-show [data-show="original"]');
+  await viewsOpen(page);
   await page.click('#v-list [data-a="go"]');
   assert.equal(await page.getAttribute('#z-show [data-show="parts"]', 'aria-pressed'), 'true');
   assert.equal((await parts(page)).find((x) => x.key === p.key).look, 'hidden');
   // a View in Show Original
+  await openZones(page);
   await page.click('#z-show [data-show="original"]');
+  await viewsOpen(page);
   await page.fill('#v-name', 'Original');
   await page.click('#v-add [type="submit"]');
   assert.deepEqual((await page.evaluate(() => window.viewer.viewStates())).map((s) => s.parts), ['parts', 'original']);
   assert.match(await page.textContent('#v-note'), /Save file/);
 
   // Save file, open the copy: the same Zones and Parts, the Views still work
+  await viewsOpen(page);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
   const saved = path.join(out, 'parts-saved.html');
   await dl.saveAs(saved);
@@ -320,6 +334,7 @@ test('a View keeps Show Original and hidden Parts; Save file keeps the Zones and
   // the saved page opens as it was left: Show Original
   assert.equal(await again.page.getAttribute('#z-show [data-show="original"]', 'aria-pressed'), 'true');
   if (!(await again.page.isVisible('#views'))) await again.page.click('#tb-views');
+  await viewsOpen(again.page);
   await again.page.click('#v-list li:first-child [data-a="go"]');
   assert.equal((await parts(again.page)).find((x) => x.key === p.key).look, 'hidden');
   assert.equal(await again.page.getAttribute('#z-show [data-show="parts"]', 'aria-pressed'), 'true');
@@ -330,6 +345,8 @@ test('a View keeps Show Original and hidden Parts; Save file keeps the Zones and
 // ---------- step 3: Parts in Filter, Colour by and Quantities; own values on Parts and Zones ----------
 const qto = (page) => page.evaluate(() => window.viewer.qto());
 const openZones = async (page) => { if (!(await page.isVisible('#zones'))) await page.click('#tb-zones'); };
+/** One panel at a time: Views back, if another took its place. */
+const viewsOpen = async (page) => { if (await page.isHidden('#views')) await page.click('#tb-views'); };
 const near = (a, b, msg) => assert.ok(Math.abs(a - b) <= 1e-6 * Math.max(1, Math.abs(b)), `${msg}: ${a} vs ${b}`);
 
 test('Filter: a Part on its own values; the Zone facet; the list names Parts; an Element wholly in a Zone matches it', async () => {
@@ -371,6 +388,7 @@ test('Filter: a Part on its own values; the Zone facet; the list names Parts; an
   // Show Original: the Elements alone, as before Zones
   await page.click('#f-clear');
   await openZones(page);
+  await openZones(page);
   await page.click('#z-show [data-show="original"]');
   assert.equal(await page.textContent('#f-count'), `${all.length} elements`);
   assert.equal(await page.locator('#f-list button[data-k]').count(), 0);
@@ -385,13 +403,16 @@ test('Quantities and Colour by count each piece once: by Zone, with Show Parts, 
   const total = async () => { const q = await qto(page); return { n: q.rows.at(-1).n, volume: q.rows.at(-1).cells[q.head.indexOf('Volume (m³)')] }; };
   const parts0 = await total();
   await openZones(page);
+  await openZones(page);
   await page.click('#z-show [data-show="original"]');
   const original = await total();
   assert.equal(original.n, (await els(page)).length);
   near(parts0.volume, original.volume, 'the Parts add up to the elements');
   assert.equal(parts0.n, original.n - (await zoneOf(page)).filter((z) => z.cut).length + list.length);
+  await openZones(page);
   await page.click('#z-show [data-show="both"]');
   assert.deepEqual(await total(), parts0, 'Show Both: the Parts, not the elements they cut');
+  await openZones(page);
   await page.click('#z-show [data-show="parts"]');
 
   // grouped by Zone alone
@@ -462,9 +483,11 @@ test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Z
   const one = z1[0];
   const id = (await els(page)).find((e) => e.key === one.of).id;
   await openZones(page);
+  await openZones(page);
   await page.click('#z-show [data-show="original"]');
   await pick(page, id);
   await typeIn(page, 'Pour', '5');
+  await openZones(page);
   await page.click('#z-show [data-show="parts"]');
   pour = await pourOf();
   assert.equal(pour.els.get(one.of), '5 m³');
@@ -514,6 +537,7 @@ test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Z
   // Save file, open the copy: the Zone's, the Element's and the Part's values are there
   const before = await pourOf();
   if (!(await page.isVisible('#views'))) await page.click('#tb-views');
+  await viewsOpen(page);
   const [saved] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
   const file = path.join(out, 'parts-own.html');
   await saved.saveAs(file);
@@ -660,7 +684,8 @@ test('+ Sketch: a rectangle past the face is a zone as drawn; reaching past the 
   const key = (id) => all.find((e) => e.id === id).key;
   const slab = all.find((e) => e.id === 100221);
   await frame(page, [slab, all.find((e) => e.id === 100224)]);
-  const top = await page.evaluate((p) => window.viewer.project(p), [(slab.box[0][0] + slab.box[1][0]) / 2, slab.box[1][1], (slab.box[0][2] + slab.box[1][2]) / 2]);
+  const topAt = () => page.evaluate((p) => window.viewer.project(p), [(slab.box[0][0] + slab.box[1][0]) / 2, slab.box[1][1], (slab.box[0][2] + slab.box[1][2]) / 2]);
+  let top = await topAt();
   await page.mouse.click(top[0], top[1]);
   assert.deepEqual((await state(page)).selection, [100247], 'the roof over it');
   await page.keyboard.press('h');
@@ -701,6 +726,7 @@ test('+ Sketch: a rectangle past the face is a zone as drawn; reaching past the 
   assert.equal((await zones(page)).zones.length, 0);
 
   // again, Everything it crosses: the rectangle's zone divides all it crosses, the rest of the top only the slab
+  top = await topAt();   // Zones docked beside the view since
   await page.mouse.click(top[0], top[1]);
   k = await sketchOn(page, 100221);
   await page.click('#z-form [data-tool="rect"]');
@@ -722,11 +748,13 @@ test('+ Sketch: a rectangle past the face is a zone as drawn; reaching past the 
   assert.equal(ps.filter((p) => p.of === key(100148) && p.zone && p.zone !== zs[0].id).length, 0, 'not by the rest of the top');
 
   // a rectangle that misses the selected slab: asked; everything it crosses
+  // (its corners well clear of the corners of Zone 3's Parts, which a click within 12 px takes)
+  top = await topAt();
   await page.mouse.click(top[0], top[1]);
   k = await sketchOn(page, 100221);
   await page.click('#z-form [data-tool="rect"]');
-  await draw(page, Q(4, 2));
-  await draw(page, Q(6, 4));
+  await draw(page, Q(3, 1.5));
+  await draw(page, Q(5, 3.5));
   k = await sketch(page);
   assert.deepEqual(k.pieces.map((a) => +a.toFixed(4)), [4], 'the shape only: the top, all of it left, is none');
   assert.equal(await page.textContent('#z-sketch-n'), '1 piece: it becomes a zone.');
@@ -886,14 +914,16 @@ test('a sketch divides the selected elements straight through, square to the fac
   assert.ok(drawn.find((e) => e.id === upper.id).box[0][1] > upper.box[0][1] + 1, 'exploded');
   await frame(page, drawn.filter((e) => e.id === upper.id));
 
-  // the Hide / Isolate / Cut bar is out of the way while sketching, back when the sketch is dropped
+  // the clicked point's dot is out of the way while sketching, back when the sketch is dropped
+  // (the dot of the element picked last, the lower slab: out of this view, so its hidden flag)
+  const dotOff = () => page.$eval('#pick-dot', (d) => d.hidden);
   await page.click('#tb-zones');
-  assert.equal(await page.isVisible('#pick'), true);
+  assert.equal(await dotOff(), false);
   await page.click('#z-sketch');
-  assert.equal(await page.isVisible('#pick'), false, 'hidden while sketching');
+  assert.equal(await dotOff(), true, 'hidden while sketching');
   await page.keyboard.press('Escape');
   assert.equal(await sketch(page), null);
-  assert.equal(await page.isVisible('#pick'), true, 'back');
+  assert.equal(await dotOff(), false, 'back');
 
   const k = await sketchOn(page, upper.id);
   assert.equal(k.element, upper.key);
@@ -1386,8 +1416,10 @@ test('+ Sketch: labels on the face after Finish, each Zone\'s name and area (or 
   await page.check('#z-labels');
   await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => l.shown));
   // Show Original: none; Show Parts: back
+  await openZones(page);
   await page.click('#z-show [data-show="original"]');
   await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => !l.shown));
+  await openZones(page);
   await page.click('#z-show [data-show="parts"]');
   await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => l.shown));
   // the filter's rest drawn as Ghosts, the slabs among them: no labels on Ghosts
@@ -1408,7 +1440,7 @@ test('+ Sketch: labels on the face after Finish, each Zone\'s name and area (or 
   L = await labels();
   const [cx, cy] = await page.evaluate((p) => window.viewer.project(p), L[0].drawn);
   await page.mouse.click(cx, cy);
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
   assert.equal((await page.evaluate(() => window.viewer.parts())).find((p) => p.key === L[0].on[0]).look, 'hidden', 'the Part at the label hidden');
   await page.waitForFunction((id) => window.viewer.zoneLabels().find((l) => l.id === id).shown === false, L[0].id);
   assert.equal((await labels()).find((l) => l.id === L[1].id).shown, true);
@@ -1416,6 +1448,7 @@ test('+ Sketch: labels on the face after Finish, each Zone\'s name and area (or 
   await page.keyboard.press('Control+z');
   await page.waitForFunction(() => window.viewer.zoneLabels().every((l) => l.shown));
   // renamed: the label follows; Ctrl+Z back, then the Zones gone with their labels
+  await openZones(page);
   const li = page.locator(`#z-list li[data-id="${L[0].id}"] .z-name`);
   await li.fill('North strip');
   await li.press('Enter');
@@ -1456,7 +1489,7 @@ test('+ Sketch, Edit sketch after Finish: its lines on the face again, one moved
   const north = (await page.evaluate(() => window.viewer.zoneLabels())).find((l) => l.id === 'z2');
   const [nx, ny] = await page.evaluate((p) => window.viewer.project(p), north.drawn);
   await page.mouse.click(nx, ny);
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
   const hiddenKey = north.on[0];
   const lookOf = async (key) => (await page.evaluate(() => window.viewer.parts())).find((p) => p.key === key)?.look;
   assert.equal(await lookOf(hiddenKey), 'hidden');

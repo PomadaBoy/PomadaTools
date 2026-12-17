@@ -323,18 +323,19 @@ async function selectById(page, id) {
   await page.click('#f-clear');
 }
 
-test('Hide and Isolate from the bar at the clicked element, with Undo and Show all', async () => {
+test('Hide and Isolate from Properties for the clicked element, with Undo and Show all', async () => {
   const { page, errors } = await open();
   const d = await clickModel(page);
-  assert.ok(await page.isVisible('#pick'), 'the bar shows at the clicked element');
+  assert.ok(await page.isVisible('#panel .pactions'), 'Hide, Isolate and Cut in Properties');
+  assert.ok(await page.isHidden('#pick'), 'no floating bar');
   assert.ok(await page.isVisible('#pick-dot'));
   const all = stats.elements;
 
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
   let s = await state(page);
   assert.equal(s.hidden, 1);
   assert.equal(s.selected, null, 'a hidden element is no longer selected');
-  assert.ok(await page.isHidden('#pick'));
+  assert.ok(await page.isHidden('#panel .pactions'));
   assert.equal(await shownCount(page), all - 1);
   assert.equal((await els(page)).find((e) => e.id === d.id).shown, false);
   assert.equal(await page.textContent('#vis-text'), 'Hidden: 1 element');
@@ -345,7 +346,7 @@ test('Hide and Isolate from the bar at the clicked element, with Undo and Show a
 
   // Isolate ▼ Same category: only that category; the selection stays
   await clickModel(page);
-  await page.click('#pick .pk-more[data-act="isolate"]');
+  await page.click('#panel .pk-more[data-act="isolate"]');
   assert.ok(await page.isVisible('#pk-menu'));
   const n = stats.perCategory[d.category];
   assert.equal(await page.textContent('#pk-menu [data-scope="category"] .n'), String(n));
@@ -363,7 +364,7 @@ test('Hide and Isolate from the bar at the clicked element, with Undo and Show a
   assert.equal(await page.textContent('#vis-text'), `Isolated: ${n} elements`);
 
   // Hide ▼ Same type, inside the isolated category
-  await page.click('#pick .pk-more[data-act="hide"]');
+  await page.click('#panel .pk-more[data-act="hide"]');
   await page.click('#pk-menu [data-scope="type"]');
   assert.equal(await shownCount(page), n - sameType);
   assert.match(await page.textContent('#vis-text'), new RegExp(`^Isolated: ${n} elements · Hidden: ${sameType} elements$`));
@@ -707,6 +708,7 @@ test('Colour by: pick your own colours; remembered, kept in views, Reset colours
   await page.evaluate(() => { HTMLInputElement.prototype.showPicker = () => {}; });
   /** Colour legend row i through the picker's Custom tab. */
   const setColour = async (i, hex) => {
+    if (await page.isHidden('#colour')) await page.click('#tb-colour');   // one panel at a time in the dock
     await page.click(`#c-legend button[data-colour="${i}"]`);
     await page.click('#cp-t-own');
     await page.locator('#cp-input').fill(hex);
@@ -741,9 +743,9 @@ test('Colour by: pick your own colours; remembered, kept in views, Reset colours
   await page.fill('#v-name', 'Magenta');
   await page.press('#v-name', 'Enter');
   assert.deepEqual((await page.evaluate(() => window.viewer.capture())).colour.colours, { [first.label]: '#ff00ff' });
-  // (on a wide screen both cards stay open)
   await setColour(0, '#00ff00');
   await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#00ff00')));
+  await page.click('#tb-views');   // one panel at a time: Colour took its place
   await page.click('#v-list [data-a="go"]');
   await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#ff00ff')));
   assert.deepEqual(await drawn(first.label), ['#ff00ff']);
@@ -781,7 +783,7 @@ test('Cut: Add cut on the clicked face, move it, Flip and Remove; clicks skip wh
   const wall = (await state(page)).selected;
   assert.ok(wall, 'clicked an element');
   const el = (await els(page)).find((e) => e.id === wall);
-  await page.click('#pk-cut');
+  await page.click('#panel .pk-main[data-act="cut"]');
   let c = await cutState(page);
   assert.equal(c.planes.length, 1);
   assert.ok(await page.isVisible('#cuts'));
@@ -806,7 +808,7 @@ test('Cut: Add cut on the clicked face, move it, Flip and Remove; clicks skip wh
   await page.keyboard.press('Escape');
   await page.mouse.click(...(await page.evaluate((p) => window.viewer.project(p), onFace(0.08))));
   assert.equal((await state(page)).selected, wall);
-  await page.click('#pk-cut');
+  await page.click('#panel .pk-main[data-act="cut"]');
   const mid = await page.evaluate((p) => window.viewer.project(p), onFace(0.92));
   const [h] = await page.evaluate(() => window.viewer.handles());
   assert.ok(Math.hypot(mid[0] - h.at[0], mid[1] - h.at[1]) > 30, 'checking away from the arrow');
@@ -842,7 +844,7 @@ test('Cut: dragging the arrow moves the plane and does not orbit', async () => {
   const { page } = await open();
   const box = await page.locator('#viewport canvas').boundingBox();
   await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.55);
-  await page.click('#pk-cut');
+  await page.click('#panel .pk-main[data-act="cut"]');
   const ref = (await els(page))[0].id;
   const before = await page.evaluate((id) => window.viewer.screenPoint(id), ref);
   const [h] = await page.evaluate(() => window.viewer.handles());
@@ -853,7 +855,8 @@ test('Cut: dragging the arrow moves the plane and does not orbit', async () => {
   await page.mouse.up();
   const c = await cutState(page);
   assert.ok(Math.abs(c.planes[0].offset) > 0.5, `moved ${c.planes[0].offset}`);
-  assert.deepEqual(await page.evaluate((id) => window.viewer.screenPoint(id), ref), before, 'the camera did not move');
+  const after = await page.evaluate((id) => window.viewer.screenPoint(id), ref);
+  assert.ok(Math.hypot(after[0] - before[0], after[1] - before[1]) < 1e-6, `the camera did not move: ${before} → ${after}`);
   await page.close();
 });
 
@@ -924,7 +927,7 @@ test('Cut: Box cut around an element; arrows resize the box; Remove all', async 
   const { page, errors } = await open();
   const column = (await els(page)).find((e) => e.category === 'Structural Columns');
   await selectById(page, column.id);
-  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#panel .pk-more[data-act="cut"]');
   assert.deepEqual(await page.$$eval('#pk-menu button', (b) => b.map((x) => x.textContent)), ['Add cut', 'Box cut']);
   await page.click('#pk-menu [data-scope="box"]');
   let c = await cutState(page);
@@ -961,7 +964,7 @@ test('Cut: a side of the section box dragged goes to a face square to it or a zo
   const { page, errors } = await open();
   const slab = (await els(page)).find((e) => e.id === 100221);
   await selectById(page, slab.id);
-  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#panel .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   await page.keyboard.press('Escape');   // nothing selected: the Hide / Isolate / Cut bar off the top arrow
   await page.waitForTimeout(100);
@@ -1058,7 +1061,7 @@ test('Cut: the section box turns with its angle field and its round arrow; the a
   const { page, errors } = await open();
   const column = (await els(page)).find((e) => e.category === 'Structural Columns');
   await selectById(page, column.id);
-  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#panel .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   const c0 = await cutState(page);
   const turnField = '#cut-list li[data-id="box"] input[type="number"]';
@@ -1121,7 +1124,7 @@ test('Cut: Box cut turns the box to fit a skewed beam or wall; a column and a ro
   // beam: 6 x 0.3 m turned 30° by its family instance; wall: 8 x 0.25 m turned 20° in its geometry
   for (const [id, angle, plan] of [[900101, 30, [6, 0.3]], [900102, 20, [8, 0.25]], [900103, 0, null], [900104, 0, null]]) {
     await selectById(page, id);
-    await page.click('#pick .pk-more[data-act="cut"]');
+    await page.click('#panel .pk-more[data-act="cut"]');
     await page.click('#pk-menu [data-scope="box"]');
     const c = await cutState(page);
     assert.ok(Math.abs(c.boxAngle - angle) < 1e-4, `${id}: turned ${c.boxAngle}°, expected ${angle}°`);
@@ -1181,12 +1184,12 @@ test('Transparent rest: the cube shows what the filter, Isolate and the colour l
 
   // Isolate by hand: the rest are ghosts that cannot be picked; Hide still hides
   const d = await clickModel(page);
-  await page.click('#pick .pk-more[data-act="isolate"]');
+  await page.click('#panel .pk-more[data-act="isolate"]');
   await page.click('#pk-menu [data-scope="category"]');
   const n = stats.perCategory[d.category];
   assert.deepEqual(await summary(), { shown: all, ghost: all - n });
   assert.equal(await page.textContent('#vis-text'), `Isolated: ${n} elements`);
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
   assert.deepEqual(await summary(), { shown: all - 1, ghost: all - n });
   assert.equal(await page.textContent('#vis-text'), `Isolated: ${n} elements · Hidden: 1 element`);
   // the cube off: the same as before it existed
@@ -1250,9 +1253,9 @@ async function viewState(page) {
 
 /** Sets up a bit of everything: measurements, colour, explode, a turned box, a filter with the cube, a hidden and a selected wall, quantities, a camera. */
 async function setUpEverything(page) {
+  await page.click('#tb-measure');   // docked beside the view: the view is narrower now
   const box = await page.locator('#viewport canvas').boundingBox();
   const at = [box.x + box.width * 0.42, box.y + box.height / 2];
-  await page.click('#tb-measure');
   await page.click('#m-mode [data-mode="point"]');
   await page.mouse.click(...at);
   await page.click('#m-mode [data-mode="laser"]');
@@ -1266,14 +1269,14 @@ async function setUpEverything(page) {
   await page.locator('#explode-amount').fill('40');
   const column = (await els(page)).find((e) => e.category === 'Structural Columns');
   await selectById(page, column.id);
-  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#panel .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   await page.fill('#cut-list li[data-id="box"] input[type="number"]', '15');
   await page.evaluate(() => document.activeElement.blur());
   await setRule(page, 'Category', 'eq', 'Walls');
   await page.click('#vis-ghost');
   await page.locator('#f-list button[data-i]').nth(0).click();
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
   await page.locator('#f-list button[data-i]').nth(1).click();
   await page.click('#tb-qto');
   await page.evaluate(() => window.viewer.fitBox([-12, 0, -9], [14, 9, 11]));
@@ -1430,7 +1433,7 @@ test('several selected: Ctrl+click adds, again or Shift+click takes out, a click
   assert.deepEqual(await selection(page), [a.id, b.id, c.id]);
   assert.equal((await state(page)).selected, c.id, 'the one picked last is current');
   assert.equal(await page.textContent('#panel .idrow code'), String(c.id), 'the inspect panel shows it');
-  assert.ok(await page.isVisible('#pick'));
+  assert.ok(await page.isVisible('#panel .pactions'));
   await clickAt(page, empty, 'Control');
   await clickAt(page, empty, 'Shift');
   assert.deepEqual(await selection(page), [a.id, b.id, c.id], 'Ctrl+click or Shift+click on nothing keeps them');
@@ -1483,7 +1486,7 @@ test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and
   const shownIds = async () => (await els(page)).filter((e) => e.shown).map((e) => e.id).sort();
 
   await pickThree();
-  await page.click('#pk-hide');
+  await page.click('#panel .pk-main[data-act="hide"]');
   let s = await state(page);
   assert.equal(s.hidden, 3);
   assert.deepEqual(s.selection, [], 'hidden: no longer selected');
@@ -1494,7 +1497,7 @@ test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and
 
   // ▼ Isolate: these elements, or what shares a category with any of them
   await pickThree();
-  await page.click('#pick .pk-more[data-act="isolate"]');
+  await page.click('#panel .pk-more[data-act="isolate"]');
   assert.match(await page.textContent('#pk-menu [data-scope="element"]'), /^These elements3$/);
   assert.equal(await page.locator('#pk-menu [data-scope="file"]').count(), 0, 'one file: no Same file');
   const cats = new Set(three.map((id) => byId(id).category));
@@ -1506,7 +1509,7 @@ test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and
   assert.deepEqual(s.selection, three, 'isolated: still selected');
   await page.click('#vis-all');
   // Isolate on the bar, then HH and HI
-  await page.click('#pk-isolate');
+  await page.click('#panel .pk-main[data-act="isolate"]');
   assert.deepEqual(await shownIds(), [...three].sort());
   await page.keyboard.press('h'); await page.keyboard.press('r');
   await page.keyboard.press('h'); await page.keyboard.press('i');
@@ -1537,7 +1540,7 @@ test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and
   }
   const dist = (cam) => Math.hypot(...cam.position.map((v, k) => v - cam.target[k]));
   const near = dist(await page.evaluate(() => window.viewer.camera()));
-  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#panel .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   // every corner of both columns (square to the axes: their box corners are corners of the
   // columns) is in the box, in its own frame: turned back about the vertical by its angle
@@ -1893,10 +1896,8 @@ test('panels do not overlap the inspect panel (desktop and phone)', async () => 
     assert.ok(!overlap(colourBox, panelBox), `${viewport.width}px: colour overlaps the inspect panel`);
     assert.ok(!overlap(side, panelBox), `${viewport.width}px: tools overlap the inspect panel`);
     if (viewport.width > 640) {
-      const bar = await page.locator('#pick').boundingBox();
-      assert.ok(bar, `${viewport.width}px: the Hide / Isolate bar shows`);
-      assert.ok(!overlap(bar, panelBox), `${viewport.width}px: the Hide / Isolate bar overlaps the inspect panel`);
-      assert.ok(bar.x >= 0 && bar.y >= 0 && bar.x + bar.width <= viewport.width && bar.y + bar.height <= viewport.height);
+      assert.ok(await page.isVisible('#panel .pactions'), `${viewport.width}px: Hide / Isolate in Properties`);
+      assert.ok(await page.isHidden('#pick'), `${viewport.width}px: no floating bar`);
     } else {
       assert.deepEqual(await page.$$eval('#side section', (s) => s.filter((x) => !x.hidden).map((x) => x.id)), ['filter'],
         'phones: one tool panel at a time');
@@ -2144,15 +2145,17 @@ test('Quantities: the table fits beside the inspect panel and under the tools; r
     if (viewport.width > 640) {
       assert.equal((await page.$eval('#q-bar', (b) => b.hidden)), false, 'grouping and columns shown');
       await page.click('#tb-filter');
+      box = await qbox();   // the panel docked: the table starts beside it
       assert.ok(!overlap(await page.locator('#filter').boundingBox(), box), `${viewport.width}px: the filter overlaps the table`);
       // inspect an element (picked from the table: the middle of the view is under the filter at 800 px)
       await page.check('#q-itemize');
+      // short beside the panel: grouping and columns scroll, the rows keep room, all inside the table's card
+      const [qb, qw, qc] = [await page.locator('#q-bar').boundingBox(), await page.locator('.q-wrap').boundingBox(), await qbox()];
+      assert.ok(qw.height >= 70 && qb.height >= 60 && qw.y + qw.height <= qc.y + qc.height + 1, `${viewport.width}px: rows ${qw.height} px, grouping and columns ${qb.height} px`);
       await page.locator('#q-table tbody tr.q-item').first().click();
       await page.waitForSelector('#panel:not([hidden])');
       box = await qbox();
       assert.ok(!overlap(await page.locator('#panel').boundingBox(), box), `${viewport.width}px: the table overlaps the inspect panel`);
-      const bar = await page.locator('#pick').boundingBox();
-      assert.ok(!overlap(bar, box), `${viewport.width}px: the Hide / Isolate bar overlaps the table`);
       // drag the top edge up: taller, and remembered
       const h0 = box.height;
       const grip = await page.locator('#q-grip').boundingBox();
@@ -2185,9 +2188,11 @@ test('phone layout has no horizontal scroll', async () => {
 
 test('toolbar buttons have icons; phones show the icons only, on one row', async () => {
   const { page, errors } = await open();
-  const tools = page.locator('#tools .tool');
+  const tools = page.locator('.tool');   // the rail's seven and the top bar's three
   const n = await tools.count();
   assert.equal(n, 10);
+  assert.equal(await page.locator('#tools .tool').count(), 7);
+  assert.equal(await page.locator('#head .tool').count(), 3);
   for (let i = 0; i < n; i++) assert.equal(await tools.nth(i).locator('svg').count(), 1, `tool ${i} has an icon`);
   assert.ok(await page.isVisible('#tb-filter .tl'), 'wide screens: labels shown');
   for (const id of ['#fit', '#settings-toggle', '#vis-undo', '#vis-all', '#q-xlsx', '#q-csv']) assert.equal(await page.locator(`${id} svg`).count(), 1, `${id} has an icon`);
@@ -2220,19 +2225,19 @@ test('toolbar buttons have icons; phones show the icons only, on one row', async
   await narrow.close();
 });
 
-test('model information folds away to the title, remembered; folded at first on phones', async () => {
+test('model information folds away to the title, remembered; folded at first; on PCs it drops down, moving nothing', async () => {
   const { page, errors } = await open();
-  assert.ok(await page.isVisible('#doc-meta'));
+  assert.ok(await page.isHidden('#doc-meta'), 'folded at first');
   const top0 = (await page.locator('#tools').boundingBox()).y;
   await page.click('#head-toggle');
-  assert.ok(await page.isHidden('#doc-meta'));
-  assert.equal(await page.getAttribute('#head-toggle', 'aria-expanded'), 'false');
-  await page.waitForFunction((y) => document.querySelector('#tools').getBoundingClientRect().y < y - 20, top0);
+  assert.ok(await page.isVisible('#doc-meta'));
+  assert.equal(await page.getAttribute('#head-toggle', 'aria-expanded'), 'true');
+  assert.equal((await page.locator('#tools').boundingBox()).y, top0, 'a drop-down: the rail stays where it is');
   await page.reload();
   assert.equal(await page.evaluate(() => window.viewer.ready), true);
-  assert.ok(await page.isHidden('#doc-meta'), 'remembered');
+  assert.ok(await page.isVisible('#doc-meta'), 'remembered');
   await page.click('#head-toggle');
-  assert.ok(await page.isVisible('#doc-meta'));
+  assert.ok(await page.isHidden('#doc-meta'));
   assert.deepEqual(errors(), []);
   await page.close();
 
@@ -2528,6 +2533,7 @@ test('batches: the drawn model follows selection, hide, show all and ghost', asy
   assert.ok(st.calls <= 6, `a few draw calls: ${st.calls}`);
   const meshCount = await page.evaluate(() => window.viewer.elements().reduce((n, e) => n + e.colours.length, 0));
   assert.equal(st.batches.instances, meshCount, 'every mesh is in a batch');
+  await page.click('#tb-filter');   // docked beside the view first: the spot stays put from here on
   // a few pixels in the middle of a wall facing the view
   const wall = (await els(page)).find((e) => e.category === 'Walls' && e.id === 843064);
   const [x, y] = await page.evaluate((id) => window.viewer.screenPoint(id), wall.id);
@@ -2545,7 +2551,6 @@ test('batches: the drawn model follows selection, hide, show all and ghost', asy
   await page.click('#vis-all');
   assert.ok((await spot()).equals(plain), 'shown again, as before');
   // ghost: everything but the roofs faint
-  await page.click('#tb-filter');
   await page.click('#f-mode button[data-mode="ghost"]');
   await page.fill('#f-search', 'Roofs');
   await page.waitForTimeout(400);
@@ -2633,12 +2638,13 @@ test('lighter versions are only drawn: clicks and measurements are the same with
     const along = (t) => [x0 + (x1 - x0) * t, (y0 + y1) / 2, (z0 + z1) / 2];
     await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [along(0.49).map((v) => v - 0.05), along(0.51).map((v) => v + 0.05)]);
     await page.waitForTimeout(300);
-    const p = await page.evaluate((v) => window.viewer.project(v), along(0.495));
-    const q = await page.evaluate((v) => window.viewer.project(v), along(0.505));
+    let p = await page.evaluate((v) => window.viewer.project(v), along(0.495));
+    let q = await page.evaluate((v) => window.viewer.project(v), along(0.505));
     await page.mouse.click(...p);
     const hit = await page.evaluate(() => window.viewer.state().selected);
     await page.keyboard.press('Escape');
-    await page.click('#tb-measure');
+    await page.click('#tb-measure');   // docked beside the view, still fitted to the same box
+    [p, q] = await Promise.all([along(0.495), along(0.505)].map((v) => page.evaluate((w) => window.viewer.project(w), v)));
     await page.mouse.click(...p);
     await page.mouse.move(q[0], q[1] + 1);
     await page.mouse.move(...q);
@@ -2668,9 +2674,9 @@ test('precision: a box 20 km away measures 1234.5 mm and 16 mm exactly', async (
   await page.waitForSelector('#status', { state: 'hidden' });
   const far = (await els(page)).find((e) => e.id === 900002);
   const [lo, hi] = far.box;
+  await page.click('#props-empty [data-a="props-off"]');   // a wider view, for the close-up on 16 mm
   await page.click('#tb-measure');
-  // frame the box with room on its left, where the measure panel is
-  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [[lo[0] - 1.6, lo[1], lo[2]], hi]);
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [[lo[0] - 0.2, lo[1], lo[2]], hi]);
   await page.waitForTimeout(300);
   // corners of a face, each clicked a few pixels towards the face's centre (then snapped)
   const measure = async (p, q, centre) => {

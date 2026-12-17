@@ -88,11 +88,14 @@ scene.add(sun);
 // drawn after the model and never cut: the grid, cut frames and handles, measurements
 const overlay = new THREE.Scene();
 const noPlanes = [];
-const marks = $('#marks');
+const marks = $('#marks');   // the labels' layer, over the 3D view: positions in it are from the view's corner
+const marksX = (ev) => ev.clientX - marks.getBoundingClientRect().left;
+const marksY = (ev) => ev.clientY - marks.getBoundingClientRect().top;
 let measure = null;      // set up after loading (needs the model's Revit offset)
 const axes = new Axes(overlay, marks);   // IFC 4.3 alignment axes, with stations
 const cuts = new Cuts(overlay, () => renderCuts());
 
+let fitted = null;   // the whole model, when the camera was last fitted to it (loading, Fit model) and not moved since
 function resize() {
   const w = viewport.clientWidth, h = viewport.clientHeight;
   renderer.setSize(w, h, false);
@@ -100,7 +103,15 @@ function resize() {
   camera.updateProjectionMatrix();
   measure?.setSize(w, h);
   axes.setSize(w, h);
+  if (fitted && w && h) fit(fitted, !!flight, true);   // a panel docked beside the view: the model stays in it
   invalidate(2);
+}
+let syncDock = () => {};   // setupDock's: the dock's class as the panels are now (its observer runs later)
+/** The camera at the view's size now: a panel may have docked beside it since the last resize was seen. */
+function syncSize() {
+  syncDock();
+  const w = viewport.clientWidth, h = viewport.clientHeight;
+  if (w && h && Math.abs(camera.aspect - w / h) > 1e-9) resize();
 }
 new ResizeObserver(resize).observe(viewport);
 
@@ -114,13 +125,13 @@ trackHeight($('#head'), '--head-h');
 trackHeight($('#hint'), '--hint-h');
 placeIcons();
 
-// the model information folds away to the title; remembered, folded by default on phones
-const HEAD_KEY = 'rte-head';
+// the model information folds away to the title (on PCs a drop-down under it); remembered, folded at first
+const HEAD_KEY = 'rte-head-info';
 function setupHead() {
   const head = $('#head'), more = $('#head-more'), toggle = $('#head-toggle');
   let open = null;
   try { const v = localStorage.getItem(HEAD_KEY); if (v) open = v === 'open'; } catch { /* storage blocked */ }
-  if (open == null) open = !matchMedia('(max-width: 640px)').matches;
+  if (open == null) open = false;
   const set = (o, save) => {
     toggle.setAttribute('aria-expanded', String(o));
     more.hidden = !o;
@@ -668,7 +679,10 @@ function boundsOf(obj) {
 }
 
 let flight = null;
-function fit(obj, animate = true) {
+function fit(obj, animate = true, keepDir = false) {
+  fitted = null;
+  syncSize();
+  fitted = obj === model ? model : null;   // zoomed to a part of it: that keeps its size on the screen
   const box = boundsOf(obj);
   const sphere = box.getBoundingSphere(new THREE.Sphere());
   const r = Math.max(sphere.radius, 0.5);
@@ -677,7 +691,7 @@ function fit(obj, animate = true) {
   const halfH = Math.atan(Math.tan(halfV) * camera.aspect);
   const dist = r / Math.sin(Math.min(halfV, halfH));
   const dir = camera.position.clone().sub(controls.target);
-  if (!animate || dir.lengthSq() < 1e-6) dir.set(-0.9, 0.75, 1.1);
+  if ((!animate && !keepDir) || dir.lengthSq() < 1e-6) dir.set(-0.9, 0.75, 1.1);
   dir.normalize();
   camera.near = Math.max(dist / 1000, 0.05);
   camera.far = dist * 50;
@@ -695,6 +709,7 @@ function fit(obj, animate = true) {
 
 /** Puts the camera at `toPos` looking at `toTgt`; animate: flies there. */
 function flyTo(toPos, toTgt, animate = true) {
+  fitted = null;
   if (!animate || reducedMotion()) {
     flight = null;
     camera.position.copy(toPos);
@@ -924,7 +939,7 @@ function findPivot() {
   orbit.pivot = selection.size ? selectionBox().getCenter(new THREE.Vector3()) : null;
   if (orbit.pivot && !Number.isFinite(orbit.pivot.x)) orbit.pivot = null;
 }
-controls.addEventListener('start', () => { findPivot(); orbit.user = true; orbit.ended = false; });
+controls.addEventListener('start', () => { fitted = null; findPivot(); orbit.user = true; orbit.ended = false; });
 controls.addEventListener('end', () => { orbit.ended = true; });
 {
   const update = controls.update.bind(controls);
@@ -1060,7 +1075,7 @@ function cutTipAt(ev) {
   if (!b) return;
   const by = (b.v - b.v0) * (b.side === 'max' ? 1 : -1);
   cutTip.textContent = `${by >= 0 ? '+' : '−'}${U.len(Math.abs(by))}${boxSnapped ? ` · to ${boxSnapped.what}` : ''}`;
-  cutTip.style.transform = `translate(${Math.round(ev.clientX + 16)}px, ${Math.round(ev.clientY + 18)}px)`;
+  cutTip.style.transform = `translate(${Math.round(marksX(ev) + 16)}px, ${Math.round(marksY(ev) + 18)}px)`;
 }
 
 /** An arrow clicked: a field by it for how far to move its side out (less than 0: in); Enter moves it, Esc or a click elsewhere closes it. */
@@ -1177,7 +1192,20 @@ window.addEventListener('keydown', (ev) => {
 const panel = $('#panel');
 const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 
-// phones: Hide / Isolate in the inspect sheet (the floating bar has no room there)
+// Properties folded away (wide screens): the view takes its room; a tab on the right edge brings it back; kept in this browser
+const PROPS_KEY = 'rte-props';
+const PROPS_FOLD = '<button class="icon p-fold" type="button" data-a="props-off" title="Fold Properties away: more room for the view" aria-label="Fold Properties away">»</button>';
+function setPropsOff(off, save = true) {
+  document.body.classList.toggle('props-off', off);
+  if (save) try { localStorage.setItem(PROPS_KEY, off ? 'off' : 'on'); } catch { /* storage blocked */ }
+}
+try { setPropsOff(localStorage.getItem(PROPS_KEY) === 'off', false); } catch { /* storage blocked */ }
+document.addEventListener('click', (ev) => {
+  if (ev.target.closest('[data-a="props-off"]')) setPropsOff(true);
+  else if (ev.target.closest('#props-tab')) setPropsOff(false);
+});
+
+// Hide, Isolate and Cut in Properties, on every screen
 const SHEET_ACTIONS = '<div class="pactions">' + ['hide', 'isolate', 'cut'].map((a) => {
   const label = { hide: 'Hide', isolate: 'Isolate', cut: 'Cut' }[a];
   return `<div class="split"><button class="pk-main" type="button" data-act="${a}">${ICONS[a]}${label}</button>` +
@@ -1284,7 +1312,7 @@ function showPanel(obj) {
     <header class="p-head">
       <div class="p-grip" aria-hidden="true"></div>
       <span class="chip">${esc(d.category)}${item?.part ? ' · Part' : ''}</span>
-      <button class="icon p-close" id="close" type="button" title="Close (Esc)" aria-label="Close">×</button>
+      ${PROPS_FOLD}<button class="icon p-close" id="close" type="button" title="Close (Esc)" aria-label="Close">×</button>
     </header>
     <div class="p-body">
     ${several}
@@ -2383,13 +2411,13 @@ function hidePick() {
 
 /** Where the bar and dot may go: the window, less the inspect panel (right side, or bottom on phones). */
 function freeArea() {
-  const W = viewport.clientWidth, H = viewport.clientHeight, g = 8;
+  const W = viewport.clientWidth, H = viewport.clientHeight, g = 8, v = viewport.getBoundingClientRect();
   const a = { l: g, t: g, r: W - g, b: H - g };
   if (!panel.hidden) {
     const p = panel.getBoundingClientRect();
-    if (p.left > W * 0.3) a.r = p.left - g; else a.b = p.top - g;
+    if (p.left - v.left > W * 0.3) a.r = Math.min(a.r, p.left - v.left - g); else a.b = Math.min(a.b, p.top - v.top - g);
   }
-  if (!qtoEl.hidden) a.b = Math.min(a.b, qtoEl.getBoundingClientRect().top - g);
+  if (!qtoEl.hidden) a.b = Math.min(a.b, qtoEl.getBoundingClientRect().top - v.top - g);
   return a;
 }
 
@@ -2404,14 +2432,15 @@ function placePick() {
   const front = pickNdc.z < 1;
   const inside = front && x >= a.l && x <= a.r && y >= a.t && y <= a.b;
   pickDot.style.visibility = inside ? '' : 'hidden';
-  if (inside) pickDot.style.transform = `translate(${x}px, ${y}px)`;
+  const v = viewport.getBoundingClientRect();   // the dot and the bar are on the page; x, y from the view's corner
+  if (inside) pickDot.style.transform = `translate(${x + v.left}px, ${y + v.top}px)`;
   if (!front || !pickSize.w) return;   // behind the camera, or the bar is not shown (phones)
   const { w, h } = pickSize;
   const px = Math.max(a.l, Math.min(x - w / 2, a.r - w));
   let py = y - h - 18;
   if (py < a.t) py = y + 18;
   py = Math.max(a.t, Math.min(py, a.b - h));
-  pickBar.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px)`;
+  pickBar.style.transform = `translate(${Math.round(px + v.left)}px, ${Math.round(py + v.top)}px)`;
 }
 
 /** The menu of a ▼ button: the Selection, or what shares a type, family, category, level or file with it. */
@@ -2441,6 +2470,27 @@ function openPickMenu(action, opener) {
   pickMenu.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
   pickMenu.querySelector('button')?.focus();
 }
+/** The right-click menu at (x, y): Zoom to, Hide and Isolate by what the Selection shares, Cut; Show all while something is hidden. */
+function openContextMenu(x, y) {
+  const list = selection.all;
+  const scoped = (action) => SCOPES.filter((s) => !s.when || list.some(s.when)).map((s) =>
+    `<button type="button" role="menuitem" data-act="${action}" data-scope="${s.id}"><span>${esc(s.id === 'element' && list.length > 1 ? 'These elements' : s.label)}</span>` +
+    `<span class="n">${alike(list, s.id).length}</span></button>`).join('');
+  const hidden = elements.some((e) => look.handHidden(e));
+  pickMenu.innerHTML = (list.length
+    ? '<button type="button" role="menuitem" data-act="zoom" data-scope="zoom"><span>Zoom to</span></button>' +
+      `<p class="pk-h">Hide</p>${scoped('hide')}<p class="pk-h">Isolate</p>${scoped('isolate')}<p class="pk-h">Cut</p>` +
+      CUT_OPTIONS.map((o) => `<button type="button" role="menuitem" data-act="cut" data-scope="${o.id}" title="${esc(o.title)}"><span>${esc(o.label)}</span></button>`).join('')
+    : '') +
+    (hidden ? '<button type="button" role="menuitem" data-act="showall" data-scope="all"><span>Show all</span></button>' : '');
+  if (!pickMenu.innerHTML) return;
+  pickMenu.dataset.action = 'menu';
+  pickMenu.setAttribute('aria-label', 'Selection');
+  pickMenu.hidden = false;
+  const mw = pickMenu.offsetWidth, mh = pickMenu.offsetHeight;
+  pickMenu.style.transform = `translate(${Math.round(Math.max(8, Math.min(x, innerWidth - mw - 8)))}px, ${Math.round(Math.max(8, Math.min(y, innerHeight - mh - 8)))}px)`;
+  pickMenu.querySelector('button')?.focus();
+}
 function closePickMenu(refocus = false) {
   if (pickMenu.hidden) return;
   const opener = document.querySelector('.pk-more[aria-expanded="true"]');
@@ -2461,10 +2511,25 @@ function setupPick() {
   $('#pk-close').addEventListener('click', () => select(null));
   pickMenu.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-scope]');
-    if (!b || !selection.size) return;
-    const action = pickMenu.dataset.action;
+    const action = b?.dataset.act ?? pickMenu.dataset.action;   // the right-click menu's items say theirs
+    if (!b || (action !== 'showall' && !selection.size)) return;
     closePickMenu();
-    runScope(action, b.dataset.scope, selection.all);
+    if (action === 'zoom') fit(selectionBox());
+    else if (action === 'showall') showAll();
+    else runScope(action, b.dataset.scope, selection.all);
+  });
+  // a right-click on the model (not the end of a right-drag that panned): the element under it
+  // selected if it is not, and the menu at the pointer
+  let rightDown = null;
+  renderer.domElement.addEventListener('pointerdown', (ev) => { if (ev.button === 2) rightDown = [ev.clientX, ev.clientY]; });
+  renderer.domElement.addEventListener('contextmenu', (ev) => {
+    ev.preventDefault();
+    const moved = !rightDown || Math.hypot(ev.clientX - rightDown[0], ev.clientY - rightDown[1]) > 4;
+    rightDown = null;
+    if (moved || !model || !clickModes.is(selectMode)) return;
+    const hit = elementAt(ev);
+    if (hit && !selection.has(byObject.get(hit.obj))) select(hit.obj, hit.point, hit.normal);
+    openContextMenu(ev.clientX, ev.clientY);
   });
   pickMenu.addEventListener('keydown', (ev) => {
     if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
@@ -2669,13 +2734,49 @@ function setPanel(button, section, open) {
   if (was !== open) PANEL_HOOKS[section.id]?.(open);
 }
 function togglePanel(button, section, open = section.hidden) {
-  // phones have room for one tool panel at a time
-  if (open && matchMedia('(max-width: 640px)').matches) {
-    for (const b of document.querySelectorAll('#tools .tool[aria-controls]')) {
-      if (b !== button) setPanel(b, document.getElementById(b.getAttribute('aria-controls')), false);
+  // one tool panel at a time in the dock (Quantities, along the bottom, apart); phones: one of any
+  if (open) {
+    const phone = matchMedia('(max-width: 640px)').matches;
+    for (const b of document.querySelectorAll('.tool[aria-controls]')) {
+      if (b === button) continue;
+      const other = document.getElementById(b.getAttribute('aria-controls'));
+      if (other && (phone || (other.parentElement === section.parentElement && other !== qtoEl))) setPanel(b, other, false);
     }
   }
   setPanel(button, section, open);
+}
+
+// the dock: open while a card shows in it (the 3D view makes room); its width dragged at its edge, kept in this browser
+const DOCK_KEY = 'rte-dock-w';
+function setupDock() {
+  const side = $('#side'), grip = $('#dock-grip');
+  const docked = () => document.body.classList.toggle('docked', !!side.querySelector(':scope > .card:not(#tools):not([hidden])'));
+  new MutationObserver(docked).observe(side, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
+  syncDock = docked;   // a fit in the same step as a panel opening (Box cut) measures the view as it will be
+  docked();
+  const set = (w, save) => {
+    const px = Math.round(Math.max(260, Math.min(w, Math.max(260, innerWidth * 0.5))));
+    document.body.style.setProperty('--dock-w', `${px}px`);
+    if (save) try { localStorage.setItem(DOCK_KEY, String(px)); } catch { /* storage blocked */ }
+  };
+  try { const v = Number(localStorage.getItem(DOCK_KEY)); if (v > 0) set(v, false); } catch { /* storage blocked */ }
+  let from = null;
+  grip.addEventListener('pointerdown', (ev) => {
+    if (ev.button !== 0) return;
+    from = { x: ev.clientX, w: side.offsetWidth };
+    grip.setPointerCapture(ev.pointerId);
+    grip.classList.add('dragging');
+    ev.preventDefault();
+  });
+  grip.addEventListener('pointermove', (ev) => { if (from) set(from.w + ev.clientX - from.x, false); });
+  const end = () => {
+    if (!from) return;
+    from = null;
+    grip.classList.remove('dragging');
+    set(side.offsetWidth, true);
+  };
+  grip.addEventListener('pointerup', end);
+  grip.addEventListener('pointercancel', end);
 }
 
 // ---------- cuts ----------
@@ -4040,7 +4141,7 @@ function showZonePanel(id) {
     <header class="p-head">
       <div class="p-grip" aria-hidden="true"></div>
       <span class="chip">Zone</span>
-      <button class="icon p-close" id="close" type="button" title="Close (Esc)" aria-label="Close">×</button>
+      ${PROPS_FOLD}<button class="icon p-close" id="close" type="button" title="Close (Esc)" aria-label="Close">×</button>
     </header>
     <div class="p-body">
     <h2>${esc(z.name)}</h2>
@@ -4390,7 +4491,7 @@ function placeZoneLabels() {
     }
     l.el.hidden = !show;
     if (show) {
-      const sx = r.left + ((zoneLabelNdc.x + 1) / 2) * r.width, sy = r.top + ((1 - zoneLabelNdc.y) / 2) * r.height;
+      const sx = ((zoneLabelNdc.x + 1) / 2) * r.width, sy = ((1 - zoneLabelNdc.y) / 2) * r.height;   // in #marks, over the view
       l.el.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -50%)`;
     }
   }
@@ -4711,8 +4812,8 @@ function placeSketchDim() {
   sketchDimLabel.hidden = !dim;
   if (!dim) return;
   sketchDimLabel.textContent = dim.text;
-  const r = renderer.domElement.getBoundingClientRect(), [x, y] = sketchScreen(dim.at);
-  sketchDimLabel.style.transform = `translate(${Math.round(r.left + x)}px, ${Math.round(r.top + y)}px) translate(-50%, -50%)`;
+  const [x, y] = sketchScreen(dim.at);   // in #marks, over the view
+  sketchDimLabel.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px) translate(-50%, -50%)`;
 }
 
 // Modify: a line or a point of the sketch dragged, grabbed before OrbitControls sees the pointer
@@ -5085,7 +5186,7 @@ function drawSketchAim(p, ev = null) {
   }
   sketchTip.hidden = !text;
   sketchTip.textContent = text;
-  if (text && ev) sketchTip.style.transform = `translate(${Math.round(ev.clientX + 16)}px, ${Math.round(ev.clientY + 18)}px)`;
+  if (text && ev) sketchTip.style.transform = `translate(${Math.round(marksX(ev) + 16)}px, ${Math.round(marksY(ev) + 18)}px)`;
   if (!p || !f?.face) { invalidate(); return; }
   const pl = f.face.plane, from = f.at.at(-1);
   let pts = null, dashed = false;
@@ -6603,7 +6704,7 @@ function setupTools() {
   setupMeasure();
   setupQto();
   setupZones();
-  for (const b of document.querySelectorAll('#tools .tool[aria-controls]')) {
+  for (const b of document.querySelectorAll('.tool[aria-controls]')) {   // the rail's and the top bar's (Quantities)
     const section = document.getElementById(b.getAttribute('aria-controls'));
     b.addEventListener('click', () => togglePanel(b, section));
   }
@@ -6611,6 +6712,7 @@ function setupTools() {
   $('#c-close').addEventListener('click', () => togglePanel($('#tb-colour'), $('#colour'), false));
   $('#m-close').addEventListener('click', () => togglePanel($('#tb-measure'), $('#measure'), false));
   $('#tb-download').addEventListener('click', downloadGlb);
+  setupDock();
   $('#side').hidden = false;
 }
 
@@ -6724,6 +6826,7 @@ window.viewer = {
     const it = axes.items[i], k = Math.max(1, it.along.findIndex((x) => x >= s));
     const t = (s - it.along[k - 1]) / (it.along[k] - it.along[k - 1] || 1);
     const v = new THREE.Vector3(...[0, 1, 2].map((j) => it.points[3 * (k - 1) + j] + (it.points[3 * k + j] - it.points[3 * (k - 1) + j]) * t));
+    syncSize();
     v.applyMatrix4(it.group.matrixWorld).project(camera);
     const r = renderer.domElement.getBoundingClientRect();
     return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
@@ -6767,6 +6870,7 @@ window.viewer = {
   } : null),
   /** Screen position (client px) of a point [x, y] on the sketch's plane, where it is drawn now. */
   sketchAt(q) {
+    syncSize();
     const r = renderer.domElement.getBoundingClientRect(), [x, y] = sketchScreen(q);
     return [r.left + x, r.top + y];
   },
@@ -6888,6 +6992,7 @@ window.viewer = {
   fitBox(min, max) { fit(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), false); },
   /** Screen position (client px) of a point in viewer space, and the Revit coordinates of it. */
   project(p) {
+    syncSize();
     const v = new THREE.Vector3(...p).project(camera);
     const r = renderer.domElement.getBoundingClientRect();
     return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
@@ -6895,6 +7000,7 @@ window.viewer = {
   toRevit: (p) => frames.own(new THREE.Vector3(...p)),
   /** Screen positions of the cut arrows: { kind: 'plane' | 'box', axis, side, at }. */
   handles() {
+    syncSize();
     const out = [];
     const r = renderer.domElement.getBoundingClientRect();
     const scr = (h) => {
@@ -6912,6 +7018,7 @@ window.viewer = {
   },
   /** Screen position (client px) of an element's current centre. */
   screenPoint(id) {
+    syncSize();
     const e = elements.find((x) => x.d.id === id);
     if (!e) return null;
     const c = frames.drawn(e, e.center0).project(camera);
