@@ -475,16 +475,21 @@ export function planeFace(plane) {
 /**
  * Stretches ([[a, b], ...], points [x, y]) joined end to end into lines, as a drawing's line
  * (a polyline, an arc in chords, a circle) is drawn: [{ points, closed }]. Ends within tol are
- * one point; a line stops where three or more stretches meet; a stretch drawn twice counts once;
- * one with no length is none.
+ * one point (the first of them); a line stops where three or more stretches meet; a stretch
+ * drawn twice counts once; one with no length is none.
  */
 export function chainsOf(segs, tol = 1e-6) {
-  const pts = [], at = new Map();
+  const pts = [], grid = new Map();
   const id = (q) => {
-    const k = `${Math.round(q[0] / tol)},${Math.round(q[1] / tol)}`;
-    let i = at.get(k);
-    if (i === undefined) { i = pts.length; pts.push([q[0], q[1]]); at.set(k, i); }
-    return i;
+    const cx = Math.floor(q[0] / tol), cy = Math.floor(q[1] / tol);
+    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+      for (const k of grid.get(`${cx + dx},${cy + dy}`) ?? []) if (Math.hypot(pts[k][0] - q[0], pts[k][1] - q[1]) <= tol) return k;
+    }
+    const k = pts.length, key = `${cx},${cy}`;
+    pts.push([q[0], q[1]]);
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(k);
+    return k;
   };
   const edges = [], seen = new Set(), adj = new Map();
   for (const [a, b] of segs) {
@@ -523,6 +528,30 @@ export function chainsOf(segs, tol = 1e-6) {
     out.push({ points: ids.map((i) => pts[i]), closed: ids.length >= 3 });
   }
   return out;
+}
+
+/** Whether the segments a b and c d cross or touch. */
+function crosses(a, b, c, d) {
+  const side = (p, q, r) => Math.sign(cross2(q[0] - p[0], q[1] - p[1], r[0] - p[0], r[1] - p[1]));
+  const s1 = side(a, b, c), s2 = side(a, b, d), s3 = side(c, d, a), s4 = side(c, d, b);
+  if (s1 !== s2 && s3 !== s4) return true;
+  return [[s1, c, a, b], [s2, d, a, b], [s3, a, c, d], [s4, b, c, d]].some(([s, q, p, r]) => s === 0 && toSegment(q, p, r).d <= SAME);
+}
+
+/**
+ * Whether a line ({ points, closed }) comes onto the face: a point of it on the face, a stretch
+ * across the face's outline, or (closed) all the face inside it. On a plane with no face
+ * (planeFace) every line does.
+ */
+export function reachesFace(face, line) {
+  if (face.free) return true;
+  const q = line.points ?? [];
+  if (!q.length) return false;
+  if (q.some((x) => inFace(face, x))) return true;
+  const outline = face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]);
+  if (segmentsOf(line).some(([a, b]) => outline.some(([c, d]) => crosses(a, b, c, d)))) return true;
+  const t = face.tris[0];
+  return !!line.closed && q.length >= 3 && !!t && inRing([t[0], t[1]], q);
 }
 
 // ---------- drawing aids: the face's axes, its grid, snapping a direction ----------

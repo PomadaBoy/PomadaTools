@@ -135,7 +135,7 @@ test('a drawing in Files: what was left out, survey coordinates switched, a draw
   await page.close();
 });
 
-test('zones from a drawing: + Sketch, Pick line lays a drawing\'s line on the plane; a closed one is a shape; every closed line on its layer at once', async () => {
+test('zones from a drawing: + Sketch, Pick line lays a drawing\'s line on the plane; a closed one is a shape; every line on its layer at once', async () => {
   // a drawing of pours: two closed outlines and a line on ZONES, a closed outline on OTHER
   const doc = new acad.CadDocument();
   doc.header.insUnits = 6;
@@ -194,22 +194,116 @@ test('zones from a drawing: + Sketch, Pick line lays a drawing\'s line on the pl
   k = await page.evaluate(() => window.viewer.sketch());
   assert.deepEqual(k.lines.map((l) => [l.points.length, l.closed]), [[4, true]]);
   assert.deepEqual(k.pieces.map((a) => +a.toFixed(6)), [12], 'laid on the grid\'s level, straight down: its plan area');
-  // Backspace takes it back; every closed line on its layer: the two outlines, not the line, not OTHER's
+  // Backspace takes it back; every line on its layer: the two outlines and the line, not OTHER's
   await page.keyboard.press('Backspace');
   await page.check('#z-sk-layer');
   await page.mouse.move(side[0] + 1, side[1]);
   await page.mouse.move(side[0], side[1]);
   k = await page.evaluate(() => window.viewer.sketch());
-  assert.deepEqual(k.picked.chains, [[4, true], [4, true]]);
-  assert.equal(k.tip, '2 closed lines on ZONES');
+  assert.deepEqual(k.picked.chains.sort(), [[2, false], [4, true], [4, true]]);
+  assert.equal(k.tip, '3 lines (2 closed) on ZONES');
   await page.mouse.click(side[0], side[1]);
-  assert.match(await page.textContent('#z-note'), /^Added 2 closed lines from ZONES\./);
+  assert.match(await page.textContent('#z-note'), /^Added 3 lines \(2 closed\) from ZONES\./);
   k = await page.evaluate(() => window.viewer.sketch());
-  assert.deepEqual(k.pieces.map((a) => +a.toFixed(6)), [8, 12]);
+  assert.deepEqual(k.pieces.map((a) => +a.toFixed(6)), [8, 12], 'in the open the line divides nothing: it crosses no outline');
   await page.click('#z-form [data-za="finish"]');
   assert.match(await page.textContent('#z-note'), /^Added Zones 1 to 2 from Sketch 1\. They divide every element they cross\./);
   const z = await page.evaluate(() => window.viewer.zones());
   assert.deepEqual(z.zones.map((x) => [+x.area.toFixed(6), x.only, x.on]), [[8, null, null], [12, null, null]]);
+  assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);
+  await page.close();
+});
+
+test('zones from a drawing on a slab: every line on a layer of joints, short open lines in pieces, joined; one short of an edge carried on, one past it, one off the slab left out', async () => {
+  const { page, errors } = await openPage();
+  // where a drawing at the survey origin (6 600 000 E, 4 700 000 N) lands: points at it, 1 m east, 1 m north
+  const E0 = 6600000, N0 = 4700000;
+  const doc0 = new acad.CadDocument();
+  doc0.header.insUnits = 6;
+  const mark = new acad.Layer('MARK');
+  doc0.layers.add(mark);
+  for (const [e, n] of [[0, 0], [1, 0], [0, 1]]) { const q = new acad.Point(new acad.XYZ(E0 + e, N0 + n, 0)); q.layer = mark; doc0.entities.add(q); }
+  const markFile = path.join(out, 'mark.dxf');
+  fs.writeFileSync(markFile, dxfBytes(doc0));
+  const { rec: markRec, els: marks } = await addDrawing(page, markFile, 2);
+  assert.equal(markRec.placedBy, 'survey');
+  const [o, ex, ey] = marks.map((e) => [e.box[0][0], e.box[0][2]]);
+  const ux = [ex[0] - o[0], ex[1] - o[1]], uy = [ey[0] - o[0], ey[1] - o[1]], det = ux[0] * uy[1] - ux[1] * uy[0];
+  near([Math.hypot(...ux), Math.hypot(...uy), Math.abs(det)], [1, 1, 1], 1e-6, 'a metre east and north, square');
+
+  // slab 100221 (10 × 10 m): a point (a, b) on it, from its box's corner, in the drawing's survey X, Y; 1 m over it
+  const slab = (await page.evaluate(() => window.viewer.elements())).find((e) => e.id === 100221);
+  const lift = slab.box[1][1] + 1 - marks[0].box[0][1];
+  const XY = ([a, b]) => {
+    const d = [slab.box[0][0] + a - o[0], slab.box[0][2] + b - o[1]];
+    return new acad.XYZ(E0 + (d[0] * uy[1] - d[1] * uy[0]) / det, N0 + (ux[0] * d[1] - ux[1] * d[0]) / det, lift);
+  };
+  const doc = new acad.CadDocument();
+  doc.header.insUnits = 6;
+  const joints = new acad.Layer('JOINTS'), other = new acad.Layer('OTHER');
+  doc.layers.add(joints);
+  doc.layers.add(other);
+  const line = (a, b, l = joints) => { const e = new acad.Line(XY(a), XY(b)); e.layer = l; doc.entities.add(e); };
+  // a joint across it, past both edges, drawn as three lines end to end
+  line([4, -1], [4, 3]); line([4, 3], [4, 7]); line([4, 7], [4, 11]);
+  // one from 1 mm beside it out past the far edge, drawn as two; one from where they meet, 0.5 m short of the edge
+  line([4.001, 5], [7, 5]); line([7, 5], [10.5, 5]);
+  line([7, 5], [7, 9.5]);
+  // one off the slab; a closed one on it; a line of another layer across it
+  line([12, 0], [14, 0]);
+  const sq = new acad.LwPolyline([[1, 1], [2, 1], [2, 2], [1, 2]].map((q) => { const p = XY(q); return new acad.XY(p.x, p.y); }));
+  sq.isClosed = true;
+  sq.layer = joints;
+  doc.entities.add(sq);
+  line([0, 8], [10, 8], other);
+  const file = path.join(out, 'joints.dxf');
+  fs.writeFileSync(file, dxfBytes(doc));
+  const { els } = await addDrawing(page, file, 3);
+  assert.equal(els.filter((e) => e.category === 'JOINTS').length, 8);
+  await page.click(`#fl-list li[data-key="${(await page.evaluate(() => window.viewer.models()))[1].key}"] [data-a="eye"]`);   // the mark out of the way
+  await page.click('#tb-files');   // closed
+  // the model's floors alone (the drawings' layers stay): nothing over the slab
+  await page.click('#tb-filter');
+  const facet = page.locator('#f-facets details[data-facet="category"]');
+  await facet.locator('summary').click();
+  const cats = new Set((await page.evaluate(() => window.viewer.elements())).filter((e) => e.model === slab.model && e.category !== 'Floors').map((e) => e.category));
+  for (const c of cats) await facet.locator(`input[value="${c}"]`).uncheck();
+  await page.click('#f-close');
+
+  // + Sketch on the slab's top
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [slab.box[0].map((v) => v - 3), slab.box[1].map((v) => v + 3)]);
+  await page.click('#tb-zones');
+  await page.click('#z-sketch');
+  const top = await page.evaluate((p) => window.viewer.project(p), [slab.box[0][0] + 1.5, slab.box[1][1], slab.box[0][2] + 4.5]);   // clear of the lines over it
+  await page.mouse.click(top[0], top[1]);
+  let k = await page.evaluate(() => window.viewer.sketch());
+  assert.equal(k.element, slab.key);
+  assert.deepEqual(k.pieces.map((a) => +a.toFixed(4)), [100]);
+  await page.click('#z-form [data-tool="dwg"]');
+  await page.check('#z-sk-layer');
+  assert.match(await page.textContent('#z-form'), /Every line on its layer/);
+
+  // over the joint across it: every line on JOINTS that comes onto the slab, joined end to end
+  const level = els.find((e) => e.category === 'JOINTS' && e.box[1][0] - e.box[0][0] < 1e-6).box[0][1];
+  near([level], [slab.box[1][1] + 1], 1e-3, '1 m over the slab');
+  const over = await page.evaluate((p) => window.viewer.project(p), [slab.box[0][0] + 4, level, slab.box[0][2] + 1.5]);
+  await page.mouse.move(over[0] + 1, over[1]);
+  await page.mouse.move(over[0], over[1]);
+  k = await page.evaluate(() => window.viewer.sketch());
+  assert.equal(k.picked.layer, 'JOINTS');
+  assert.deepEqual(k.picked.chains.sort(), [[2, false], [2, false], [2, false], [4, false], [4, true]], 'the three lines across it one, those meeting where three meet apart, the one off it left out');
+  assert.equal(k.tip, '5 lines (1 closed) on JOINTS');
+  await page.mouse.click(over[0], over[1]);
+  assert.match(await page.textContent('#z-note'), /^Added 5 lines \(1 closed\) from JOINTS\./);
+  k = await page.evaluate(() => window.viewer.sketch());
+  // 40 | 60 across, the 60 halved, one half split by the line carried on to the edge; the square a piece of its own
+  assert.deepEqual(k.pieces.map((a) => +a.toFixed(4)), [1, 15, 15, 30, 39]);
+  assert.equal(k.extensions.length, 1, 'only the line short of the edge carried on');
+  near(k.extensions[0][1], k.extensions[0][0], 0.5 + 1e-6, 'carried on 0.5 m');
+  await page.click('#z-form [data-za="finish"]');
+  assert.match(await page.textContent('#z-note'), /^Added Zones 1 to 5 from Sketch 1\./);
+  const z = await page.evaluate(() => window.viewer.zones());
+  assert.deepEqual(z.zones.map((x) => +x.area.toFixed(4)), [1, 15, 15, 30, 39]);
   assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);
   await page.close();
 });

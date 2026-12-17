@@ -9,7 +9,7 @@ import {
   sketchPlane, normalOf, to2, to3, faceOf, inFace, sketchPieces, convexParts, prismCells, prismWalls, ringArea, pieceArea, triangles,
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceOverlap,
-  faceEdges, pieceLength, planeFace, chainsOf,
+  faceEdges, pieceLength, planeFace, chainsOf, reachesFace,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 
@@ -305,6 +305,27 @@ test('a drawing\'s stretches joined into lines: a polyline in any order, a ring 
   const two = chainsOf([...s([[0, 0], [1, 0], [1, 1]], true), ...s([[5, 5], [6, 5], [6, 6]], true), [[9, 9], [10, 9]]]);
   assert.deepEqual(two.map((x) => [x.closed, x.points.length]).sort(), [[false, 2], [true, 3], [true, 3]]);
   assert.deepEqual(chainsOf([]), []);
+  // ends a hair apart on either side of a step of tol (as a drawing's float coordinates come): one point
+  const t = 1e-4, x = 37.5 * t;   // a rounding step of the old grid lay between them
+  const hair = chainsOf([[[0, 0], [x - 1e-7, 0]], [[x + 1e-7, 0], [1, 0]], [[1, 0], [1, 1]]], t);
+  assert.deepEqual([hair.length, hair[0].points.length], [1, 4]);
+  // ends further apart than tol stay apart
+  assert.equal(chainsOf([[[0, 0], [1, 0]], [[1 + 2 * t, 0], [2, 0]]], t).length, 2);
+});
+
+test('a drawing\'s line comes onto the face: a point on it, a stretch across its edge, or all of it inside a closed one; not one in a hole or beside it', () => {
+  const f = faceFrom(square(0, 0, 10, 10), [square(4, 4, 6, 6)]);
+  const line = (points, closed = false) => ({ points, closed });
+  assert.equal(reachesFace(f, line([[2, 2], [3, 3]])), true, 'on the face');
+  assert.equal(reachesFace(f, line([[-5, 5], [15, 5]])), true, 'across it, both ends off it');
+  assert.equal(reachesFace(f, line([[-5, 12], [5, 12], [5, 10]])), true, 'ends on its edge');
+  assert.equal(reachesFace(f, line([[-5, -5], [-1, -1]])), false, 'beside it');
+  assert.equal(reachesFace(f, line([[-5, 11], [15, 11]])), false, 'past it, along its side');
+  assert.equal(reachesFace(f, line(square(4.5, 4.5, 5.5, 5.5), true)), false, 'in its hole');
+  assert.equal(reachesFace(f, line(square(-1, -1, 11, 11), true)), true, 'all of it inside the closed line');
+  assert.equal(reachesFace(f, line(square(-1, -1, 11, 11))), false, 'not closed: around it, never on it');
+  assert.equal(reachesFace(planeFace(f.plane), line([[100, 100], [101, 100]])), true, 'no face: every line');
+  assert.equal(reachesFace(f, line([])), false);
 });
 
 test('convex parts tile the piece: an L, a square with a hole', () => {

@@ -34,7 +34,7 @@ import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid } from './partscene.js';
 import {
-  faceOf, planeFace, sketchPlane, inFace, chainsOf, sketchPieces, to2, to3, normalOf, triangles, ringArea,
+  faceOf, planeFace, sketchPlane, inFace, chainsOf, reachesFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceLength,
 } from './sketch.js';
@@ -4767,8 +4767,9 @@ function chooseAxis(key) {
 // built), axes: the face's own axes (faceAxes), lines: [{ points, closed }] ended, at: the points
 // of the line being drawn (a rectangle: its first corner), result: sketchPieces of them all,
 // tool: 'line', 'rect', 'edge' (Pick edge), 'dwg' (Pick line: a drawing's) or 'modify', layerAll:
-// Pick line takes every closed line on the layer, chains: a drawing's lines on the plane, kept
-// by Element (sketch.js chainsOf), rectX: the way a rectangle's sides run,
+// Pick line takes every line on the layer, chains: a drawing's lines on the plane, kept by
+// Element (sketch.js chainsOf), layers: a layer's, joined across its Elements (layerChains),
+// rectX: the way a rectangle's sides run,
 // offsetText: Pick edge's offset as typed, snapGrid, step: the grid's step (m; [x, y] when typed), ref: the
 // edge or line the pointer passed over last ({ a, b, kind }), aim: the pointer's sketchPoint
 // (Pick edge: its edgeAt), sel: the stretch Modify selected ({ line, k }), dim: its distance
@@ -5014,12 +5015,41 @@ function pickLine(f, pick) {
   return kept ? { points: kept, closed: false } : null;
 }
 
+/** A drawing's line ends this near (m) are one: well under anything drawn, well over the noise of its coordinates as stored (float32). */
+const DRAWING_JOIN = 1e-4;
+
 /** An Element's lines (a drawing's) laid on the sketch's plane, straight along its normal, joined end to end: [{ points, closed }]; kept for the sketch. */
 function drawingChains(f, e) {
   f.chains ??= new Map();
   let out = f.chains.get(e);
   if (out) return out;
-  const pl = f.face.plane, v = new THREE.Vector3(), segs = [];
+  out = chainsOf(drawingSegs(f, e), DRAWING_JOIN);
+  f.chains.set(e, out);
+  return out;
+}
+
+/**
+ * Every line on e's layer in its file (its Elements shown), laid on the sketch's plane and joined
+ * end to end across them (a polyline drawn as many lines is one), those that come onto the face
+ * (all of them with no face): [{ points, closed }]; kept for the sketch while the same Elements show.
+ */
+function layerChains(f, e) {
+  const on = elements.filter((x) => x.model === e.model && x.d.category === e.d.category && x.lines?.length && look.of(x) === 'shown');
+  f.layers ??= new Map();
+  const key = `${e.model?.key ?? ''}\n${e.d.category ?? ''}`, was = f.layers.get(key);
+  if (was && was.on.length === on.length && was.on.every((x, i) => x === on[i])) return was.out;
+  const out = chainsOf(on.flatMap((x) => drawingSegs(f, x)), DRAWING_JOIN).filter((c) => reachesFace(f.face, c));
+  f.layers.set(key, { on, out });
+  return out;
+}
+
+/** An Element's lines (a drawing's) laid on the sketch's plane, straight along its normal, as stretches: [[a, b], ...]; kept for the sketch. */
+function drawingSegs(f, e) {
+  f.segs ??= new Map();
+  let segs = f.segs.get(e);
+  if (segs) return segs;
+  segs = [];
+  const pl = f.face.plane, v = new THREE.Vector3();
   for (const o of e.lines ?? []) {
     if (!o.isLine) continue;
     const pos = o.geometry.getAttribute('position'), idx = o.geometry.index;
@@ -5031,16 +5061,15 @@ function drawingChains(f, e) {
       if (o.isLineLoop && n > 2) segs.push([P(n - 1), P(0)]);
     }
   }
-  out = chainsOf(segs);
-  f.chains.set(e, out);
-  return out;
+  f.segs.set(e, segs);
+  return segs;
 }
 
 /**
  * Pick line: the line of a drawing under the pointer (within a few pixels, whatever is in front
  * of it), laid on the sketch's plane: { e, layer, chains: [{ points, closed }]: the one nearest
- * the pointer, or with Every closed line on its layer the closed ones on that layer of its file };
- * null when none is near.
+ * the pointer, or with Every line on its layer all the lines on that layer of its file that come
+ * onto the face (layerChains) }; null when none is near.
  */
 function drawingLineAt(ev) {
   const f = zoneForm;
@@ -5052,10 +5081,7 @@ function drawingLineAt(ev) {
     const e = o && byObject.get(o);
     if (!e || look.of(e) !== 'shown' || !cuts.isKept(hit.point)) continue;
     const layer = e.d.category || 'its layer';
-    if (f.layerAll) {
-      const on = elements.filter((x) => x.model === e.model && x.d.category === e.d.category && x.lines?.length && look.of(x) === 'shown');
-      return { e, layer, chains: on.flatMap((x) => drawingChains(f, x)).filter((c) => c.closed) };
-    }
+    if (f.layerAll) return { e, layer, chains: layerChains(f, e) };
     const q = to2(f.face.plane, frames.built(e, hit.point).toArray());
     let best = null, near = Infinity;
     for (const c of drawingChains(f, e)) {
@@ -5069,7 +5095,7 @@ function drawingLineAt(ev) {
   return null;
 }
 
-/** A click (or Enter) with Pick line: the drawing's line under the pointer (or every closed one on its layer) a line of the sketch each. */
+/** A click (or Enter) with Pick line: the drawing's line under the pointer (or every one on its layer) a line of the sketch each. */
 function pickDrawingLine(pick) {
   const f = zoneForm;
   if (!pick) {
@@ -5077,11 +5103,11 @@ function pickDrawingLine(pick) {
     zoneNote(any ? 'Click a line of a drawing.' : 'Add a drawing (DWG or DXF) with Files first, then click its lines.', null, true);
     return;
   }
-  if (!pick.chains.length) { zoneNote(`No closed line on ${pick.layer}.`, null, true); return; }
+  if (!pick.chains.length) { zoneNote(`No line on ${pick.layer} comes onto the face.`, null, true); return; }
   f.lines.push(...pick.chains.map((c) => ({ points: c.points.map((q) => [...q]), closed: c.closed })));
   sketchChanged();
   drawSketchAim(pick);
-  if (pick.chains.length > 1) zoneNote(`Added ${plural(pick.chains.length, 'closed line')} from ${pick.layer}.`);
+  if (f.layerAll) zoneNote(`Added ${layerCount(pick.chains)} from ${pick.layer}.`);
 }
 
 /** A click (or Enter) with Pick edge: the line along the edge or line picked, at the offset typed. */
@@ -5270,12 +5296,18 @@ function gridText(step) {
   return `grid ${x === y ? t(x) : `${t(x)} × ${t(y)}`} ${U.unitOf('length')}`;
 }
 
+/** How many lines, and how many of them closed: "12 lines (2 closed)". */
+const layerCount = (chains) => {
+  const k = chains.filter((c) => c.closed).length;
+  return `${plural(chains.length, 'line')}${k ? ` (${k} closed)` : ''}`;
+};
+
 /** The label by the pointer: the way's angle from the face's x and what it snaps to, a rectangle's size, what is typed. */
 function sketchTipText(f, p) {
   if (f.tool === 'modify') return p?.point ? 'drag to move the point' : p?.stretch ? 'click to select, drag to move the line' : '';
   if (f.tool === 'dwg') {
     if (!p?.chains) return '';
-    if (f.layerAll) return p.chains.length ? `${plural(p.chains.length, 'closed line')} on ${p.layer}` : `no closed line on ${p.layer}`;
+    if (f.layerAll) return p.chains.length ? `${layerCount(p.chains)} on ${p.layer}` : `no line on ${p.layer} comes onto the face`;
     return `${p.layer}: ${p.chains[0].closed ? 'closed, a shape' : 'a line'}`;
   }
   if (f.tool === 'edge') {
@@ -5458,12 +5490,12 @@ function renderSketchForm(form) {
   form.innerHTML = (f.edit ? `<p class="note"><strong>Editing ${esc(f.edit)}</strong>: Finish cuts again; a zone whose piece stays mostly the same keeps its name, values and hidden parts. Esc leaves it as it was.</p>` : '') +
     finish +
     `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}${tool('edge', 'Pick edge')}${tool('dwg', 'Pick line')}${tool('modify', 'Modify')}</div>` +
-    (dwg ? `<label title="All the closed lines on the layer of the one clicked, in its file"><input type="checkbox" id="z-sk-layer"${f.layerAll ? ' checked' : ''}> Every closed line on its layer</label>` : `<label>${rect ? 'Size' : edge ? 'Offset' : mod ? 'Distance' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? size : mod && f.dim ? U.lenN(f.dim.d) : U.unitOf('length')}"` +
+    (dwg ? `<label title="All the lines on the layer of the one clicked, in its file, that come onto the face: a closed one is a shape, an open one divides the face"><input type="checkbox" id="z-sk-layer"${f.layerAll ? ' checked' : ''}> Every line on its layer</label>` : `<label>${rect ? 'Size' : edge ? 'Offset' : mod ? 'Distance' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? size : mod && f.dim ? U.lenN(f.dim.d) : U.unitOf('length')}"` +
     ` aria-label="${rect ? `The rectangle's size in ${w}, as ${size}` : edge ? `The offset from the edge picked, in ${w}` : mod ? `The selected line's distance to the parallel edge or line shown, in ${w}` : `The next stretch's length in ${w}`}"${mod && !f.sel ? ' disabled' : ''}></label>`) + '</div>' +
     `<p class="note">${rect
       ? 'Click a corner, then the one across; its sides run along the edge it starts on, else the face\'s axes. Or type its size (3 × 2), then Enter or click the way to go. '
       : dwg
-        ? 'Click a line of a drawing (a DWG or DXF added with Files): it is laid on the plane, straight along its normal; a closed one (a closed polyline, a circle) is a shape, so a zone. With Every closed line on its layer, all the closed lines of that layer in its file at once. '
+        ? 'Click a line of a drawing (a DWG or DXF added with Files): it is laid on the plane, straight along its normal; a closed one (a closed polyline, a circle) is a shape, so a zone. With Every line on its layer, all the lines of that layer in its file at once, those that come onto the face: an open one divides it, carried on to an edge or line where it stops short. '
       : edge
         ? 'Type the offset, then click an edge of the face (a curve is taken whole) or a line drawn: a line along it that far into the face (from a line drawn: on the side clicked). '
         : mod
