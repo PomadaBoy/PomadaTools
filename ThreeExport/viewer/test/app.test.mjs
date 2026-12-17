@@ -136,7 +136,7 @@ test('app: the offline copy from a file, no network: a bad file says so, a dropp
   assert.equal(await p.evaluate(() => window.viewer.ready), true);
   await p.waitForSelector('#status', { state: 'hidden' });
   assert.ok(await p.isHidden('#start'));
-  assert.ok(await p.isVisible('#side'));
+  assert.ok(await p.isVisible('#tools'));
   assert.deepEqual((await p.evaluate(() => window.viewer.models())).map((m) => [m.key, m.name, m.source, m.count]), [['m1', 'sample', 'IFC', 4]]);
   assert.match(await p.textContent('#doc-meta'), /^IFC4 from PB Viewer tests · /);
   // then an export next to it

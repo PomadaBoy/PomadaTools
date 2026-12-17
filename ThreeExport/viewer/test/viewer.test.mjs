@@ -323,19 +323,19 @@ async function selectById(page, id) {
   await page.click('#f-clear');
 }
 
-test('Hide and Isolate from Properties for the clicked element, with Undo and Show all', async () => {
+test('Hide and Isolate from the bubble at the clicked element, with Undo and Show all', async () => {
   const { page, errors } = await open();
   const d = await clickModel(page);
-  assert.ok(await page.isVisible('#panel .pactions'), 'Hide, Isolate and Cut in Properties');
-  assert.ok(await page.isHidden('#pick'), 'no floating bar');
+  assert.ok(await page.isVisible('#pick'), 'the bubble shows at the clicked element');
+  assert.ok(await page.isHidden('#panel .pactions'), 'not in Properties as well');
   assert.ok(await page.isVisible('#pick-dot'));
   const all = stats.elements;
 
-  await page.click('#panel .pk-main[data-act="hide"]');
+  await page.click('#pk-hide');
   let s = await state(page);
   assert.equal(s.hidden, 1);
   assert.equal(s.selected, null, 'a hidden element is no longer selected');
-  assert.ok(await page.isHidden('#panel .pactions'));
+  assert.ok(await page.isHidden('#pick'));
   assert.equal(await shownCount(page), all - 1);
   assert.equal((await els(page)).find((e) => e.id === d.id).shown, false);
   assert.equal(await page.textContent('#vis-text'), 'Hidden: 1 element');
@@ -346,7 +346,7 @@ test('Hide and Isolate from Properties for the clicked element, with Undo and Sh
 
   // Isolate ▼ Same category: only that category; the selection stays
   await clickModel(page);
-  await page.click('#panel .pk-more[data-act="isolate"]');
+  await page.click('#pick .pk-more[data-act="isolate"]');
   assert.ok(await page.isVisible('#pk-menu'));
   const n = stats.perCategory[d.category];
   assert.equal(await page.textContent('#pk-menu [data-scope="category"] .n'), String(n));
@@ -364,7 +364,7 @@ test('Hide and Isolate from Properties for the clicked element, with Undo and Sh
   assert.equal(await page.textContent('#vis-text'), `Isolated: ${n} elements`);
 
   // Hide ▼ Same type, inside the isolated category
-  await page.click('#panel .pk-more[data-act="hide"]');
+  await page.click('#pick .pk-more[data-act="hide"]');
   await page.click('#pk-menu [data-scope="type"]');
   assert.equal(await shownCount(page), n - sameType);
   assert.match(await page.textContent('#vis-text'), new RegExp(`^Isolated: ${n} elements · Hidden: ${sameType} elements$`));
@@ -783,7 +783,7 @@ test('Cut: Add cut on the clicked face, move it, Flip and Remove; clicks skip wh
   const wall = (await state(page)).selected;
   assert.ok(wall, 'clicked an element');
   const el = (await els(page)).find((e) => e.id === wall);
-  await page.click('#panel .pk-main[data-act="cut"]');
+  await page.click('#pk-cut');
   let c = await cutState(page);
   assert.equal(c.planes.length, 1);
   assert.ok(await page.isVisible('#cuts'));
@@ -808,7 +808,7 @@ test('Cut: Add cut on the clicked face, move it, Flip and Remove; clicks skip wh
   await page.keyboard.press('Escape');
   await page.mouse.click(...(await page.evaluate((p) => window.viewer.project(p), onFace(0.08))));
   assert.equal((await state(page)).selected, wall);
-  await page.click('#panel .pk-main[data-act="cut"]');
+  await page.click('#pk-cut');
   const mid = await page.evaluate((p) => window.viewer.project(p), onFace(0.92));
   const [h] = await page.evaluate(() => window.viewer.handles());
   assert.ok(Math.hypot(mid[0] - h.at[0], mid[1] - h.at[1]) > 30, 'checking away from the arrow');
@@ -844,7 +844,7 @@ test('Cut: dragging the arrow moves the plane and does not orbit', async () => {
   const { page } = await open();
   const box = await page.locator('#viewport canvas').boundingBox();
   await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.55);
-  await page.click('#panel .pk-main[data-act="cut"]');
+  await page.click('#pk-cut');
   const ref = (await els(page))[0].id;
   const before = await page.evaluate((id) => window.viewer.screenPoint(id), ref);
   const [h] = await page.evaluate(() => window.viewer.handles());
@@ -927,7 +927,7 @@ test('Cut: Box cut around an element; arrows resize the box; Remove all', async 
   const { page, errors } = await open();
   const column = (await els(page)).find((e) => e.category === 'Structural Columns');
   await selectById(page, column.id);
-  await page.click('#panel .pk-more[data-act="cut"]');
+  await page.click('#pick .pk-more[data-act="cut"]');
   assert.deepEqual(await page.$$eval('#pk-menu button', (b) => b.map((x) => x.textContent)), ['Add cut', 'Box cut']);
   await page.click('#pk-menu [data-scope="box"]');
   let c = await cutState(page);
@@ -964,7 +964,7 @@ test('Cut: a side of the section box dragged goes to a face square to it or a zo
   const { page, errors } = await open();
   const slab = (await els(page)).find((e) => e.id === 100221);
   await selectById(page, slab.id);
-  await page.click('#panel .pk-more[data-act="cut"]');
+  await page.click('#pick .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   await page.keyboard.press('Escape');   // nothing selected: the Hide / Isolate / Cut bar off the top arrow
   await page.waitForTimeout(100);
@@ -1061,7 +1061,7 @@ test('Cut: the section box turns with its angle field and its round arrow; the a
   const { page, errors } = await open();
   const column = (await els(page)).find((e) => e.category === 'Structural Columns');
   await selectById(page, column.id);
-  await page.click('#panel .pk-more[data-act="cut"]');
+  await page.click('#pick .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   const c0 = await cutState(page);
   const turnField = '#cut-list li[data-id="box"] input[type="number"]';
@@ -1124,7 +1124,7 @@ test('Cut: Box cut turns the box to fit a skewed beam or wall; a column and a ro
   // beam: 6 x 0.3 m turned 30° by its family instance; wall: 8 x 0.25 m turned 20° in its geometry
   for (const [id, angle, plan] of [[900101, 30, [6, 0.3]], [900102, 20, [8, 0.25]], [900103, 0, null], [900104, 0, null]]) {
     await selectById(page, id);
-    await page.click('#panel .pk-more[data-act="cut"]');
+    await page.click('#pick .pk-more[data-act="cut"]');
     await page.click('#pk-menu [data-scope="box"]');
     const c = await cutState(page);
     assert.ok(Math.abs(c.boxAngle - angle) < 1e-4, `${id}: turned ${c.boxAngle}°, expected ${angle}°`);
@@ -1184,12 +1184,12 @@ test('Transparent rest: the cube shows what the filter, Isolate and the colour l
 
   // Isolate by hand: the rest are ghosts that cannot be picked; Hide still hides
   const d = await clickModel(page);
-  await page.click('#panel .pk-more[data-act="isolate"]');
+  await page.click('#pick .pk-more[data-act="isolate"]');
   await page.click('#pk-menu [data-scope="category"]');
   const n = stats.perCategory[d.category];
   assert.deepEqual(await summary(), { shown: all, ghost: all - n });
   assert.equal(await page.textContent('#vis-text'), `Isolated: ${n} elements`);
-  await page.click('#panel .pk-main[data-act="hide"]');
+  await page.click('#pk-hide');
   assert.deepEqual(await summary(), { shown: all - 1, ghost: all - n });
   assert.equal(await page.textContent('#vis-text'), `Isolated: ${n} elements · Hidden: 1 element`);
   // the cube off: the same as before it existed
@@ -1269,14 +1269,14 @@ async function setUpEverything(page) {
   await page.locator('#explode-amount').fill('40');
   const column = (await els(page)).find((e) => e.category === 'Structural Columns');
   await selectById(page, column.id);
-  await page.click('#panel .pk-more[data-act="cut"]');
+  await page.click('#pick .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   await page.fill('#cut-list li[data-id="box"] input[type="number"]', '15');
   await page.evaluate(() => document.activeElement.blur());
   await setRule(page, 'Category', 'eq', 'Walls');
   await page.click('#vis-ghost');
   await page.locator('#f-list button[data-i]').nth(0).click();
-  await page.click('#panel .pk-main[data-act="hide"]');
+  await page.click('#pk-hide');
   await page.locator('#f-list button[data-i]').nth(1).click();
   await page.click('#tb-qto');
   await page.evaluate(() => window.viewer.fitBox([-12, 0, -9], [14, 9, 11]));
@@ -1433,7 +1433,7 @@ test('several selected: Ctrl+click adds, again or Shift+click takes out, a click
   assert.deepEqual(await selection(page), [a.id, b.id, c.id]);
   assert.equal((await state(page)).selected, c.id, 'the one picked last is current');
   assert.equal(await page.textContent('#panel .idrow code'), String(c.id), 'the inspect panel shows it');
-  assert.ok(await page.isVisible('#panel .pactions'));
+  assert.ok(await page.isVisible('#pick'));
   await clickAt(page, empty, 'Control');
   await clickAt(page, empty, 'Shift');
   assert.deepEqual(await selection(page), [a.id, b.id, c.id], 'Ctrl+click or Shift+click on nothing keeps them');
@@ -1486,7 +1486,7 @@ test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and
   const shownIds = async () => (await els(page)).filter((e) => e.shown).map((e) => e.id).sort();
 
   await pickThree();
-  await page.click('#panel .pk-main[data-act="hide"]');
+  await page.click('#pk-hide');
   let s = await state(page);
   assert.equal(s.hidden, 3);
   assert.deepEqual(s.selection, [], 'hidden: no longer selected');
@@ -1497,7 +1497,7 @@ test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and
 
   // ▼ Isolate: these elements, or what shares a category with any of them
   await pickThree();
-  await page.click('#panel .pk-more[data-act="isolate"]');
+  await page.click('#pick .pk-more[data-act="isolate"]');
   assert.match(await page.textContent('#pk-menu [data-scope="element"]'), /^These elements3$/);
   assert.equal(await page.locator('#pk-menu [data-scope="file"]').count(), 0, 'one file: no Same file');
   const cats = new Set(three.map((id) => byId(id).category));
@@ -1509,7 +1509,7 @@ test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and
   assert.deepEqual(s.selection, three, 'isolated: still selected');
   await page.click('#vis-all');
   // Isolate on the bar, then HH and HI
-  await page.click('#panel .pk-main[data-act="isolate"]');
+  await page.click('#pk-isolate');
   assert.deepEqual(await shownIds(), [...three].sort());
   await page.keyboard.press('h'); await page.keyboard.press('r');
   await page.keyboard.press('h'); await page.keyboard.press('i');
@@ -1540,7 +1540,7 @@ test('several selected: Hide, Isolate and their ▼ menus, the keys, Box cut and
   }
   const dist = (cam) => Math.hypot(...cam.position.map((v, k) => v - cam.target[k]));
   const near = dist(await page.evaluate(() => window.viewer.camera()));
-  await page.click('#panel .pk-more[data-act="cut"]');
+  await page.click('#pick .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   // every corner of both columns (square to the axes: their box corners are corners of the
   // columns) is in the box, in its own frame: turned back about the vertical by its angle
@@ -1896,8 +1896,10 @@ test('panels do not overlap the inspect panel (desktop and phone)', async () => 
     assert.ok(!overlap(colourBox, panelBox), `${viewport.width}px: colour overlaps the inspect panel`);
     assert.ok(!overlap(side, panelBox), `${viewport.width}px: tools overlap the inspect panel`);
     if (viewport.width > 640) {
-      assert.ok(await page.isVisible('#panel .pactions'), `${viewport.width}px: Hide / Isolate in Properties`);
-      assert.ok(await page.isHidden('#pick'), `${viewport.width}px: no floating bar`);
+      const bar = await page.locator('#pick').boundingBox();
+      assert.ok(bar, `${viewport.width}px: the Hide / Isolate bubble shows`);
+      assert.ok(!overlap(bar, panelBox), `${viewport.width}px: the bubble overlaps the inspect panel`);
+      assert.ok(bar.x >= 0 && bar.y >= 0 && bar.x + bar.width <= viewport.width && bar.y + bar.height <= viewport.height);
     } else {
       assert.deepEqual(await page.$$eval('#side section', (s) => s.filter((x) => !x.hidden).map((x) => x.id)), ['filter'],
         'phones: one tool panel at a time');
@@ -2674,7 +2676,6 @@ test('precision: a box 20 km away measures 1234.5 mm and 16 mm exactly', async (
   await page.waitForSelector('#status', { state: 'hidden' });
   const far = (await els(page)).find((e) => e.id === 900002);
   const [lo, hi] = far.box;
-  await page.click('#props-empty [data-a="props-off"]');   // a wider view, for the close-up on 16 mm
   await page.click('#tb-measure');
   await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [[lo[0] - 0.2, lo[1], lo[2]], hi]);
   await page.waitForTimeout(300);

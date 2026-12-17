@@ -250,7 +250,7 @@ test('two files: a long title stays inside the header, whole when opened; Hide a
   };
   const shownBy = async () => (await els(page)).reduce((n, e) => { if (e.shown) n[e.model]++; return n; }, { m1: 0, m2: 0 });
   await pickFromList(3);
-  await page.click('#panel .pk-more[data-act="isolate"]');
+  await page.click('#pick .pk-more[data-act="isolate"]');
   assert.equal(await page.textContent('#pk-menu [data-scope="file"]'), 'Same file305');
   assert.equal(await page.getAttribute('#pk-menu [data-scope="file"]', 'title'), `Isolate: ${names.models[0].name}`);
   await page.click('#pk-menu [data-scope="file"]');
@@ -260,7 +260,7 @@ test('two files: a long title stays inside the header, whole when opened; Hide a
   assert.deepEqual(await shownBy(), { m1: 305, m2: 305 });
   // its copy in the second file: Hide ▼ Same file hides that file only
   await pickFromList(308);
-  await page.click('#panel .pk-more[data-act="hide"]');
+  await page.click('#pick .pk-more[data-act="hide"]');
   assert.equal(await page.getAttribute('#pk-menu [data-scope="file"]', 'title'), `Hide: ${names.models[1].name}`);
   await page.click('#pk-menu [data-scope="file"]');
   assert.deepEqual(await shownBy(), { m1: 305, m2: 0 }, 'Hide: the second file');
@@ -274,7 +274,7 @@ test('two files: a long title stays inside the header, whole when opened; Hide a
   await page.fill('#f-search', '');
   await page.locator('#f-search').press('Enter');
   await page.click('#f-close');
-  await page.click('#panel .pk-more[data-act="isolate"]');
+  await page.click('#pick .pk-more[data-act="isolate"]');
   assert.equal(await page.textContent('#pk-menu [data-scope="file"] .n'), '610');
   assert.equal(await page.getAttribute('#pk-menu [data-scope="file"]', 'title'), 'Isolate');
   assert.deepEqual(errors(), []);
@@ -315,7 +315,7 @@ test('two files: Save file writes both, with the files\' block; the copy opens w
   await first.page.mouse.click(...at);
   const picked = (await first.page.evaluate(() => window.viewer.state())).selected;
   assert.ok(picked != null, 'an element was picked');
-  await first.page.click('#panel .pk-main[data-act="hide"]');
+  await first.page.click('#pk-hide');
   const hiddenBefore = (await els(first.page)).filter((e) => !e.shown).map((e) => [e.model, e.id]);
   assert.equal(hiddenBefore.length, 1);
   await first.page.click('#tb-views');
@@ -711,7 +711,7 @@ test('Remove a file: the others stay where they are, hidden elements and views f
   const roof = roofOf(before, 'm3');
   const at = await page.evaluate((p) => window.viewer.project(p), centre(roof.box));
   await page.mouse.click(...at);
-  await page.click('#panel .pk-main[data-act="hide"]');
+  await page.click('#pk-hide');
   await filesOpen(page);
   await page.click(`${fileRow('m1')} [data-a="eye"]`);
   await filesOpen(page);
@@ -766,7 +766,7 @@ test('Remove a file: Undo and Put back bring it back as it was; views keep it, S
   await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   await page.mouse.click(...await page.evaluate((p) => window.viewer.project(p), centre(roofs[0].box)));
-  await page.click('#panel .pk-main[data-act="hide"]');
+  await page.click('#pk-hide');
   await page.click('#tb-measure');
   await page.click('#m-mode [data-mode="point"]');
   await page.mouse.click(...await page.evaluate((p) => window.viewer.project(p), centre(roofs[1].box)));

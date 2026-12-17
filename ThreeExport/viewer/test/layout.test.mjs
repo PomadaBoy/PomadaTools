@@ -1,6 +1,7 @@
-// The docked workspace on PCs and tablets: the top bar, the tools down the left, one panel at a
-// time docked beside the 3D view (which makes room, and stays fitted until it is moved),
-// Properties docked on the right on wide screens, and the right-click menu on the model.
+// The workspace on PCs and tablets, as Dalux does it: the top bar, the tools down the left, one
+// panel at a time floating over the 3D view (which keeps its size), as tall as what is in it;
+// Properties floating on the right while something is selected; the Hide / Isolate / Cut bubble
+// at the clicked point, clear of both; the right-click menu on the model.
 //   dotnet test ../tests/RevitThreeExport.Tests && node --test test/layout.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -55,6 +56,7 @@ async function spot(page) {
   }
   throw new Error('no element across the middle of the view');
 }
+const dir = (c) => { const d = c.position.map((v, i) => v - c.target[i]), n = Math.hypot(...d); return d.map((v) => v / n); };
 const near = (a, b, eps = 1e-9) => a.every((v, i) => Math.abs(v - b[i]) < eps);
 
 /** Whether all of the model is inside the 3D view: the corners of its box, where they are drawn now. */
@@ -70,56 +72,46 @@ async function modelInView(page) {
   return pts.every(([x, y]) => x >= c.x - 0.5 && x <= c.x + c.width + 0.5 && y >= c.y - 0.5 && y <= c.y + c.height + 0.5);
 }
 
-test('a panel docks beside the 3D view, one at a time: the view makes room and stays fitted until it is moved; its edge dragged, remembered', async () => {
+test('a panel floats over the 3D view, one at a time, as tall as what is in it: the view keeps its size, the model under the rest can be clicked; its edge dragged, remembered', async () => {
   const { page, errors } = await open();
-  const c0 = await canvas(page);
-  assert.ok(await modelInView(page), 'fitted at the start');
+  const c0 = await canvas(page), cam0 = await camera(page);
 
-  await page.click('#tb-filter');
+  await page.click('#tb-explode');
   await settle(page);
-  const f = await box(page, '#filter'), c1 = await canvas(page);
-  assert.ok(c1.x >= f.x + f.width, 'the view starts beside the panel');
-  assert.ok(Math.abs(c1.x + c1.width - (c0.x + c0.width)) < 1 && c1.width < c0.width - 300, `narrower, from the left: ${c0.width} → ${c1.width}`);
-  assert.ok(await modelInView(page), 'the model still fits the narrower view');
+  const ex = await box(page, '#explode');
+  assert.ok(ex.height < 160, `Explode as tall as its buttons and slider: ${ex.height} px`);
+  assert.ok((await box(page, '#explode-mode')).height < 44, 'the mode buttons their own height');
+  assert.deepEqual(await canvas(page), c0, 'the view keeps its size');
+  assert.deepEqual(await camera(page), cam0, 'the model stays where it is');
+  // under the short panel: the model, not an empty panel
+  const below = [ex.x + ex.width / 2, ex.y + ex.height + 60];
+  assert.ok(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName === 'CANVAS', below), 'the view under it');
+  assert.ok(await page.isHidden('#dock-grip') || (await box(page, '#dock-grip')).height <= ex.height + 1, 'the edge\'s grip only as tall as the panel');
 
-  // one at a time: Colour takes Filter's place
-  await page.click('#tb-colour');
-  assert.ok(await page.isHidden('#filter'));
-  assert.ok(await page.isVisible('#colour'));
-  assert.equal(await page.getAttribute('#tb-filter', 'aria-expanded'), 'false');
+  // one at a time: Filter takes Explode's place; a long one stops above the hint
+  await page.click('#tb-filter');
+  assert.ok(await page.isHidden('#explode'));
+  assert.equal(await page.getAttribute('#tb-explode', 'aria-expanded'), 'false');
+  await settle(page);
+  const f = await box(page, '#filter'), hint = await box(page, '#hint');
+  assert.ok(f.y + f.height <= hint.y, 'above the hint');
+  assert.ok(f.height > 400, 'as tall as there is room for its list');
 
-  // the panel's edge dragged: wider, the view narrower by as much, still fitted; remembered
-  const g = await box(page, '#dock-grip'), w0 = (await box(page, '#side')).width, c2 = await canvas(page);
+  // the panel's edge dragged: wider; remembered
+  const g = await box(page, '#dock-grip'), w0 = (await box(page, '#side')).width;
+  assert.ok(Math.abs(g.height - (await box(page, '#side')).height) <= 1, 'the grip as tall as the panel');
   await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
   await page.mouse.down();
   await page.mouse.move(g.x + g.width / 2 + 60, g.y + g.height / 2, { steps: 4 });
   await page.mouse.up();
   await settle(page);
   assert.ok(Math.abs((await box(page, '#side')).width - (w0 + 60)) <= 1, 'the panel 60 px wider');
-  assert.ok(Math.abs((await canvas(page)).x - (c2.x + 60)) <= 1, 'the view starts 60 px further right');
-  assert.ok(await modelInView(page), 'still fitted');
+  assert.deepEqual(await canvas(page), c0, 'the view still its size');
 
-  // moved by hand, the camera stays where it is when the view changes size
-  const c3 = await canvas(page);
-  await page.mouse.move(c3.x + c3.width / 2, c3.y + c3.height / 2);
-  await page.mouse.down();
-  await page.mouse.move(c3.x + c3.width / 2 + 40, c3.y + c3.height / 2 + 10, { steps: 4 });
-  await page.mouse.up();
-  const moved = await cameraAtRest(page);
-  await page.click('#c-close');
+  // Quantities along the bottom: the panel stops above it
+  await page.click('#tb-qto');
   await settle(page);
-  assert.ok((await canvas(page)).width > c3.width + 300, 'the view as wide as before');
-  const now = await cameraAtRest(page);
-  assert.ok(near(now.position, moved.position) && near(now.target, moved.target), 'the camera where it was left');
-  // Fit model: fitted again (seen from where it was turned to), and kept fitted as a panel docks, from the same side
-  await page.click('#fit');
-  const fitted = await cameraAtRest(page);
-  await page.click('#tb-views');
-  assert.ok(await modelInView(page), 'fitted again beside Views');
-  const dir = (c) => { const d = c.position.map((v, i) => v - c.target[i]), n = Math.hypot(...d); return d.map((v) => v / n); };
-  const refit = await camera(page);
-  assert.ok(near(dir(refit), dir(fitted), 1e-9) && near(refit.target, fitted.target, 1e-9), 'seen from the same side');
-  assert.ok(Math.hypot(...refit.position.map((v, i) => v - refit.target[i])) > Math.hypot(...fitted.position.map((v, i) => v - fitted.target[i])), 'from further, for the narrower view');
+  assert.ok(!overlap(await box(page, '#filter'), await box(page, '#qto')), 'the filter clear of the table');
 
   // after a reload the panel opens as wide as it was dragged
   await page.reload();
@@ -130,7 +122,34 @@ test('a panel docks beside the 3D view, one at a time: the view makes room and s
   await page.close();
 });
 
-test('a file opened from the start screen is fitted to the view it ends up in (with Properties docked), not the empty page', async () => {
+test('the window resized: the view stays fitted to the whole model, from the same side, until the camera is moved', async () => {
+  const { page, errors } = await open();
+  assert.ok(await modelInView(page), 'fitted at the start');
+  await page.setViewportSize({ width: 900, height: 800 });
+  assert.ok(await modelInView(page), 'the model still in the narrower view');
+  // moved by hand: the camera stays where it is
+  const c = await canvas(page);
+  await page.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(c.x + c.width / 2 + 40, c.y + c.height / 2 + 10, { steps: 4 });
+  await page.mouse.up();
+  const moved = await cameraAtRest(page);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await settle(page);
+  const now = await cameraAtRest(page);
+  assert.ok(near(now.position, moved.position) && near(now.target, moved.target), 'the camera where it was left');
+  // Fit model: fitted again, seen from where it was turned to, and kept fitted from that side
+  await page.click('#fit');
+  const fitted = await cameraAtRest(page);
+  await page.setViewportSize({ width: 1000, height: 800 });
+  assert.ok(await modelInView(page), 'fitted again');
+  const refit = await camera(page);
+  assert.ok(near(dir(refit), dir(fitted)) && near(refit.target, fitted.target), 'seen from the same side');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('a file opened from the start screen is fitted to the view it ends up in, not the empty page', async () => {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('pageerror', (e) => errors.push(String(e)));
@@ -141,27 +160,8 @@ test('a file opened from the start screen is fitted to the view it ends up in (w
   assert.equal(await page.evaluate(() => window.viewer.ready), true);
   await page.waitForSelector('#status', { state: 'hidden' });
   const c = await canvas(page);
-  assert.ok(c.x > 50 && c.x + c.width < 1280 - 300, 'the view between the tools and Properties');
+  assert.ok(c.x > 50 && c.y > 30, 'the view under the top bar and right of the tools');
   assert.ok(await modelInView(page), 'the whole model in it');
-  assert.deepEqual(errors, []);
-  await page.close();
-});
-
-test('zoomed to a box as a panel docks: fitted to the view as it is then (narrower), not as it was', async () => {
-  const { page, errors } = await open();
-  const all = await page.evaluate(() => window.viewer.elements());
-  const lo = [0, 1, 2].map((i) => Math.min(...all.map((e) => e.box[0][i])));
-  const hi = [0, 1, 2].map((i) => Math.max(...all.map((e) => e.box[1][i])));
-  // a wide, flat box: the bottom of the model, all of its length and width
-  const b = [lo, [hi[0], lo[1] + 0.5, hi[2]]];
-  // in one go, before the page has seen the view change size
-  await page.evaluate(([a, c]) => { document.querySelector('#tb-filter').click(); window.viewer.fitBox(a, c); }, b);
-  await settle(page);
-  const cv = await canvas(page);
-  const corners = [];
-  for (const x of [b[0][0], b[1][0]]) for (const y of [b[0][1], b[1][1]]) for (const z of [b[0][2], b[1][2]]) corners.push([x, y, z]);
-  const pts = await page.evaluate((list) => list.map((q) => window.viewer.project(q)), corners);
-  assert.ok(pts.every(([x, y]) => x >= cv.x - 0.5 && x <= cv.x + cv.width + 0.5 && y >= cv.y - 0.5 && y <= cv.y + cv.height + 0.5), 'all of the box in the narrower view');
   assert.deepEqual(errors, []);
   await page.close();
 });
@@ -183,41 +183,69 @@ test('the top bar keeps its height when what is hidden shows in it: the 3D view 
   await page.close();
 });
 
-test('Properties on a wide screen: docked with nothing selected, so the view does not jump; » folds it away, its tab brings it back; remembered', async () => {
+test('Properties: over the view while something is selected, as tall as what is in it; the bubble at the clicked point clear of it; » folds it away, its tab brings it back; remembered', async () => {
   const { page, errors } = await open();
-  assert.ok(await page.isVisible('#props-empty'));
-  assert.match(await page.textContent('#props-empty'), /Nothing selected/);
-  const p = await box(page, '#props-empty'), c0 = await canvas(page);
-  assert.ok(c0.x + c0.width <= p.x, 'the view beside it');
+  const c0 = await canvas(page);
+  assert.ok(await page.isHidden('#panel') && await page.isHidden('#props-empty') && await page.isHidden('#props-tab'), 'nothing selected: nothing on the right');
   const e = await spot(page);
   await page.mouse.click(e.x, e.y);
   assert.equal((await state(page)).selected, e.id);
-  assert.ok(await page.isVisible('#panel') && await page.isHidden('#props-empty'), 'the element\'s parameters in its place');
   await settle(page);
+  assert.ok(await page.isVisible('#panel'));
   assert.deepEqual(await canvas(page), c0, 'the view did not move');
-  // folded away: the view reaches the right edge, the selection stays
+  const p = await box(page, '#panel');
+  assert.ok(p.y + p.height < 800 - 20, `as tall as what is in it: ${p.height} px`);
+  assert.ok(await page.isHidden('#panel .pactions'), 'Hide / Isolate / Cut not in Properties on a PC');
+  const bar = await box(page, '#pick');
+  assert.ok(bar, 'the bubble at the clicked point');
+  assert.ok(!overlap(bar, p), 'clear of Properties');
+  // folded away: the selection and the bubble stay
   await page.click('#panel [data-a="props-off"]');
-  await settle(page);
   assert.ok(await page.isHidden('#panel') && await page.isVisible('#props-tab'));
-  const c1 = await canvas(page);
-  assert.ok(c1.x + c1.width > p.x + p.width - 30, 'the view wider, to the right edge');
   assert.equal((await state(page)).selected, e.id, 'still selected');
+  assert.ok(await page.isVisible('#pick'));
   await page.keyboard.press('Escape');
-  // remembered: folded after a reload
+  assert.ok(await page.isHidden('#props-tab'), 'nothing selected: no tab');
+  // remembered: folded after a reload; the tab brings it back
   await page.reload();
   await page.waitForSelector('#status', { state: 'hidden' });
-  assert.ok(await page.isVisible('#props-tab') && await page.isHidden('#props-empty'));
+  await page.mouse.click(e.x, e.y);
+  assert.ok(await page.isHidden('#panel') && await page.isVisible('#props-tab'));
   await page.click('#props-tab');
-  assert.ok(await page.isVisible('#props-empty') && await page.isHidden('#props-tab'));
+  assert.ok(await page.isVisible('#panel') && await page.isHidden('#props-tab'));
   assert.deepEqual(errors, []);
   await page.close();
 });
 
-test('Properties on a narrower PC screen: over the view when something is selected; the panel docked beside it makes room', async () => {
-  const { page, errors } = await open({ width: 1000, height: 700 });
-  assert.ok(await page.isHidden('#props-empty'), 'nothing selected: no card');
-  const c0 = await canvas(page);
-  assert.ok(c0.x + c0.width > 1000 - 20, 'the view to the right edge');
+test('the bubble keeps clear of the panel on the left where the panel reaches; under a short one it may go there', async () => {
+  const { page, errors } = await open();
+  // just right of the panel, across the middle of the view: an element there
+  const hit = async () => {
+    const sd = await box(page, '#side'), c = await canvas(page);
+    for (let x = sd.x + sd.width + 4; x < sd.x + sd.width + 300; x += 6) {
+      await page.mouse.click(x, c.y + c.height / 2);
+      if ((await state(page)).selected != null) return sd;
+    }
+    throw new Error('no element right of the panel');
+  };
+  await page.click('#tb-filter');
+  let sd = await hit();
+  let bar = await box(page, '#pick');
+  assert.ok(bar.x >= sd.x + sd.width, 'beside the filter, not over it');
+  await page.keyboard.press('Escape');
+  // Explode is short: the bubble, well below it, takes its place centred on the point
+  await page.click('#tb-explode');
+  await settle(page);
+  sd = await hit();
+  bar = await box(page, '#pick');
+  assert.ok(bar.x < sd.x + sd.width, 'under the short panel');
+  assert.ok(!overlap(bar, await box(page, '#explode')), 'not over it');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('Properties on a narrower PC screen: the panel on the left narrows to stay clear of it', async () => {
+  const { page, errors } = await open({ width: 800, height: 700 });
   await page.click('#tb-filter');
   const e = await spot(page);
   await page.mouse.click(e.x, e.y);

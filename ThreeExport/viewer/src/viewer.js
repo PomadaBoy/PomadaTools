@@ -106,10 +106,8 @@ function resize() {
   if (fitted && w && h) fit(fitted, !!flight, true);   // a panel docked beside the view: the model stays in it
   invalidate(2);
 }
-let syncDock = () => {};   // setupDock's: the dock's class as the panels are now (its observer runs later)
 /** The camera at the view's size now: a panel may have docked beside it since the last resize was seen. */
 function syncSize() {
-  syncDock();
   const w = viewport.clientWidth, h = viewport.clientHeight;
   if (w && h && Math.abs(camera.aspect - w / h) > 1e-9) resize();
 }
@@ -123,6 +121,7 @@ function trackHeight(el, cssVar) {
 }
 trackHeight($('#head'), '--head-h');
 trackHeight($('#hint'), '--hint-h');
+trackHeight($('#side'), '--side-h');
 placeIcons();
 
 // the model information folds away to the title (on PCs a drop-down under it); remembered, folded at first
@@ -2409,13 +2408,24 @@ function hidePick() {
   pickDot.hidden = true;
 }
 
-/** Where the bar and dot may go: the window, less the inspect panel (right side, or bottom on phones). */
-function freeArea() {
+/**
+ * Where the bar and dot may go, from the view's corner: the view, less the panels over it:
+ * Properties (on the right; at the bottom on phones) and the panel on the left (PCs, when the bar
+ * fits between them), each where it reaches down near y (the point's height: the bar goes above
+ * it), and Quantities.
+ */
+function freeArea(y = -Infinity) {
   const W = viewport.clientWidth, H = viewport.clientHeight, g = 8, v = viewport.getBoundingClientRect();
   const a = { l: g, t: g, r: W - g, b: H - g };
+  const near = (r) => y + v.top - (pickSize?.h ?? 0) - 24 < r.bottom;   // the bar, above the point, could meet it
   if (!panel.hidden) {
     const p = panel.getBoundingClientRect();
-    if (p.left - v.left > W * 0.3) a.r = Math.min(a.r, p.left - v.left - g); else a.b = Math.min(a.b, p.top - v.top - g);
+    if (p.left - v.left > W * 0.3) { if (near(p)) a.r = Math.min(a.r, p.left - v.left - g); } else a.b = Math.min(a.b, p.top - v.top - g);
+  }
+  if (innerWidth > 640 && document.body.classList.contains('docked')) {
+    const sd = $('#side').getBoundingClientRect(), l = sd.right - v.left + g;
+    // no room for the bar between the two panels (a narrow screen): over the one on the left, not Properties
+    if (near(sd) && a.r - l >= (pickSize?.w ?? 0)) a.l = Math.max(a.l, l);
   }
   if (!qtoEl.hidden) a.b = Math.min(a.b, qtoEl.getBoundingClientRect().top - v.top - g);
   return a;
@@ -2428,7 +2438,7 @@ function placePick() {
   pickNdc.copy(frames.drawn(e, pickAt)).project(camera);
   const W = viewport.clientWidth, H = viewport.clientHeight;
   const x = ((pickNdc.x + 1) / 2) * W, y = ((1 - pickNdc.y) / 2) * H;
-  const a = freeArea();
+  const a = freeArea(y);
   const front = pickNdc.z < 1;
   const inside = front && x >= a.l && x <= a.r && y >= a.t && y <= a.b;
   pickDot.style.visibility = inside ? '' : 'hidden';
@@ -2752,7 +2762,6 @@ function setupDock() {
   const side = $('#side'), grip = $('#dock-grip');
   const docked = () => document.body.classList.toggle('docked', !!side.querySelector(':scope > .card:not(#tools):not([hidden])'));
   new MutationObserver(docked).observe(side, { subtree: true, attributes: true, attributeFilter: ['hidden'] });
-  syncDock = docked;   // a fit in the same step as a panel opening (Box cut) measures the view as it will be
   docked();
   const set = (w, save) => {
     const px = Math.round(Math.max(260, Math.min(w, Math.max(260, innerWidth * 0.5))));

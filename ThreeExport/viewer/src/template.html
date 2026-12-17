@@ -798,9 +798,7 @@
   #head #vis { position: static; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   #head-acts { display: flex; gap: 2px; flex: none; }
   #dock-grip { display: none; }
-  /* Hide, Isolate and Cut: in Properties on every screen; the floating bar is gone */
-  .pactions { display: flex; }
-  #pick { display: none !important; }
+  /* Hide, Isolate and Cut: the bubble at the clicked point on PCs, a row in the details sheet on phones (above) */
   #pk-menu { max-height: calc(100vh - 16px); overflow-y: auto; }
   #pk-menu .pk-h { margin: 6px 10px 2px; font-size: 11px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
   #props-empty, #props-tab { display: none; }
@@ -828,7 +826,6 @@
       --vp-l: calc(var(--gap) + env(safe-area-inset-left, 0px) + var(--rail-w) + var(--gap) / 2);
       --dock-x: calc(var(--gap) + env(safe-area-inset-left, 0px) + var(--rail-w) + var(--gap));
     }
-    body.docked { --vp-l: calc(var(--dock-x) + var(--dock-cur) + var(--gap) / 2); }
     body.empty { --vp-t: 0px; --vp-l: 0px; }
     #viewport, #marks { left: var(--vp-l); top: var(--vp-t); right: var(--vp-r); bottom: 0; }
     #head { right: calc(var(--gap) + env(safe-area-inset-right, 0px)); max-width: none; padding: 6px 8px 6px 14px; z-index: 6; }
@@ -855,45 +852,35 @@
     #tools .tool .badge { position: absolute; top: 2px; right: 4px; padding: 0 4px; font-size: 10px; line-height: 14px; }
     #tools .tool .cdot { position: absolute; top: 5px; right: 9px; }
     #side, body.inspecting #side, body.qto-open #side {
-      left: var(--dock-x); top: var(--vp-t); bottom: calc(var(--gap) + env(safe-area-inset-bottom, 0px)); width: var(--dock-cur);
+      left: var(--dock-x); top: var(--vp-t); bottom: auto; width: var(--dock-cur);
+      max-height: calc(100vh - var(--vp-t) - var(--gap) - env(safe-area-inset-bottom, 0px) - var(--hint-h, 0px) - 10px);
     }
-    #side > section.card { flex: 1 1 auto; }
-    #side > #cuts { flex: 0 1 auto; }
+    body.qto-open #side { max-height: calc(100vh - var(--vp-t) - var(--gap) - env(safe-area-inset-bottom, 0px) - var(--qto-h, 0px) - 10px); }
     #dock-grip {
-      display: block; position: fixed; z-index: 2; top: var(--vp-t); bottom: calc(var(--gap) + env(safe-area-inset-bottom, 0px));
+      display: block; position: fixed; z-index: 2; top: var(--vp-t); height: var(--side-h, 0px);
       left: calc(var(--dock-x) + var(--dock-cur) - 2px); width: 8px; cursor: ew-resize; touch-action: none;
     }
     #dock-grip:hover, #dock-grip.dragging { background: linear-gradient(90deg, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
     body:not(.docked) #dock-grip, body.empty #dock-grip { display: none; }
-    #panel { top: var(--vp-t); }
+    #panel { top: var(--vp-t); bottom: auto; max-height: calc(100vh - var(--vp-t) - var(--gap) - env(safe-area-inset-bottom, 0px)); }
     #hint { left: calc(var(--vp-l) + var(--gap) / 2); }
     #qto { left: var(--vp-l); }
   }
-  /* PC screens under 1100 px: Properties floats over the view; the dock narrows so they do not meet */
-  @media (min-width: 641px) and (max-width: 1099px) {
+  /* Properties floats over the view on the right; the panel on the left narrows so they do not meet */
+  @media (min-width: 641px) {
     body.inspecting { --dock-cur: max(220px, min(var(--dock-w), calc(100vw - var(--rail-w) - min(380px, 100vw - 2 * var(--gap)) - 5 * var(--gap)))); }
   }
-  /* 1100 px and more: Properties docked on the right, there when nothing is selected too (the view
-     does not jump), folded away by » to a tab on the edge */
-  @media (min-width: 1100px) {
-    body { --props-w: 380px; --vp-r: calc(var(--props-w) + var(--gap) * 1.5); }
-    body.props-off, body.empty { --vp-r: 0px; }
-    #panel, #props-empty {
-      top: var(--vp-t); right: calc(var(--gap) + env(safe-area-inset-right, 0px));
-      bottom: calc(var(--gap) + env(safe-area-inset-bottom, 0px)); width: var(--props-w);
-    }
-    #props-empty { display: flex; flex-direction: column; padding: 0; font-size: 13px; }
-    #props-empty .p-body { padding: 0 16px 16px; }
-    #panel:not([hidden]) + #props-empty, body.empty #props-empty { display: none; }
-    body.props-off #panel, body.props-off #props-empty { display: none !important; }
-    body.props-off:not(.empty) #props-tab {
+  /* Properties folded away by » to a tab on the edge (kept in this browser), while something is selected */
+  @media (min-width: 641px) {
+    body.props-off #panel { display: none !important; }
+    body.props-off.inspecting #props-tab {
       display: block; position: fixed; z-index: 2; right: 0; top: calc(var(--vp-t) + 12px);
       writing-mode: vertical-rl; padding: 12px 6px; border: 1px solid var(--line); border-right: 0; border-radius: 8px 0 0 8px;
       background: var(--card); color: var(--ink); font: 600 12.5px var(--font-body); box-shadow: var(--shadow);
     }
     body.props-off #props-tab:hover { color: var(--accent); }
-    #qto, body.inspecting #qto { right: max(calc(var(--gap) + env(safe-area-inset-right, 0px)), var(--vp-r)); }
   }
+  @media (max-width: 640px) { button.p-fold { display: none; } }
 </style>
 
 <div id="viewport"></div>

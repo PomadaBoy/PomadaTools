@@ -107,7 +107,7 @@ What a click on the model does: Select (the default), Measure, or Pick points (t
 _Avoid_: tool (the toolbar's Filter, Colour… are tools that do not change what a click does), input mode
 
 **Selection**:
-The Elements selected: one with a click, or several with Ctrl+click (Shift+click takes one out). The one picked last is the current one: Properties shows its parameters, with Hide, Isolate and Cut at the top, and a right-click on the model opens the same at the pointer. Hide, Isolate and Cut act on the whole Selection, and a View keeps it. The view turns about the Selection's middle.
+The Elements selected: one with a click, or several with Ctrl+click (Shift+click takes one out). The one picked last is the current one: Properties shows its parameters, a bubble at the clicked point has Hide, Isolate and Cut, and a right-click on the model opens the same at the pointer. Hide, Isolate and Cut act on the whole Selection, and a View keeps it. The view turns about the Selection's middle.
 _Avoid_: picked elements, selection set
 
 ### Views

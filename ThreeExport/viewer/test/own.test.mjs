@@ -128,7 +128,7 @@ test('Own parameters: made in the details panel, filled in on one or several (va
   assert.deepEqual((await ownOf(page, [a.id, b.id, c.id])).map((o) => o.Done), [undefined, undefined, undefined]);
 
   // one Undo history: Hide, then Ctrl+Z takes back the Hide first, then the own changes
-  await page.click('#panel .pk-main[data-act="hide"]');
+  await page.click('#pk-hide');
   assert.equal((await state(page)).hidden, 3);
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('Control+z');
