@@ -361,6 +361,27 @@ Noted December 14, 2026, to plan before building:
   elements' boxes, tight curves, sketches on big faces with many lines, the totals against
   Revit's Parts schedules.
 
+Done December 16 and 17, 2026, as the user asked:
+
+- The top bar, the tools down the left, one panel at a time floating over the 3D view (as in
+  Dalux), as tall as what is in it; the view keeps its size. Properties floats on the right
+  while something is selected; Hide, Isolate and Cut in a bubble at the clicked point; a
+  right-click menu on the model.
+- After the user tested zones on a bridge model:
+  - labels for every zone, not only sketched ones;
+  - the Filter's rows, IDs and buttons kept inside its panel;
+  - while a sketch is drawn or edited, the Zones panel shows only its commands (Finish first)
+    and its own zones, and the + buttons sit above the list;
+  - Cuts on the rail, with Remove cuts in the top bar.
+
+Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so ask first).
+
+Asked for later (December 17, 2026):
+
+- Box zones edited after they are made: their box moved, resized and turned with arrows like
+  the Box cut's (snapping as it does), then cut again, each zone keeping its name, values and
+  hidden parts, as Edit sketch does.
+
 ## Smaller things noted on the way
 
 - Feet and inches in Settings > Units (metric only for now, December 14, 2026).
