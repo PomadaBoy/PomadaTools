@@ -612,6 +612,7 @@
   }
   #cuts { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
   #cuts .f-head .badge { margin-left: -2px; }
+  #cut-empty { margin: 0; padding: 10px 14px 12px; }
   #cut-list { list-style: none; margin: 0; padding: 6px 10px 8px 14px; display: grid; gap: 6px; font-size: 12.5px; overflow-y: auto; min-height: 0; }
   #cut-list li { display: flex; align-items: center; gap: 8px; min-width: 0; }
   #cut-list .cl { font-weight: 600; white-space: nowrap; }
@@ -900,6 +901,7 @@
       <span id="vis-text" role="status"></span>
       <button id="vis-undo" class="ghost" type="button" data-icon="undo" title="Undo the last hide or isolate (Ctrl+Z)">Undo</button>
       <button id="vis-all" class="ghost" type="button" data-icon="eye" title="Show all hidden elements (HR)">Show all</button>
+      <button id="vis-cuts" class="ghost" type="button" data-icon="cut" title="Remove all the cuts: the section box and the cut planes" hidden>Remove cuts</button>
     </div>
     <div id="head-acts">
       <button id="tb-qto" class="tool" type="button" aria-expanded="false" aria-controls="qto" data-icon="table" title="Quantity take-off: a table of counts and totals"><span class="tl">Quantities</span></button>
@@ -935,6 +937,7 @@
     <button id="tb-explode" class="tool" type="button" aria-expanded="false" aria-controls="explode" data-icon="explode" title="Explode: move the elements apart"><span class="tl">Explode</span></button>
     <button id="tb-filter" class="tool" type="button" aria-expanded="false" aria-controls="filter" data-icon="filter" title="Filter: find and show elements by their properties"><span class="tl">Filter</span><span id="tb-filter-n" class="badge" hidden></span></button>
     <button id="tb-colour" class="tool" type="button" aria-expanded="false" aria-controls="colour" data-icon="colour" title="Colour by a parameter"><span class="tl">Colour</span><span id="tb-colour-dot" class="cdot" hidden></span></button>
+    <button id="tb-cuts" class="tool" type="button" aria-expanded="false" aria-controls="cuts" data-icon="cut" title="Cuts: the section box and the cut planes; move, flip, turn or remove them"><span class="tl">Cuts</span><span id="tb-cuts-n" class="badge" hidden></span></button>
     <button id="tb-measure" class="tool" type="button" aria-expanded="false" aria-controls="measure" data-icon="measure" title="Measure distances and positions"><span class="tl">Measure</span></button>
     <button id="tb-zones" class="tool" type="button" aria-expanded="false" aria-controls="zones" data-icon="zones" title="Zones: divide elements into parts, like Revit's Parts, for quantities by zone"><span class="tl">Zones</span><span id="tb-zones-n" class="badge" hidden></span></button>
     <button id="tb-views" class="tool" type="button" aria-expanded="false" aria-controls="views" data-icon="bookmark" title="Views: save the view, filter, colours and cuts, and save the file with them"><span class="tl">Views</span><span id="tb-views-n" class="badge" hidden></span></button>
@@ -964,11 +967,13 @@
   <section id="cuts" class="card" aria-label="Cuts" hidden>
     <header class="f-head">
       <h2>Cuts</h2>
-      <span id="cut-count" class="badge"></span>
+      <span id="cut-count" class="badge" hidden></span>
       <span style="margin-right: auto"></span>
-      <button id="cut-clear" class="ghost" type="button">Remove all</button>
+      <button id="cut-clear" class="ghost" type="button" hidden>Remove all</button>
+      <button id="cut-close" class="icon" type="button" title="Close" aria-label="Close cuts">×</button>
     </header>
-    <ul id="cut-list"></ul>
+    <p id="cut-empty" class="note">No cuts. Click an element, then <b>Cut</b> for a cut on the face clicked, or <b>Box cut</b> under its ▼ for a section box around what is selected.</p>
+    <ul id="cut-list" hidden></ul>
   </section>
   <section id="zones" class="card" aria-label="Zones" hidden>
     <header class="f-head">

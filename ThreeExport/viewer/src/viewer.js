@@ -2345,7 +2345,7 @@ function renderVisibility() {
   const n = (k) => `${k} element${k === 1 ? '' : 's'}`;
   const handMade = v.hidden + v.off > 0 || v.isolated != null;
   const active = filterActive(filter);
-  $('#vis').hidden = !handMade && !active && !colour.scheme;
+  $('#vis').hidden = !handMade && !active && !colour.scheme && !cuts.count;
   const matching = active ? elements.filter((e) => e.match).length : 0;
   $('#vis-text').textContent = [
     active && `Filter: ${matching} of ${elements.length}`,
@@ -2353,7 +2353,9 @@ function renderVisibility() {
     v.isolated != null && `Isolated: ${n(v.isolated)}`,
     h && `Hidden: ${n(h)}`,
     look.ghostCube && v.offOnly && `Transparent: ${n(v.offOnly)}`,
+    cuts.count && `Cuts: ${cuts.count}`,
   ].filter(Boolean).join(' · ');
+  $('#vis-cuts').hidden = !cuts.count;
   $('#vis-ghost').setAttribute('aria-pressed', String(look.ghostCube));
   $('#vis-all').hidden = !handMade;
   $('#vis-undo').hidden = !handMade && !v.undo;
@@ -2846,11 +2848,19 @@ function fittedBox(list) {
 /** Degrees with up to two decimals, for the box's turn field. */
 const degrees = (a) => Math.round(THREE.MathUtils.radToDeg(a) * 100) / 100;
 
-let cutsKey = '';
+let cutsKey = '', cutsBefore = 0;
 function renderCuts() {
   invalidate(2);
-  const card = $('#cuts'), list = $('#cut-list');
-  card.hidden = !cuts.count;
+  const list = $('#cut-list'), n = cuts.count;
+  // the Cuts panel opens when a cut is made while no other panel is open, and closes when the last goes
+  if (n !== cutsBefore) {
+    if (n > cutsBefore && !document.querySelector('#side > .card:not(#tools):not([hidden])')) togglePanel($('#tb-cuts'), $('#cuts'), true);
+    else if (!n && !$('#cuts').hidden) togglePanel($('#tb-cuts'), $('#cuts'), false);
+    cutsBefore = n;
+    for (const [sel, show] of [['#cut-count', n], ['#tb-cuts-n', n], ['#cut-clear', n], ['#cut-list', n], ['#cut-empty', !n]]) $(sel).hidden = !show;
+    $('#tb-cuts-n').textContent = String(n);
+    renderVisibility();   // the top bar: how many, and Remove cuts
+  }
   const key = cuts.items.map((i) => i.id).join(',') + (cuts.box ? ',box' : '');
   const range = Math.ceil(Math.max(modelRadius * 2, 1));   // whole metres: the 0.01 m steps count from it
   if (key !== cutsKey) {
@@ -2876,7 +2886,7 @@ function renderCuts() {
     const turn = list.querySelector('li[data-id="box"] input');
     if (document.activeElement !== turn) turn.value = String(degrees(cuts.box.angle));
   }
-  $('#cut-count').textContent = cuts.count ? `${cuts.count}` : '';
+  $('#cut-count').textContent = n ? `${n}` : '';
 }
 
 function setupCuts() {
@@ -2897,6 +2907,8 @@ function setupCuts() {
     else if (b.dataset.a === 'fit') fit(cuts.boxBounds());
   });
   $('#cut-clear').addEventListener('click', () => cuts.clear());
+  $('#vis-cuts').addEventListener('click', () => cuts.clear());
+  $('#cut-close').addEventListener('click', () => togglePanel($('#tb-cuts'), $('#cuts'), false));
 }
 
 // ---------- measure ----------

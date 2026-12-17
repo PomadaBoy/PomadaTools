@@ -772,6 +772,8 @@ test('Colour by: pick your own colours; remembered, kept in views, Reset colours
 
 // ---------- cuts ----------
 const cutState = async (page) => (await state(page)).cuts;
+/** The Cuts panel open (a cut made while another panel is open leaves that one). */
+const cutsOpen = async (page) => { if (await page.isHidden('#cuts')) await page.click('#tb-cuts'); };
 /** Where along its axis a square plane sits: n·p + c = 0. */
 const planeAt = (p) => { const k = p.normal.findIndex((v) => Math.abs(v) === 1); return { k, v: -p.constant / p.normal[k] }; };
 
@@ -836,6 +838,46 @@ test('Cut: Add cut on the clicked face, move it, Flip and Remove; clicks skip wh
   await page.click('#cut-list [data-a="remove"]');
   assert.equal((await cutState(page)).planes.length, 0);
   assert.ok(await page.isHidden('#cuts'));
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Cuts on the rail: a cut made with no panel open opens it; with another open, that one stays, the count on the rail and in the top bar; Remove all closes it; empty, it says how to make one', async () => {
+  const { page, errors } = await open();
+  const box = await page.locator('#viewport canvas').boundingBox();
+  await page.mouse.click(box.x + box.width * 0.3, box.y + box.height * 0.55);
+  const id = (await state(page)).selected;
+  assert.ok(id, 'clicked an element');
+  await page.click('#pk-cut');
+  assert.equal(await page.isVisible('#cuts'), true, 'opened by itself');
+  assert.equal(await page.getAttribute('#tb-cuts', 'aria-expanded'), 'true');
+  assert.deepEqual([await page.textContent('#tb-cuts-n'), await page.textContent('#cut-count')], ['1', '1']);
+  assert.equal(await page.textContent('#vis-text'), 'Cuts: 1');
+  assert.equal(await page.isVisible('#cut-empty'), false);
+  // another panel takes its place; a cut made now leaves that one open, the counts go up
+  await page.click('#tb-filter');
+  assert.equal(await page.isVisible('#cuts'), false);
+  await selectById(page, id);
+  await page.click('#pk-cut');
+  assert.equal((await cutState(page)).planes.length, 2);
+  assert.equal(await page.isVisible('#filter'), true, 'the filter stays');
+  assert.equal(await page.isVisible('#cuts'), false);
+  assert.equal(await page.textContent('#tb-cuts-n'), '2');
+  assert.match(await page.textContent('#vis-text'), /Cuts: 2/);
+  // Cuts on the rail: both in it
+  await page.click('#tb-cuts');
+  assert.equal(await page.isVisible('#filter'), false);
+  assert.equal(await page.locator('#cut-list li').count(), 2);
+  // Remove all: the panel closes with the last one, the counts go
+  await page.click('#cut-clear');
+  assert.equal((await cutState(page)).planes.length, 0);
+  for (const sel of ['#cuts', '#tb-cuts-n', '#vis-cuts', '#vis']) assert.equal(await page.isVisible(sel), false, `${sel} gone`);
+  // opened with none: how to make one
+  await page.click('#tb-cuts');
+  assert.equal(await page.isVisible('#cut-empty'), true);
+  for (const sel of ['#cut-clear', '#cut-count', '#cut-list']) assert.equal(await page.isVisible(sel), false, `${sel} hidden`);
+  await page.click('#cut-close');
+  assert.equal(await page.isVisible('#cuts'), false);
   assert.deepEqual(errors(), []);
   await page.close();
 });
@@ -923,7 +965,7 @@ test('the view turns about the Selection: its middle stays where it is on the sc
   await page.close();
 });
 
-test('Cut: Box cut around an element; arrows resize the box; Remove all', async () => {
+test('Cut: Box cut around an element; arrows resize the box; Remove cuts in the top bar', async () => {
   const { page, errors } = await open();
   const column = (await els(page)).find((e) => e.category === 'Structural Columns');
   await selectById(page, column.id);
@@ -952,10 +994,14 @@ test('Cut: Box cut around an element; arrows resize the box; Remove all', async 
   assert.deepEqual(after.box[0], c.box[0], 'the other faces stay');
   assert.deepEqual(await page.evaluate((id) => window.viewer.screenPoint(id), column.id), ref, 'no orbit while dragging');
 
-  await page.click('#cut-clear');
+  // Remove cuts in the top bar, beside what else is hidden, with the filter's panel open
+  assert.equal(await page.isVisible('#filter'), true);
+  assert.match(await page.textContent('#vis-text'), /Cuts: 1/);
+  await page.click('#vis-cuts');
   c = await cutState(page);
   assert.deepEqual([c.planes.length, c.box], [0, null]);
   assert.equal((await page.evaluate(() => window.viewer.handles())).length, 0);
+  assert.equal(await page.isVisible('#vis-cuts'), false);
   assert.deepEqual(errors(), []);
   await page.close();
 });
@@ -1064,6 +1110,7 @@ test('Cut: the section box turns with its angle field and its round arrow; the a
   await page.click('#pick .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   const c0 = await cutState(page);
+  await cutsOpen(page);
   const turnField = '#cut-list li[data-id="box"] input[type="number"]';
   assert.equal(await page.inputValue(turnField), '0');
 
@@ -1137,7 +1184,7 @@ test('Cut: Box cut turns the box to fit a skewed beam or wall; a column and a ro
       const height = s[1] - 2 * m;
       assert.ok(Math.abs(m - 0.05 * Math.hypot(plan[0], height, plan[1])) < 1e-4, `${id}: margin ${m}`);
     }
-    await page.click('#cut-clear');
+    await page.click('#vis-cuts');
     await page.keyboard.press('Escape');
   }
   assert.deepEqual(errors(), []);
@@ -1271,8 +1318,10 @@ async function setUpEverything(page) {
   await selectById(page, column.id);
   await page.click('#pick .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
+  await cutsOpen(page);
   await page.fill('#cut-list li[data-id="box"] input[type="number"]', '15');
   await page.evaluate(() => document.activeElement.blur());
+  await page.click('#tb-filter');   // back from the Cuts panel
   await setRule(page, 'Category', 'eq', 'Walls');
   await page.click('#vis-ghost');
   await page.locator('#f-list button[data-i]').nth(0).click();
@@ -2252,14 +2301,14 @@ test('phone layout has no horizontal scroll', async () => {
 
 test('toolbar buttons have icons; phones show the icons only, on one row', async () => {
   const { page, errors } = await open();
-  const tools = page.locator('.tool');   // the rail's seven and the top bar's three
+  const tools = page.locator('.tool');   // the rail's eight and the top bar's three
   const n = await tools.count();
-  assert.equal(n, 10);
-  assert.equal(await page.locator('#tools .tool').count(), 7);
+  assert.equal(n, 11);
+  assert.equal(await page.locator('#tools .tool').count(), 8);
   assert.equal(await page.locator('#head .tool').count(), 3);
   for (let i = 0; i < n; i++) assert.equal(await tools.nth(i).locator('svg').count(), 1, `tool ${i} has an icon`);
   assert.ok(await page.isVisible('#tb-filter .tl'), 'wide screens: labels shown');
-  for (const id of ['#fit', '#settings-toggle', '#vis-undo', '#vis-all', '#q-xlsx', '#q-csv']) assert.equal(await page.locator(`${id} svg`).count(), 1, `${id} has an icon`);
+  for (const id of ['#fit', '#settings-toggle', '#vis-undo', '#vis-all', '#vis-cuts', '#q-xlsx', '#q-csv']) assert.equal(await page.locator(`${id} svg`).count(), 1, `${id} has an icon`);
   assert.deepEqual(errors(), []);
   await page.close();
 
@@ -2269,7 +2318,7 @@ test('toolbar buttons have icons; phones show the icons only, on one row', async
   const label = await phone.locator('#tb-filter .tl').boundingBox();
   assert.ok(label.width <= 1, 'phones: the label is only for screen readers');
   // the names stay
-  for (const name of ['Files', 'Explode', 'Filter', 'Colour', 'Measure', 'Zones', 'Quantities', 'Views', 'Save']) {
+  for (const name of ['Files', 'Explode', 'Filter', 'Colour', 'Cuts', 'Measure', 'Zones', 'Quantities', 'Views', 'Save']) {
     assert.equal(await phone.getByRole('button', { name, exact: true }).count(), 1, `button named ${name}`);
   }
   // still one row with a count on Views and the colour dot
