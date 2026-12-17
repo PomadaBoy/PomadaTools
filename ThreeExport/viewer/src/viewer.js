@@ -4084,7 +4084,7 @@ const zones = new Zones(savedZones);
 const parts = new Parts();
 let zonesDirty = false;              // Zones changed since the page was opened or saved
 let recutting = Promise.resolve();   // the cutting under way
-let zoneForm = null;                 // the form under the list: { kind: 'heights' | 'split' | 'sketch', ... }
+let zoneForm = null;                 // the form under the + buttons: { kind: 'heights' | 'split' | 'sketch', ... }
                                      // split: { a, b } the two points, or { axis: { key, plan } } along an axis
 let zoneShown = null;                // the Zone whose outline is drawn: its id
 let zoneOutline = null;
@@ -4407,6 +4407,12 @@ function renderZones() {
 
 function renderZoneForm() {
   const form = $('#z-form');
+  // drawing a sketch, the card shows only its commands and, editing one, its own zones (the CSS)
+  const card = $('#zones'), drawing = zoneForm?.kind === 'sketch', was = card.classList.contains('sketching');
+  card.classList.toggle('sketching', drawing);
+  card.classList.toggle('sketch-edit', drawing && !!zoneForm.edit);
+  for (const li of $('#z-list').children) li.classList.toggle('of-sketch', drawing && !!zoneForm.edit && zones.get(li.dataset.id)?.sketch === zoneForm.edit);
+  if (drawing && !was) card.querySelector('.f-body').scrollTop = 0;
   if (!zoneForm) { form.hidden = true; form.innerHTML = ''; return; }
   form.hidden = false;
   if (zoneForm.kind === 'sketch') { renderSketchForm(form); return; }
@@ -5412,7 +5418,14 @@ function renderSketchForm(form) {
   const n = f.result.pieces.length, ok = sketchOk(f), rect = f.tool === 'rect', edge = f.tool === 'edge', mod = f.tool === 'modify', dwg = f.tool === 'dwg';
   const tool = (t, label) => `<button type="button" data-tool="${t}" aria-pressed="${f.tool === t}">${label}</button>`;
   const w = U.lengthWord(), size = `${U.lenInput(3)} × ${U.lenInput(2)}`;
+  // what Finish makes, and Finish, first: in view without scrolling past the tools
+  const finish = `<p class="note" id="z-sketch-n">${ok ? (n > 1 ? `${n} pieces: each becomes a zone.` : '1 piece: it becomes a zone.')
+      : f.face.free ? 'Draw a closed shape: a rectangle, or a line back to its first point.' : 'Draw a line across the face, or a closed shape on it or past it.'}</p>` +
+    (f.ask ? sketchAskHtml(f)
+      : `<div class="ctl-row z-finish"><button type="button" class="ghost" data-za="finish"${ok ? '' : ' disabled'}>Finish</button>` +
+        '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>');
   form.innerHTML = (f.edit ? `<p class="note"><strong>Editing ${esc(f.edit)}</strong>: Finish cuts again; a zone whose piece stays mostly the same keeps its name, values and hidden parts. Esc leaves it as it was.</p>` : '') +
+    finish +
     `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}${tool('edge', 'Pick edge')}${tool('dwg', 'Pick line')}${tool('modify', 'Modify')}</div>` +
     (dwg ? `<label title="All the closed lines on the layer of the one clicked, in its file"><input type="checkbox" id="z-sk-layer"${f.layerAll ? ' checked' : ''}> Every closed line on its layer</label>` : `<label>${rect ? 'Size' : edge ? 'Offset' : mod ? 'Distance' : 'Length'} <input id="z-sk-len" class="field" inputmode="decimal" autocomplete="off" placeholder="${rect ? size : mod && f.dim ? U.lenN(f.dim.d) : U.unitOf('length')}"` +
     ` aria-label="${rect ? `The rectangle's size in ${w}, as ${size}` : edge ? `The offset from the edge picked, in ${w}` : mod ? `The selected line's distance to the parallel edge or line shown, in ${w}` : `The next stretch's length in ${w}`}"${mod && !f.sel ? ' disabled' : ''}></label>`) + '</div>' +
@@ -5430,12 +5443,7 @@ function renderSketchForm(form) {
     `<div class="ctl-row" title="The grid's spacing along the face's x (0°: the way its edges run most) and y; empty: by the zoom. Kept for the next sketch."><span>Grid</span>` +
     ['x', 'y'].map((a, i) => `<label>${a.toUpperCase()} <input id="z-sk-g${a}" class="field narrow" inputmode="decimal" autocomplete="off" placeholder="auto"` +
       ` value="${sketchGridSet ? U.lenInput(sketchGridSet[i]) : ''}" aria-label="The grid's spacing along the face's ${a}, in ${w}"></label>`).join('') +
-    `<span>${U.unitOf('length')}</span></div>` +
-    `<p class="note" id="z-sketch-n">${ok ? (n > 1 ? `${n} pieces: each becomes a zone.` : '1 piece: it becomes a zone.')
-      : f.face.free ? 'Draw a closed shape: a rectangle, or a line back to its first point.' : 'Draw a line across the face, or a closed shape on it or past it.'}</p>` +
-    (f.ask ? sketchAskHtml(f)
-      : `<div class="ctl-row"><button type="button" class="ghost" data-za="finish"${ok ? '' : ' disabled'}>Finish</button>` +
-        '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>');
+    `<span>${U.unitOf('length')}</span></div>`;
   if (edge) $('#z-sk-len').value = f.offsetText ?? '';
 }
 

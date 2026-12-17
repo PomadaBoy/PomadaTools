@@ -1609,6 +1609,74 @@ test('+ Sketch, Edit sketch after Finish: its lines on the face again, one moved
   await page.close();
 });
 
+test('the Zones card: the + buttons and their form above the list; drawing a sketch, only its commands, Finish first; editing one, its own zones besides; all back after', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-filter');
+  await page.fill('#f-search', '100221');
+  await page.locator('#f-search').press('Enter');
+  await page.click('#f-close');
+  await page.click('#tb-zones');
+  await frame(page, [(await els(page)).find((e) => e.id === 100221)]);
+  const y = async (sel) => (await page.locator(sel).first().boundingBox())?.y ?? null;
+  const shownRows = () => page.$$eval('#z-list li', (l) => l.filter((li) => li.offsetParent).map((li) => li.dataset.id));
+  const rest = ['#z-box', '#z-show', '#z-labels-row', '#z-totals-row'];
+  // + Sketch: none of the list, nor the other commands; Finish above the tools
+  await sketchOn(page, 100221);
+  for (const sel of [...rest, '#z-list']) assert.equal(await page.isVisible(sel), false, `${sel} hidden while sketching`);
+  assert.ok(await y('#z-form [data-za="finish"]') < await y('#z-form [data-tool="line"]'), 'Finish above the tools');
+  await draw(page, [-7, -1]);
+  await draw(page, [7, -1]);
+  await page.keyboard.press('Enter');
+  await page.click('#z-form [data-za="finish"]');
+  await page.waitForFunction(() => window.viewer.zones().zones.length === 2);
+  // back: the + buttons first, then the switches, then the list
+  for (const sel of rest) assert.equal(await page.isVisible(sel), true, `${sel} back`);
+  assert.deepEqual(await shownRows(), ['z1', 'z2']);
+  assert.ok(await y('#z-box') < await y('#z-show') && await y('#z-show') < await y('#z-list'));
+  // + Heights: its form under the + buttons, above the list; the list kept
+  await page.click('#z-heights');
+  assert.ok(await y('#z-form') < await y('#z-list'), 'the form above the list');
+  assert.equal(await page.isVisible('#z-list'), true);
+  await page.fill('#z-from', '98.5');
+  await page.fill('#z-to', '99');
+  await page.click('#z-form [type="submit"]');
+  await page.waitForFunction(() => window.viewer.zones().zones.length === 3);
+  assert.deepEqual(await shownRows(), ['z1', 'z2', 'z3']);
+  // Edit sketch, scrolled down to it: only Sketch 1's zones, their names and Values; Finish at the top
+  await page.$eval('#zones .f-body', (b) => { b.scrollTop = b.scrollHeight; });
+  await page.click('#z-list li[data-id="z2"] [data-za="edit"]');
+  assert.equal((await sketch(page)).edit, 'Sketch 1');
+  assert.deepEqual(await shownRows(), ['z1', 'z2'], 'only the sketch\'s zones');
+  for (const sel of rest) assert.equal(await page.isVisible(sel), false, `${sel} hidden while editing`);
+  assert.equal(await page.$eval('#zones .f-body', (b) => b.scrollTop), 0, 'from the top');
+  for (const a of ['up', 'down', 'remove', 'show', 'edit']) assert.equal(await page.isVisible(`#z-list li[data-id="z1"] [data-za="${a}"]`), false, `no ${a} while drawing`);
+  assert.equal(await page.isVisible('#z-list li[data-id="z1"] .z-name'), true);
+  assert.equal(await page.isVisible('#z-list li[data-id="z1"] [data-za="values"]'), true);
+  const zb = await page.locator('#zones').boundingBox(), fb = await page.locator('#z-form [data-za="finish"]').boundingBox();
+  assert.ok(fb.y > zb.y && fb.y + fb.height < zb.y + zb.height, 'Finish in view');
+  assert.ok(fb.y < await y('#z-form [data-tool="line"]') && fb.y < await y('#z-list'), 'above the tools and the zones');
+  // renamed while editing; Esc: all back
+  const name = page.locator('#z-list li[data-id="z1"] .z-name');
+  await name.fill('South');
+  await name.press('Enter');
+  await page.waitForFunction(() => window.viewer.zones().zones[0].name === 'South');
+  assert.equal((await sketch(page))?.edit, 'Sketch 1', 'still editing');
+  await page.keyboard.press('Escape');
+  assert.equal(await sketch(page), null);
+  assert.deepEqual(await shownRows(), ['z1', 'z2', 'z3']);
+  for (const sel of rest) assert.equal(await page.isVisible(sel), true, `${sel} back`);
+  assert.equal(await page.isVisible('#z-list li[data-id="z3"] [data-za="remove"]'), true);
+  // again, Finish: all back
+  await page.click('#z-list li[data-id="z1"] [data-za="edit"]');
+  assert.deepEqual(await shownRows(), ['z1', 'z2']);
+  await page.click('#z-form [data-za="finish"]');
+  await page.waitForFunction(() => window.viewer.sketch() === null);
+  assert.deepEqual(await shownRows(), ['z1', 'z2', 'z3']);
+  assert.equal(await page.isVisible('#z-box'), true);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('Settings > Units in millimetres: + Heights, a sketch\'s length typed and the Zones list read and write lengths in them', async () => {
   const { page, errors } = await open();
   const unit = (k) => `#set-units select[data-kind="${k}"][data-what="unit"]`;
