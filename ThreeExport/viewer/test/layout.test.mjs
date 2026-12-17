@@ -281,7 +281,7 @@ test('Properties on a narrower PC screen: the panel on the left narrows to stay 
   await page.close();
 });
 
-test('right-click on the model: the element under it selected, a menu at the pointer (Zoom to, Hide, Isolate, Cut; Show all when something is hidden); a right-drag pans without it', async () => {
+test('right-click on the model: the element under it selected, a menu at the pointer (Zoom to, Hide, Isolate, Cut; Show all when something is hidden), the bubble away until it closes; a right-drag pans without it', async () => {
   const { page, errors } = await open();
   const e = await spot(page), { x, y } = e;
   await page.mouse.click(x, y, { button: 'right' });
@@ -293,6 +293,15 @@ test('right-click on the model: the element under it selected, a menu at the poi
   const acts = await page.$$eval('#pk-menu button', (l) => l.map((b) => `${b.dataset.act}:${b.dataset.scope}`));
   for (const a of ['zoom:zoom', 'hide:element', 'hide:category', 'isolate:element', 'isolate:type', 'cut:plane', 'cut:box']) assert.ok(acts.includes(a), a);
   assert.ok(!acts.includes('showall:all'), 'nothing hidden: no Show all');
+  // the menu alone: the bubble away while it is open; closed (Esc), the bubble back, the element still selected
+  assert.equal(await page.isVisible('#pick'), false, 'no bubble beside the menu');
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#pk-menu'));
+  assert.equal(await page.isVisible('#pick'), true, 'the bubble back');
+  assert.equal((await state(page)).selected, e.id);
+  await page.mouse.click(x, y, { button: 'right' });   // the element selected already: the bubble away again
+  assert.ok(await page.isVisible('#pk-menu'));
+  assert.equal(await page.isVisible('#pick'), false);
   // Hide: this element
   await page.click('#pk-menu [data-act="hide"][data-scope="element"]');
   assert.ok(await page.isHidden('#pk-menu'));
@@ -318,6 +327,7 @@ test('right-click on the model: the element under it selected, a menu at the poi
   await page.mouse.click(e2.x, e2.y, { button: 'right' });
   await page.click('#pk-menu [data-act="zoom"]');
   const after0 = await cameraAtRest(page);
+  assert.equal(await page.isVisible('#pick'), true, 'Zoom to: the bubble back by it');
   assert.notDeepEqual(after0.target, before0.target, 'the camera turned to it');
   const el = (await page.evaluate(() => window.viewer.elements())).find((x) => x.id === e2.id);
   const mid = [0, 1, 2].map((i) => (el.box[0][i] + el.box[1][i]) / 2);

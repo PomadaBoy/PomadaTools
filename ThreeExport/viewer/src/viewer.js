@@ -2396,6 +2396,7 @@ const pickNdc = new THREE.Vector3();
 let pickSize = null;
 
 let pickNormal = null;                  // the clicked face's normal, towards the viewer
+let pickAway = false;                   // the bubble put away while the right-click menu is open
 /** The bar at where element e (of the Selection) was clicked, or at its middle. */
 function showPick(e) {
   const at = selection.at(e);
@@ -2408,6 +2409,7 @@ function showPick(e) {
   placePick();
 }
 function hidePick() {
+  pickAway = false;
   closePickMenu();
   pickBar.hidden = true;
   pickDot.hidden = true;
@@ -2512,6 +2514,11 @@ function closePickMenu(refocus = false) {
   pickMenu.hidden = true;
   for (const b of document.querySelectorAll('.pk-more')) b.setAttribute('aria-expanded', 'false');
   if (refocus) opener?.focus();
+  // the right-click menu closed: the bubble back, where the element still selected was clicked
+  if (pickAway) {
+    pickAway = false;
+    if (selection.current && clickModes.is(selectMode)) showPick(selection.current);
+  }
 }
 
 function setupPick() {
@@ -2545,6 +2552,8 @@ function setupPick() {
     const hit = elementAt(ev);
     if (hit && !selection.has(byObject.get(hit.obj))) select(hit.obj, hit.point, hit.normal);
     openContextMenu(ev.clientX, ev.clientY);
+    // the menu alone: the bubble, with the same commands, away until it closes
+    if (!pickMenu.hidden && !pickBar.hidden) { pickBar.hidden = true; pickDot.hidden = true; pickAway = true; }
   });
   pickMenu.addEventListener('keydown', (ev) => {
     if (ev.key !== 'ArrowDown' && ev.key !== 'ArrowUp') return;
