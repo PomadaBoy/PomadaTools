@@ -75,6 +75,24 @@ test('a drawing in the page: lines drawn and clicked, layers off Hidden, the for
   assert.notEqual(tinted, '#ff0000', 'Highlighted: tinted blue');
   await page.keyboard.press('Escape');
 
+  // a Layer's colour given a Transparency: its lines drawn that see-through, solid while selected
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Category"]');
+  const wi = (await page.evaluate(() => window.viewer.state().colour.entries)).findIndex((e) => e.label === 'WALLS');
+  await page.click(`#c-legend button[data-colour="${wi}"]`);
+  await page.locator('#cp-alpha').fill('50');
+  await page.waitForFunction((id) => window.viewer.elements().find((e) => e.id === id).lines[0].alpha === 0.5, wall.id);
+  await page.keyboard.press('Escape');
+  await page.click('#tb-colour');   // the panel away from the line
+  await page.mouse.click(x + 2, y + 2);
+  await page.waitForFunction((id) => window.viewer.state().selected === id, wall.id);
+  await page.waitForFunction((id) => window.viewer.elements().find((e) => e.id === id).lines[0].alpha === 1, wall.id);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction((id) => window.viewer.elements().find((e) => e.id === id).lines[0].alpha === 0.5, wall.id);
+  await page.click('#tb-colour');
+  await page.click('#c-off');
+  await page.waitForFunction((id) => window.viewer.elements().find((e) => e.id === id).lines[0].alpha === 1, wall.id);
+
   // the Tree: the file, then its layers, then the Elements
   await page.click('#tb-files');
   await page.click('#fl-tab-tree');

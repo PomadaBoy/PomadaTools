@@ -770,6 +770,137 @@ test('Colour by: pick your own colours; remembered, kept in views, Reset colours
   await page.close();
 });
 
+test('Colour by: Transparency with the colour: drawn see-through in it and still clicked; remembered, kept in views, reset', async () => {
+  const { page, errors } = await open();
+  await page.evaluate(() => { HTMLInputElement.prototype.showPicker = () => {}; });
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Category"]');
+  const s0 = (await state(page)).colour;
+  const wi = s0.entries.findIndex((e) => e.label === 'Walls');
+  const walls = s0.entries[wi];
+  /** How the shown elements of a legend row are drawn: 'pass alpha' of their meshes. */
+  const drawnOf = async (label) => {
+    const st = (await state(page)).colour;
+    const tone = st.entries.find((e) => e.label === label).tone;
+    const out = new Set();
+    for (const e of await els(page)) if (e.shown && e.tones?.length === 1 && e.tones[0] === tone) for (const d of e.drawn) out.add(`${d.pass} ${d.alpha}`);
+    return [...out].sort();
+  };
+  const wallIds = new Set((await els(page)).filter((e) => e.category === 'Walls').map((e) => e.id));
+  const wallMeshes = (await els(page)).filter((e) => wallIds.has(e.id)).reduce((n, e) => n + e.drawn.length, 0);
+  assert.deepEqual(await drawnOf('Walls'), ['scene 1']);
+  // a spot where a wall is in front
+  const box = await page.locator('#viewport canvas').boundingBox();
+  let spot = null;
+  for (let fx = 0.3; fx <= 0.7 && !spot; fx += 0.02) {
+    await page.mouse.click(box.x + box.width * fx, box.y + box.height * 0.6);
+    const id = (await state(page)).selected;
+    if (wallIds.has(id)) spot = { x: box.x + box.width * fx, y: box.y + box.height * 0.6, id };
+  }
+  assert.ok(spot, 'a wall in front somewhere');
+  await page.keyboard.press('Escape');
+  if (await page.isHidden('#colour')) await page.click('#tb-colour');
+
+  // the picker: Transparency under the Palette tab, solid at first
+  await page.click(`#c-legend button[data-colour="${wi}"]`);
+  assert.ok(await page.isVisible('#cp-alpha'));
+  assert.deepEqual([await page.inputValue('#cp-alpha'), await page.textContent('#cp-alpha-v'), await page.getAttribute('#cp-alpha', 'max')], ['0', '0 %', '90']);
+  assert.equal(await page.getAttribute('#cp-alpha', 'aria-valuetext'), 'solid');
+  // 60 %: the walls drawn see-through at once, in their own colour; the rest stay solid
+  const before = await page.evaluate(() => window.viewer.stats());
+  await page.locator('#cp-alpha').fill('60');
+  await page.waitForFunction(() => window.viewer.stats().batches.seeThrough > 0);
+  // the walls drawn in a pass of their own: more draw calls in a frame
+  await page.waitForFunction((c) => window.viewer.stats().calls > c, before.calls, { timeout: 5000 });
+  assert.deepEqual(await drawnOf('Walls'), ['see-through 0.4']);
+  assert.deepEqual(await drawnOf('Floors'), ['scene 1']);
+  assert.equal((await page.evaluate(() => window.viewer.stats())).batches.seeThrough, wallMeshes);
+  let s = (await state(page)).colour;
+  assert.deepEqual(s.transparency, { Walls: 60 });
+  assert.deepEqual(s.alphas, { [walls.tone]: 0.4 });
+  assert.deepEqual(s.picked, {}, 'the colour stays the viewer\'s');
+  assert.equal(s.tones[walls.tone], s0.tones[walls.tone]);
+  assert.deepEqual([await page.textContent('#cp-alpha-v'), await page.getAttribute('#cp-alpha', 'aria-valuetext')], ['60 %', '60 % transparent']);
+  const sw = `#c-legend button[data-colour="${wi}"]`;
+  assert.equal(await page.getAttribute(sw, 'aria-label'), 'Colour of Walls, 60 % transparent');
+  assert.match(await page.evaluate((q) => getComputedStyle(document.querySelector(q)).backgroundImage, sw), /^linear-gradient/, 'the swatch shows it');
+  assert.match(await page.evaluate(() => getComputedStyle(document.querySelector('#cp-sw')).backgroundImage), /^linear-gradient/);
+  assert.ok(await page.isVisible('#c-reset'));
+
+  // under the Custom tab too; a colour picked keeps the transparency; arrow keys step by 5
+  await page.click('#cp-t-own');
+  assert.ok(await page.isVisible('#cp-alpha'));
+  await page.locator('#cp-input').fill('#ff00ff');
+  await page.waitForFunction(() => window.viewer.elements().some((e) => e.colours.includes('#ff00ff')));
+  assert.deepEqual(await drawnOf('Walls'), ['see-through 0.4']);
+  await page.focus('#cp-alpha');
+  await page.keyboard.press('ArrowLeft');
+  await page.waitForFunction(() => window.viewer.state().colour.transparency.Walls === 55);
+  await page.waitForFunction(() => window.viewer.elements().some((e) => e.drawn.some((d) => d.alpha === 0.45)));   // drawn on the next frame
+  assert.deepEqual(await drawnOf('Walls'), ['see-through 0.45']);
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#cpick'));
+
+  // still clicked: the wall in front is selected, and drawn as every selection is
+  await page.mouse.click(spot.x, spot.y);
+  assert.equal((await state(page)).selected, spot.id);
+  const sel = (await els(page)).find((e) => e.id === spot.id);
+  assert.deepEqual([...new Set(sel.drawn.map((d) => `${d.pass} ${d.alpha}`))], ['highlighted 1']);
+  await page.keyboard.press('Escape');
+  await page.waitForFunction((id) => window.viewer.elements().find((e) => e.id === id).drawn.every((d) => d.pass === 'see-through'), spot.id);
+  // with the cube, a row unticked is a Ghost, not see-through
+  if (await page.isHidden('#colour')) await page.click('#tb-colour');
+  await page.click('#vis-ghost');
+  await page.locator(`#c-legend input[data-entry="${wi}"]`).uncheck();
+  assert.equal((await state(page)).ghostRest, true);
+  assert.equal((await els(page)).find((e) => e.id === spot.id).drawn[0].pass, 'ghost');
+  await page.locator(`#c-legend input[data-entry="${wi}"]`).check();
+  await page.click('#vis-ghost');
+
+  // a view keeps it; taken back after a change
+  await page.click('#tb-views');
+  await page.fill('#v-name', 'See-through walls');
+  await page.press('#v-name', 'Enter');
+  assert.deepEqual((await page.evaluate(() => window.viewer.capture())).colour.transparency, { Walls: 55 });
+  await page.click('#tb-colour');
+  await page.click(sw);
+  await page.locator('#cp-alpha').fill('0');
+  await page.waitForFunction(() => window.viewer.stats().batches.seeThrough === 0);
+  assert.deepEqual(await drawnOf('Walls'), ['scene 1'], 'back to 0 %: solid');
+  assert.deepEqual((await state(page)).colour.transparency, {});
+  await page.keyboard.press('Escape');
+  await page.click('#tb-views');
+  await page.click('#v-list [data-a="go"]');
+  await page.waitForFunction(() => window.viewer.stats().batches.seeThrough > 0);
+  assert.deepEqual(await drawnOf('Walls'), ['see-through 0.45']);
+
+  // remembered in this browser (the view's 55 % is not: the slider's 0 % was the last picked)
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('rte-transparency')).Category), undefined);
+  await page.click('#tb-colour');
+  await page.click(sw);
+  await page.locator('#cp-alpha').fill('30');
+  await page.keyboard.press('Escape');
+  await page.reload();
+  await page.waitForSelector('#status', { state: 'hidden' });
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Category"]');
+  await page.waitForFunction(() => window.viewer.stats().batches.seeThrough > 0);
+  assert.deepEqual(await drawnOf('Walls'), ['see-through 0.7']);
+  await page.click(sw);
+  assert.equal(await page.inputValue('#cp-alpha'), '30');
+  await page.keyboard.press('Escape');
+
+  // Reset colours: solid again, and forgotten
+  await page.click('#c-reset');
+  await page.waitForFunction(() => window.viewer.stats().batches.seeThrough === 0);
+  assert.deepEqual(await drawnOf('Walls'), ['scene 1']);
+  assert.deepEqual((await state(page)).colour.transparency, {});
+  assert.ok(await page.isHidden('#c-reset'));
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('rte-transparency')).Category), undefined);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 // ---------- cuts ----------
 const cutState = async (page) => (await state(page)).cuts;
 /** The Cuts panel open (a cut made while another panel is open leaves that one). */

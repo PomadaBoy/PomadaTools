@@ -5,8 +5,9 @@
 // on. Last, an Element with no value for the colour is drawn grey, or a Ghost with the cube on.
 //
 // The colour comes next in the Look order: colour by parameter, or the Element's own colour.
-// Highlighted (the selected Element, the take-off row clicked last) tints it blue; a Ghost is
-// never Highlighted.
+// A colour by parameter can be see-through (its Transparency, picked in the legend with the
+// colour). Highlighted (the selected Element, the take-off row clicked last) tints it blue and
+// draws it as see-through as every Highlighted one; a Ghost is never Highlighted.
 //
 // The Look keeps what was hidden by hand (Hide, Isolate, unticked legend rows) and the steps to
 // undo it. Other parts of the viewer tell it what they decide: the filter (which Elements match,
@@ -25,20 +26,23 @@ export class Look {
    * elements: the scene's Elements, in order. This is the viewer's own list; the Look reads it
    * and never changes it. Each one has { i, meshes, lines?, model: { hidden }, match }; lines: a
    * drawing's line and point objects, drawn like its meshes.
-   * draw(mesh, look): draws one mesh (or line or point object) as look = { visible, ghost, colour, highlighted } says.
-   *   colour: '#rrggbb' from colour by parameter, or null for the mesh's own colour. The look
-   *   object is reused for the next mesh, so draw must not keep it.
+   * draw(mesh, look): draws one mesh (or line or point object) as look = { visible, ghost, colour, alpha, highlighted } says.
+   *   colour: '#rrggbb' from colour by parameter, or null for the mesh's own colour. alpha: how
+   *   solid that colour is, 1 (solid) down to 0.1 (see-through); 1 for a Ghost. The look object
+   *   is reused for the next mesh, so draw must not keep it.
    * onDraw(): called once after the Look has drawn, so the frame is drawn again.
    * colourOf(e, mesh): colour by parameter's colour for that mesh, '#rrggbb', or null when it is off.
+   * alphaOf(e, mesh): how solid that colour is (1 - its Transparency), 1 when it is off.
    * noColour(e): true when colour by parameter is on and e has no value for it.
    */
   constructor(elements, {
-    draw = () => {}, onDraw = () => {}, colourOf = () => null, noColour = () => false, ghostCube = false,
+    draw = () => {}, onDraw = () => {}, colourOf = () => null, alphaOf = () => 1, noColour = () => false, ghostCube = false,
   } = {}) {
     this.elements = elements;
     this._draw = draw;
     this._onDraw = onDraw;
     this._colourOf = colourOf;
+    this._alphaOf = alphaOf;
     this._noColour = noColour;
     this._ghostCube = !!ghostCube;
     this._filter = { active: false, mode: 'isolate' };
@@ -49,7 +53,7 @@ export class Look {
     this._undo = [];
     this.onStep = null;            // called for each step to undo (the viewer's one Undo history)
     this._looks = new Map();       // Element -> 'hidden' | 'ghost' | 'shown', from the last refresh()
-    this._drawn = { visible: true, ghost: false, colour: null, highlighted: false };
+    this._drawn = { visible: true, ghost: false, colour: null, alpha: 1, highlighted: false };
     this.parts = [];
   }
 
@@ -122,11 +126,13 @@ export class Look {
     d.highlighted = !d.ghost && highlighted;
     for (const m of e.meshes) {
       d.colour = d.ghost ? null : this._colourOf(e, m);
+      d.alpha = d.ghost ? 1 : this._alphaOf(e, m);
       this._draw(m, d);
     }
     if (e.lines) {
       for (const m of e.lines) {
         d.colour = d.ghost ? null : this._colourOf(e, m);
+        d.alpha = d.ghost ? 1 : this._alphaOf(e, m);
         this._draw(m, d);
       }
     }

@@ -172,7 +172,7 @@ test('explode offsets', () => {
 });
 
 // ---------- colour by parameter ----------
-import { colourScheme, valueKey, numberOf, formatBound, extraColour, cleanHex, parseColour, rgbText, SLOTS, BINS, MAX_VALUES, OTHER, NOT_A_NUMBER } from '../src/colour.js';
+import { colourScheme, valueKey, numberOf, formatBound, extraColour, cleanHex, parseColour, rgbText, SLOTS, BINS, MAX_VALUES, OTHER, NOT_A_NUMBER, cleanTransparency, swatchBackground, MAX_TRANSPARENCY } from '../src/colour.js';
 import { PALETTE, PALETTE_COLUMNS } from '../src/palette.js';
 
 const tones = (s) => s.entries.map((e) => e.tone);
@@ -246,6 +246,19 @@ test('cleanHex: only #rrggbb', () => {
   assert.equal(cleanHex('#FF00aa'), '#ff00aa');
   assert.equal(cleanHex(' #123456 '), '#123456');
   for (const v of ['#fff', 'red', '#12345g', '', null, 5, 'url(x)']) assert.equal(cleanHex(v), null, String(v));
+});
+
+test('Transparency: a whole percent from 0 to 90; the swatch half solid, half see-through over a checkerboard', () => {
+  assert.equal(MAX_TRANSPARENCY, 90);
+  for (const [v, want] of [[0, 0], [35, 35], [42.4, 42], ['60', 60], [90, 90], [100, 90], [-5, 0], [NaN, 0], ['', 0], ['x', 0], [null, 0], [undefined, 0], [{}, 0]]) {
+    assert.equal(cleanTransparency(v), want, String(v));
+  }
+  assert.equal(swatchBackground('#2a78d6', 0), '#2a78d6', 'solid: the colour alone');
+  assert.equal(swatchBackground('#2a78d6'), '#2a78d6');
+  const bg = swatchBackground('#2a78d6', 60);
+  assert.match(bg, /^linear-gradient\(135deg, #2a78d6 0 50%, #2a78d666 50% 100%\), repeating-conic-gradient\(/, '40 % solid: alpha 0x66');
+  assert.match(swatchBackground('#000000', 90), /#0000001a 50%/, '90 %: alpha 0x1a');
+  assert.match(swatchBackground('#000000', 5), /#000000f2 50%/, '5 %: alpha 0xf2');
 });
 
 test('parseColour: hex with or without #, short hex, RGB as Revit shows it', () => {

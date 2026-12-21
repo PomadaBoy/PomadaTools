@@ -35,7 +35,7 @@ function scene() {
     models, elements, byKey, look, camera, controls,
     explode: { mode: 'centre', f: 0 },
     filter: emptyFilter(), mode: 'isolate',
-    colour: { field: '', kind: 'auto' }, picked: {},
+    colour: { field: '', kind: 'auto' }, picked: {}, see: {},
     cuts: new Cuts(new THREE.Group(), () => {}),
     measureObj: new FakeMeasure(), measuresShown: 0,
     qto: { spec: { groupBy: ['category'], columns: [{ name: 'Count' }], itemize: false, sort: null }, scope: 'visible' }, qtoOpen: false,
@@ -48,6 +48,7 @@ function scene() {
     measure: () => live.measureObj, measuresShown: () => { live.measuresShown++; },
     resultMode: { get: () => live.mode, set: (m) => { live.mode = m; } },
     pickedColours: { get: () => live.picked, set: (c) => { live.picked = { ...(c ?? {}) }; } },
+    pickedTransparency: { get: () => live.see, set: (t) => { live.see = { ...(t ?? {}) }; } },
     qtoOpen: { get: () => live.qtoOpen, set: (open) => { live.qtoOpen = open; } },
     grid: { get: () => live.grid, set: (on) => { live.grid = on; } },
     selection: { get: () => live.selected, set: (list) => { live.selected = list; live.order.push(list.length ? 'select' : 'deselect'); } },
@@ -71,7 +72,7 @@ function busy(sc) {
   live.mode = 'hide';
   live.look.setGhostCube(true);
   live.grid = false;
-  live.colour.field = 'Type'; live.colour.kind = 'values'; live.picked = { 'B 30': '#ff0000' };
+  live.colour.field = 'Type'; live.colour.kind = 'values'; live.picked = { 'B 30': '#ff0000' }; live.see = { 'B 30': 60, 'C 25': 35 };
   live.look.hide([el(sc, 'm1/e0')]);
   live.look.leaveOut([el(sc, 'm2/e1')]);
   live.cuts.addPlane(new THREE.Vector3(1, 2, 3), new THREE.Vector3(0, 0, 1), 4);
@@ -96,10 +97,21 @@ test('every feature\'s state goes into a View and comes back the same, drawn onc
     'grid', 'hidden', 'isolated', 'measures', 'off', 'qto', 'selected']);
   assert.equal(s.grid, false);
   assert.deepEqual([s.cuts.planes[0].snug, s.cuts.box.snug], [true, ['x:min', 'y:max']], 'the sides snapped onto the model');
+  assert.deepEqual(s.colour, { field: 'Type', kind: 'values', colours: { 'B 30': '#ff0000' }, transparency: { 'B 30': 60, 'C 25': 35 } });
   const b = scene();
   b.view.apply(JSON.parse(JSON.stringify(s)), { animate: false });
   assert.deepEqual(b.view.capture(), s);
   assert.equal(b.live.grid, false, 'the grid is hidden again');
+  assert.deepEqual(b.live.see, { 'B 30': 60, 'C 25': 35 }, 'the transparencies come back');
+  // a view saved before Transparency: the colours as saved, nothing see-through
+  const t = scene();
+  const before = JSON.parse(JSON.stringify(s));
+  delete before.colour.transparency;
+  t.live.see = { 'B 30': 50 };
+  t.view.apply(before, { animate: false });
+  assert.deepEqual([t.live.picked, t.live.see], [{ 'B 30': '#ff0000' }, {}]);
+  // none see-through: the view has no transparency key, as views saved before it had none
+  assert.equal('transparency' in t.view.capture().colour, false);
   assert.deepEqual([b.live.cuts.items[0].snug, b.live.cuts.boxSnug()], [true, ['x:min', 'y:max']], 'they clip 1 mm past again');
   // a view saved before: none snapped
   const old = JSON.parse(JSON.stringify(s));

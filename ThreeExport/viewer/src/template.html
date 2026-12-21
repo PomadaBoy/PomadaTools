@@ -454,6 +454,10 @@
   #cp-input::-webkit-color-swatch { border: 0; border-radius: 7px; }
   #cp-input::-moz-color-swatch { border: 0; border-radius: 7px; }
   #cp-input:hover, #cp-input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .cp-alpha { display: flex; align-items: center; gap: 8px; }
+  .cp-alpha label { color: var(--muted); font-size: 12px; }
+  #cp-alpha { flex: 1; min-width: 0; margin: 0; accent-color: var(--accent); }
+  #cp-alpha-v { min-width: 3.4em; text-align: right; font: 11.5px var(--font-mono); color: var(--muted); }
   .cp-codes { display: grid; grid-template-columns: auto 1fr auto 1fr; align-items: center; gap: 6px; }
   .cp-codes label { color: var(--muted); font-size: 12px; }
   .cp-codes .field { font: 12px var(--font-mono); padding: 4px 6px; }
@@ -1197,6 +1201,11 @@
       <label for="cp-hex">Hex</label><input id="cp-hex" class="field" spellcheck="false" autocomplete="off" maxlength="7" placeholder="#3a7bd5">
       <label for="cp-rgb">RGB</label><input id="cp-rgb" class="field" spellcheck="false" autocomplete="off" maxlength="15" placeholder="58 123 213">
     </div>
+  </div>
+  <div class="cp-alpha" title="How much shows through these elements, as Revit's Surface Transparency: 0 % solid. They can still be clicked">
+    <label for="cp-alpha">Transparency</label>
+    <input id="cp-alpha" type="range" min="0" max="90" step="5" value="0" aria-valuetext="solid">
+    <output id="cp-alpha-v" for="cp-alpha">0 %</output>
   </div>
   <div class="cp-info" aria-live="polite"><span id="cp-sw" class="sw"></span><b id="cp-name"></b><code id="cp-code"></code></div>
 </div>

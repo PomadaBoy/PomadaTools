@@ -9,7 +9,7 @@
 //   ghostRest  the Ghost cube
 //   grid       true when the grid shows
 //   parts      Parts visibility: 'parts', 'original' or 'both' (only in a scene with Zones)
-//   colour     { field, kind, colours: { value: '#rrggbb' } }, or null
+//   colour     { field, kind, colours: { value: '#rrggbb' }, transparency?: { value: percent 1-90 } }, or null
 //   hidden, off, isolated   Element keys hidden by hand, in unticked legend rows, isolated (or null)
 //   cuts       { planes: [{ base, normal, offset, size, snug? }], box: { min, max, angle, snug? } or null }
 //              (snug: snapped onto the model, clipping 1 mm past it: true for a plane, the sides
@@ -135,7 +135,8 @@ export function measureIn(m, measure, byKey) {
  *   filter, facets         the filter (filter.js emptyFilter) and its facets [{ key }]
  *   resultMode             { get(), set(mode) }: the filter's Isolate or Hide matching
  *   look                   the Look (look.js)
- *   colour                 { field, kind }; pickedColours: { get(), set(colours) } for the field
+ *   colour                 { field, kind }; pickedColours: { get(), set(colours) } for the field;
+ *                          pickedTransparency: { get(), set(transparencies) } the same, value -> percent
  *   cuts                   the Cuts (cuts.js)
  *   measure()              the Measure (measure.js), or null before it is set up;
  *                          measuresShown(): its list was replaced (the panel shows it)
@@ -223,14 +224,19 @@ export function viewFeatures(v) {
       name: 'colour',
       save() {
         const field = v.colour.field.trim();
-        return { colour: field ? { field, kind: v.colour.kind, colours: { ...v.pickedColours.get() } } : null };
+        if (!field) return { colour: null };
+        const transparency = { ...(v.pickedTransparency?.get() ?? {}) };
+        return { colour: { field, kind: v.colour.kind, colours: { ...v.pickedColours.get() }, ...(Object.keys(transparency).length ? { transparency } : {}) } };
       },
       set(s) {
         if (!('colour' in s)) return false;
         v.colour.field = s.colour?.field ? String(s.colour.field) : '';
         v.colour.kind = ['values', 'range'].includes(s.colour?.kind) ? s.colour.kind : 'auto';
-        // the colours as they were when the view was saved (not remembered in this browser)
-        if (v.colour.field.trim()) v.pickedColours.set(s.colour?.colours);
+        // the colours and transparencies as they were when the view was saved (not remembered in this browser)
+        if (v.colour.field.trim()) {
+          v.pickedColours.set(s.colour?.colours);
+          v.pickedTransparency?.set(s.colour?.transparency);
+        }
         return true;
       },
       home: () => ({ colour: null }),

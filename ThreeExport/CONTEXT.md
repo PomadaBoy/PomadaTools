@@ -77,7 +77,7 @@ _Avoid_: project units (Revit's, set in the model; these are the reader's)
 ### How elements look
 
 **Look**:
-How one Element is drawn right now: Hidden, Ghost or shown, the colour it has, and whether it is Highlighted.
+How one Element is drawn right now: Hidden, Ghost or shown, the colour it has (and its Transparency), and whether it is Highlighted.
 _Avoid_: visibility, display, state
 
 **Hidden**:
@@ -93,12 +93,16 @@ _Avoid_: transparent (glass is transparent too), halftone
 **Ghost cube**:
 The switch that draws Left out Elements as Ghosts instead of hiding them. It also turns Elements with no value for the colour from grey into Ghosts.
 
+**Transparency**:
+How much shows through an Element's colour by parameter, from 0 % (solid) to 90 %, as Revit's Surface Transparency: picked for a value of the colour legend with its colour. Unlike a Ghost it keeps its colour and can still be clicked and measured.
+_Avoid_: opacity (the other way round), see-through (for this setting; Highlighted and Ghosts are see-through too)
+
 **Highlighted**:
 Tinted blue over whatever colour the Element has, and see-through, so what is behind or inside it shows: the Selection, or the Elements of the take-off row clicked last.
 _Avoid_: marked
 
 **Look order**:
-When several things decide an Element's Look, the first one in this list wins: Hidden, Ghost, Highlighted, clash or issue colour, colour by parameter, own colour.
+When several things decide an Element's Look, the first one in this list wins: Hidden, Ghost, Highlighted, clash or issue colour, colour by parameter (with its Transparency), own colour.
 
 ### Clicking on the model
 

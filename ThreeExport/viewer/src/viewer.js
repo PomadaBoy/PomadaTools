@@ -12,7 +12,7 @@ import {
   OPERATORS, FACETS, FIELDS, NONE, emptyFilter, filterActive, matches, searchText, facetValues,
   operatorNeedsValue, fieldValue,
 } from './filter.js';
-import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText } from './colour.js';
+import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, MAX_TRANSPARENCY } from './colour.js';
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts, sideValues, normaliseAngle } from './cuts.js';
 import { Measure } from './measure.js';
@@ -1752,10 +1752,13 @@ const colourless = (e) => !!colour.scheme &&
   (colour.byMesh ? pieces(e).every((m) => meshTone.get(m) === 'none') : e.tone === 'none');
 /** Colour by parameter's colour for a mesh, or null when it is off (the mesh's own colour). */
 const colourOf = (e, m) => (colour.scheme ? colour.tones[colour.byMesh ? meshTone.get(m) : e.tone] || '#a0a0a0' : null);
+/** How solid that colour is: 1 - its Transparency (1 when colour by parameter is off, or the colour solid). */
+const alphaOf = (e, m) => (colour.scheme ? colour.alphas[colour.byMesh ? meshTone.get(m) : e.tone] ?? 1 : 1);
 const look = new Look(elements, {
   draw: (m, l) => (m.isMesh ? batches?.draw(m, l) : lineBatches?.draw(m, l)),
   onDraw: () => invalidate(),
   colourOf,
+  alphaOf,
   noColour: colourless,
   ghostCube: (() => { try { return localStorage.getItem(GHOST_KEY) === '1'; } catch { return false; } })(),
 });
@@ -2428,6 +2431,8 @@ function renameEverywhere(from, to) {
   for (const v of views.list) if (renameIn(v.state, from, to)) views.dirty = true;
   const picked = Object.keys(customColours).find((k) => foldName(k) === foldName(from));
   if (picked) { customColours[to] = customColours[picked]; delete customColours[picked]; rememberColours(); }
+  const see = Object.keys(customTransparency).find((k) => foldName(k) === foldName(from));
+  if (see) { customTransparency[to] = customTransparency[see]; delete customTransparency[see]; rememberTransparency(); }
   refreshFilterData();
   renderRules();
   $('#c-field').value = colour.field;
@@ -3267,7 +3272,8 @@ function setupMeasure() {
 // ---------- colour by parameter ----------
 // field: parameter name; kind: auto | values | range. Material colours each part of an
 // element by its own material (meshTone); other fields colour the whole element (e.tone).
-const colour = { field: '', kind: 'auto', scheme: null, byMesh: false, tones: {} };
+// tones: tone -> '#rrggbb'; alphas: tone -> how solid, for the tones picked see-through.
+const colour = { field: '', kind: 'auto', scheme: null, byMesh: false, tones: {}, alphas: {} };
 const meshTone = new Map();
 const TONES = [...Array.from({ length: SLOTS }, (_, i) => `s${i + 1}`), ...Array.from({ length: BINS }, (_, i) => `q${i + 1}`), 'other', 'none'];
 const OTHER_LIST_LIMIT = 200;
@@ -3304,6 +3310,51 @@ function rememberColours() {
 const colourField = () => (colour.field.trim() ? resolveName(colour.field.trim()) : '');
 const pickedColours = () => customColours[colourField()] ?? {};
 
+// Transparency picked in the legend with the colour: parameter -> { value: percent }, 1 to 90 (as
+// Revit's Surface Transparency; solid ones are not listed). Remembered and kept in saved views as
+// the colours are. A row given only a transparency keeps the viewer's colour, which follows the theme.
+const TRANSPARENCY_KEY = 'rte-transparency';
+/** Only value -> percent, for the see-through ones; anything else is dropped. */
+function cleanTransparencies(v) {
+  const out = {};
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
+  for (const [label, t] of Object.entries(v)) {
+    const p = cleanTransparency(t);
+    if (p) out[label] = p;
+  }
+  return out;
+}
+const customTransparency = (() => {
+  try {
+    const all = JSON.parse(localStorage.getItem(TRANSPARENCY_KEY) || '{}');
+    const out = {};
+    if (all && typeof all === 'object') for (const [field, map] of Object.entries(all)) out[field] = cleanTransparencies(map);
+    return out;
+  } catch { return {}; }
+})();
+function rememberTransparency() {
+  try { localStorage.setItem(TRANSPARENCY_KEY, JSON.stringify(customTransparency)); } catch { /* private window */ }
+}
+const pickedTransparency = () => customTransparency[colourField()] ?? {};
+/** Legend row i's transparency in percent (0: solid). */
+const transparencyOf = (i) => pickedTransparency()[colour.scheme?.entries[i]?.label] ?? 0;
+/** A colour or a transparency picked for the parameter coloured by: Reset colours shows. */
+const anyPicked = () => Object.keys(pickedColours()).length > 0 || Object.keys(pickedTransparency()).length > 0;
+/** A legend row's colour as its swatch shows it ('#rrggbb'). */
+const toneHex = (en) => cleanHex(colour.tones[en.tone]) || '#a0a0a0';
+/** What a legend swatch is called, for screen readers. */
+const swatchLabel = (label, t) => `Colour of ${label}${t ? `, ${t} % transparent` : ''}`;
+
+/** How solid each tone in use is (1 - its transparency): only the see-through ones. */
+function buildAlphas() {
+  const out = {};
+  const s = colour.scheme;
+  if (!s) return out;
+  const picked = pickedTransparency();
+  for (const en of s.entries) if (picked[en.label]) out[en.tone] = 1 - picked[en.label] / 100;
+  return out;
+}
+
 /** The colour of every tone in use: the page's palette, generated colours, then the picked ones. */
 function buildTones() {
   const tones = readTones();
@@ -3329,10 +3380,36 @@ function pickColour(i, hex) {
   colour.tones[s.entries[i].tone] = c;
   $('#c-reset').hidden = false;
   const sw = document.querySelector(`#c-legend button[data-colour="${i}"]`);
-  if (sw) sw.style.background = c;
+  if (sw) sw.style.background = swatchBackground(c, transparencyOf(i));
   // the open picker follows, except the code box being typed in
   if (cpEntry === i && !cpick.hidden) syncPicker(document.activeElement?.closest?.('#cpick .field') ?? null);
-  // while the picker is dragged: one repaint per frame
+  recolourSoon();
+}
+
+/** A transparency picked in the legend for entry i, in percent (0: solid): shown at once, remembered. */
+function pickTransparency(i, value) {
+  const en = colour.scheme?.entries[i];
+  if (!en) return;
+  const t = cleanTransparency(value);
+  const field = colourField();
+  const map = (customTransparency[field] ??= {});
+  if (t) map[en.label] = t; else delete map[en.label];
+  if (!Object.keys(map).length) delete customTransparency[field];
+  rememberTransparency();
+  if (t) colour.alphas[en.tone] = 1 - t / 100; else delete colour.alphas[en.tone];
+  $('#c-reset').hidden = !anyPicked();
+  const sw = document.querySelector(`#c-legend button[data-colour="${i}"]`);
+  if (sw) {
+    sw.style.background = swatchBackground(toneHex(en), t);
+    sw.setAttribute('aria-label', swatchLabel(en.label, t));
+  }
+  // the open picker follows, except the slider being dragged
+  if (cpEntry === i && !cpick.hidden) syncPicker(document.activeElement?.closest?.('#cp-alpha') ?? null);
+  recolourSoon();
+}
+
+/** While the picker or the slider is dragged: one repaint per frame. */
+function recolourSoon() {
   if (colourFrame) return;
   colourFrame = requestAnimationFrame(() => {
     colourFrame = 0;
@@ -3374,6 +3451,7 @@ function colourElements() {
     }
   }
   colour.tones = buildTones();
+  colour.alphas = buildAlphas();
 }
 function applyColour() {
   colourElements();
@@ -3386,7 +3464,7 @@ function refreshColourTheme() {
   colour.tones = buildTones();
   for (const b of document.querySelectorAll('#c-legend button[data-colour]')) {
     const en = colour.scheme?.entries[Number(b.dataset.colour)];
-    if (en) b.style.background = colour.tones[en.tone];
+    if (en) b.style.background = swatchBackground(toneHex(en), transparencyOf(Number(b.dataset.colour)));
   }
   if (!cpick.hidden) syncPicker();
   look.recolour();
@@ -3398,7 +3476,7 @@ function renderLegend() {
   const legend = $('#c-legend'), note = $('#c-note');
   const field = colourField();
   for (const b of document.querySelectorAll('#c-quick button')) b.setAttribute('aria-pressed', String(b.dataset.field === field));
-  $('#c-reset').hidden = !s || !Object.keys(pickedColours()).length;
+  $('#c-reset').hidden = !s || !anyPicked();
   $('#tb-colour-dot').hidden = !s;
   const kinds = document.querySelectorAll('#c-kind button');
   for (const b of kinds) {
@@ -3411,7 +3489,7 @@ function renderLegend() {
     return;
   }
   const valued = s.entries.filter((en) => en.tone !== 'none');
-  const how = 'Click a colour to change it; untick a row to hide those elements.';
+  const how = 'Click a colour to change it or make it see-through; untick a row to hide those elements.';
   if (s.kind === 'range') {
     note.textContent = `Up to ${BINS} steps with about as many elements in each, light (small) to dark (large). ${how}`;
   } else {
@@ -3430,8 +3508,8 @@ function renderLegend() {
       more = `<details><summary>${en.keys.length} value${en.keys.length === 1 ? '' : 's'}</summary><ul>${shown}${extra}</ul></details>`;
     }
     return `<li><label><input type="checkbox" checked data-entry="${i}">` +
-      `<button type="button" class="sw" data-colour="${i}" style="background:${cleanHex(colour.tones[en.tone]) || '#a0a0a0'}" ` +
-      `title="Change the colour" aria-label="Colour of ${esc(en.label)}" aria-haspopup="dialog" aria-expanded="false"></button>` +
+      `<button type="button" class="sw" data-colour="${i}" style="background:${swatchBackground(toneHex(en), transparencyOf(i))}" ` +
+      `title="Change the colour or its transparency" aria-label="${esc(swatchLabel(en.label, transparencyOf(i)))}" aria-haspopup="dialog" aria-expanded="false"></button>` +
       `<span class="v">${esc(en.label)}</span>` +
       `<span class="c">${en.count}</span></label>${more}</li>`;
   }).join('');
@@ -3476,6 +3554,8 @@ function setupColour() {
   $('#c-reset').addEventListener('click', () => {
     delete customColours[colourField()];
     rememberColours();
+    delete customTransparency[colourField()];
+    rememberTransparency();
     applyColour();
   });
   // a legend swatch opens the colour picker (again: closes it)
@@ -3511,14 +3591,19 @@ const cpColour = () => {
 
 /** The name, swatch and code under the tabs: the colour pointed at, else the row's own. */
 function showCpInfo(hex) {
-  $('#cp-sw').style.background = hex;
+  $('#cp-sw').style.background = swatchBackground(hex, transparencyOf(cpEntry));
   $('#cp-name').textContent = PALETTE_NAME.get(hex) ?? 'Custom colour';
   $('#cp-code').textContent = `${hex}  ·  RGB ${rgbText(hex)}`;
 }
 
-/** Everything in the picker shows the row's colour; the box being typed in is left alone. */
+/** Everything in the picker shows the row's colour and transparency; the box being typed in (or the slider dragged) is left alone. */
 function syncPicker(typing = null) {
   const c = cpColour();
+  const t = transparencyOf(cpEntry);
+  const slider = $('#cp-alpha');
+  if (slider !== typing) slider.value = String(t);
+  slider.setAttribute('aria-valuetext', t ? `${t} % transparent` : 'solid');
+  $('#cp-alpha-v').textContent = `${t} %`;
   let tabStop = null;
   for (const b of $('#cp-grid').children) {
     const on = b.dataset.hex === c;
@@ -3623,6 +3708,9 @@ function setupColourPicker() {
 
   // Custom: the browser's picker follows the drag; the codes apply as soon as they are whole
   $('#cp-input').addEventListener('input', () => pickColour(cpEntry, $('#cp-input').value));
+  // Transparency, under both tabs: drawn as it is dragged
+  $('#cp-alpha').max = String(MAX_TRANSPARENCY);
+  $('#cp-alpha').addEventListener('input', () => pickTransparency(cpEntry, Number($('#cp-alpha').value)));
   for (const [id, only] of [['#cp-hex', 'hex'], ['#cp-rgb', 'rgb']]) {
     const f = $(id);
     f.addEventListener('input', () => {
@@ -4168,6 +4256,7 @@ const viewState = new ViewState(viewFeatures({
   fitAll: (animate) => fit(model, animate),
   resultMode: { get: () => resultMode, set: (m) => { resultMode = m; } },
   pickedColours: { get: pickedColours, set: (c) => { customColours[colourField()] = cleanColours(c); } },
+  pickedTransparency: { get: pickedTransparency, set: (t) => { customTransparency[colourField()] = cleanTransparencies(t); } },
   measure: () => measure,
   measuresShown,
   qtoOpen: { get: () => !qtoEl.hidden, set: (open) => togglePanel($('#tb-qto'), qtoEl, open) },
@@ -7305,6 +7394,7 @@ renderer.setAnimationLoop((t) => {
   renderer.clippingPlanes = cuts.planes;
   renderer.render(scene, camera);
   renderer.autoClear = false;
+  batches?.drawSeeThrough(renderer, camera);
   batches?.drawGhosts(renderer, camera);
   batches?.drawHighlighted(renderer, camera);
   renderer.clippingPlanes = noPlanes;
@@ -7444,6 +7534,8 @@ window.viewer = {
     tones: colour.scheme ? [...new Set(e.meshes.map((m) => (colour.byMesh ? meshTone.get(m) : e.tone)))] : null,
     // the colours drawn now (sRGB hex), one per mesh, before the Highlighted tint
     colours: e.meshes.map((m) => `#${(look.of(e) === 'ghost' ? hookColour.setHex(GHOST_COLOUR) : hookColour.set(colourOf(e, m) ?? m.material.color)).getHexString()}`),
+    // how each mesh is drawn now: { pass: 'scene' | 'see-through' | 'ghost' | 'highlighted' | null, alpha }
+    drawn: e.meshes.map((m) => batches.drawnOf(m)),
     // a drawing's lines and points, as the line batch draws them now: { colour, alpha }
     lines: (e.lines ?? []).map((m) => lineBatches.drawnOf(m)),
     box: (() => { const b = drawnBox(e); return [b.min.toArray(), b.max.toArray()]; })(),
@@ -7461,7 +7553,7 @@ window.viewer = {
     colour: colour.scheme ? {
       field: resolveName(colour.field.trim()), kind: colour.scheme.kind, canRange: colour.scheme.canRange,
       entries: colour.scheme.entries.map(({ label, tone, count }) => ({ label, tone, count })),
-      tones: colour.tones, picked: { ...pickedColours() },
+      tones: colour.tones, picked: { ...pickedColours() }, transparency: { ...pickedTransparency() }, alphas: { ...colour.alphas },
     } : null,
     cuts: {
       planes: cuts.items.map((i) => ({ offset: i.offset, normal: i.normal.toArray(), constant: i.plane.constant, snug: i.snug })),

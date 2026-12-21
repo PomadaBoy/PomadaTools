@@ -21,7 +21,7 @@ test('nothing set: every Element shows in its own colour', () => {
   const { els, look, drawn } = scene(3);
   look.refresh();
   assert.deepEqual(looks(look, els), ['shown', 'shown', 'shown']);
-  assert.deepEqual(drawn.get(els[0].meshes[0]), { visible: true, ghost: false, colour: null, highlighted: false });
+  assert.deepEqual(drawn.get(els[0].meshes[0]), { visible: true, ghost: false, colour: null, alpha: 1, highlighted: false });
 });
 
 test('Hide wins over the Ghost cube, also for an Element that is Left out too', () => {
@@ -148,6 +148,34 @@ test('colour by parameter: each mesh its own colour; a Ghost has none', () => {
   assert.equal(drawn.get(a).colour, '#123456', 'a colour picked: drawn again');
 });
 
+test('a see-through colour: each mesh drawn as solid as alphaOf says; a Ghost, or colour by off, solid', () => {
+  const alphas = new Map();
+  const { els, look, drawn } = scene(3, {
+    colourOf: () => '#ff0000',
+    alphaOf: (e, m) => alphas.get(m) ?? 1,
+  });
+  const [a, b] = [{ name: 'a' }, { name: 'b' }];
+  els[0].meshes = [a, b];
+  alphas.set(a, 0.4).set(els[1].meshes[0], 0.1);
+  look.refresh();
+  assert.deepEqual([drawn.get(a).alpha, drawn.get(b).alpha, drawn.get(els[1].meshes[0]).alpha, drawn.get(els[2].meshes[0]).alpha], [0.4, 1, 0.1, 1]);
+  // a Ghost is faint grey, not see-through in its colour
+  look.setGhostCube(true);
+  look.leaveOut([els[1]]);
+  look.refresh();
+  assert.deepEqual(drawn.get(els[1].meshes[0]), { visible: true, ghost: true, colour: null, alpha: 1, highlighted: false });
+  // Highlighted: the alpha is still given; the draw adapter draws it as every Highlighted one
+  look.setHighlighted([els[0]]);
+  assert.deepEqual([drawn.get(a).highlighted, drawn.get(a).alpha], [true, 0.4]);
+  alphas.set(a, 0.7);
+  look.recolour();
+  assert.equal(drawn.get(a).alpha, 0.7, 'a transparency picked: drawn again');
+  // no alphaOf: everything solid
+  const plain = scene(1);
+  plain.look.refresh();
+  assert.equal(plain.drawn.get(plain.els[0].meshes[0]).alpha, 1);
+});
+
 test('Highlighted: only the Elements that change are drawn; a Ghost is never Highlighted', () => {
   const { els, look, drawn, frames } = scene(3);
   look.refresh();
@@ -165,7 +193,7 @@ test('Highlighted: only the Elements that change are drawn; a Ghost is never Hig
   look.setGhostCube(true);
   look.leaveOut([els[1]]);
   look.refresh();
-  assert.deepEqual(drawn.get(els[1].meshes[0]), { visible: true, ghost: true, colour: null, highlighted: false });
+  assert.deepEqual(drawn.get(els[1].meshes[0]), { visible: true, ghost: true, colour: null, alpha: 1, highlighted: false });
   look.reveal([els[1]]);
   look.refresh();
   assert.equal(drawn.get(els[1].meshes[0]).highlighted, true, 'Highlighted again when it is no longer a Ghost');

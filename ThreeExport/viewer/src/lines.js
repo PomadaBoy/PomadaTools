@@ -115,17 +115,17 @@ export class LineBatches {
 
   /**
    * Draws a line or point object as the Look decided: visible, ghost (faint grey), colour
-   * ('#rrggbb' or null for its own), highlighted (tinted blue).
+   * ('#rrggbb' or null for its own), alpha (how solid that colour is), highlighted (tinted blue, solid).
    */
-  draw(o, { visible, ghost, colour, highlighted }) {
+  draw(o, { visible, ghost, colour, alpha = 1, highlighted }) {
     const s = this.slots.get(o);
     if (!s) return;
-    s.look = { visible, ghost, colour, highlighted };
+    s.look = { visible, ghost, colour, alpha, highlighted };
     if (!visible) { this._paint(s, GHOST, 0); return; }
     if (ghost) { this._paint(s, GHOST, GHOST_ALPHA); return; }
     if (colour) _c.set(colour); else _c.copy(this._ownColour(s));
     if (highlighted) _c.lerp(HIGHLIGHT, 0.5);
-    this._paint(s, _c, 1);
+    this._paint(s, _c, highlighted || !(alpha < 1) ? 1 : Math.max(0.02, alpha));
   }
 
   /** How an object is drawn now: { colour: '#rrggbb', alpha } (0: not shown), for tests. */
@@ -147,7 +147,7 @@ export class LineBatches {
   setDark(dark) {
     if (this.dark === !!dark) return;
     this.dark = !!dark;
-    for (const [o, s] of this.slots) if (s.fg) this.draw(o, s.look ?? { visible: true, ghost: false, colour: null, highlighted: false });
+    for (const [o, s] of this.slots) if (s.fg) this.draw(o, s.look ?? { visible: true, ghost: false, colour: null, alpha: 1, highlighted: false });
   }
 
   /** Takes objects out (a file removed): batches left with none are dropped. */

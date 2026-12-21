@@ -232,3 +232,24 @@ export function parseColour(text, only = null) {
 
 /** '#rrggbb' as "r g b", the way Revit's colour dialog shows it. */
 export const rgbText = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)).join(' ');
+
+/** The most a legend row can be see-through, in percent: past it the elements could hardly be seen, yet still be clicked. */
+export const MAX_TRANSPARENCY = 90;
+
+/** A transparency in percent, as Revit's Surface Transparency: a whole number from 0 (solid) to MAX_TRANSPARENCY; 0 for anything else. */
+export function cleanTransparency(v) {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
+  return Number.isFinite(n) ? Math.min(MAX_TRANSPARENCY, Math.max(0, Math.round(n))) : 0;
+}
+
+/**
+ * A legend swatch's CSS background: the colour, and when it is see-through, its lower right half
+ * as it is drawn, over a checkerboard (the upper left stays solid, so the colour can still be told).
+ */
+export function swatchBackground(hex, transparency = 0) {
+  const t = cleanTransparency(transparency);
+  if (!t) return hex;
+  const aa = Math.round(((100 - t) * 255) / 100).toString(16).padStart(2, '0');
+  return `linear-gradient(135deg, ${hex} 0 50%, ${hex}${aa} 50% 100%), ` +
+    'repeating-conic-gradient(#c4c4c4 0 25%, #ffffff 0 50%) 0 0 / 8px 8px';
+}

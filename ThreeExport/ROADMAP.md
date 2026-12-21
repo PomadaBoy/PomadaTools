@@ -397,6 +397,9 @@ Asked for on December 21, 2026 (agreed in a grilling round), one at a time:
 4. Quantities: a header click sorts the whole table; with two Group bys the blocks follow the
    column too (numbers by their subtotal, text by their first row), the subtotals kept. Done
    (dates by the clicked column in time, as the grouping has them).
+5. (Asked the same day, before testing the four.) Colour by: a Transparency with the colour, in
+   the legend's colour picker under both tabs, 0 to 90 % as Revit's Surface Transparency; the
+   elements drawn see-through in their colour and still clicked; remembered and in views. Done.
 
 Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so ask first).
 
