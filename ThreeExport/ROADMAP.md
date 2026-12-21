@@ -395,7 +395,8 @@ Asked for on December 21, 2026 (agreed in a grilling round), one at a time:
    face: a note); in Edit box too. Done (of the two turns that put the side along the face, the
    one that leaves it facing the face, so the side clicked is the one that goes onto it).
 4. Quantities: a header click sorts the whole table; with two Group bys the blocks follow the
-   column too (numbers by their subtotal, text by their first row), the subtotals kept.
+   column too (numbers by their subtotal, text by their first row), the subtotals kept. Done
+   (dates by the clicked column in time, as the grouping has them).
 
 Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so ask first).
 

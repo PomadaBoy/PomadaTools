@@ -81,6 +81,28 @@ test('average, min and max; sorting by a column; no grouping is one total row', 
   assert.deepEqual(rowsOf(flat), [['total', 5, 10.4]]);
 });
 
+test('a header clicked with two Group bys: the blocks follow it too (a number by the block\'s total, text by its first row, dates in time), their rows too; the subtotals stay', () => {
+  const spec = { groupBy: ['Category', 'Type'], columns: [{ name: 'Volume' }] };
+  const order = (t) => t.rows.map((r) => [r.kind, r.keys[0], r.keys[1]]);
+  // smallest volume first: Walls (1.73 m³ in all) before Floors (15), and in Walls Zid 20 before Zid 25
+  assert.deepEqual(order(buildQto(ds, { ...spec, sort: { by: 'c0', dir: 1 } })), [
+    ['group', 'Walls', 'Zid 20'], ['group', 'Walls', 'Zid 25'], ['subtotal', 'Walls', 'Total'], ['group', 'Floors', 'Ploča 20'], ['total', 'Total', ''],
+  ]);
+  assert.deepEqual(order(buildQto(ds, { ...spec, sort: { by: 'c0', dir: -1 } })).map((r) => r[2]), ['Ploča 20', 'Zid 25', 'Zid 20', 'Total', '']);
+  // by Count, most first: Walls' 3 before Floors' 2
+  assert.deepEqual(order(buildQto(ds, { ...spec, sort: { by: 'count', dir: -1 } })).map((r) => r[1]), ['Walls', 'Walls', 'Walls', 'Floors', 'Total']);
+  // by Type, Z to A: Walls (its first now Zid 25) before Floors (Ploča 20)
+  assert.deepEqual(order(buildQto(ds, { ...spec, sort: { by: 'k1', dir: -1 } })).map((r) => r[2]), ['Zid 25', 'Zid 20', 'Total', 'Ploča 20', '']);
+  // pours by zone and the day each was poured: by the day, in time (not as text: 2027 after 2026); none last
+  const pour = (id, zone, day) => ({ id, category: 'Floors', volume_m3: id, params: { Pour: zone, ...(day ? { Poured: day } : {}) } });
+  const pours = [pour(1, 'Zone 3', '05.12.2026'), pour(2, 'Zone 4', '19.12.2026'), pour(3, 'Zone 5', '01.12.2026'), pour(4, 'Zone 6', '04.01.2027'), pour(5, 'Zone 7', null)];
+  const by = (dir) => buildQto(pours, { groupBy: ['Pour', 'Poured'], columns: [], sort: { by: 'k1', dir } }).rows.map((r) => r.keys[0]);
+  assert.deepEqual(by(1), ['Zone 5', 'Zone 3', 'Zone 4', 'Zone 6', 'Zone 7', 'Total']);
+  assert.deepEqual(by(-1), ['Zone 6', 'Zone 4', 'Zone 3', 'Zone 5', 'Zone 7', 'Total'], '(none) last either way');
+  // by the first Group by: as before, the blocks by it
+  assert.deepEqual(order(buildQto(ds, { ...spec, sort: { by: 'k0', dir: -1 } })).map((r) => r[1]), ['Walls', 'Walls', 'Walls', 'Floors', 'Total']);
+});
+
 test('one row per element, with its ID, under subtotals; (none) groups last', () => {
   const more = [...ds, { id: 6, category: 'Walls', type: '', params: {} }];
   const t = buildQto(more, { groupBy: ['Category'], columns: [{ name: 'Volume' }], itemize: true });

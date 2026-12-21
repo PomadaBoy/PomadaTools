@@ -270,13 +270,16 @@ export function buildQto(ds, spec, opts = {}) {
   };
   const col = spec.sort ? head.findIndex((h) => h.key === spec.sort.by) : -1;
   const dir = spec.sort?.dir === -1 ? -1 : 1;
+  /** Two values of the clicked column: blanks last either way, numbers by size, dates in time, the rest natural; 0: the same. */
+  const byValue = (x, y) => {
+    const empty = (v) => v == null || v === VARIES || v === NONE || (typeof v === 'number' && !Number.isFinite(v));
+    if (empty(x) || empty(y)) return { blank: empty(x) - empty(y) };
+    return { c: (typeof x === 'number' && typeof y === 'number' ? x - y : byTime(x, y) || natural(x, y)) * dir };
+  };
   const cmp = (a, b) => {
     if (col < 0) return byKeys(a, b);
-    const x = a.cells[col], y = b.cells[col];
-    const empty = (v) => v == null || v === VARIES || v === NONE;
-    if (empty(x) || empty(y)) return empty(x) - empty(y) || byKeys(a, b);   // blanks last, either way
-    const c = typeof x === 'number' && typeof y === 'number' ? x - y : natural(x, y);
-    return c * dir || byKeys(a, b);
+    const v = byValue(a.cells[col], b.cells[col]);
+    return (v.blank ?? v.c) || byKeys(a, b);
   };
   leafRows.sort(cmp);
 
@@ -291,6 +294,16 @@ export function buildQto(ds, spec, opts = {}) {
     }
     let order = [...blocks.keys()].sort(byKey);
     if (col === 0) order = order.sort((a, b) => byKey(a, b) * (a === NONE || b === NONE ? 1 : dir));
+    else if (col > 0) {
+      // the blocks follow the clicked column too: a number by the block's total (its subtotal, as
+      // the column adds up), anything else by its first row (its rows are in that order already)
+      const h = head[col], at = col - keyNames.length;
+      const value = new Map(order.map((k0) => {
+        const block = blocks.get(k0);
+        return [k0, h.numeric && at >= 0 ? cellsOf(block.flatMap((r) => r.members))[at] : block[0].cells[col]];
+      }));
+      order.sort((a, b) => { const v = byValue(value.get(a), value.get(b)); return (v.blank ?? v.c) || byKey(a, b); });
+    }
     for (const k0 of order) {
       const block = blocks.get(k0);
       rows.push(...block);
