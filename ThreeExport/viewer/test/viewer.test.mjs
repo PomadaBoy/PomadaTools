@@ -620,6 +620,20 @@ test('Colour by: the picker: Palette first, one click; Custom with the full pick
   const box = await page.locator('#cpick').boundingBox();
   assert.ok(box.y >= sw.y + sw.height && box.y + box.height <= 800 && box.x >= 0 && box.x + box.width <= 1280, JSON.stringify(box));
 
+  // going over the palette: the colours keep their size and place, short names or long, the name whole
+  const sizes = async () => page.evaluate(() => {
+    const r = (q) => document.querySelector(q).getBoundingClientRect();
+    const b = r('#cp-grid button:last-child'), c = r('#cpick');
+    return [b.x, b.width, c.width, c.height].map((v) => v.toFixed(2)).join(' ');
+  });
+  const still = await sizes();
+  for (const name of ['Teal', 'Light process blue', 'Pale reflex blue', 'Rubine']) {
+    await page.hover(`#cp-grid button[aria-label="${name}"]`);
+    assert.equal(await page.textContent('#cp-name'), name);
+    assert.equal(await sizes(), still, name);
+    assert.ok(await page.evaluate(() => { const n = document.querySelector('#cp-name'); return n.scrollWidth <= n.clientWidth; }), `${name} not cut off`);
+  }
+
   // pointing at a colour names it; one click colours the row and closes the picker
   await page.hover('#cp-grid button[aria-label="Rubine"]');
   assert.equal(await page.textContent('#cp-name'), 'Rubine');

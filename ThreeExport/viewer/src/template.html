@@ -425,7 +425,7 @@
   /* The legend's colour picker: Palette (print-ink colours) and Custom (the browser's own picker) */
   #cpick {
     position: fixed; left: 0; top: 0; z-index: 5; width: min(300px, calc(100vw - 16px)); padding: 10px;
-    display: grid; gap: 8px; font-size: 12.5px;
+    display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: 12.5px;   /* its size, whatever the name */
     background: var(--card-solid); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow);
   }
   #cpick[hidden] { display: none; }
@@ -439,10 +439,11 @@
   #cp-grid button:hover { outline: 2px solid var(--ink); outline-offset: 1px; position: relative; }
   #cp-grid button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; position: relative; }
   #cp-grid button[aria-pressed="true"] { outline: 2px solid var(--ink); outline-offset: 1px; box-shadow: inset 0 0 0 2px var(--card-solid); position: relative; }
-  .cp-info { display: flex; align-items: center; gap: 7px; min-height: 20px; }
-  .cp-info .sw { width: 16px; height: 16px; }
+  /* the colour's name, and its code on a line of its own: the same size for every colour */
+  .cp-info { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 7px; row-gap: 1px; }
+  .cp-info .sw { grid-row: span 2; width: 24px; height: 24px; }
   .cp-info b { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .cp-info code { margin-left: auto; font: 11.5px var(--font-mono); color: var(--muted); white-space: pre; }
+  .cp-info code { font: 11.5px var(--font-mono); color: var(--muted); white-space: pre; overflow: hidden; text-overflow: ellipsis; }
   #cpick[data-tab="own"] .cp-info code { display: none; }   /* the boxes above show them */
   #cp-own { display: grid; gap: 8px; }
   #cp-own[hidden] { display: none; }
