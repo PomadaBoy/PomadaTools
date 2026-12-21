@@ -107,7 +107,7 @@ When several things decide an Element's Look, the first one in this list wins: H
 ### Clicking on the model
 
 **Click mode**:
-What a click on the model does: Select (the default), Measure, or Pick points (to place a File). One at a time: starting one ends the other, Escape goes to the one that is on, and Select comes back when it ends. Dragging a cut arrow works in every Click mode, and so does Align to a face from its prompt (the next click is its, Escape leaves it).
+What a click on the model does: Select (the default), Measure, or Pick points (to place a File). One at a time: starting one ends the other, Escape goes to the one that is on, and Select comes back when it ends. Dragging a cut arrow works in every Click mode, and so do Align to a face and Fit to an element from its prompt (the next click is theirs, Escape leaves them).
 _Avoid_: tool (the toolbar's Filter, Colour… are tools that do not change what a click does), input mode
 
 **Selection**:

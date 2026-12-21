@@ -1026,6 +1026,7 @@ const endDrag = (ev, open = true) => {
   cutTool = null;
   cutPress = null;
   boxSnapped = boxDrag = null;
+  showSnapEdge(null);
   cutTipAt(null);
   measure?.preview(null);
   viewport.releasePointerCapture?.(ev.pointerId);
@@ -1037,6 +1038,8 @@ viewport.addEventListener('pointercancel', (ev) => endDrag(ev, false));
 
 // ---------- the section box's arrows: snapping while dragged, a distance typed after a click ----------
 const BOX_SNAP_PX = 10;   // a zone's side this near on the screen takes the side dragged
+const EDGE_PX = 12;       // an edge this near the pointer takes it (as a corner does)
+const EDGE_SQUARE = 2e-3; // an edge this near square to the arrow (its cosine) runs across it
 let boxSnapped = null;    // what the side dragged went to: { v, what, anchor?, corner? }
 let boxDrag = null;       // the side dragged: { v0, v, side }, for the label by the pointer
 let cutTip = null;        // that label
@@ -1044,11 +1047,12 @@ let cutMove = null;       // the field for how far an arrow's side moves: { el, 
 
 /**
  * A section box's side dragged to v (its coordinate along the arrow; d: cuts.js's drag) goes to
- * the corner under the pointer, the level of a face under it square to the arrow, or a zone's
- * side square to the arrow (not the box Zone being edited's own): the one where the side would be nearest where it is dragged, within
- * BOX_SNAP_PX on the screen (so dragging over the model does not stick to every face below);
- * then { v, snug: true }: it clips 1 mm past there, so a face on it stays drawn (cuts.js SNUG).
- * Else it stays at v.
+ * the corner under the pointer, the level of a face under it square to the arrow, an edge of that
+ * face square to the arrow within EDGE_PX of the pointer (a deck's end seen from above, a wall's
+ * upright edge), or a zone's side square to the arrow (not the box Zone being edited's own): the
+ * one where the side would be nearest where it is dragged, within BOX_SNAP_PX on the screen (so
+ * dragging over the model does not stick to every face below); then { v, snug: true }: it clips
+ * 1 mm past there, so a face on it stays drawn (cuts.js SNUG). Else it stays at v.
  */
 function boxSnap(v, d, ev) {
   const dir = d.dir, at = (x) => d.origin.clone().addScaledVector(dir, x - d.v0);
@@ -1062,6 +1066,22 @@ function boxSnap(v, d, ev) {
     const x = s.point.dot(dir), px = off(x);
     if (px <= near) { near = px; best = { v: x, what: s.snapped ? 'a corner' : 'a face', anchor: s.anchor, corner: s.snapped }; }
   }
+  if (s?.e && !s.snapped) {
+    const r = renderer.domElement.getBoundingClientRect(), q = [ev.clientX - r.left, ev.clientY - r.top];
+    for (const [a, b] of faceEdgesAt(s)) {
+      const ab = b.clone().sub(a), len = ab.length();
+      if (!(len > 1e-9) || Math.abs(ab.dot(dir)) > EDGE_SQUARE * len) continue;
+      const pa = scr(a.clone()), pb = scr(b.clone()), dx = pb[0] - pa[0], dy = pb[1] - pa[1], l2 = dx * dx + dy * dy;
+      const t = l2 > 0 ? Math.max(0, Math.min(1, ((q[0] - pa[0]) * dx + (q[1] - pa[1]) * dy) / l2)) : 0;
+      if (Math.hypot(q[0] - pa[0] - t * dx, q[1] - pa[1] - t * dy) > EDGE_PX) continue;
+      const x = (a.dot(dir) + b.dot(dir)) / 2, px = off(x);
+      if (px < near) {
+        const point = a.clone().lerp(b, t);
+        near = px;
+        best = { v: x, what: 'an edge', anchor: { e: s.e, local: frames.built(s.e, point) }, edge: [a, b] };
+      }
+    }
+  }
   const dv = dir.toArray();
   for (const z of zones.list) {
     if (zoneForm?.kind === 'box' && z.id === zoneForm.id) continue;   // the box being edited: its own sides move
@@ -1072,7 +1092,42 @@ function boxSnap(v, d, ev) {
   }
   boxSnapped = best;
   measure?.preview(best?.anchor ?? null, best?.corner);
+  showSnapEdge(best?.edge ?? null);
   return best ? { v: best.v, snug: true } : v;
+}
+
+/**
+ * The edges of the flat face under the pointer (surfaceAt's s), as drawn: [[a, b], ...]. The
+ * Element's triangles in that plane joined to the one hit (as + Sketch takes a face; a Part: its
+ * Element's), found once for each face.
+ */
+let faceEdgesKey = null, faceEdgesList = [];
+function faceEdgesAt(s) {
+  const key = `${s.e.key}|${s.normal.toArray().map((x) => x.toFixed(6))}|${s.normal.dot(s.hit).toFixed(6)}`;
+  if (key === faceEdgesKey) return faceEdgesList;
+  const { s: solid, c } = asBuiltSolid(s.e.part ? s.e.of : s.e);
+  const face = faceOf(solid, frames.built(s.e, s.hit).sub(c).toArray(), s.normal.toArray());
+  faceEdgesKey = key;
+  faceEdgesList = (face?.edges ?? []).map((e) => [[e[0], e[1]], [e[2], e[3]]]
+    .map((q) => frames.drawn(s.e, new THREE.Vector3(...to3(face.plane, q)).add(c))));
+  return faceEdgesList;
+}
+
+/** The edge a side dragged snapped to, drawn orange over the model; null: none. */
+let snapEdge = null;
+function showSnapEdge(edge) {
+  if (!edge) {
+    if (snapEdge) { overlay.remove(snapEdge); snapEdge.geometry.dispose(); snapEdge = null; invalidate(); }
+    return;
+  }
+  if (!snapEdge) {
+    snapEdge = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xeb6834, depthTest: false, transparent: true }));
+    snapEdge.renderOrder = 11;
+    snapEdge.name = 'snapped edge';
+    overlay.add(snapEdge);
+  }
+  snapEdge.geometry.setAttribute('position', new THREE.Float32BufferAttribute([...edge[0].toArray(), ...edge[1].toArray()], 3));
+  invalidate();
 }
 
 /** The label by the pointer while a side is dragged: how far it has moved out (− in), and what it went to. ev null: none. */
@@ -1101,9 +1156,12 @@ function openCutMove(handle, ev, tool = cuts) {
     ` aria-label="How far to move this side of the section box out (less than 0: in), in ${U.lengthWord()}"> ${U.unitOf('length')}` +
     (box ? ` <button type="button" class="ghost" data-a="align" title="${handle.axis === 'y'
       ? 'Click a level face: this side goes to its height'
-      : 'Click a vertical face: the box turns about its centre so this side runs along it, and the side goes onto it'}">Align to a face</button>` : '');
-  el.style.transform = `translate(${Math.round(ev.clientX + 12)}px, ${Math.round(ev.clientY + 12)}px)`;
+      : 'Click a vertical face: the box turns about its centre so this side runs along it, and the side goes onto it'}">Align to a face</button>` +
+      ` <button type="button" class="ghost" data-a="fit" title="Click an element: this side goes to where it ends along this arrow">Fit to an element</button>` : '');
   document.body.appendChild(el);
+  const px = Math.max(8, Math.min(ev.clientX + 12, innerWidth - el.offsetWidth - 8));
+  const py = Math.max(8, Math.min(ev.clientY + 12, innerHeight - el.offsetHeight - 8));
+  el.style.transform = `translate(${Math.round(px)}px, ${Math.round(py)}px)`;
   const field = el.querySelector('input');
   cutMove = { el, handle };
   field.addEventListener('keydown', (e) => {   // (the viewer's own keys leave a field alone)
@@ -1116,41 +1174,77 @@ function openCutMove(handle, ev, tool = cuts) {
     closeCutMove();
   });
   field.addEventListener('blur', () => setTimeout(() => { if (cutMove?.el === el) closeCutMove(); }, 0));
-  const align = el.querySelector('[data-a="align"]');
-  if (align) {
-    align.addEventListener('pointerdown', (e) => e.preventDefault());   // the field keeps the focus: the prompt stays for the click
-    align.addEventListener('click', (e) => { e.preventDefault(); startAlign(tool, handle, e); });
+  for (const b of el.querySelectorAll('[data-a="align"], [data-a="fit"]')) {
+    b.addEventListener('pointerdown', (e) => e.preventDefault());   // the field keeps the focus: the prompt stays for the click
+    b.addEventListener('click', (e) => { e.preventDefault(); startAlign(tool, handle, e, b.dataset.a === 'fit' ? 'fit' : 'face'); });
   }
   field.focus();
 }
 
 // ---------- Align to a face: an arrow's side onto a face clicked (from the arrow's prompt) ----------
+// And Fit to an element: the side to where the element clicked ends along the arrow.
 // Not a Click mode: like dragging an arrow it works in every one (Edit box's too); the next click
 // on the model is its, Esc leaves it.
 const ALIGN_TOL = Math.sin(THREE.MathUtils.degToRad(1));   // a face this near vertical (or level) is
-let cutAlign = null;   // waiting for the face: { tool, handle, outline, key, tip }
+let cutAlign = null;   // waiting for the face: { tool, handle, outline, key, tip, kind: 'face' | 'fit', end }
 
-/** Align to a face started: the next click on the model aligns the side; a note by the pointer says what it takes. */
-function startAlign(tool, handle, ev) {
+/** Align to a face (kind 'face') or Fit to an element ('fit') started: the next click on the model does it; a note by the pointer says what it takes. */
+function startAlign(tool, handle, ev, kind = 'face') {
   closeCutMove();
   endAlign();
   const tip = document.createElement('div');
   tip.className = 'mlabel live';
   tip.id = 'align-tip';
   $('#marks').appendChild(tip);
-  cutAlign = { tool, handle, outline: null, key: null, tip };
+  cutAlign = { tool, handle, outline: null, key: null, tip, kind, end: null };
   alignTip(ev, null);
 }
 function endAlign() {
   if (!cutAlign) return;
   if (cutAlign.outline) { overlay.remove(cutAlign.outline); cutAlign.outline.geometry.dispose(); }
+  if (cutAlign.kind === 'fit') measure?.preview(null);
   cutAlign.tip.remove();
   cutAlign = null;
   invalidate();
 }
 
+/**
+ * Where an Element (or Part) ends along an arrow, as drawn: { v, point }, the furthest of its
+ * points out along it (a max side) or back (a min side), and that point.
+ */
+function elementEnd(e, handle) {
+  const dir = handle.dir(), sign = handle.side === 'max' ? 1 : -1, p = new THREE.Vector3();
+  let best = -Infinity, point = null;
+  for (const m of pieces(e)) {
+    const pos = m.geometry?.getAttribute('position');
+    if (!pos) continue;
+    m.updateWorldMatrix(true, false);
+    for (let i = 0; i < pos.count; i++) {
+      p.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+      const x = sign * p.dot(dir);
+      if (x > best) { best = x; point = p.clone(); }
+    }
+  }
+  return point ? { v: sign * best, point } : null;
+}
+
+/** Fit to an element: what the Element under the pointer does for the side waiting: { ok, why, v, point }. */
+function fitFits(s) {
+  const { handle, tool } = cutAlign;
+  if (!s?.e) return { ok: false, why: 'Click an element' };
+  const key = `${s.e.key}`;
+  if (cutAlign.end?.key !== key) cutAlign.end = { key, at: elementEnd(s.e, handle) };
+  const end = cutAlign.end.at;
+  if (!end) return { ok: false, why: 'Click an element' };
+  const b = tool.box.box, k = handle.axis, max = handle.side === 'max';
+  if (max ? end.v <= b.min[k] : end.v >= b.max[k]) return { ok: false, why: 'It ends past the other side' };
+  const by = (end.v - (max ? b.max[k] : b.min[k])) * (max ? 1 : -1);
+  return { ok: true, why: `This side to where it ends: ${by >= 0 ? '+' : '−'}${U.len(Math.abs(by))}`, v: end.v, point: end.point, e: s.e };
+}
+
 /** What a face under the pointer does for the side waiting: { ok, why } (why: the note when it cannot). */
 function alignFits(s) {
+  if (cutAlign.kind === 'fit') return fitFits(s);
   const { handle, tool } = cutAlign;
   if (!s?.normal) return { ok: false, why: handle.axis === 'y' ? 'Click a level face' : 'Click a vertical face' };
   const n = s.normal.clone().normalize();
@@ -1167,7 +1261,7 @@ function alignFits(s) {
 /** The note by the pointer; fits: alignFits's answer, or null (nothing under it yet). */
 function alignTip(ev, fits) {
   const t = cutAlign.tip;
-  t.textContent = `${(fits ?? alignFits(null)).why} · Esc: leave`;
+  t.textContent = `${(fits ?? (cutAlign.kind === 'fit' ? { why: 'Click an element: this side goes to where it ends' } : alignFits(null))).why} · Esc: leave`;
   if (ev) t.style.transform = `translate(${Math.round(marksX(ev) + 16)}px, ${Math.round(marksY(ev) + 18)}px)`;
 }
 
@@ -1176,17 +1270,21 @@ function alignHover(ev) {
   if (!cutAlign.tool.box) { endAlign(); return; }
   const s = surfaceAt(ev), fits = alignFits(s);
   alignTip(ev, fits);
+  if (cutAlign.kind === 'fit') {
+    // the point where it ends marked
+    measure?.preview(fits.ok ? { e: fits.e, local: frames.built(fits.e, fits.point) } : null, true);
+    invalidate();
+    return;
+  }
   const key = s?.e && fits.ok ? `${s.e.key}|${s.normal.toArray().map((x) => x.toFixed(6))}|${s.normal.dot(s.hit).toFixed(6)}` : null;
   if (key === cutAlign.key) return;
   if (cutAlign.outline) { overlay.remove(cutAlign.outline); cutAlign.outline.geometry.dispose(); cutAlign.outline = null; }
   cutAlign.key = key;
   if (key) {
     // the face: the element's triangles in that plane, joined to the one under the pointer (as + Sketch takes it)
-    const { s: solid, c } = asBuiltSolid(s.e.part ? s.e.of : s.e);   // a Part: its Element's
-    const face = faceOf(solid, frames.built(s.e, s.hit).sub(c).toArray(), s.normal.toArray());
-    if (face?.edges.length) {
-      const pts = face.edges.flatMap((e) => [[e[0], e[1]], [e[2], e[3]]])
-        .flatMap((q) => frames.drawn(s.e, new THREE.Vector3(...to3(face.plane, q)).add(c)).toArray());
+    const edges = faceEdgesAt(s);
+    if (edges.length) {
+      const pts = edges.flatMap(([a, b]) => [...a.toArray(), ...b.toArray()]);
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
       cutAlign.outline = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xeb6834, depthTest: false, transparent: true }));
@@ -1201,9 +1299,10 @@ function alignHover(ev) {
 function alignClick(ev) {
   const s = surfaceAt(ev), fits = alignFits(s);
   if (!fits.ok) { alignTip(ev, fits); return; }
-  const { tool, handle } = cutAlign;
+  const { tool, handle, kind } = cutAlign;
   endAlign();
-  alignSide(tool, handle, s.normal, s.hit);
+  if (kind === 'fit') handle.set(fits.v, true);   // 1 mm past, as a side snapped
+  else alignSide(tool, handle, s.normal, s.hit);
 }
 
 /**
@@ -7636,7 +7735,9 @@ window.viewer = {
     return out;
   },
   /** Align to a face waiting: the side ({ axis, side }), Edit box's or the Box cut's, and the note by the pointer; null when not. */
-  align: () => (cutAlign ? { axis: cutAlign.handle.axis, side: cutAlign.handle.side, edit: cutAlign.tool === boxEdit, tip: cutAlign.tip.textContent, outline: !!cutAlign.outline?.parent } : null),
+  align: () => (cutAlign ? { axis: cutAlign.handle.axis, side: cutAlign.handle.side, edit: cutAlign.tool === boxEdit, tip: cutAlign.tip.textContent, outline: !!cutAlign.outline?.parent, kind: cutAlign.kind } : null),
+  /** The edge a dragged side snapped to, as drawn ([[x, y, z], [x, y, z]]), or null. */
+  snapEdge: () => (snapEdge ? [0, 1].map((i) => new THREE.Vector3().fromBufferAttribute(snapEdge.geometry.getAttribute('position'), i).toArray()) : null),
   /** The box Zone being edited (Edit box): its id and box now (in its own frame, the turn in degrees); null when none. */
   boxEdit: () => (zoneForm?.kind === 'box' && boxEdit.box ? {
     id: zoneForm.id, min: boxEdit.box.box.min.toArray(), max: boxEdit.box.box.max.toArray(), angle: THREE.MathUtils.radToDeg(boxEdit.box.angle),

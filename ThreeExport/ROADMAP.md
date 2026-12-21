@@ -401,6 +401,14 @@ Asked for on December 21, 2026 (agreed in a grilling round), one at a time:
    the legend's colour picker under both tabs, 0 to 90 % as Revit's Surface Transparency; the
    elements drawn see-through in their colour and still clicked; remembered and in views. Done.
 
+Tested on December 21, 2026, and fixed the same day:
+
+1. Quantities: Count moves and is removed like any column (+ Count brings it back). Done.
+2. A zone's side put onto a face (snapped or aligned) took a paper-thin Part of the element on the
+   other side: an element less than 1 mm into a zone, or past it, is not cut by it now. Done.
+3. The Box cut's arrows: a side dragged snaps to an edge square to it under the pointer too, and
+   the prompt has Fit to an element (the side to where the element clicked ends). Done.
+
 Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so ask first).
 
 ## Smaller things noted on the way

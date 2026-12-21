@@ -1383,7 +1383,7 @@ test('Cut: Align to a face from an arrow\'s prompt: a side arrow turns the box t
   assert.equal(await page.isVisible('#cut-move [data-a="align"]'), true);
   await page.click('#cut-move [data-a="align"]');
   assert.equal(await page.isVisible('#cut-move'), false, 'the prompt gives way');
-  assert.deepEqual(await align(), { axis: 'y', side: 'max', edit: false, tip: 'Click a level face · Esc: leave', outline: false });
+  assert.deepEqual(await align(), { axis: 'y', side: 'max', edit: false, tip: 'Click a level face · Esc: leave', outline: false, kind: 'face' });
   // the wall's top: outlined; a click puts the box's top at its height, 1 mm over it, no turn
   await page.mouse.move(top[0], top[1]);
   await page.waitForFunction(() => window.viewer.align()?.outline === true);
@@ -1398,7 +1398,7 @@ test('Cut: Align to a face from an arrow\'s prompt: a side arrow turns the box t
   // the x+ arrow: a vertical face it takes
   await page.mouse.click(...(await arrow('x', 'max')).at);
   await page.click('#cut-move [data-a="align"]');
-  assert.deepEqual(await align(), { axis: 'x', side: 'max', edit: false, tip: 'Click a vertical face · Esc: leave', outline: false });
+  assert.deepEqual(await align(), { axis: 'x', side: 'max', edit: false, tip: 'Click a vertical face · Esc: leave', outline: false, kind: 'face' });
   // over the wall's top (level, drawn: 1 mm under the box's top): a note, no outline; a click there does nothing
   await page.mouse.move(top[0] + 1, top[1]);
   await page.waitForFunction(() => /^Not vertical/.test(window.viewer.align()?.tip ?? ''));
@@ -1458,6 +1458,83 @@ test('Cut: Align to a face from an arrow\'s prompt: a side arrow turns the box t
   assert.ok(eb.max[0] - eb.min[0] > 1, 'not squeezed');
   assert.equal(await align(), null);
   assert.ok(await page.evaluate(() => window.viewer.boxEdit()), 'still editing the box');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Cut: a side dragged snaps to an edge square to it under the pointer (a slab\'s end seen from above, its end face out of sight), shown while dragged', async () => {
+  const { page, errors } = await open();
+  const slab = (await els(page)).find((e) => e.id === 100221);
+  await selectById(page, slab.id);
+  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(100);
+  const c0 = await cutState(page);
+  assert.equal(c0.boxAngle, 0);
+  const cam = await page.evaluate(() => window.viewer.camera());
+  // the slab's end away from the camera: its end face out of sight, its top face's edge there in sight
+  const away = cam.position[0] < (slab.box[0][0] + slab.box[1][0]) / 2;
+  const edgeX = away ? slab.box[1][0] : slab.box[0][0], side = away ? 'max' : 'min', k = away ? 1 : 0;
+  // the pointer where the arrow's line (through the box's middle) is at that end: just under the top's edge
+  const to = await page.evaluate((p) => window.viewer.project(p), [edgeX, (c0.box[0][1] + c0.box[1][1]) / 2, (c0.box[0][2] + c0.box[1][2]) / 2]);
+  const h = (await page.evaluate(() => window.viewer.handles())).find((x) => x.kind === 'box' && x.axis === 'x' && x.side === side);
+  await page.mouse.move(...h.at);
+  await page.mouse.down();
+  await page.mouse.move(to[0], to[1], { steps: 12 });
+  const tip = await page.textContent('#cut-tip');
+  const edge = await page.evaluate(() => window.viewer.snapEdge());
+  await page.mouse.up();
+  assert.match(tip, / · to an edge$/);
+  assert.ok(edge && edge.every((p) => Math.abs(p[0] - edgeX) < 1e-4), `the edge shown: ${JSON.stringify(edge)}`);
+  assert.ok(Math.abs(edge[0][2] - edge[1][2]) > 1 && Math.abs(edge[0][1] - slab.box[1][1]) < 1e-4, 'the top\'s edge across the arrow');
+  const c = await cutState(page);
+  assert.ok(Math.abs(c.box[k][0] - edgeX) < 1e-5, `on the edge: ${c.box[k][0]} vs ${edgeX}`);
+  assert.deepEqual(c.boxSnug, [`x:${side}`], '1 mm past it, as a face');
+  assert.equal(await page.evaluate(() => window.viewer.snapEdge()), null, 'no longer shown');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('Cut: Fit to an element from an arrow\'s prompt: the side where the element clicked ends along the arrow; Esc leaves it', async () => {
+  const { page, errors } = await open({ file: path.join(out, 'turned.html') });
+  const all = await els(page);
+  const wall = all.find((e) => e.id === 900102), col = all.find((e) => e.id === 900103);
+  await selectById(page, col.id);
+  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  await page.keyboard.press('Escape');
+  const arrow = async (axis, side) => (await page.evaluate(() => window.viewer.handles())).find((h) => h.kind === 'box' && h.axis === axis && h.side === side);
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [col.box[0].map((v) => v - 0.6), col.box[1].map((v) => v + 0.6)]);
+  await page.waitForTimeout(100);
+  const project = (p) => page.evaluate((q) => window.viewer.project(q), p);
+  let c;
+  // Fit to an element: the x+ side out past the wall, then pulled in to where the wall ends
+  await page.mouse.click(...(await arrow('x', 'max')).at);
+  await page.keyboard.type('25');
+  await page.keyboard.press('Enter');
+  const lo = [0, 1, 2].map((i) => Math.min(col.box[0][i], wall.box[0][i]) - 2), hi = [0, 1, 2].map((i) => Math.max(col.box[1][i], wall.box[1][i]) + 2);
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [lo, hi]);
+  await page.waitForTimeout(100);
+  await page.mouse.click(...(await arrow('x', 'max')).at);
+  assert.equal(await page.isVisible('#cut-move [data-a="fit"]'), true);
+  await page.click('#cut-move [data-a="fit"]');
+  assert.deepEqual(await page.evaluate(() => window.viewer.align()), { axis: 'x', side: 'max', edit: false, tip: 'Click an element: this side goes to where it ends · Esc: leave', outline: false, kind: 'fit' });
+  const wc = await project([0, 1, 2].map((i) => (wall.box[0][i] + wall.box[1][i]) / 2));
+  await page.mouse.move(wc[0], wc[1]);
+  await page.waitForFunction(() => /^This side to where it ends: −/.test(window.viewer.align()?.tip ?? ''));
+  await page.mouse.click(wc[0], wc[1]);
+  assert.equal(await page.evaluate(() => window.viewer.align()), null);
+  c = await cutState(page);
+  assert.ok(Math.abs(c.box[1][0] - wall.box[1][0]) < 1e-5, `where the wall ends: ${c.box[1][0]} vs ${wall.box[1][0]}`);
+  assert.ok(c.boxSnug.includes('x:max'), '1 mm past it');
+  assert.equal(c.boxAngle, 0, 'no turn');
+  // Esc leaves it waiting no more
+  await page.mouse.click(...(await arrow('z', 'max')).at);
+  await page.click('#cut-move [data-a="fit"]');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => window.viewer.align()), null);
+  assert.deepEqual(await cutState(page), c);
   assert.deepEqual(errors(), []);
   await page.close();
 });
