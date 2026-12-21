@@ -11,7 +11,9 @@
 //   parts      Parts visibility: 'parts', 'original' or 'both' (only in a scene with Zones)
 //   colour     { field, kind, colours: { value: '#rrggbb' } }, or null
 //   hidden, off, isolated   Element keys hidden by hand, in unticked legend rows, isolated (or null)
-//   cuts       { planes: [{ base, normal, offset, size }], box: { min, max, angle } or null }
+//   cuts       { planes: [{ base, normal, offset, size, snug? }], box: { min, max, angle, snug? } or null }
+//              (snug: snapped onto the model, clipping 1 mm past it: true for a plane, the sides
+//              ['y:max', ...] for the box; cuts.js SNUG)
 //   explode    { mode, amount }
 //   measures   [{ kind, anchors: [{ k: Element key or null, p }], beams?, info? }]
 //   qto        { open, spec, scope }
@@ -278,8 +280,11 @@ export function viewFeatures(v) {
       name: 'cuts',
       save: () => ({
         cuts: {
-          planes: v.cuts.items.map((i) => ({ base: i.base.toArray(), normal: i.normal.toArray(), offset: i.offset, size: i.size })),
-          box: v.cuts.box ? { min: v.cuts.box.box.min.toArray(), max: v.cuts.box.box.max.toArray(), angle: v.cuts.box.angle } : null,
+          planes: v.cuts.items.map((i) => ({ base: i.base.toArray(), normal: i.normal.toArray(), offset: i.offset, size: i.size, ...(i.snug ? { snug: true } : {}) })),
+          box: v.cuts.box ? {
+            min: v.cuts.box.box.min.toArray(), max: v.cuts.box.box.max.toArray(), angle: v.cuts.box.angle,
+            ...(v.cuts.boxSnug().length ? { snug: v.cuts.boxSnug() } : {}),
+          } : null,
         },
       }),
       set(s) {
@@ -288,11 +293,12 @@ export function viewFeatures(v) {
         for (const p of s.cuts.planes ?? []) {
           if (!finite(p.base, 3) || !finite(p.normal, 3)) continue;
           const item = v.cuts.addPlane(new THREE.Vector3().fromArray(p.base), new THREE.Vector3().fromArray(p.normal), Number(p.size) || 1);
-          v.cuts.setOffset(item, Number(p.offset) || 0);
+          v.cuts.setOffset(item, Number(p.offset) || 0, p.snug === true);
         }
         const b = s.cuts.box;
         if (b && finite(b.min, 3) && finite(b.max, 3)) {
-          v.cuts.setBox(new THREE.Box3(new THREE.Vector3().fromArray(b.min), new THREE.Vector3().fromArray(b.max)), Number(b.angle) || 0);
+          v.cuts.setBox(new THREE.Box3(new THREE.Vector3().fromArray(b.min), new THREE.Vector3().fromArray(b.max)), Number(b.angle) || 0,
+            { snug: Array.isArray(b.snug) ? b.snug.map(String) : [] });
         }
         return true;
       },

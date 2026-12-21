@@ -389,6 +389,7 @@ Asked for on December 21, 2026 (agreed in a grilling round), one at a time:
    from Group by into Columns and back; Ctrl+← →; the sort stays on its column. Done.
 2. The Box cut: a side snapped (to a face, a corner or a zone's side) or aligned clips 1 mm
    outside it, so the face it lies on stays drawn; kept until the side moves, in views and files.
+   Done (Add cut on a face too).
 3. The Box cut's arrow prompt: Align to a face (a side arrow: a vertical face, the box turned about
    its centre the smaller way, that side onto it; top and bottom: a level face's height; a sloped
    face: a note); in Edit box too.

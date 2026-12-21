@@ -1046,7 +1046,8 @@ let cutMove = null;       // the field for how far an arrow's side moves: { el, 
  * the corner under the pointer, the level of a face under it square to the arrow, or a zone's
  * side square to the arrow (not the box Zone being edited's own): the one where the side would be nearest where it is dragged, within
  * BOX_SNAP_PX on the screen (so dragging over the model does not stick to every face below);
- * else it stays at v.
+ * then { v, snug: true }: it clips 1 mm past there, so a face on it stays drawn (cuts.js SNUG).
+ * Else it stays at v.
  */
 function boxSnap(v, d, ev) {
   const dir = d.dir, at = (x) => d.origin.clone().addScaledVector(dir, x - d.v0);
@@ -1070,7 +1071,7 @@ function boxSnap(v, d, ev) {
   }
   boxSnapped = best;
   measure?.preview(best?.anchor ?? null, best?.corner);
-  return best ? best.v : v;
+  return best ? { v: best.v, snug: true } : v;
 }
 
 /** The label by the pointer while a side is dragged: how far it has moved out (− in), and what it went to. ev null: none. */
@@ -2816,7 +2817,8 @@ function setupDock() {
 function planeCut(e) {
   const size = THREE.MathUtils.clamp(e.box0.getSize(new THREE.Vector3()).length() * 1.2, 1, modelRadius * 1.5);
   if (pickNormal) {
-    cuts.addPlane(frames.drawn(e, pickAt), snapNormal(pickNormal).negate(), size);
+    const item = cuts.addPlane(frames.drawn(e, pickAt), snapNormal(pickNormal).negate(), size);
+    cuts.setOffset(item, 0, true);   // on the face: it clips 1 mm past it, so the face stays drawn
   } else {
     cuts.addPlane(frames.drawn(e, e.center0), new THREE.Vector3(0, -1, 0), size);
   }
@@ -7343,11 +7345,12 @@ window.viewer = {
       tones: colour.tones, picked: { ...pickedColours() },
     } : null,
     cuts: {
-      planes: cuts.items.map((i) => ({ offset: i.offset, normal: i.normal.toArray(), constant: i.plane.constant })),
+      planes: cuts.items.map((i) => ({ offset: i.offset, normal: i.normal.toArray(), constant: i.plane.constant, snug: i.snug })),
       // the box in its own frame, and its turn in degrees (anticlockwise seen from above)
       box: cuts.box ? [cuts.box.box.min.toArray(), cuts.box.box.max.toArray()] : null,
       boxAngle: cuts.box ? THREE.MathUtils.radToDeg(cuts.box.angle) : null,
       boxPlanes: cuts.box ? cuts.box.planes.map((p) => ({ normal: p.normal.toArray(), constant: p.constant })) : null,
+      boxSnug: cuts.boxSnug(),   // its sides snapped onto the model, clipping 1 mm past where they are
     },
     measure: { active: mState.active, mode: mState.mode, first: !!mState.first },
   }),

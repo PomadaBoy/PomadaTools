@@ -11,6 +11,12 @@ import { axisParam, keptBy } from './geom.js';
 const HANDLE = 0xeb6834;     // orange arrows: stand out on grey concrete and on the colour palette
 const LINE = 0x1f6feb;
 const MIN_BOX = 0.05;        // the box never gets thinner than 5 cm
+/**
+ * A side or a plane snapped onto the model (a face, a corner, a zone's side) clips this much
+ * (m) outside where it sits: a face lying on it is drawn, not lost to rounding (half its pixels
+ * clipped). Its numbers stay where it sits.
+ */
+export const SNUG = 0.001;
 const Y = new THREE.Vector3(0, 1, 0);
 const DEG = Math.PI / 180;
 
@@ -86,8 +92,8 @@ export class Cuts {
     this.overlay = overlay;
     this.onChange = onChange;
     this.planes = [];          // what the renderer clips with (planes first, then the box's six)
-    this.items = [];           // plane cuts: { id, kind:'plane', normal, base, offset, plane, group, frame, handle }
-    this.box = null;           // { kind:'box', box, group, edges, handles:[...] }
+    this.items = [];           // plane cuts: { id, kind:'plane', normal, base, offset, snug, plane, group, frame, handle }
+    this.box = null;           // { kind:'box', box, angle, snug: Set of sides ('y:max' ...), group, edges, handles:[...] }
     this.drag = null;
     this.nextId = 1;
   }
@@ -112,7 +118,7 @@ export class Cuts {
     group.add(frame, handle);
     this.overlay.add(group);
     const item = {
-      id: this.nextId++, kind: 'plane', normal, base: point.clone(), offset: 0, size: s,
+      id: this.nextId++, kind: 'plane', normal, base: point.clone(), offset: 0, snug: false, size: s,
       plane: new THREE.Plane(), group, frame, handle,
     };
     handle.userData.grab.userData.handle = {
@@ -120,7 +126,7 @@ export class Cuts {
       origin: () => item.base.clone().addScaledVector(item.normal, item.offset),
       dir: () => item.normal,
       get: () => item.offset,
-      set: (v) => this.setOffset(item, v),
+      set: (v, snug = false) => this.setOffset(item, v, snug),
     };
     this.items.push(item);
     this.placePlane(item);
@@ -131,6 +137,7 @@ export class Cuts {
   placePlane(item) {
     const at = item.base.clone().addScaledVector(item.normal, item.offset);
     item.plane.setFromNormalAndCoplanarPoint(item.normal, at);
+    if (item.snug) item.plane.constant += SNUG;
     // the frame lies in the plane (PlaneGeometry faces +Z); the arrow points along the normal
     item.frame.position.copy(at);
     item.frame.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), item.normal);
@@ -138,8 +145,10 @@ export class Cuts {
     item.handle.quaternion.setFromUnitVectors(Y, item.normal);
   }
 
-  setOffset(item, v) {
+  /** The plane moved to offset v along its normal; snug: snapped onto the model (SNUG). */
+  setOffset(item, v, snug = false) {
     item.offset = v;
+    item.snug = !!snug;
     this.placePlane(item);
     this.onChange();
   }
@@ -155,9 +164,10 @@ export class Cuts {
   /**
    * The section box; replaces an earlier one. box: its extent in its own frame, turned by
    * angle (radians) about the vertical; with angle 0 it is the box in viewer space. color: its
-   * edges' (a box Zone being edited draws its own).
+   * edges' (a box Zone being edited draws its own); snug: its sides snapped onto the model
+   * (['y:max', ...], SNUG).
    */
-  setBox(box, angle = 0, { color = LINE } = {}) {
+  setBox(box, angle = 0, { color = LINE, snug = [] } = {}) {
     if (this.box) this.removeBox(false);
     const group = new THREE.Group();
     const edges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)),
@@ -165,7 +175,7 @@ export class Cuts {
     group.add(edges);
     const b = {
       kind: 'box', box: box.clone(), angle: normaliseAngle(angle), group, edges, handles: [], turn: null,
-      planes: [], normals: [],
+      planes: [], normals: [], snug: new Set(snug.filter((k) => /^[xyz]:(min|max)$/.test(k))),
     };
     group.quaternion.setFromAxisAngle(Y, b.angle);
     const toWorld = (v) => v.applyQuaternion(group.quaternion);
@@ -180,9 +190,11 @@ export class Cuts {
           origin: () => toWorld(this.faceCentre(b, axis, side)),
           dir: () => toWorld(dir.clone()),
           get: () => b.box[side][axis],
-          set: (v) => {
+          set: (v, snug = false) => {
             const other = b.box[side === 'min' ? 'max' : 'min'][axis];
             b.box[side][axis] = side === 'min' ? Math.min(v, other - MIN_BOX) : Math.max(v, other + MIN_BOX);
+            if (snug) b.snug.add(`${axis}:${side}`);
+            else b.snug.delete(`${axis}:${side}`);
             this.placeBox();
             this.onChange();
           },
@@ -235,8 +247,8 @@ export class Cuts {
     b.planes.forEach((pl, i) => pl.normal.copy(b.normals[i]).applyQuaternion(b.group.quaternion));
     let i = 0;
     for (const axis of ['x', 'y', 'z']) {
-      b.planes[i++].constant = -b.box.min[axis];
-      b.planes[i++].constant = b.box.max[axis];
+      b.planes[i++].constant = -b.box.min[axis] + (b.snug.has(`${axis}:min`) ? SNUG : 0);
+      b.planes[i++].constant = b.box.max[axis] + (b.snug.has(`${axis}:max`) ? SNUG : 0);
     }
     b.handles.forEach((h) => {
       const { axis, side } = h.userData.grab.userData.handle;
@@ -246,11 +258,12 @@ export class Cuts {
     b.group.updateMatrixWorld(true);
   }
 
-  /** Turns the section box to angle (radians) about the vertical through its centre. */
+  /** Turns the section box to angle (radians) about the vertical through its centre (its four sides around are snapped no more; its top and bottom stay). */
   setBoxAngle(angle) {
     const b = this.box;
     if (!b || !Number.isFinite(angle)) return;
     const centre = b.box.getCenter(new THREE.Vector3()).applyQuaternion(b.group.quaternion);
+    if (normaliseAngle(angle) !== b.angle) for (const k of ['x:min', 'x:max', 'z:min', 'z:max']) b.snug.delete(k);
     b.angle = normaliseAngle(angle);
     b.group.quaternion.setFromAxisAngle(Y, b.angle);
     // the same centre in the turned frame
@@ -342,8 +355,9 @@ export class Cuts {
 
   /**
    * The handle dragged on to where ray points. snap(v, drag): an arrow's side at v (its
-   * coordinate along the arrow) may be put somewhere else (the viewer's snapping); drag has
-   * { handle, origin, dir, v0 }: at the drag's start the side's centre was at origin, at v0.
+   * coordinate along the arrow) may be put somewhere else (the viewer's snapping): a number, or
+   * { v, snug: true } onto the model (SNUG); drag has { handle, origin, dir, v0 }: at the drag's
+   * start the side's centre was at origin, at v0.
    */
   dragTo(ray, snap = null) {
     const d = this.drag;
@@ -358,9 +372,14 @@ export class Cuts {
     }
     const t = axisParam(d.origin, d.dir, ray.origin, ray.direction);
     if (t == null) return;
-    const v = d.v0 + (t - d.t0);
-    d.handle.set(snap ? snap(v, d) : v);
+    const v = d.v0 + (t - d.t0), to = snap ? snap(v, d) : v;
+    // a snap onto the model: { v, snug: true }
+    if (typeof to === 'number') d.handle.set(to);
+    else d.handle.set(to.v, !!to.snug);
   }
+
+  /** The section box's sides snapped onto the model (SNUG): ['y:max', ...]. */
+  boxSnug() { return this.box ? [...this.box.snug].sort() : []; }
 
   /** An arrow's side moved by `by` (m) outwards (less than 0: in), as typed. */
   moveSide(handle, by) {

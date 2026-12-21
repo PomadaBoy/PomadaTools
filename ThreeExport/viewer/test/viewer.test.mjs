@@ -789,11 +789,13 @@ test('Cut: Add cut on the clicked face, move it, Flip and Remove; clicks skip wh
   let c = await cutState(page);
   assert.equal(c.planes.length, 1);
   assert.ok(await page.isVisible('#cuts'));
-  // a square plane on one face of the clicked element, keeping what is behind that face
-  const { k, v } = planeAt(c.planes[0]);
+  // a square plane on one face of the clicked element, keeping what is behind that face; it clips
+  // 1 mm past the face (snug), so the face stays drawn
+  const { k, v } = planeAt({ ...c.planes[0], constant: c.planes[0].constant - 0.001 });
   assert.ok(k >= 0, `square normal ${c.planes[0].normal}`);
   assert.ok([el.box[0][k], el.box[1][k]].some((f) => Math.abs(f - v) < 1e-6), `plane at ${v}, element ${el.box[0][k]}..${el.box[1][k]}`);
   assert.equal(c.planes[0].offset, 0);
+  assert.equal(c.planes[0].snug, true);
 
   // again from near one end of that face, so the arrow (where the face was clicked) is away
   // from the point used to check picking, near the other end
@@ -1006,7 +1008,7 @@ test('Cut: Box cut around an element; arrows resize the box; Remove cuts in the 
   await page.close();
 });
 
-test('Cut: a side of the section box dragged goes to a face square to it or a zone\'s side when it comes near; Shift drags freely; an arrow clicked takes a distance typed', async () => {
+test('Cut: a side of the section box dragged goes to a face square to it or a zone\'s side when it comes near, clipping 1 mm past it; Shift drags freely; an arrow clicked takes a distance typed', async () => {
   const { page, errors } = await open();
   const slab = (await els(page)).find((e) => e.id === 100221);
   await selectById(page, slab.id);
@@ -1039,6 +1041,10 @@ test('Cut: a side of the section box dragged goes to a face square to it or a zo
   assert.ok(Math.abs(c.box[1][1] - slab.box[1][1]) < 1e-6, `at the slab's top: ${c.box[1][1]} vs ${slab.box[1][1]}`);
   assert.match(tip, /^−\d.* · to a face$/);
   assert.deepEqual(c.box[0], c0.box[0], 'the other sides stay');
+  // it clips 1 mm over the slab's top, so the top stays drawn (a click on it still hits it)
+  const topPlane = c.boxPlanes.findIndex((p) => p.normal[1] < -0.99);
+  assert.deepEqual(c.boxSnug, ['y:max']);
+  assert.ok(Math.abs(c.boxPlanes[topPlane].constant - (c.box[1][1] + 0.001)) < 1e-9, `1 mm over it: ${c.boxPlanes[topPlane].constant}`);
 
   // a zone from 1 m under the slab's top to 0.4 m over it: its top takes the side dragged near it
   // (+ Heights takes heights as the survey has them: one added first tells how far they are from the scene's)
@@ -1060,10 +1066,12 @@ test('Cut: a side of the section box dragged goes to a face square to it or a zo
   c = await cutState(page);
   assert.ok(Math.abs(c.box[1][1] - zt) < 1e-9, `at the zone's top: ${c.box[1][1]} vs ${zt}`);
   assert.match(tip, /^\+0\.40\d m · to Zone 2's side$/);
+  assert.deepEqual(c.boxSnug, ['y:max'], 'a zone\'s side: 1 mm past it too');
   // the same with Shift: where the pointer is, a little off it
   await drag([near[0] + 1, near[1] + 6], true);
   c = await cutState(page);
   assert.ok(Math.abs(c.box[1][1] - zt) > 1e-4, `Shift: not snapped (${c.box[1][1]})`);
+  assert.deepEqual([c.boxSnug, c.boxPlanes[topPlane].constant], [[], c.box[1][1]], 'not snapped: where it is');
   // up, over the slab's top far below: the side goes up with the pointer, not down to it
   const up = await top();
   const was = c.box[1][1];

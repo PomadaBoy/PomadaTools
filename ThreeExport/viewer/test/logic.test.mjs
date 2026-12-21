@@ -557,6 +557,58 @@ test('Cuts: a side dragged goes where snap puts it; moved by a distance typed, o
   assert.deepEqual(sideValues([[{ n: [0, 1, 0], d: 3 }], [{ n: [0, 1, 0], d: 3 }]], [0, 1, 0]), [3]);
 });
 
+test('Cuts: a side snapped onto the model clips 1 mm outside it (a face on it stays drawn), its numbers exact; until it moves again or (around) the box turns; a plane too', async () => {
+  const { Cuts, SNUG } = await import('../src/cuts.js');
+  const { Scene, Box3, Ray } = await import('three');
+  assert.equal(SNUG, 0.001);
+  const cuts = new Cuts(new Scene(), () => {});
+  cuts.setBox(new Box3(new Vector3(-1, 0, -2), new Vector3(1, 1, 2)), 0);
+  const handle = (axis, side) => cuts.handleObjects().map((h) => h.userData.grab.userData.handle).find((h) => h.axis === axis && h.side === side);
+  const plane = (axis, side) => cuts.box.planes[['x', 'y', 'z'].indexOf(axis) * 2 + (side === 'min' ? 0 : 1)];
+  const top = handle('y', 'max');
+  const ray = (y) => new Ray(new Vector3(0, y, 10), new Vector3(0, 0, -1));
+  // the top dragged and snapped to a face at 1.25: there exactly, clipping at 1.251
+  cuts.beginDrag(top, ray(1));
+  cuts.dragTo(ray(1.3), () => ({ v: 1.25, snug: true }));
+  cuts.endDrag();
+  assert.equal(cuts.box.box.max.y, 1.25);
+  assert.ok(Math.abs(plane('y', 'max').constant - 1.251) < 1e-12);
+  assert.deepEqual(cuts.boxSnug(), ['y:max']);
+  assert.ok(cuts.isKept(new Vector3(0, 1.2505, 0)) && !cuts.isKept(new Vector3(0, 1.252, 0)), 'kept up to 1 mm past it');
+  // the x side snapped too; the box turned: the sides around snapped no more, the top still
+  const east = handle('x', 'max');
+  cuts.beginDrag(east, new Ray(new Vector3(1, 0.5, 10), new Vector3(0, 0, -1)));
+  cuts.dragTo(new Ray(new Vector3(1.2, 0.5, 10), new Vector3(0, 0, -1)), () => ({ v: 1.1, snug: true }));
+  cuts.endDrag();
+  assert.deepEqual(cuts.boxSnug(), ['x:max', 'y:max']);
+  cuts.setBoxAngle(0);
+  assert.deepEqual(cuts.boxSnug(), ['x:max', 'y:max'], 'not turned: as it was');
+  cuts.setBoxAngle(Math.PI / 6);
+  assert.deepEqual(cuts.boxSnug(), ['y:max']);
+  assert.ok(Math.abs(plane('x', 'max').constant - cuts.box.box.max.x) < 1e-12);
+  // dragged without snapping, or typed: where it is, no more
+  cuts.beginDrag(top, ray(1.25));
+  cuts.dragTo(ray(1.4), () => 1.4);
+  cuts.endDrag();
+  assert.deepEqual([cuts.boxSnug(), plane('y', 'max').constant], [[], 1.4]);
+  cuts.beginDrag(top, ray(1.4));
+  cuts.dragTo(ray(1.5), () => ({ v: 1.5, snug: true }));
+  cuts.endDrag();
+  cuts.moveSide(top, 0.1);
+  assert.deepEqual(cuts.boxSnug(), []);
+  // a box set with its snapped sides (a view, a file): those clip 1 mm out; an unknown side is none
+  cuts.setBox(new Box3(new Vector3(-1, 0, -2), new Vector3(1, 1, 2)), 0, { snug: ['y:min', 'q:max'] });
+  assert.deepEqual(cuts.boxSnug(), ['y:min']);
+  assert.ok(Math.abs(plane('y', 'min').constant - 0.001) < 1e-12, 'the bottom at 0 keeps down to -1 mm');
+  // a plane: snapped, 1 mm past it; moved again, on it
+  const item = cuts.addPlane(new Vector3(0, 2, 0), new Vector3(0, -1, 0), 4);
+  cuts.setOffset(item, 0, true);
+  assert.equal(item.snug, true);
+  assert.ok(cuts.isKept(new Vector3(0, 0.5, 0)) && Math.abs(item.plane.constant - (2 + SNUG)) < 1e-12);
+  cuts.setOffset(item, 0.2);
+  assert.ok(!item.snug && Math.abs(item.plane.constant - 1.8) < 1e-12);
+});
+
 test('Save file: the views go in front of the model; their JSON cannot end the script element', async () => {
   const { jsonForScript, pageParts, viewsTag } = await import('../src/page.js');
   const data = { views: [{ name: 'a</script><script>alert(1)</script><!-- b' }] };

@@ -75,8 +75,8 @@ function busy(sc) {
   live.look.hide([el(sc, 'm1/e0')]);
   live.look.leaveOut([el(sc, 'm2/e1')]);
   live.cuts.addPlane(new THREE.Vector3(1, 2, 3), new THREE.Vector3(0, 0, 1), 4);
-  live.cuts.setOffset(live.cuts.items[0], 0.5);
-  live.cuts.setBox(new THREE.Box3(new THREE.Vector3(-1, -2, -3), new THREE.Vector3(4, 5, 6)), 0.3);
+  live.cuts.setOffset(live.cuts.items[0], 0.5, true);   // snapped onto the model: 1 mm past it
+  live.cuts.setBox(new THREE.Box3(new THREE.Vector3(-1, -2, -3), new THREE.Vector3(4, 5, 6)), 0.3, { snug: ['y:max', 'x:min'] });
   live.explode.mode = 'vertical'; live.explode.f = 0.4;
   live.measureObj.addPoint({ e: el(sc, 'm1/e1'), local: new THREE.Vector3(1, 1, 1) });
   live.measureObj.addDistance({ e: el(sc, 'm2/e2'), local: new THREE.Vector3(2, 0, 0) }, { e: null, local: new THREE.Vector3(5, 0, 0) });
@@ -95,10 +95,19 @@ test('every feature\'s state goes into a View and comes back the same, drawn onc
   assert.deepEqual(Object.keys(s).sort(), ['axes', 'camera', 'colour', 'cuts', 'explode', 'files', 'filter', 'ghostRest',
     'grid', 'hidden', 'isolated', 'measures', 'off', 'qto', 'selected']);
   assert.equal(s.grid, false);
+  assert.deepEqual([s.cuts.planes[0].snug, s.cuts.box.snug], [true, ['x:min', 'y:max']], 'the sides snapped onto the model');
   const b = scene();
   b.view.apply(JSON.parse(JSON.stringify(s)), { animate: false });
   assert.deepEqual(b.view.capture(), s);
   assert.equal(b.live.grid, false, 'the grid is hidden again');
+  assert.deepEqual([b.live.cuts.items[0].snug, b.live.cuts.boxSnug()], [true, ['x:min', 'y:max']], 'they clip 1 mm past again');
+  // a view saved before: none snapped
+  const old = JSON.parse(JSON.stringify(s));
+  delete old.cuts.planes[0].snug;
+  delete old.cuts.box.snug;
+  const e = scene();
+  e.view.apply(old, { animate: false });
+  assert.deepEqual([e.live.cuts.items[0].snug, e.live.cuts.boxSnug(), 'snug' in e.view.capture().cuts.box], [false, [], false]);
   assert.equal(b.live.draws.length, 1, 'the scene is drawn once');
   for (const name of ['filter', 'ghost', 'grid', 'colour', 'look', 'cuts', 'explode', 'measures', 'qto', 'files', 'axes']) {
     assert.ok(b.live.draws[0].includes(name), `${name} is drawn`);
