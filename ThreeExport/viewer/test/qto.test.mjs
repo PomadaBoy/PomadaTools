@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildQto, exactNumber, describeColumn, decimalsOf, unitOf, compileFormula, toCsv, toSheet, cellText, VARIES, moveField,
+  buildQto, exactNumber, describeColumn, decimalsOf, unitOf, compileFormula, toCsv, toSheet, cellText, VARIES, moveField, qtoSpec, countColumn,
 } from '../src/qto.js';
 import { xlsx, crc32, columnName } from '../src/xlsx.js';
 import { NONE } from '../src/filter.js';
@@ -255,4 +255,49 @@ test('a Group by or a column moved (dragged): into another order, across (a Grou
   assert.equal(moveField({ ...spec, sort: null }, g(0), g(3)).sort, null);
   assert.equal(moveField(spec, g(5), g(0)), null);
   assert.equal(moveField(spec, { list: 'count', i: 0 }, g(0)), null);
+});
+
+test('Count is a column: it moves among the columns, is taken away and comes back; saved before it could move, it is first', () => {
+  const vol = { name: 'Volume (m³)', agg: 'sum' }, area = { name: 'Area', agg: 'sum' };
+  const head = (t) => t.head.map((h) => `${h.key}:${h.label}`);
+  // where it is among the columns: after Volume; the cells follow the head
+  let t = buildQto(ds, { groupBy: ['Category'], columns: [vol, countColumn(), area], itemize: false, sort: null });
+  assert.deepEqual(head(t), ['k0:Category', 'c0:Volume (m³)', 'count:Count', 'c2:Area (m²)']);
+  assert.deepEqual(rowsOf(t).map((r) => r.slice(1)), [['Floors', 15, 2, 75], ['Walls', 1.73, 3, 109.02], ['Total', 16.73, 5, 184.02]]);
+  // sorted by Count (a key of its own wherever it is), and by a column after it
+  t = buildQto(ds, { groupBy: ['Category'], columns: [vol, countColumn(), area], itemize: false, sort: { by: 'count', dir: -1 } });
+  assert.deepEqual(rowsOf(t).map((r) => r[1]), ['Walls', 'Floors', 'Total']);
+  t = buildQto(ds, { groupBy: ['Category'], columns: [vol, countColumn(), area], itemize: false, sort: { by: 'c2', dir: -1 } });
+  assert.deepEqual(rowsOf(t).map((r) => r[1]), ['Walls', 'Floors', 'Total'], 'Area: Walls 109, Floors 75');
+  // taken away: no Count at all; a spec with no place for it (saved before): first
+  assert.deepEqual(head(buildQto(ds, { groupBy: ['Category'], columns: [vol], itemize: false, sort: null, count: false })), ['k0:Category', 'c0:Volume (m³)']);
+  assert.deepEqual(head(buildQto(ds, { groupBy: ['Category'], columns: [vol], itemize: false, sort: null })), ['k0:Category', 'count:Count', 'c0:Volume (m³)']);
+  // two Counts: one
+  assert.deepEqual(head(buildQto(ds, { groupBy: [], columns: [countColumn(), countColumn()], itemize: false, sort: null })), ['count:Count']);
+
+  // moved like any column (a Group by across it too), the sort staying on its column; never into Group by
+  const spec = { groupBy: ['Category'], columns: [countColumn(), vol, area], itemize: false, sort: { by: 'c1', dir: 1 } };
+  let s = moveField(spec, { list: 'col', i: 0 }, { list: 'col', i: 3 });
+  assert.deepEqual([s.columns, s.sort.by], [[vol, area, countColumn()], 'c0']);
+  s = moveField({ ...spec, sort: { by: 'count', dir: -1 } }, { list: 'col', i: 0 }, { list: 'col', i: 2 });
+  assert.deepEqual([s.columns, s.sort], [[vol, countColumn(), area], { by: 'count', dir: -1 }]);
+  assert.equal(moveField(spec, { list: 'col', i: 0 }, { list: 'group', i: 0 }), null, 'Count: nothing to group by');
+  s = moveField(spec, { list: 'group', i: 0 }, { list: 'col', i: 0 });
+  assert.deepEqual([s.groupBy, s.columns], [[], [{ name: 'Category', agg: 'sum' }, countColumn(), vol, area]]);
+  // a parameter that happens to be called Count is not the Count column
+  s = moveField({ groupBy: ['Count'], columns: [countColumn()], itemize: false, sort: null }, { list: 'group', i: 0 }, { list: 'col', i: 1 });
+  assert.deepEqual(s.columns, [countColumn(), { name: 'Count', agg: 'sum' }]);
+
+  // qtoSpec: a spec as saved, checked; saved before Count could move: Count first, a column's sort following it
+  assert.deepEqual(qtoSpec({ groupBy: ['Category'], columns: [vol, area], itemize: 1, sort: { by: 'c1', dir: -1 } }),
+    { groupBy: ['Category'], columns: [countColumn(), vol, area], itemize: true, sort: { by: 'c2', dir: -1 } });
+  assert.deepEqual(qtoSpec({ groupBy: [], columns: [vol], sort: { by: 'count', dir: 1 } }).sort, { by: 'count', dir: 1 });
+  // where it was put, and taken away, kept as they are
+  assert.deepEqual(qtoSpec({ groupBy: [], columns: [vol, { name: 'Count', count: true }], sort: null }).columns, [vol, countColumn()]);
+  assert.deepEqual(qtoSpec({ groupBy: [], columns: [vol], count: false, sort: { by: 'c0', dir: 1 } }),
+    { groupBy: [], columns: [vol], itemize: false, sort: { by: 'c0', dir: 1 }, count: false });
+  // one Count; no names dropped; not a spec: null
+  assert.deepEqual(qtoSpec({ groupBy: [], columns: [countColumn(), null, { agg: 'sum' }, countColumn()] }).columns, [countColumn()]);
+  assert.equal(qtoSpec({ groupBy: 'Category', columns: [] }), null);
+  assert.equal(qtoSpec(null), null);
 });

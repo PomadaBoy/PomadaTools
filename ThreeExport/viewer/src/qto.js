@@ -176,12 +176,39 @@ function aggregate(values, agg) {
   return tidy(agg === 'avg' ? s / values.length : s);
 }
 
+/** The Count column's place in a spec's columns: it moves and goes away as the other columns do. */
+export const countColumn = () => ({ name: COUNT, count: true });
+
+/**
+ * A Quantities spec as a page, a View or this browser saved it, checked: { groupBy, columns,
+ * itemize, sort }, and count: false when the Count column was taken away. A spec saved before
+ * Count could move has no Count column: it gets one first, where it was shown, and a sort on a
+ * column stays on that column. null when it is no spec.
+ */
+export function qtoSpec(raw) {
+  if (!raw || !Array.isArray(raw.groupBy) || !Array.isArray(raw.columns)) return null;
+  let has = false;
+  const columns = raw.columns.filter((c) => c && c.name && (!c.count || (!has && (has = true)))).map((c) => (c.count ? countColumn() : { ...c }));
+  const sort = raw.sort && typeof raw.sort.by === 'string' ? { ...raw.sort } : null;
+  const out = { groupBy: raw.groupBy.map(String), columns, itemize: !!raw.itemize, sort };
+  if (!has) {
+    if (raw.count === false) out.count = false;
+    else {
+      columns.unshift(countColumn());
+      if (sort && /^c\d+$/.test(sort.by)) sort.by = `c${Number(sort.by.slice(1)) + 1}`;
+    }
+  }
+  return out;
+}
+
 /**
  * The take-off table.
  *   ds    element metadata (three.js userData) of the elements to count
- *   spec  { groupBy: [names], columns: [{ name, agg, formula? }], itemize, sort: { by, dir } | null }
+ *   spec  { groupBy: [names], columns: [{ name, agg, formula? } | Count's { name: 'Count', count: true }], itemize, sort: { by, dir } | null, count? }
+ *         Count: where it is among the columns; with none, first (a spec saved before it could
+ *         move), or none at all with count: false (taken away);
  *         itemize: one row per element (with its Element ID; its Unique ID as the row's uid, for the files) instead of one per group;
- *         sort.by: a head key ('k0', 'count', 'c2' ...), dir 1 or -1
+ *         sort.by: a head key ('k0', 'count', 'c2' ...: c and the index in spec.columns), dir 1 or -1
  *   opts  { resolve(name) -> the name as written in the model, convert(unit) -> { scale, unit, places }
  *         or null: a column of numbers in `unit` ("mm", "m²") added up in another (Settings >
  *         Units, units.js; scale: how many of it in one of `unit`) }
@@ -194,8 +221,16 @@ export function buildQto(ds, spec, opts = {}) {
   const resolve = opts.resolve ?? ((n) => n);
   const groupBy = (spec.groupBy ?? []).map(resolve);
   const keyNames = spec.itemize ? [...groupBy, ELEMENT_ID] : groupBy;
-  const columns = (spec.columns ?? []).map((c) => {
-    const col = { ...c, name: c.formula != null ? c.name : resolve(c.name), agg: c.agg ?? 'sum' };
+  // Count first when the spec has no place for it (saved before it could move), unless taken away
+  let counted = false;
+  const firstCount = !(spec.columns ?? []).some((c) => c?.count) && spec.count !== false;
+  const columns = (spec.columns ?? []).map((c, i) => {
+    if (c.count) {
+      if (counted) return null;   // one Count
+      counted = true;
+      return { count: true, i };
+    }
+    const col = { ...c, i, name: c.formula != null ? c.name : resolve(c.name), agg: c.agg ?? 'sum' };
     if (c.formula != null) {
       try {
         const f = compileFormula(c.formula);
@@ -218,23 +253,24 @@ export function buildQto(ds, spec, opts = {}) {
       }
     }
     return col;
-  });
+  }).filter(Boolean);
+  if (firstCount) columns.unshift({ count: true });
 
+  const countHead = { key: 'count', kind: 'count', name: COUNT, label: COUNT, numeric: true, places: 0 };
   const head = [
     ...keyNames.map((n, i) => ({ key: `k${i}`, kind: 'key', name: n, label: n })),
-    { key: 'count', kind: 'count', name: COUNT, label: COUNT, numeric: true, places: 0 },
-    ...columns.map((c, i) => ({
-      key: `c${i}`, kind: 'value', name: c.name, numeric: c.info.numeric, unit: c.info.unit, places: c.info.places,
+    ...columns.map((c) => (c.count ? countHead : {
+      key: `c${c.i}`, kind: 'value', name: c.name, numeric: c.info.numeric, unit: c.info.unit, places: c.info.places,
       agg: c.info.numeric ? c.agg : null, formula: c.formula ?? null, error: c.error ?? null, mixedUnits: !!c.info.mixedUnits,
       label: c.label ?? (c.info.unit && !/\(.*\)\s*$/.test(c.name) ? `${c.name} (${c.info.unit})` : c.name),
     })),
   ];
 
   // each element's values once
-  const values = ds.map((d) => columns.map((c) => c.value(d)));
+  const values = ds.map((d) => columns.map((c) => (c.count ? null : c.value(d))));
   const cellsOf = (members) => [
-    members.length,
     ...columns.map((c, ci) => {
+      if (c.count) return members.length;
       if (c.info.numeric) {
         const vs = [];
         for (const m of members) { const v = values[m][ci]; if (Number.isFinite(v)) vs.push(v); }
@@ -331,7 +367,7 @@ export function buildQto(ds, spec, opts = {}) {
  * The spec with a Group by or a column moved (dragged, or Ctrl+arrow): from { list: 'group' |
  * 'col', i } to { list, i: the place it goes, before the one at i in that list as it is now (its
  * length: last) }. Across the lists a Group by becomes a column of its values (Sum, for numbers),
- * a column a Group by (a formula cannot: it has no values to group by); one there already by that
+ * a column a Group by (a formula or Count cannot: they have no values to group by); one there already by that
  * name is not added twice. The sort stays on what it was on. Returns a new spec; null when the
  * move is refused or changes nothing.
  */
@@ -341,7 +377,7 @@ export function moveField(spec, from, to) {
   const dst = to?.list === 'group' ? groupBy : to?.list === 'col' ? columns : null;
   if (!src || !dst || !Number.isInteger(from.i) || from.i < 0 || from.i >= src.length || !Number.isInteger(to.i)) return null;
   const item = src[from.i];
-  if (to.list === 'group' && from.list === 'col' && item.formula != null) return null;
+  if (to.list === 'group' && from.list === 'col' && (item.formula != null || item.count)) return null;   // nothing to group by
   const at = Math.max(0, Math.min(to.i, dst.length));
   if (src === dst && (at === from.i || at === from.i + 1)) return null;   // where it is
   // what the sort is on, found again after the move
@@ -359,7 +395,7 @@ export function moveField(spec, from, to) {
   let moved = item;
   if (from.list === to.list) dst.splice(put, 0, item);
   else if (to.list === 'col') {
-    const there = columns.find((c) => c.formula == null && same(c.name, item));
+    const there = columns.find((c) => c.formula == null && !c.count && same(c.name, item));
     if (there) moved = there;
     else columns.splice(put, 0, (moved = { name: item, agg: 'sum' }));
   } else {

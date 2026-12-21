@@ -19,7 +19,7 @@ import { Measure } from './measure.js';
 import { snapNormal, nearestWithin, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
 import * as U from './units.js';
 import { Frames, REVIT_AXES, hasSurvey, sceneFrame, normDeg, alignTwoPoints, drawnBox } from './frames.js';
-import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, moveField, AGGREGATES, VARIES } from './qto.js';
+import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, moveField, qtoSpec, countColumn, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
@@ -3757,7 +3757,7 @@ const qtoEl = $('#qto');
 const QTO_ROW_LIMIT = 1000;
 const AGG_LABEL = Object.fromEntries(AGGREGATES.map((a) => [a.id, a.label]));
 const qto = {
-  spec: { groupBy: ['Category', 'Type'], columns: [], itemize: false, sort: null },
+  spec: { groupBy: ['Category', 'Type'], columns: [countColumn()], itemize: false, sort: null },
   scope: 'visible',          // visible | all
   height: null,              // px, after the reader resized the table
   table: null, items: [],    // the table shown and the elements it counts (members index items)
@@ -3775,8 +3775,9 @@ function saveQto() {
 function loadQto() {
   try {
     const s = JSON.parse(localStorage.getItem(qtoStore()) ?? 'null');
-    if (!s?.spec || !Array.isArray(s.spec.groupBy) || !Array.isArray(s.spec.columns)) return false;
-    qto.spec = { groupBy: s.spec.groupBy.map(String), columns: s.spec.columns.filter((c) => c && c.name), itemize: !!s.spec.itemize, sort: s.spec.sort ?? null };
+    const spec = qtoSpec(s?.spec);   // saved before Count could move: Count first
+    if (!spec) return false;
+    qto.spec = spec;
     qto.scope = s.scope === 'all' ? 'all' : 'visible';
     qto.height = Number(s.height) || null;
     return true;
@@ -3802,10 +3803,12 @@ function renderQto() {
   $('#q-count').textContent = n === counted.length ? `${n} ${piecesWord()}` : `${n} of ${counted.length} ${piecesWord()}`;
   renderQtoChips(t);
   const { by, dir } = qto.spec.sort ?? {};
+  const countAt = qto.spec.columns.findIndex((c) => c.count);
   const head = '<thead><tr>' + t.head.map((h) => {
     const sort = h.key === by ? (dir === -1 ? 'descending' : 'ascending') : 'none';
     const n = Number(h.key.slice(1));
-    const field = h.kind === 'key' && n < qto.spec.groupBy.length ? `group:${n}` : h.kind === 'value' ? `col:${n}` : null;
+    const field = h.kind === 'key' && n < qto.spec.groupBy.length ? `group:${n}` : h.kind === 'value' ? `col:${n}`
+      : h.kind === 'count' && countAt >= 0 ? `col:${countAt}` : null;
     const tip = (h.error ? `Formula error: ${h.error}` : h.formula ? `${h.name} = ${h.formula}` : h.agg ? `${AGG_LABEL[h.agg]} of ${h.name}` : `Sort by ${h.label}`) +
       (field ? ' · drag to move it' : '');
     return `<th scope="col" data-key="${h.key}"${field ? ` data-field="${field}"` : ''} aria-sort="${sort}"${h.numeric ? ' class="num"' : ''}>` +
@@ -3831,6 +3834,10 @@ function renderQtoChips(t) {
     `<span class="q-chip" data-field="group:${i}" tabindex="0" title="Drag to move it, or into Columns (Ctrl+← →: along)"><span>${esc(resolveName(g))}</span>` +
     `<button type="button" data-g="${i}" title="Stop grouping by ${esc(g)}" aria-label="Stop grouping by ${esc(g)}">${x}</button></span>`).join('');
   $('#q-cols').innerHTML = qto.spec.columns.map((c, i) => {
+    if (c.count) {
+      return `<span class="q-chip" data-field="col:${i}" tabindex="0" title="How many in each row. Drag to move it along the columns (Ctrl+← →)"><span>Count</span>` +
+        `<button type="button" data-c="${i}" title="Remove the Count column" aria-label="Remove the Count column">${x}</button></span>`;
+    }
     const h = t.head.find((k) => k.key === `c${i}`);
     const name = c.formula != null
       ? `<button type="button" class="link" data-edit="${i}" title="${esc(`${c.name} = ${c.formula}`)} (click to change)">${esc(c.name)} =</button>`
@@ -3844,6 +3851,7 @@ function renderQtoChips(t) {
     return `<span class="q-chip" data-field="col:${i}" tabindex="0" title="Drag to move it, or into Group by (Ctrl+← →: along)">${name}${note}${agg}` +
       `<button type="button" data-c="${i}" title="Remove this column" aria-label="Remove the column ${esc(c.name)}">${x}</button></span>`;
   }).join('');
+  $('#q-count-add').hidden = qto.spec.columns.some((c) => c.count);
   $('#q-itemize').checked = !!qto.spec.itemize;
   for (const b of document.querySelectorAll('#q-scope button')) b.setAttribute('aria-pressed', String(b.dataset.scope === qto.scope));
 }
@@ -3894,7 +3902,7 @@ function addToQto(field) {
   const same = (n) => resolveName(n).toLocaleLowerCase() === name.toLocaleLowerCase();
   let changed = false;
   if (numeric) {
-    if (!qto.spec.columns.some((c) => c.formula == null && same(c.name))) { qto.spec.columns.push({ name, agg: 'sum' }); changed = true; }
+    if (!qto.spec.columns.some((c) => c.formula == null && !c.count && same(c.name))) { qto.spec.columns.push({ name, agg: 'sum' }); changed = true; }
   } else if (!qto.spec.groupBy.some(same)) { qto.spec.groupBy.push(name); changed = true; }
   if (changed) { qto.spec.sort = null; saveQto(); }
   if (qtoEl.hidden) togglePanel($('#tb-qto'), qtoEl, true);
@@ -3950,11 +3958,10 @@ function setupQtoDrag(apply) {
   const lines = () => [[$('#q-groups').parentElement, 'group'], [$('#q-cols').parentElement, 'col']];
   /** Where the pointer drops it: { to: { list, i }, x, top, height } for the bar; null: nowhere. */
   const whereTo = (x, y) => {
-    for (const el of document.querySelectorAll('#q-bar .q-chip[data-field], #q-table thead th[data-field], #q-table thead th[data-key="count"]')) {
+    for (const el of document.querySelectorAll('#q-bar .q-chip[data-field], #q-table thead th[data-field]')) {
       const r = el.getBoundingClientRect();
       if (x < r.left || x > r.right || y < r.top - 4 || y > r.bottom + 4) continue;
       const after = x > r.left + r.width / 2, at = { x: after ? r.right : r.left, top: r.top, height: r.height };
-      if (el.dataset.key === 'count') return { ...at, to: after ? { list: 'col', i: 0 } : { list: 'group', i: qto.spec.groupBy.length } };
       const f = qtoField(el);
       return { ...at, to: { list: f.list, i: after ? f.i + 1 : f.i } };
     }
@@ -4003,7 +4010,9 @@ function setupQtoDrag(apply) {
     }
     ev.preventDefault();
     drag.ghost.style.transform = `translate(${Math.round(ev.clientX + 12)}px, ${Math.round(ev.clientY + 10)}px)`;
-    const w = whereTo(ev.clientX, ev.clientY);
+    let w = whereTo(ev.clientX, ev.clientY);
+    const item = drag.from.list === 'col' ? qto.spec.columns[drag.from.i] : null;
+    if (w?.to.list === 'group' && item && (item.count || item.formula != null)) w = null;   // no values to group by
     drag.to = w?.to ?? null;
     drag.mark.hidden = !w;
     if (w) Object.assign(drag.mark.style, { left: `${Math.round(w.x - 1)}px`, top: `${Math.round(w.top)}px`, height: `${Math.round(w.height)}px` });
@@ -4046,8 +4055,8 @@ function setupQtoDrag(apply) {
 function setupQto() {
   if (!loadQto()) {
     const known = (n) => canonicalName.has(n.toLocaleLowerCase());
-    qto.spec.columns = ['Volume', 'Area'].filter(known).map((name) => ({ name: resolveName(name), agg: 'sum' }));
-    if (!qto.spec.columns.length) qto.spec.columns = [{ name: 'Volume (m³)', agg: 'sum' }];
+    const cols = ['Volume', 'Area'].filter(known).map((name) => ({ name: resolveName(name), agg: 'sum' }));
+    qto.spec.columns = [countColumn(), ...(cols.length ? cols : [{ name: 'Volume (m³)', agg: 'sum' }])];
   }
   if (qto.height) qtoEl.style.height = `${qto.height}px`;
   trackHeight(qtoEl, '--qto-h');
@@ -4079,7 +4088,7 @@ function setupQto() {
   };
   adder($('#q-group-add'), (n) => { if (!qto.spec.groupBy.includes(n)) qto.spec.groupBy.push(n); });
   adder($('#q-col-add'), (n) => {
-    if (!qto.spec.columns.some((c) => c.formula == null && c.name === n)) qto.spec.columns.push({ name: n, agg: 'sum' });
+    if (!qto.spec.columns.some((c) => c.formula == null && !c.count && c.name === n)) qto.spec.columns.push({ name: n, agg: 'sum' });
   });
   $('#q-groups').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-g]');
@@ -4092,7 +4101,13 @@ function setupQto() {
     if (edit) { openFormula(Number(edit.dataset.edit)); return; }
     const b = ev.target.closest('button[data-c]');
     if (!b) return;
-    qto.spec.columns.splice(Number(b.dataset.c), 1);
+    const [gone] = qto.spec.columns.splice(Number(b.dataset.c), 1);
+    if (gone?.count) qto.spec.count = false;   // taken away, not first again next time
+    changed(true);
+  });
+  $('#q-count-add').addEventListener('click', () => {
+    qto.spec.columns.unshift(countColumn());
+    delete qto.spec.count;
     changed(true);
   });
   $('#q-cols').addEventListener('change', (ev) => {
@@ -4712,7 +4727,7 @@ function renderTotalsPick(names) {
 function quantitiesByZone() {
   const { names } = totalsNow();
   const cols = names.filter((n) => totalsPicked.includes(n)).map((n) => ({ name: n === VOLUME_TOTAL ? 'Volume (m³)' : n, agg: 'sum' }));
-  qto.spec = { groupBy: ['Zone'], columns: cols, itemize: false, sort: null };
+  qto.spec = { groupBy: ['Zone'], columns: [countColumn(), ...cols], itemize: false, sort: null };
   saveQto();
   if (qtoEl.hidden) togglePanel($('#tb-qto'), qtoEl, true);
   renderQto();

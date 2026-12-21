@@ -1866,7 +1866,7 @@ test('each Zone\'s totals in its row: Volume and Area at first, in the units of 
   let q = await qto(page);
   assert.equal(q.open, true);
   assert.deepEqual(q.spec.groupBy, ['Zone']);
-  assert.deepEqual(q.spec.columns.map((c) => c.name), ['Volume (m³)', 'Area']);
+  assert.deepEqual(q.spec.columns.map((c) => c.name), ['Count', 'Volume (m³)', 'Area']);   // Count first, as always
   const z1 = q.rows.find((r) => r.cells[0] === 'Zone 1');
   const vol = z1.cells[q.head.indexOf('Volume (m³)')], area = z1.cells[q.head.indexOf('Area (m²)')];
   assert.ok(Math.abs(num(t0, /^Volume ([\d,.]+) m³/) - vol) <= 0.0005 + 1e-9, `${t0} vs ${vol} m³`);

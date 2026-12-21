@@ -38,7 +38,7 @@ function scene() {
     colour: { field: '', kind: 'auto' }, picked: {}, see: {},
     cuts: new Cuts(new THREE.Group(), () => {}),
     measureObj: new FakeMeasure(), measuresShown: 0,
-    qto: { spec: { groupBy: ['category'], columns: [{ name: 'Count' }], itemize: false, sort: null }, scope: 'visible' }, qtoOpen: false,
+    qto: { spec: { groupBy: ['category'], columns: [{ name: 'Volume', agg: 'sum' }, { name: 'Count', count: true }], itemize: false, sort: { by: 'c0', dir: 1 } }, scope: 'visible' }, qtoOpen: false,
     axes: { items: [{ key: 'm2:Road', rec: models[1], on: true }] },
     selected: [], fitted: 0, flown: 0, draws: [], order: [], grid: true,
   };
@@ -103,15 +103,19 @@ test('every feature\'s state goes into a View and comes back the same, drawn onc
   assert.deepEqual(b.view.capture(), s);
   assert.equal(b.live.grid, false, 'the grid is hidden again');
   assert.deepEqual(b.live.see, { 'B 30': 60, 'C 25': 35 }, 'the transparencies come back');
+  assert.deepEqual(b.live.qto.spec.columns, [{ name: 'Volume', agg: 'sum' }, { name: 'Count', count: true }], 'Count where it was put');
   // a view saved before Transparency: the colours as saved, nothing see-through
   const t = scene();
   const before = JSON.parse(JSON.stringify(s));
   delete before.colour.transparency;
+  before.qto.spec.columns = [{ name: 'Volume', agg: 'sum' }];
   t.live.see = { 'B 30': 50 };
   t.view.apply(before, { animate: false });
   assert.deepEqual([t.live.picked, t.live.see], [{ 'B 30': '#ff0000' }, {}]);
   // none see-through: the view has no transparency key, as views saved before it had none
   assert.equal('transparency' in t.view.capture().colour, false);
+  // a Quantities table saved before Count could move: Count first, the sort still on Volume
+  assert.deepEqual([t.live.qto.spec.columns, t.live.qto.spec.sort], [[{ name: 'Count', count: true }, { name: 'Volume', agg: 'sum' }], { by: 'c1', dir: 1 }]);
   assert.deepEqual([b.live.cuts.items[0].snug, b.live.cuts.boxSnug()], [true, ['x:min', 'y:max']], 'they clip 1 mm past again');
   // a view saved before: none snapped
   const old = JSON.parse(JSON.stringify(s));

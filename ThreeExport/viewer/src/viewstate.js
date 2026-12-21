@@ -26,6 +26,7 @@
 
 import * as THREE from 'three';
 import { fileOfKey } from './keys.js';
+import { qtoSpec } from './qto.js';
 
 /**
  * features: in the order they take a View (and describe it):
@@ -354,9 +355,9 @@ export function viewFeatures(v) {
       name: 'qto',
       save: () => ({ qto: { open: v.qtoOpen.get(), spec: JSON.parse(JSON.stringify(v.qto.spec)), scope: v.qto.scope } }),
       set(s) {
-        const spec = s.qto?.spec;
-        if (!(spec && Array.isArray(spec.groupBy) && Array.isArray(spec.columns))) return false;
-        v.qto.spec = { groupBy: spec.groupBy.map(String), columns: spec.columns.filter((c) => c && c.name), itemize: !!spec.itemize, sort: spec.sort ?? null };
+        const spec = qtoSpec(s.qto?.spec);   // saved before Count could move: Count first
+        if (!spec) return false;
+        v.qto.spec = spec;
         v.qto.scope = s.qto.scope === 'all' ? 'all' : 'visible';
         v.qtoOpen.set(!!s.qto.open);
         return true;

@@ -2387,9 +2387,9 @@ test('Quantities: exact totals by category and type; follows the filter; columns
   assert.equal(await page.$eval('#q-col-add', (i) => i.validity.valid), false);
   await page.fill('#q-col-add', '');
   // Sum -> Max
-  await page.selectOption('#q-cols select[data-c="2"]', 'max');
+  await page.selectOption('#q-cols select[data-c="3"]', 'max');   // Count, Volume, Area, Width
   closeTo((await qtoOf(page)).rows.at(-1).cells[5], Math.max(...data.map((d) => exact(d, 'Width'))), 'width max');
-  await page.click('#q-cols button[data-c="2"]');
+  await page.click('#q-cols button[data-c="3"]');
   assert.deepEqual((await qtoOf(page)).head.slice(3), ['Volume (m³)', 'Area (m²)']);
 
   // group by Level too, then by Category alone
@@ -2405,15 +2405,15 @@ test('Quantities: exact totals by category and type; follows the filter; columns
 
   // sort: biggest volume first, then smallest first, then back to names
   const volumes = async () => (await qtoOf(page)).rows.filter((r) => r.kind === 'group').map((r) => r.cells[2]);
-  await page.click('#q-table th[data-key="c0"] button');
-  assert.equal(await page.getAttribute('#q-table th[data-key="c0"]', 'aria-sort'), 'descending');
+  await page.click('#q-table th[data-key="c1"] button');   // Volume: the column after Count
+  assert.equal(await page.getAttribute('#q-table th[data-key="c1"]', 'aria-sort'), 'descending');
   let v = await volumes();
   assert.deepEqual(v, [...v].sort((a, b) => b - a));
-  await page.click('#q-table th[data-key="c0"] button');
+  await page.click('#q-table th[data-key="c1"] button');
   v = await volumes();
   assert.deepEqual(v, [...v].sort((a, b) => a - b));
-  await page.click('#q-table th[data-key="c0"] button');
-  assert.equal(await page.getAttribute('#q-table th[data-key="c0"]', 'aria-sort'), 'none');
+  await page.click('#q-table th[data-key="c1"] button');
+  assert.equal(await page.getAttribute('#q-table th[data-key="c1"]', 'aria-sort'), 'none');
   assert.deepEqual(errors(), []);
   await page.close();
 });
@@ -2448,33 +2448,66 @@ test('Quantities: a Group by or a column dragged by its chip or its header to an
   assert.equal(await page.$('#q-drop, #q-ghost'), null, 'the bar and the name gone');
 
   // Area's header dragged before Volume's: the columns swapped, nothing sorted by the drag
-  await dragQto(page, '#q-table th[data-field="col:1"]', '#q-table th[data-field="col:0"]', 0.2);
+  await dragQto(page, '#q-table th[data-field="col:2"]', '#q-table th[data-field="col:1"]', 0.2);
   assert.deepEqual((await head()).slice(3), ['Area (m²)', 'Volume (m³)']);
   assert.equal((await spec()).sort, null);
   // a header dragged and let go over itself: where it was, and not sorted (the click it ends with does nothing)
-  await dragQto(page, '#q-table th[data-field="col:0"]', '#q-table th[data-field="col:0"]', 0.8);
+  await dragQto(page, '#q-table th[data-field="col:1"]', '#q-table th[data-field="col:1"]', 0.8);
   assert.deepEqual([(await head()).slice(3), (await spec()).sort], [['Area (m²)', 'Volume (m³)'], null]);
   // sorted by Volume (a click), Volume dragged back before Area: the sort stays on it
-  await page.click('#q-table th[data-field="col:1"] button');
-  assert.deepEqual((await spec()).sort, { by: 'c1', dir: -1 });
-  await dragQto(page, '#q-table th[data-field="col:1"]', '#q-table th[data-field="col:0"]', 0.2);
-  assert.deepEqual([(await head()).slice(3), (await spec()).sort], [['Volume (m³)', 'Area (m²)'], { by: 'c0', dir: -1 }]);
-  assert.equal(await page.getAttribute('#q-table th[data-key="c0"]', 'aria-sort'), 'descending');
+  await page.click('#q-table th[data-field="col:2"] button');
+  assert.deepEqual((await spec()).sort, { by: 'c2', dir: -1 });
+  await dragQto(page, '#q-table th[data-field="col:2"]', '#q-table th[data-field="col:1"]', 0.2);
+  assert.deepEqual([(await head()).slice(3), (await spec()).sort], [['Volume (m³)', 'Area (m²)'], { by: 'c1', dir: -1 }]);
+  assert.equal(await page.getAttribute('#q-table th[data-key="c1"]', 'aria-sort'), 'descending');
 
   // the Category chip into Columns, before Volume: grouped by Type alone, Category each type's (or varies)
-  await dragQto(page, '#q-bar [data-field="group:1"]', '#q-bar [data-field="col:0"]', 0.1);
+  await dragQto(page, '#q-bar [data-field="group:1"]', '#q-bar [data-field="col:1"]', 0.1);
   let q = await qtoOf(page);
   assert.deepEqual(q.spec.groupBy, ['Type']);
   assert.deepEqual(q.head, ['Type', 'Count', 'Category', 'Volume (m³)', 'Area (m²)']);
-  assert.deepEqual(q.spec.sort, { by: 'c1', dir: -1 }, 'still on Volume');
+  assert.deepEqual(q.spec.sort, { by: 'c2', dir: -1 }, 'still on Volume');
   for (const r of q.rows.filter((x) => x.kind === 'group')) {
     const cats = new Set(data.filter((d) => d.type === r.cells[0]).map((d) => d.category));
     assert.equal(r.cells[2], cats.size === 1 ? [...cats][0] : 'varies', r.cells[0]);
   }
-  // its header on Count's left half: a Group by again, after Type
-  await dragQto(page, '#q-table th[data-field="col:0"]', '#q-table th[data-key="count"]', 0.2);
+  // its header on Type's right half: a Group by again, after Type
+  await dragQto(page, '#q-table th[data-field="col:1"]', '#q-table th[data-field="group:0"]', 0.8);
   assert.deepEqual((await spec()).groupBy, ['Type', 'Category']);
   assert.deepEqual((await head()).slice(0, 3), ['Type', 'Category', 'Count']);
+
+  // Count moves like any column: its header after Area's, the sort staying on Volume
+  assert.deepEqual((await spec()).sort, { by: 'c1', dir: -1 });
+  await dragQto(page, '#q-table th[data-key="count"]', '#q-table th[data-field="col:2"]', 0.8);
+  assert.deepEqual([(await head()).slice(2), (await spec()).sort], [['Volume (m³)', 'Area (m²)', 'Count'], { by: 'c0', dir: -1 }]);
+  // its chip, back first with Ctrl+← twice
+  await page.focus('#q-bar [data-field="col:2"]');
+  await page.keyboard.press('Control+ArrowLeft');
+  await page.keyboard.press('Control+ArrowLeft');
+  assert.deepEqual((await head()).slice(2), ['Count', 'Volume (m³)', 'Area (m²)']);
+  assert.equal(await page.evaluate(() => document.activeElement.textContent), 'Count');
+  // not into Group by: no bar there, and nothing changes
+  const before0 = await spec();
+  const cc = await page.locator('#q-bar [data-field="col:0"]').boundingBox(), gg = await page.locator('#q-bar [data-field="group:0"]').boundingBox();
+  await page.mouse.move(cc.x + 10, cc.y + cc.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(gg.x + gg.width * 0.3, gg.y + gg.height / 2, { steps: 6 });
+  assert.equal(await page.isVisible('#q-drop'), false);
+  await page.mouse.up();
+  assert.deepEqual(await spec(), before0);
+  // × takes it away (kept so); + Count brings it back, first
+  assert.equal(await page.isVisible('#q-count-add'), false);
+  await page.click('#q-cols button[data-c="0"]');
+  assert.deepEqual((await head()).slice(2), ['Volume (m³)', 'Area (m²)']);
+  assert.equal((await spec()).count, false);
+  assert.equal(await page.isVisible('#q-count-add'), true);
+  await page.reload();
+  await page.waitForSelector('#status', { state: 'hidden' });
+  if (await page.isHidden('#qto')) await page.click('#tb-qto');
+  assert.deepEqual((await head()).slice(2), ['Volume (m³)', 'Area (m²)'], 'still away after a reload');
+  await page.click('#q-count-add');
+  assert.deepEqual((await head()).slice(2), ['Count', 'Volume (m³)', 'Area (m²)']);
+  assert.equal(await page.isVisible('#q-count-add'), false);
 
   // Ctrl+← on the Category chip: first again, still focused; first already: as it is
   await page.focus('#q-bar [data-field="group:1"]');
