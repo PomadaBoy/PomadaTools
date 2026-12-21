@@ -759,6 +759,17 @@
   .q-chip button:not(.link):hover { background: var(--card); color: var(--ink); }
   .q-chip svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
   .q-chip .link { font-size: 12px; color: var(--ink); }
+  /* dragged to another place (a chip or a header): the bar where it goes, its name by the pointer */
+  .q-chip[data-field] { cursor: grab; touch-action: none; }
+  .q-chip[data-field]:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  #q-table thead th[data-field] { touch-action: none; }
+  .q-from { opacity: .45; }
+  body.q-dragging, body.q-dragging * { cursor: grabbing !important; user-select: none; }
+  #q-drop { position: fixed; width: 3px; border-radius: 2px; background: var(--accent); pointer-events: none; z-index: 80; }
+  #q-ghost {
+    position: fixed; left: 0; top: 0; pointer-events: none; z-index: 80; background: var(--card-solid); color: var(--ink);
+    border: 1px solid var(--accent); border-radius: 99px; padding: 2px 10px; font-size: 12px; box-shadow: var(--shadow); white-space: nowrap;
+  }
   .q-warn { color: #c4361f; font-size: 11px; font-weight: 600; white-space: nowrap; }
   .q-add { width: 170px; padding: 3px 8px; font-size: 12px; }
   #q-fform .field { width: 190px; padding: 3px 8px; font-size: 12px; }

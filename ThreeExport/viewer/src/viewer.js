@@ -19,7 +19,7 @@ import { Measure } from './measure.js';
 import { snapNormal, nearestWithin, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
 import * as U from './units.js';
 import { Frames, REVIT_AXES, hasSurvey, sceneFrame, normDeg, alignTwoPoints, drawnBox } from './frames.js';
-import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, AGGREGATES, VARIES } from './qto.js';
+import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, moveField, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
@@ -3596,8 +3596,11 @@ function renderQto() {
   const { by, dir } = qto.spec.sort ?? {};
   const head = '<thead><tr>' + t.head.map((h) => {
     const sort = h.key === by ? (dir === -1 ? 'descending' : 'ascending') : 'none';
-    const tip = h.error ? `Formula error: ${h.error}` : h.formula ? `${h.name} = ${h.formula}` : h.agg ? `${AGG_LABEL[h.agg]} of ${h.name}` : `Sort by ${h.label}`;
-    return `<th scope="col" data-key="${h.key}" aria-sort="${sort}"${h.numeric ? ' class="num"' : ''}>` +
+    const n = Number(h.key.slice(1));
+    const field = h.kind === 'key' && n < qto.spec.groupBy.length ? `group:${n}` : h.kind === 'value' ? `col:${n}` : null;
+    const tip = (h.error ? `Formula error: ${h.error}` : h.formula ? `${h.name} = ${h.formula}` : h.agg ? `${AGG_LABEL[h.agg]} of ${h.name}` : `Sort by ${h.label}`) +
+      (field ? ' · drag to move it' : '');
+    return `<th scope="col" data-key="${h.key}"${field ? ` data-field="${field}"` : ''} aria-sort="${sort}"${h.numeric ? ' class="num"' : ''}>` +
       `<button type="button" title="${esc(tip)}">${esc(h.label)}</button></th>`;
   }).join('') + '<th class="q-acts"><span class="sr">Hide or isolate</span></th></tr></thead>';
   const row = (r, i) => `<tr class="q-${r.kind}${rowKey(r) === qto.markedKey ? ' on' : ''}" data-r="${i}" tabindex="0">` +
@@ -3617,7 +3620,7 @@ function renderQto() {
 function renderQtoChips(t) {
   const x = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
   $('#q-groups').innerHTML = qto.spec.groupBy.map((g, i) =>
-    `<span class="q-chip"><span>${esc(resolveName(g))}</span>` +
+    `<span class="q-chip" data-field="group:${i}" tabindex="0" title="Drag to move it, or into Columns (Ctrl+← →: along)"><span>${esc(resolveName(g))}</span>` +
     `<button type="button" data-g="${i}" title="Stop grouping by ${esc(g)}" aria-label="Stop grouping by ${esc(g)}">${x}</button></span>`).join('');
   $('#q-cols').innerHTML = qto.spec.columns.map((c, i) => {
     const h = t.head.find((k) => k.key === `c${i}`);
@@ -3630,7 +3633,7 @@ function renderQtoChips(t) {
       ? `<select data-c="${i}" aria-label="${esc(c.name)}: total as">${AGGREGATES.map((a) =>
         `<option value="${a.id}"${a.id === (c.agg ?? 'sum') ? ' selected' : ''}>${a.label}</option>`).join('')}</select>`
       : '';
-    return `<span class="q-chip">${name}${note}${agg}` +
+    return `<span class="q-chip" data-field="col:${i}" tabindex="0" title="Drag to move it, or into Group by (Ctrl+← →: along)">${name}${note}${agg}` +
       `<button type="button" data-c="${i}" title="Remove this column" aria-label="Remove the column ${esc(c.name)}">${x}</button></span>`;
   }).join('');
   $('#q-itemize').checked = !!qto.spec.itemize;
@@ -3714,6 +3717,122 @@ function qtoMeta() {
   const formulas = qto.spec.columns.filter((c) => c.formula != null);
   if (formulas.length) meta.push(['Formulas', formulas.map((c) => `${c.name} = ${c.formula}`).join('; ')]);
   return meta;
+}
+
+/** Where a chip or a header stands: { list: 'group' | 'col', i }; null for none (Count, Element ID). */
+function qtoField(el) {
+  const f = el?.closest?.('[data-field]');
+  if (!f) return null;
+  const [list, i] = f.dataset.field.split(':');
+  return { list, i: Number(i) };
+}
+
+/**
+ * Quantities: a Group by or a column dragged by its chip or its header to another place, or into
+ * the other row (qto.js moveField): over a chip or a header, before or after it by its middle;
+ * over Count, its left half the Group bys' end and its right half the columns' start; past a
+ * row's last chip, its end. A bar shows where it goes; Esc leaves it. A drag starts after 5 px,
+ * so a click still sorts, removes or edits. Ctrl+← and Ctrl+→ move the chip focused. apply():
+ * the spec changed (saved, drawn).
+ */
+function setupQtoDrag(apply) {
+  const bar = $('#q-bar'), table = $('#q-table');
+  let drag = null;         // { from, src, x, y, on, to, ghost, mark, cancelled: Esc pressed (it ends with the button let go) }
+  let swallow = false;     // the click a drag ends with does nothing else
+  const lines = () => [[$('#q-groups').parentElement, 'group'], [$('#q-cols').parentElement, 'col']];
+  /** Where the pointer drops it: { to: { list, i }, x, top, height } for the bar; null: nowhere. */
+  const whereTo = (x, y) => {
+    for (const el of document.querySelectorAll('#q-bar .q-chip[data-field], #q-table thead th[data-field], #q-table thead th[data-key="count"]')) {
+      const r = el.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top - 4 || y > r.bottom + 4) continue;
+      const after = x > r.left + r.width / 2, at = { x: after ? r.right : r.left, top: r.top, height: r.height };
+      if (el.dataset.key === 'count') return { ...at, to: after ? { list: 'col', i: 0 } : { list: 'group', i: qto.spec.groupBy.length } };
+      const f = qtoField(el);
+      return { ...at, to: { list: f.list, i: after ? f.i + 1 : f.i } };
+    }
+    for (const [line, list] of lines()) {
+      const r = line.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      const chips = line.querySelectorAll('.q-chip[data-field]');
+      const last = chips[chips.length - 1]?.getBoundingClientRect() ?? line.querySelector('.q-lbl').getBoundingClientRect();
+      return { to: { list, i: chips.length }, x: last.right + 3, top: last.top, height: last.height };
+    }
+    return null;
+  };
+  const unshow = () => {
+    drag.ghost?.remove();
+    drag.mark?.remove();
+    drag.src.classList.remove('q-from');
+    document.body.classList.remove('q-dragging');
+  };
+  const end = () => {
+    if (!drag) return;
+    unshow();
+    if (drag.on) { swallow = true; setTimeout(() => { swallow = false; }, 0); }
+    drag = null;
+  };
+  const down = (ev) => {
+    if (ev.button !== 0 || drag) return;
+    const src = ev.target.closest?.('[data-field]'), from = src && qtoField(src);
+    if (!from || ev.target.closest('.q-chip select, .q-chip button[data-g], .q-chip button[data-c]')) return;   // its total and its remove: their own
+    drag = { from, src, x: ev.clientX, y: ev.clientY, on: false, to: null };
+  };
+  bar.addEventListener('pointerdown', down);
+  table.addEventListener('pointerdown', down);
+  document.addEventListener('pointermove', (ev) => {
+    if (!drag || drag.cancelled) return;
+    if (!drag.on) {
+      if (Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < 5) return;
+      drag.on = true;
+      drag.src.classList.add('q-from');
+      document.body.classList.add('q-dragging');
+      drag.ghost = document.createElement('div');
+      drag.ghost.id = 'q-ghost';
+      drag.ghost.textContent = (drag.src.querySelector('button, span') ?? drag.src).textContent.replace(/ =$/, '');
+      drag.mark = document.createElement('div');
+      drag.mark.id = 'q-drop';
+      document.body.append(drag.ghost, drag.mark);
+    }
+    ev.preventDefault();
+    drag.ghost.style.transform = `translate(${Math.round(ev.clientX + 12)}px, ${Math.round(ev.clientY + 10)}px)`;
+    const w = whereTo(ev.clientX, ev.clientY);
+    drag.to = w?.to ?? null;
+    drag.mark.hidden = !w;
+    if (w) Object.assign(drag.mark.style, { left: `${Math.round(w.x - 1)}px`, top: `${Math.round(w.top)}px`, height: `${Math.round(w.height)}px` });
+  });
+  document.addEventListener('pointerup', () => {
+    if (!drag) return;
+    const { on, from, to } = drag;
+    end();
+    if (!on || !to) return;
+    const next = moveField(qto.spec, from, to);
+    if (!next) return;
+    qto.spec = next;
+    apply();
+  });
+  document.addEventListener('pointercancel', end);
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'Escape' || !drag?.on || drag.cancelled) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    unshow();
+    Object.assign(drag, { cancelled: true, to: null });
+  }, true);
+  for (const el of [bar, table]) el.addEventListener('click', (ev) => { if (swallow) { swallow = false; ev.stopPropagation(); ev.preventDefault(); } }, true);
+  // Ctrl+← and Ctrl+→: the chip focused a place along its row
+  bar.addEventListener('keydown', (ev) => {
+    if (!ev.ctrlKey || (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight')) return;
+    const chip = ev.target.closest?.('.q-chip[data-field]');
+    if (!chip || ev.target !== chip) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const from = qtoField(chip), left = ev.key === 'ArrowLeft';
+    const next = moveField(qto.spec, from, { list: from.list, i: left ? from.i - 1 : from.i + 2 });
+    if (!next) return;
+    qto.spec = next;
+    apply();
+    $(`#q-bar .q-chip[data-field="${from.list}:${left ? from.i - 1 : from.i + 1}"]`)?.focus();
+  });
 }
 
 function setupQto() {
@@ -3808,6 +3927,7 @@ function setupQto() {
     b.addEventListener('click', () => { qto.scope = b.dataset.scope; changed(); });
   }
   $('#q-itemize').addEventListener('change', (ev) => { qto.spec.itemize = ev.target.checked; changed(true); });
+  setupQtoDrag(() => changed());
 
   // the table: sort by a header; a row shows its elements; Isolate / Hide at the row's end
   const table = $('#q-table');

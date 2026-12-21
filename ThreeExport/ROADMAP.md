@@ -383,6 +383,18 @@ Done December 16 and 17, 2026, as the user asked:
   is drawn twice a few cm apart) show red, and Join them (the user's choice of three) joins
   each to the piece beside it, kept with the sketch.
 
+Asked for on December 21, 2026 (agreed in a grilling round), one at a time:
+
+1. Quantities: a Group by or a column dragged by its chip or its header to another place, or
+   from Group by into Columns and back; Ctrl+← →; the sort stays on its column. Done.
+2. The Box cut: a side snapped (to a face, a corner or a zone's side) or aligned clips 1 mm
+   outside it, so the face it lies on stays drawn; kept until the side moves, in views and files.
+3. The Box cut's arrow prompt: Align to a face (a side arrow: a vertical face, the box turned about
+   its centre the smaller way, that side onto it; top and bottom: a level face's height; a sloped
+   face: a note); in Edit box too.
+4. Quantities: a header click sorts the whole table; with two Group bys the blocks follow the
+   column too (numbers by their subtotal, text by their first row), the subtotals kept.
+
 Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so ask first).
 
 ## Smaller things noted on the way

@@ -314,6 +314,59 @@ export function buildQto(ds, spec, opts = {}) {
   return { head, rows };
 }
 
+/**
+ * The spec with a Group by or a column moved (dragged, or Ctrl+arrow): from { list: 'group' |
+ * 'col', i } to { list, i: the place it goes, before the one at i in that list as it is now (its
+ * length: last) }. Across the lists a Group by becomes a column of its values (Sum, for numbers),
+ * a column a Group by (a formula cannot: it has no values to group by); one there already by that
+ * name is not added twice. The sort stays on what it was on. Returns a new spec; null when the
+ * move is refused or changes nothing.
+ */
+export function moveField(spec, from, to) {
+  const groupBy = [...(spec.groupBy ?? [])], columns = [...(spec.columns ?? [])];
+  const src = from?.list === 'group' ? groupBy : from?.list === 'col' ? columns : null;
+  const dst = to?.list === 'group' ? groupBy : to?.list === 'col' ? columns : null;
+  if (!src || !dst || !Number.isInteger(from.i) || from.i < 0 || from.i >= src.length || !Number.isInteger(to.i)) return null;
+  const item = src[from.i];
+  if (to.list === 'group' && from.list === 'col' && item.formula != null) return null;
+  const at = Math.max(0, Math.min(to.i, dst.length));
+  if (src === dst && (at === from.i || at === from.i + 1)) return null;   // where it is
+  // what the sort is on, found again after the move
+  const oldGroups = spec.groupBy ?? [], oldCols = spec.columns ?? [];
+  const sortOn = (() => {
+    const by = spec.sort?.by;
+    if (!by || by === 'count') return by ?? null;
+    const n = Number(by.slice(1));
+    if (by[0] === 'k') return n < oldGroups.length ? { group: oldGroups[n] } : n === oldGroups.length && spec.itemize ? 'item' : null;
+    return by[0] === 'c' && n < oldCols.length ? { col: oldCols[n] } : null;
+  })();
+  const same = (a, b) => String(a).toLocaleLowerCase() === String(b).toLocaleLowerCase();
+  src.splice(from.i, 1);
+  const put = src === dst && from.i < at ? at - 1 : at;
+  let moved = item;
+  if (from.list === to.list) dst.splice(put, 0, item);
+  else if (to.list === 'col') {
+    const there = columns.find((c) => c.formula == null && same(c.name, item));
+    if (there) moved = there;
+    else columns.splice(put, 0, (moved = { name: item, agg: 'sum' }));
+  } else {
+    const there = groupBy.find((g) => same(g, item.name));
+    if (there) moved = there;
+    else groupBy.splice(put, 0, (moved = item.name));
+  }
+  let sort = null;
+  if (sortOn === 'count') sort = spec.sort;
+  else if (sortOn === 'item') sort = { ...spec.sort, by: `k${groupBy.length}` };
+  else if (sortOn) {
+    const was = sortOn.group ?? sortOn.col;
+    const g = was === item ? (to.list === 'group' ? groupBy.indexOf(moved) : -1) : groupBy.indexOf(was);
+    const c = was === item ? (to.list === 'col' ? columns.indexOf(moved) : -1) : columns.indexOf(was);
+    if (g >= 0) sort = { ...spec.sort, by: `k${g}` };
+    else if (c >= 0) sort = { ...spec.sort, by: `c${c}` };
+  }
+  return { ...spec, groupBy, columns, sort };
+}
+
 /** A cell as text for the table: numbers in the reader's format with the column's decimals. */
 export function cellText(v, h, locale) {
   if (v == null) return '';

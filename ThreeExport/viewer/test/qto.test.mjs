@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  buildQto, exactNumber, describeColumn, decimalsOf, unitOf, compileFormula, toCsv, toSheet, cellText, VARIES,
+  buildQto, exactNumber, describeColumn, decimalsOf, unitOf, compileFormula, toCsv, toSheet, cellText, VARIES, moveField,
 } from '../src/qto.js';
 import { xlsx, crc32, columnName } from '../src/xlsx.js';
 import { NONE } from '../src/filter.js';
@@ -195,4 +195,42 @@ test('Settings > Units: a column of lengths, areas, volumes or weights added up 
   assert.equal(w.head.at(-1).label, 'Width (cm)');
   assert.ok(Math.abs(w.rows.at(-1).cells.at(-1) - 30) < 1e-9);
   U.resetUnits();
+});
+
+test('a Group by or a column moved (dragged): into another order, across (a Group by becomes a column of its values, a column a Group by; a formula cannot), not twice; the sort stays on what it was on', () => {
+  const vol = { name: 'Volume', agg: 'max' }, area = { name: 'Area', agg: 'sum' }, f = { name: 'Twice', formula: '[Volume] * 2' };
+  const spec = { groupBy: ['Category', 'Type', 'Level'], columns: [vol, area, f], itemize: false, sort: { by: 'k1', dir: -1 } };
+  const g = (i) => ({ list: 'group', i }), c = (i) => ({ list: 'col', i });
+  // Level before Category; Category after Type (the place counted with it still there)
+  let s = moveField(spec, g(2), g(0));
+  assert.deepEqual([s.groupBy, s.sort], [['Level', 'Category', 'Type'], { by: 'k2', dir: -1 }], 'the sort on Type, now third');
+  s = moveField(spec, g(0), g(2));
+  assert.deepEqual([s.groupBy, s.sort.by], [['Type', 'Category', 'Level'], 'k0']);
+  assert.deepEqual(spec.groupBy, ['Category', 'Type', 'Level'], 'the spec given is left as it was');
+  // where it is: no move
+  assert.equal(moveField(spec, g(1), g(1)), null);
+  assert.equal(moveField(spec, g(1), g(2)), null);
+  // Area before Volume; the sort on Volume follows it
+  s = moveField({ ...spec, sort: { by: 'c0', dir: 1 } }, c(1), c(0));
+  assert.deepEqual([s.columns, s.sort.by], [[area, vol, f], 'c1']);
+  // Type (sorted) into Columns, between Volume and Area: a column of its values, the sort with it
+  s = moveField(spec, g(1), c(1));
+  assert.deepEqual([s.groupBy, s.columns, s.sort], [['Category', 'Level'], [vol, { name: 'Type', agg: 'sum' }, area, f], { by: 'c1', dir: -1 }]);
+  // Area into Group by, first: grouping by its values; the sort (on Type) moves along a place
+  s = moveField(spec, c(1), g(0));
+  assert.deepEqual([s.groupBy, s.columns, s.sort.by], [['Area', 'Category', 'Type', 'Level'], [vol, f], 'k2']);
+  // a formula has no values to group by
+  assert.equal(moveField(spec, c(2), g(0)), null);
+  // there already: not twice (the one there kept, the sort on it)
+  s = moveField({ ...spec, columns: [vol, { name: 'level' }], sort: { by: 'k2', dir: 1 } }, g(2), c(0));
+  assert.deepEqual([s.groupBy, s.columns, s.sort.by], [['Category', 'Type'], [vol, { name: 'level' }], 'c1']);
+  s = moveField({ ...spec, sort: { by: 'c0', dir: 1 }, columns: [{ name: 'Type' }] }, c(0), g(3));
+  assert.deepEqual([s.groupBy, s.columns, s.sort.by], [['Category', 'Type', 'Level'], [], 'k1']);
+  // Count and one row per element's Element ID (after the Group bys) keep the sort
+  assert.deepEqual(moveField({ ...spec, sort: { by: 'count', dir: -1 } }, g(0), c(0)).sort, { by: 'count', dir: -1 });
+  assert.deepEqual(moveField({ ...spec, itemize: true, sort: { by: 'k3', dir: 1 } }, g(0), c(0)).sort, { by: 'k2', dir: 1 });
+  // no sort, or a move that makes no sense
+  assert.equal(moveField({ ...spec, sort: null }, g(0), g(3)).sort, null);
+  assert.equal(moveField(spec, g(5), g(0)), null);
+  assert.equal(moveField(spec, { list: 'count', i: 0 }, g(0)), null);
 });

@@ -2147,6 +2147,92 @@ test('Quantities: exact totals by category and type; follows the filter; columns
   await page.close();
 });
 
+/** A drag with the mouse from near the left of `from` (on its name) to a point of `to` (fx: 0 its left edge, 1 its right). */
+async function dragQto(page, from, to, fx) {
+  const a = await page.locator(from).boundingBox(), b = await page.locator(to).boundingBox();
+  await page.mouse.move(a.x + Math.min(18, a.width / 4), a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + b.width * fx, b.y + b.height / 2, { steps: 6 });
+  await page.mouse.up();
+}
+
+test('Quantities: a Group by or a column dragged by its chip or its header to another place, or across; Ctrl+← →; the sort stays on its column; Esc leaves it', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-qto');
+  await page.waitForSelector('#qto:not([hidden])');
+  const spec = async () => (await qtoOf(page)).spec;
+  const head = async () => (await qtoOf(page)).head;
+  assert.deepEqual(await head(), ['Category', 'Type', 'Count', 'Volume (m³)', 'Area (m²)']);
+
+  // the Type chip dragged before Category: grouped by Type first; a bar showed where it went
+  const a = await page.locator('#q-bar [data-field="group:1"]').boundingBox(), b = await page.locator('#q-bar [data-field="group:0"]').boundingBox();
+  await page.mouse.move(a.x + 18, a.y + a.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(b.x + 4, b.y + b.height / 2, { steps: 6 });
+  assert.equal(await page.isVisible('#q-drop'), true);
+  assert.equal(await page.textContent('#q-ghost'), 'Type');
+  await page.mouse.up();
+  assert.deepEqual((await spec()).groupBy, ['Type', 'Category']);
+  assert.deepEqual((await head()).slice(0, 2), ['Type', 'Category']);
+  assert.equal(await page.$('#q-drop, #q-ghost'), null, 'the bar and the name gone');
+
+  // Area's header dragged before Volume's: the columns swapped, nothing sorted by the drag
+  await dragQto(page, '#q-table th[data-field="col:1"]', '#q-table th[data-field="col:0"]', 0.2);
+  assert.deepEqual((await head()).slice(3), ['Area (m²)', 'Volume (m³)']);
+  assert.equal((await spec()).sort, null);
+  // a header dragged and let go over itself: where it was, and not sorted (the click it ends with does nothing)
+  await dragQto(page, '#q-table th[data-field="col:0"]', '#q-table th[data-field="col:0"]', 0.8);
+  assert.deepEqual([(await head()).slice(3), (await spec()).sort], [['Area (m²)', 'Volume (m³)'], null]);
+  // sorted by Volume (a click), Volume dragged back before Area: the sort stays on it
+  await page.click('#q-table th[data-field="col:1"] button');
+  assert.deepEqual((await spec()).sort, { by: 'c1', dir: -1 });
+  await dragQto(page, '#q-table th[data-field="col:1"]', '#q-table th[data-field="col:0"]', 0.2);
+  assert.deepEqual([(await head()).slice(3), (await spec()).sort], [['Volume (m³)', 'Area (m²)'], { by: 'c0', dir: -1 }]);
+  assert.equal(await page.getAttribute('#q-table th[data-key="c0"]', 'aria-sort'), 'descending');
+
+  // the Category chip into Columns, before Volume: grouped by Type alone, Category each type's (or varies)
+  await dragQto(page, '#q-bar [data-field="group:1"]', '#q-bar [data-field="col:0"]', 0.1);
+  let q = await qtoOf(page);
+  assert.deepEqual(q.spec.groupBy, ['Type']);
+  assert.deepEqual(q.head, ['Type', 'Count', 'Category', 'Volume (m³)', 'Area (m²)']);
+  assert.deepEqual(q.spec.sort, { by: 'c1', dir: -1 }, 'still on Volume');
+  for (const r of q.rows.filter((x) => x.kind === 'group')) {
+    const cats = new Set(data.filter((d) => d.type === r.cells[0]).map((d) => d.category));
+    assert.equal(r.cells[2], cats.size === 1 ? [...cats][0] : 'varies', r.cells[0]);
+  }
+  // its header on Count's left half: a Group by again, after Type
+  await dragQto(page, '#q-table th[data-field="col:0"]', '#q-table th[data-key="count"]', 0.2);
+  assert.deepEqual((await spec()).groupBy, ['Type', 'Category']);
+  assert.deepEqual((await head()).slice(0, 3), ['Type', 'Category', 'Count']);
+
+  // Ctrl+← on the Category chip: first again, still focused; first already: as it is
+  await page.focus('#q-bar [data-field="group:1"]');
+  await page.keyboard.press('Control+ArrowLeft');
+  assert.deepEqual((await spec()).groupBy, ['Category', 'Type']);
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.field), 'group:0');
+  await page.keyboard.press('Control+ArrowLeft');
+  assert.deepEqual((await spec()).groupBy, ['Category', 'Type']);
+  await page.keyboard.press('Control+ArrowRight');
+  assert.deepEqual((await spec()).groupBy, ['Type', 'Category']);
+
+  // Esc while a header is dragged: as it was, and letting go over another header sorts nothing
+  const before = await spec();
+  const c = await page.locator('#q-table th[data-field="group:0"]').boundingBox(), d = await page.locator('#q-table th[data-field="col:1"]').boundingBox();
+  await page.mouse.move(c.x + 12, c.y + c.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(d.x + d.width / 2, d.y + d.height / 2, { steps: 6 });
+  await page.keyboard.press('Escape');
+  assert.equal(await page.$('#q-drop'), null);
+  await page.mouse.up();
+  assert.deepEqual(await spec(), before);
+  assert.equal(await page.isVisible('#qto'), true, 'Esc left Quantities open');
+  // a click on a header still sorts
+  await page.click('#q-table th[data-field="group:0"] button');
+  assert.deepEqual((await spec()).sort, { by: 'k0', dir: 1 });
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('Quantities: rows show, isolate and hide their elements; one row per element selects it', async () => {
   const { page, errors } = await open();
   await page.click('#tb-qto');
