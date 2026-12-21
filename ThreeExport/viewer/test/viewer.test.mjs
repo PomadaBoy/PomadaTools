@@ -1199,6 +1199,124 @@ test('Cut: Box cut turns the box to fit a skewed beam or wall; a column and a ro
   await page.close();
 });
 
+test('Cut: Align to a face from an arrow\'s prompt: a side arrow turns the box to a vertical face, that side onto it (1 mm past); the top to a level face\'s height; a level face for a side: a note; Esc leaves; Edit box too', async () => {
+  const { page, errors } = await open({ file: path.join(out, 'turned.html') });
+  const all = await els(page);
+  const wall = all.find((e) => e.id === 900102), col = all.find((e) => e.id === 900103);
+  await selectById(page, col.id);
+  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  await page.keyboard.press('Escape');
+  assert.equal((await cutState(page)).boxAngle, 0, 'a column: square to the axes');
+  const arrow = async (axis, side, kind = 'box') => (await page.evaluate(() => window.viewer.handles())).find((h) => h.kind === kind && h.axis === axis && h.side === side);
+  // the box out past the wall: 20 m east, 5 m the other ways (typed with the view close on it: its arrows apart)
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [col.box[0].map((v) => v - 0.6), col.box[1].map((v) => v + 0.6)]);
+  for (const [axis, side, by] of [['x', 'min', 5], ['x', 'max', 20], ['z', 'min', 5], ['z', 'max', 5]]) {
+    await page.mouse.click(...(await arrow(axis, side)).at);
+    await page.keyboard.type(String(by));
+    await page.keyboard.press('Enter');
+  }
+  const c0 = await cutState(page);
+  assert.ok(c0.box[1][0] > wall.box[1][0], `past the wall: ${c0.box[1][0]} vs ${wall.box[1][0]}`);
+  // the column and the wall (8 m long, turned 20°, 16 m east of it) in view
+  const lo = [0, 1, 2].map((k) => Math.min(col.box[0][k], wall.box[0][k]) - 2), hi = [0, 1, 2].map((k) => Math.max(col.box[1][k], wall.box[1][k]) + 2);
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [lo, hi]);
+  await page.waitForTimeout(100);
+  const align = () => page.evaluate(() => window.viewer.align());
+  // a point on the wall's long face that looks at the camera, half way up; its normal
+  const cam = await page.evaluate(() => window.viewer.camera());
+  const wc = [0, 1, 2].map((k) => (wall.box[0][k] + wall.box[1][k]) / 2);
+  const s20 = Math.sin(Math.PI / 9), k20 = Math.cos(Math.PI / 9);
+  let n = [s20, 0, k20];
+  if ((cam.position[0] - wc[0]) * n[0] + (cam.position[2] - wc[2]) * n[2] < 0) n = n.map((v) => -v);
+  const onFace = [wc[0] + 0.125 * n[0] + 1.5 * k20, wc[1], wc[2] + 0.125 * n[2] - 1.5 * s20];   // along it, off its middle
+  const face = await page.evaluate((p) => window.viewer.project(p), onFace);
+
+  const top = await page.evaluate((p) => window.viewer.project(p), [wc[0], wall.box[1][1], wc[2]]);
+  // the top arrow clicked: the prompt has Align to a face; clicked, it waits for a level face
+  await page.mouse.click(...(await arrow('y', 'max')).at);
+  assert.equal(await page.isVisible('#cut-move [data-a="align"]'), true);
+  await page.click('#cut-move [data-a="align"]');
+  assert.equal(await page.isVisible('#cut-move'), false, 'the prompt gives way');
+  assert.deepEqual(await align(), { axis: 'y', side: 'max', edit: false, tip: 'Click a level face · Esc: leave', outline: false });
+  // the wall's top: outlined; a click puts the box's top at its height, 1 mm over it, no turn
+  await page.mouse.move(top[0], top[1]);
+  await page.waitForFunction(() => window.viewer.align()?.outline === true);
+  assert.match((await align()).tip, /^This side to its height/);
+  await page.mouse.click(top[0], top[1]);
+  assert.equal(await align(), null);
+  let c = await cutState(page);
+  assert.ok(Math.abs(c.box[1][1] - wall.box[1][1]) < 1e-6, `at the wall's top: ${c.box[1][1]} vs ${wall.box[1][1]}`);
+  assert.deepEqual([c.boxAngle, c.boxSnug], [0, ['y:max']]);
+  const c1 = c;
+
+  // the x+ arrow: a vertical face it takes
+  await page.mouse.click(...(await arrow('x', 'max')).at);
+  await page.click('#cut-move [data-a="align"]');
+  assert.deepEqual(await align(), { axis: 'x', side: 'max', edit: false, tip: 'Click a vertical face · Esc: leave', outline: false });
+  // over the wall's top (level, drawn: 1 mm under the box's top): a note, no outline; a click there does nothing
+  await page.mouse.move(top[0] + 1, top[1]);
+  await page.waitForFunction(() => /^Not vertical/.test(window.viewer.align()?.tip ?? ''));
+  assert.equal((await align()).outline, false);
+  await page.mouse.click(top[0] + 1, top[1]);
+  assert.ok(await align(), 'still waiting');
+  assert.deepEqual(await cutState(page), c1);
+  // over the long face: outlined; a click turns the box (-70°: its x along the face's normal, the
+  // side toward the wall) and puts the side on the face, 1 mm past it
+  await page.mouse.move(face[0], face[1]);
+  await page.waitForFunction(() => window.viewer.align()?.outline === true);
+  assert.match((await align()).tip, /^This side onto it/);
+  await page.mouse.click(face[0], face[1]);
+  assert.equal(await align(), null);
+  c = await cutState(page);
+  assert.ok(Math.abs(c.boxAngle + 70) < 1e-6, `turned ${c.boxAngle}°`);
+  const dir = [Math.cos(-70 * Math.PI / 180), 0, -Math.sin(-70 * Math.PI / 180)];
+  const along = (p) => p[0] * dir[0] + p[2] * dir[2];
+  assert.ok(Math.abs(c.box[1][0] - along(onFace)) < 1e-4, `on the face: ${c.box[1][0]} vs ${along(onFace)}`);
+  assert.ok(Math.abs(c.box[1][0] - along([wc[0] + 0.125 * n[0], 0, wc[2] + 0.125 * n[2]])) < 1e-4, 'the whole face, its middle too');
+  assert.deepEqual(c.boxSnug, ['x:max', 'y:max'], 'the top still 1 mm over (a turn leaves top and bottom)');
+  assert.ok(Math.abs(c.box[1][1] - c1.box[1][1]) < 1e-9 && Math.abs(c.box[0][1] - c1.box[0][1]) < 1e-9, 'top and bottom stay');
+
+  // Esc leaves it as it was
+  const before = await cutState(page);
+  await page.mouse.click(...(await arrow('z', 'min')).at);
+  await page.click('#cut-move [data-a="align"]');
+  assert.ok(await align());
+  await page.keyboard.press('Escape');
+  assert.equal(await align(), null);
+  assert.deepEqual(await cutState(page), before);
+  assert.equal(await page.$('#align-tip'), null, 'its note gone');
+
+  // Edit box on a box zone made from the box: the same, its own arrows (they cut nothing)
+  await page.click('#tb-zones');
+  await page.click('#z-box');
+  await page.click('#vis-cuts');
+  await page.click('#z-list li[data-id="z1"] [data-za="edit-box"]');
+  const eb0 = await page.evaluate(() => window.viewer.boxEdit());
+  assert.ok(Math.abs(eb0.angle + 70) < 1e-6, 'the zone: as the box was');
+  // the wall's face where it is drawn now, clear of the Zones panel (the view fitted to the wall, then to the right)
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [lo.map((v, k) => (k === 0 ? v - 25 : v)), hi]);
+  await page.waitForTimeout(100);
+  const face2 = await page.evaluate((p) => window.viewer.project(p), onFace);
+  assert.equal(await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName, face2), 'CANVAS', 'the face in sight');
+  await page.mouse.click(...(await arrow('x', 'min', 'zone-box')).at);
+  await page.click('#cut-move [data-a="align"]');
+  assert.equal((await align()).edit, true);
+  await page.mouse.move(face2[0], face2[1]);
+  await page.waitForFunction(() => window.viewer.align()?.outline === true);
+  await page.mouse.click(face2[0], face2[1]);
+  // its x- side (away from the wall): the box turned the other way round (110°), so that side faces the wall and lies on it
+  const eb = await page.evaluate(() => window.viewer.boxEdit());
+  assert.ok(Math.abs(eb.angle - 110) < 1e-6, `turned so the side faces the wall: ${eb.angle}`);
+  const d2 = [Math.cos(eb.angle * Math.PI / 180), 0, -Math.sin(eb.angle * Math.PI / 180)];
+  assert.ok(Math.abs(eb.min[0] - (onFace[0] * d2[0] + onFace[2] * d2[2])) < 1e-4, `on the face: ${eb.min[0]}`);
+  assert.ok(eb.max[0] - eb.min[0] > 1, 'not squeezed');
+  assert.equal(await align(), null);
+  assert.ok(await page.evaluate(() => window.viewer.boxEdit()), 'still editing the box');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('Transparent rest: the cube shows what the filter, Isolate and the colour legend leave out as ghosts; Hide still hides', async () => {
   const { page, errors } = await open();
   const all = stats.elements;

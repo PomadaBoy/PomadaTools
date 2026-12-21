@@ -392,7 +392,8 @@ Asked for on December 21, 2026 (agreed in a grilling round), one at a time:
    Done (Add cut on a face too).
 3. The Box cut's arrow prompt: Align to a face (a side arrow: a vertical face, the box turned about
    its centre the smaller way, that side onto it; top and bottom: a level face's height; a sloped
-   face: a note); in Edit box too.
+   face: a note); in Edit box too. Done (of the two turns that put the side along the face, the
+   one that leaves it facing the face, so the side clicked is the one that goes onto it).
 4. Quantities: a header click sorts the whole table; with two Group bys the blocks follow the
    column too (numbers by their subtotal, text by their first row), the subtotals kept.
 

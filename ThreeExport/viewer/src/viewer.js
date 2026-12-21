@@ -14,7 +14,7 @@ import {
 } from './filter.js';
 import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText } from './colour.js';
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
-import { Cuts, sideValues } from './cuts.js';
+import { Cuts, sideValues, normaliseAngle } from './cuts.js';
 import { Measure } from './measure.js';
 import { snapNormal, nearestWithin, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
 import * as U from './units.js';
@@ -998,6 +998,7 @@ viewport.addEventListener('pointerdown', (ev) => {
   cutTool = cutTools().find((t) => t.count && (h = t.handleAt(rayFrom(ev)))) ?? null;
   if (!h || !cutTool.beginDrag(h, raycaster.ray)) { cutTool = null; return; }
   closeCutMove();
+  endAlign();
   cutPress = { x: ev.clientX, y: ev.clientY, moved: false };
   ev.stopPropagation();
   ev.preventDefault();
@@ -1095,8 +1096,12 @@ function openCutMove(handle, ev, tool = cuts) {
   closeCutMove();
   const el = document.createElement('label');
   el.id = 'cut-move';
+  const box = handle.item?.kind === 'box' && !handle.turn;
   el.innerHTML = `Move this side out by <input class="field narrow" inputmode="decimal" autocomplete="off" placeholder="${U.lenInput(0.5)}"` +
-    ` aria-label="How far to move this side of the section box out (less than 0: in), in ${U.lengthWord()}"> ${U.unitOf('length')}`;
+    ` aria-label="How far to move this side of the section box out (less than 0: in), in ${U.lengthWord()}"> ${U.unitOf('length')}` +
+    (box ? ` <button type="button" class="ghost" data-a="align" title="${handle.axis === 'y'
+      ? 'Click a level face: this side goes to its height'
+      : 'Click a vertical face: the box turns about its centre so this side runs along it, and the side goes onto it'}">Align to a face</button>` : '');
   el.style.transform = `translate(${Math.round(ev.clientX + 12)}px, ${Math.round(ev.clientY + 12)}px)`;
   document.body.appendChild(el);
   const field = el.querySelector('input');
@@ -1111,7 +1116,115 @@ function openCutMove(handle, ev, tool = cuts) {
     closeCutMove();
   });
   field.addEventListener('blur', () => setTimeout(() => { if (cutMove?.el === el) closeCutMove(); }, 0));
+  const align = el.querySelector('[data-a="align"]');
+  if (align) {
+    align.addEventListener('pointerdown', (e) => e.preventDefault());   // the field keeps the focus: the prompt stays for the click
+    align.addEventListener('click', (e) => { e.preventDefault(); startAlign(tool, handle, e); });
+  }
   field.focus();
+}
+
+// ---------- Align to a face: an arrow's side onto a face clicked (from the arrow's prompt) ----------
+// Not a Click mode: like dragging an arrow it works in every one (Edit box's too); the next click
+// on the model is its, Esc leaves it.
+const ALIGN_TOL = Math.sin(THREE.MathUtils.degToRad(1));   // a face this near vertical (or level) is
+let cutAlign = null;   // waiting for the face: { tool, handle, outline, key, tip }
+
+/** Align to a face started: the next click on the model aligns the side; a note by the pointer says what it takes. */
+function startAlign(tool, handle, ev) {
+  closeCutMove();
+  endAlign();
+  const tip = document.createElement('div');
+  tip.className = 'mlabel live';
+  tip.id = 'align-tip';
+  $('#marks').appendChild(tip);
+  cutAlign = { tool, handle, outline: null, key: null, tip };
+  alignTip(ev, null);
+}
+function endAlign() {
+  if (!cutAlign) return;
+  if (cutAlign.outline) { overlay.remove(cutAlign.outline); cutAlign.outline.geometry.dispose(); }
+  cutAlign.tip.remove();
+  cutAlign = null;
+  invalidate();
+}
+
+/** What a face under the pointer does for the side waiting: { ok, why } (why: the note when it cannot). */
+function alignFits(s) {
+  const { handle, tool } = cutAlign;
+  if (!s?.normal) return { ok: false, why: handle.axis === 'y' ? 'Click a level face' : 'Click a vertical face' };
+  const n = s.normal.clone().normalize();
+  if (handle.axis === 'y') {
+    if (Math.abs(n.y) < Math.cos(Math.asin(ALIGN_TOL))) return { ok: false, why: 'Not level: click a level face' };
+    const b = tool.box.box, y = s.hit.y;
+    if (handle.side === 'max' ? y <= b.min.y : y >= b.max.y) return { ok: false, why: `${handle.side === 'max' ? 'Under the bottom' : 'Over the top'}: use the ${handle.side === 'max' ? 'bottom' : 'top'} arrow` };
+    return { ok: true, why: 'This side to its height' };
+  }
+  if (Math.abs(n.y) > ALIGN_TOL) return { ok: false, why: 'Not vertical: the box turns only about the vertical' };
+  return { ok: true, why: 'This side onto it' };
+}
+
+/** The note by the pointer; fits: alignFits's answer, or null (nothing under it yet). */
+function alignTip(ev, fits) {
+  const t = cutAlign.tip;
+  t.textContent = `${(fits ?? alignFits(null)).why} · Esc: leave`;
+  if (ev) t.style.transform = `translate(${Math.round(marksX(ev) + 16)}px, ${Math.round(marksY(ev) + 18)}px)`;
+}
+
+/** The pointer over the model while Align waits: the face under it outlined (orange when it fits), the note. */
+function alignHover(ev) {
+  if (!cutAlign.tool.box) { endAlign(); return; }
+  const s = surfaceAt(ev), fits = alignFits(s);
+  alignTip(ev, fits);
+  const key = s?.e && fits.ok ? `${s.e.key}|${s.normal.toArray().map((x) => x.toFixed(6))}|${s.normal.dot(s.hit).toFixed(6)}` : null;
+  if (key === cutAlign.key) return;
+  if (cutAlign.outline) { overlay.remove(cutAlign.outline); cutAlign.outline.geometry.dispose(); cutAlign.outline = null; }
+  cutAlign.key = key;
+  if (key) {
+    // the face: the element's triangles in that plane, joined to the one under the pointer (as + Sketch takes it)
+    const { s: solid, c } = asBuiltSolid(s.e.part ? s.e.of : s.e);   // a Part: its Element's
+    const face = faceOf(solid, frames.built(s.e, s.hit).sub(c).toArray(), s.normal.toArray());
+    if (face?.edges.length) {
+      const pts = face.edges.flatMap((e) => [[e[0], e[1]], [e[2], e[3]]])
+        .flatMap((q) => frames.drawn(s.e, new THREE.Vector3(...to3(face.plane, q)).add(c)).toArray());
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+      cutAlign.outline = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xeb6834, depthTest: false, transparent: true }));
+      cutAlign.outline.renderOrder = 11;
+      overlay.add(cutAlign.outline);
+    }
+  }
+  invalidate();
+}
+
+/** A click while Align waits: on a face that fits, the side goes onto it (and stays 1 mm past it); else the note says why. */
+function alignClick(ev) {
+  const s = surfaceAt(ev), fits = alignFits(s);
+  if (!fits.ok) { alignTip(ev, fits); return; }
+  const { tool, handle } = cutAlign;
+  endAlign();
+  alignSide(tool, handle, s.normal, s.hit);
+}
+
+/**
+ * The side of tool's box that handle moves, onto the face through `at` with `normal` (as drawn):
+ * a top or bottom to its height; a side around, the box turned about its centre so that side runs
+ * along the face, the turn that leaves the side facing it (the smaller one when the face is
+ * across the centre), then the side onto it. It clips 1 mm past the face (cuts.js SNUG).
+ */
+function alignSide(tool, handle, normal, at) {
+  if (handle.axis === 'y') { handle.set(at.y, true); return; }
+  const b = tool.box, plan = (v) => Math.atan2(-v.z, v.x);   // an angle in plan, anticlockwise seen from above
+  const out = handle.dir().clone().multiplyScalar(handle.side === 'max' ? 1 : -1);
+  const centre = b.box.getCenter(new THREE.Vector3()).applyQuaternion(b.group.quaternion);
+  let turn = normaliseAngle(plan(normal) - plan(out));
+  if (turn > Math.PI / 2) turn -= Math.PI;
+  else if (turn <= -Math.PI / 2) turn += Math.PI;
+  // of the two turns that put the side along the face, the one where it faces the face
+  const faces = (t) => out.clone().applyAxisAngle(new THREE.Vector3(0, 1, 0), t).dot(at.clone().sub(centre).setY(0));
+  if (faces(turn) < -1e-9) turn = normaliseAngle(turn + Math.PI);
+  tool.setBoxAngle(b.angle + turn);
+  handle.set(at.dot(handle.dir()), true);
 }
 function closeCutMove() {
   cutMove?.el.remove();
@@ -1134,6 +1247,7 @@ function hover() {
   hoverAt = null;
   const onHandle = cutTools().some((t) => t.count > 0 && !!t.handleAt(rayFrom(ev)));
   viewport.classList.toggle('on-handle', onHandle);
+  if (cutAlign) { alignHover(ev); return; }
   clickModes.hover(ev, onHandle);
 }
 
@@ -1149,7 +1263,10 @@ renderer.domElement.addEventListener('pointerdown', (ev) => { down = { x: ev.cli
 renderer.domElement.addEventListener('pointerup', (ev) => {
   if (!down || !model || ev.button !== 0) return;
   const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
-  if (moved < 6 && performance.now() - down.t < 600) clickModes.click(ev);
+  if (moved < 6 && performance.now() - down.t < 600) {
+    if (cutAlign) alignClick(ev);
+    else clickModes.click(ev);
+  }
   down = null;
 });
 
@@ -1175,6 +1292,7 @@ let chord = null;
 window.addEventListener('keydown', (ev) => {
   if (ev.target.closest?.('input, textarea, select')) return;
   const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  if (k === 'Escape' && cutAlign) { ev.preventDefault(); endAlign(); return; }   // Align to a face left, nothing else
   // keys the click mode that is on takes (a sketch: Enter, Backspace)
   if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && clickModes.key(ev)) { ev.preventDefault(); return; }
   if (ev.ctrlKey || ev.metaKey || ev.altKey) {
@@ -5909,6 +6027,7 @@ const boxEditMode = {
   start() { hidePick(); },   // a click on the model does nothing while the box is edited
   end() {
     closeCutMove();
+    endAlign();
     boxEdit.removeBox();
     if (zoneForm?.kind === 'box') { zoneForm = null; renderZoneForm(); }
     if (selection.current) showPick(selection.current);
@@ -7409,6 +7528,8 @@ window.viewer = {
     }
     return out;
   },
+  /** Align to a face waiting: the side ({ axis, side }), Edit box's or the Box cut's, and the note by the pointer; null when not. */
+  align: () => (cutAlign ? { axis: cutAlign.handle.axis, side: cutAlign.handle.side, edit: cutAlign.tool === boxEdit, tip: cutAlign.tip.textContent, outline: !!cutAlign.outline?.parent } : null),
   /** The box Zone being edited (Edit box): its id and box now (in its own frame, the turn in degrees); null when none. */
   boxEdit: () => (zoneForm?.kind === 'box' && boxEdit.box ? {
     id: zoneForm.id, min: boxEdit.box.box.min.toArray(), max: boxEdit.box.box.max.toArray(), angle: THREE.MathUtils.radToDeg(boxEdit.box.angle),
