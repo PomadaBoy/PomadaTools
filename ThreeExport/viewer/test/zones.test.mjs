@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Zones, zoneCells, zoneWalls, boxAgainst, zonesFor, splitAlong, partData, partKey, solidMeets } from '../src/zones.js';
-import { solidOf, divide, volume } from '../src/split.js';
+import { solidOf, divide, volume, SHAVE } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
 const inside = (cells, p) => cells.some((cell) => cell.every(({ n, d }) => n[0] * p[0] + n[1] * p[1] + n[2] * p[2] <= d + 1e-12));
@@ -155,6 +155,33 @@ test('together with the cut: a deck crossing two pours is divided as zonesFor sa
   assert.deepEqual(need, { zones: ['z1', 'z2'] });
   const r = divide(s, need.zones.map((id) => list.find((z) => z.id === id)));
   assert.deepEqual(r.parts.map((p) => [p.zone, Math.round(p.volume)]), [[0, 120], [1, 180]]);
+});
+
+test('a Zone\'s side less than 1 mm into an Element, or past it, does not cut it: a side put onto a face (micrometres off it) leaves no paper-thin Part', () => {
+  assert.equal(SHAVE, 0.001);
+  // a deck 30 × 1 × 10 m
+  const positions = new Float32Array([0, 0, 0, 30, 0, 0, 30, 1, 0, 0, 1, 0, 0, 0, -10, 30, 0, -10, 30, 1, -10, 0, 1, -10]);
+  const index = new Uint32Array([0, 1, 2, 0, 2, 3, 5, 4, 7, 5, 7, 6, 4, 0, 3, 4, 3, 7, 1, 5, 6, 1, 6, 2, 3, 2, 6, 3, 6, 7, 4, 5, 1, 4, 1, 0]);
+  const s = solidOf([{ positions, index }]);
+  const deck = box([0, 0, -10], [30, 1, 0]);
+  const boxZone = (min, max) => ({ id: 'z1', cells: zoneCells({ kind: 'box', min, max, angle: 0 }), only: null });
+  // a zone against the deck's end, its side 3 µm into it: the deck is not in it, and not cut
+  assert.deepEqual(zonesFor([boxZone([30 - 3e-6, -1, -12], [40, 2, 2])], deck, 'm1/deck'), { whole: null });
+  // around it, its side 3 µm short of the deck's end: the deck wholly in it
+  assert.deepEqual(zonesFor([boxZone([-1, -1, -12], [30 - 3e-6, 2, 2])], deck, 'm1/deck'), { whole: 'z1' });
+  // 2 mm into it: cut, as before
+  assert.deepEqual(zonesFor([boxZone([30 - 0.002, -1, -12], [40, 2, 2])], deck, 'm1/deck'), { zones: ['z1'] });
+  // cut by the planes themselves (as a turned zone's box crosses the deck's box): whole on its side
+  const half = (n, d) => ({ id: 'z1', cells: [[{ n, d }]] });   // inside: n·p <= d
+  // on its big faces, where such a sliver is more than a millionth of it (a pier's top under a deck's zone, a wall's side)
+  assert.deepEqual(divide(s, [half([0, 1, 0], 3e-6)]), { whole: -1 }, '3 µm of its bottom in the zone: none of it');
+  assert.deepEqual(divide(s, [half([0, 1, 0], 1 - 3e-6)]), { whole: 0 }, '3 µm of its top out of the zone: all of it in');
+  assert.deepEqual(divide(s, [half([-1, 0, 0], -(30 - 3e-6))]), { whole: -1 }, '3 µm of its end');
+  const r = divide(s, [half([-1, 0, 0], -(30 - 0.002))]);
+  assert.deepEqual(r.parts.map((p) => [p.zone, +p.volume.toFixed(3)]), [[0, 0.02], [-1, 299.98]], '2 mm in: a Part of 2 mm');
+  // and whether it reaches into one, for asking which Elements a new Zone divides
+  assert.equal(solidMeets(boxZone([30 - 3e-6, -1, -12], [40, 2, 2]).cells, s), false);
+  assert.equal(solidMeets(boxZone([30 - 0.002, -1, -12], [40, 2, 2]).cells, s), true);
 });
 
 test('whether a solid reaches into a Zone: a beam through a shape\'s prism with no corner in it, one beside it or only touching it, one under a band; by its box at once', () => {

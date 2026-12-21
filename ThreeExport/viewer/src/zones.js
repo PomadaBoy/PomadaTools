@@ -21,7 +21,7 @@
 // Each Zone also has { id, name, only }: only null divides every Element it crosses, or a list
 // of Element keys (its own Elements). The cut itself is split.js; this is the list, which
 // Zones each Element needs, and what a Part carries. Pure: testable in Node.
-import { ON_PLANE } from './split.js';
+import { SHAVE } from './split.js';
 import { prismCells, prismWalls, faceEdges, pieceArea, pieceOverlap } from './sketch.js';
 import { bandOutline } from './stations.js';
 import { toSI } from './units.js';
@@ -103,8 +103,8 @@ export function boxAgainst(cells, { min, max }) {
       // the box's corners nearest and furthest along n
       const lo = (n[0] >= 0 ? min[0] : max[0]) * n[0] + (n[1] >= 0 ? min[1] : max[1]) * n[1] + (n[2] >= 0 ? min[2] : max[2]) * n[2] - d;
       const hi = (n[0] >= 0 ? max[0] : min[0]) * n[0] + (n[1] >= 0 ? max[1] : min[1]) * n[1] + (n[2] >= 0 ? max[2] : min[2]) * n[2] - d;
-      if (lo >= -ON_PLANE) { state = 'out'; break; }
-      if (hi > ON_PLANE) state = 'cross';
+      if (lo >= -SHAVE) { state = 'out'; break; }   // less than SHAVE into it, or past it: as divide cuts
+      if (hi > SHAVE) state = 'cross';
     }
     if (state === 'in') return 'in';
     if (state === 'cross') crossing = true;
@@ -115,7 +115,7 @@ export function boxAgainst(cells, { min, max }) {
 /**
  * Whether a solid (split.js solidOf: p, t) at c (Scene coordinates as built: a point of it is at
  * c + its coordinates) reaches into a Zone's cells: one of its triangles has a part inside one,
- * more than ON_PLANE in. For a Zone that runs on without end (a sketch's prism, a band, a
+ * more than SHAVE (1 mm) in. For a Zone that runs on without end (a sketch's prism, a band, a
  * segment), which a solid it crosses cannot hold whole; box, its box as built, says out or in at
  * once. A solid touching the Zone from outside does not reach in.
  */
@@ -130,12 +130,12 @@ export function solidMeets(cells, s, c = [0, 0, 0], box = null) {
     for (let f = 0; f < t.length / 3; f++) {
       poly.length = 0;
       for (let j = 0; j < 3; j++) { const i = t[3 * f + j]; poly.push([c[0] + p[3 * i], c[1] + p[3 * i + 1], c[2] + p[3 * i + 2]]); }
-      // the triangle clipped to the cell, ON_PLANE inside each of its planes
+      // the triangle clipped to the cell, SHAVE inside each of its planes
       for (const { n, d } of cell) {
         next = [];
         for (let k = 0; k < poly.length; k++) {
           const a = poly[k], b = poly[(k + 1) % poly.length];
-          const da = n[0] * a[0] + n[1] * a[1] + n[2] * a[2] - d + ON_PLANE, db = n[0] * b[0] + n[1] * b[1] + n[2] * b[2] - d + ON_PLANE;
+          const da = n[0] * a[0] + n[1] * a[1] + n[2] * a[2] - d + SHAVE, db = n[0] * b[0] + n[1] * b[1] + n[2] * b[2] - d + SHAVE;
           if (da <= 0) next.push(a);
           if ((da < 0 && db > 0) || (da > 0 && db < 0)) {
             const k2 = da / (da - db);

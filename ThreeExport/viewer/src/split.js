@@ -21,6 +21,12 @@ import { ShapeUtils, Vector2 } from 'three';
 export const ON_PLANE = 1e-6;
 /** A piece smaller than this share of the whole is no Part of its own: it goes to its neighbour. */
 export const TINY_SHARE = 1e-6;
+/**
+ * A Zone's side less than this (metres) into an Element, or past it, does not cut it: the Element
+ * stays whole on the side it is on. A side put onto a face (snapped to it, Align to a face) lands a
+ * few micrometres off it, in the model's float32 rounding, and would leave a Part as thin as paper.
+ */
+export const SHAVE = 0.001;
 /** Open edges closer than this (metres) to edges going the other way are cracks, not holes. */
 export const CRACK = 0.002;
 /** A cut face's triangles come from no mesh of the Element. */
@@ -236,9 +242,10 @@ function openLeft(p, open, tol) {
 // ---------- cutting ----------
 /**
  * The solid split by a plane: { below, above }, each closed by its cut face, or null when
- * nothing of the solid is on that side. A solid that only touches the plane is not cut.
+ * nothing of the solid is on that side. A solid that only touches the plane is not cut; with
+ * shave > 0, nor one that reaches less than that past it either way: it is whole on its side.
  */
-export function splitByPlane(s, pl, eps = ON_PLANE) {
+export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
   const { p, t } = s;
   const nv = p.length / 3, [nx, ny, nz] = pl.n;
   const dist = new Float64Array(nv);
@@ -251,6 +258,12 @@ export function splitByPlane(s, pl, eps = ON_PLANE) {
   }
   if (!above) return { below: s, above: null };
   if (!below) return { below: null, above: s };
+  if (shave > 0) {
+    let lo = 0, hi = 0;
+    for (let i = 0; i < nv; i++) { if (dist[i] < lo) lo = dist[i]; else if (dist[i] > hi) hi = dist[i]; }
+    if (hi < shave) return { below: s, above: null };   // only grazes the plane from below
+    if (-lo < shave) return { below: null, above: s };
+  }
 
   const P = Array.from(p);                 // grows by the points where edges cross the plane
   const on = new Uint8Array(nv);           // vertices on the plane (the crossing points are too)
@@ -507,13 +520,13 @@ export function merge(solids) {
   return { p, t, n, cut, src };
 }
 
-/** The solid inside a cell (below all its planes), and what is outside as closed pieces. */
-export function clip(s, cell, eps = ON_PLANE) {
+/** The solid inside a cell (below all its planes), and what is outside as closed pieces; shave: splitByPlane's. */
+export function clip(s, cell, eps = ON_PLANE, shave = 0) {
   let inside = s;
   const outside = [];
   for (const pl of cell) {
     if (!inside) break;
-    const r = splitByPlane(inside, pl, eps);
+    const r = splitByPlane(inside, pl, eps, shave);
     if (r.above) outside.push(r.above);
     inside = r.below;
   }
@@ -706,7 +719,7 @@ export function divide(s, zones, eps = ON_PLANE) {
       for (const cell of zones[zi].cells) {
         const next = [];
         for (const piece of rest) {
-          const { inside, outside } = clip(piece, cell, eps);
+          const { inside, outside } = clip(piece, cell, eps, SHAVE);   // a side on a face: no paper-thin Part
           if (inside) got[zi].push(inside);
           next.push(...outside);
         }
