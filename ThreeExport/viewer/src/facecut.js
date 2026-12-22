@@ -74,7 +74,7 @@ function openingsOf(face, pieces, lines) {
     for (const part of parts) {
       let best = 0, most = -1;
       edges.forEach((r, i) => { const n = sharedEdge(part.outline, r); if (n > most) { most = n; best = i; } });
-      out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own] });
+      out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own], ...(gap.covered ? { covered: true } : {}) });
     }
   }
   return out;
@@ -111,8 +111,8 @@ export function cutFace(face, lines) {
   const pieces = r.pieces.map((x, i) => {
     const holes = [...x.holes, ...x.own], at = middle(face, x);
     return {
-      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i].map(({ area, of }) => ({ area, of })),
-      gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes })), whole: face, at, inside: inShape(r.lines, at), piece: { outline: x.outline, holes },
+      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i].map(({ area, of, covered }) => ({ area, of, ...(covered ? { covered } : {}) })),
+      gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...(o.covered ? { covered: true } : {}) })), whole: face, at, inside: inShape(r.lines, at), piece: { outline: x.outline, holes },
       border: [x.outline, ...holes].flatMap(sides).map(([a, b]) => [to3(plane, a), to3(plane, b)]),
     };
   });

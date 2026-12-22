@@ -225,7 +225,8 @@ function seedAt(s, m, point, N, reach) {
  *     openings the holes in it and, on a wall, the doors (bites out of its bottom edge), m²; on a
  *              curved face the holes, no doors
  *     opens    each of them: [{ area, of }], of: the size of the whole opening (a piece of the face
- *              has a part of one its edge goes through: facecut.js)
+ *              has a part of one its edge goes through: facecut.js); covered: true for a spot that
+ *              Elements cover in a part of a face (covered.js): no opening of the face itself
  *     rings    a curved one's holes, each as its outline in the solid's frame, in the order of opens
  *     facing   'Up', 'Down', 'Side' (within 45° of level), or 'Mixed' }
  */

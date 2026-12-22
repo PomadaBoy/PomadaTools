@@ -198,7 +198,7 @@ function bitesOf(ring) {
  *   piece  { outline, holes, mesh: them as sketch.js triangles() } on the plane
  *   at     a point in it, [x, y]
  *   whole  the face it is of
- * Openings are the face's, and the spots covered inside a part or in its edge, the part going on
+ * Openings are the face's, and (covered: true in opens, and on their ring in gaps) the spots covered inside a part or in its edge, the part going on
  * at both sides of it (a beam's end); a strip along a whole edge, or one that divides the face, is
  * none. When nothing is covered, the one part is the face itself.
  */
@@ -249,7 +249,7 @@ export function cutByCovers(face, covers, near = 0) {
     for (const k of new Set([...mine[i]].map((r) => r.gap))) {
       for (const x of all.join((r) => r.gap === k && mine[i].has(r))) opens[i].push({ area: x.area, of: Math.abs(ringArea(gaps[k])), ring: x.outline, holes: x.holes });
     }
-    for (const x of all.join((r) => spots.has(r) && r.gap < 0)) if (x.area > TINY) opens[i].push({ area: x.area, of: x.area, ring: x.outline, holes: x.holes });
+    for (const x of all.join((r) => spots.has(r) && r.gap < 0)) if (x.area > TINY) opens[i].push({ area: x.area, of: x.area, ring: x.outline, holes: x.holes, covered: true });
   });
   return {
     coverAt,
@@ -259,9 +259,9 @@ export function cutByCovers(face, covers, near = 0) {
       const own = lazy({ plane, area, edges: edges.map(([a, b]) => [...a, ...b]) }, 'tris', () => piece.mesh.tris.map((t) => t.flatMap((k) => piece.mesh.all[k])));
       return lazy({
         ...face, flat: own, area, whole: face, piece,
-        opens: opens[i].map(({ area: a, of }) => ({ area: a, of })), openings: opens[i].reduce((t, o) => t + o.area, 0),
+        opens: opens[i].map(({ area: a, of, covered }) => ({ area: a, of, ...(covered ? { covered } : {}) })), openings: opens[i].reduce((t, o) => t + o.area, 0),
         // (with holes: walls standing in a ring, a room inside)
-        gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes })),
+        gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...(o.covered ? { covered: true } : {}) })),
         border: edges.map(([a, b]) => [to3(plane, a), to3(plane, b)]),
       }, 'at', () => middle({ flat: own }, { outline: ring, holes, own: [] }));
     }),

@@ -1584,6 +1584,8 @@ function showAreaPanel(item) {
   const rows = [
     ['Net area', 'Net area', U.area(m.net), d.params['Net area']], ['Openings', 'Openings', U.area(m.openings), d.params.Openings],
     ['Openings not deducted', 'Openings not deducted', d.params['Openings not deducted'] ? U.area(m.kept) : null, d.params['Openings not deducted']],
+    ['Covered by elements', 'Covered by elements', d.params['Covered by elements'] ? U.area(m.covered) : null, d.params['Covered by elements']],
+    ['Covered, not deducted', 'Covered not deducted', d.params['Covered not deducted'] ? U.area(m.coveredKept) : null, d.params['Covered not deducted']],
     ['Gross area', 'Gross area', U.area(m.gross), d.params['Gross area']],
     ['Perimeter', 'Perimeter', U.len(d.paramNumbers.Perimeter), d.params.Perimeter], ['Facing', 'Facing', f.facing],
     ['Level', 'Level', d.level], ['Zone', 'Zone', d.zone], ['Material', 'Material', d.materials[0]], ['File', 'File', models.length > 1 ? d.file : null],
@@ -7749,9 +7751,11 @@ function areaFaceAt(ev, passing = false, moving = false) {
   return found && { found, at, normal: hit.normal };
 }
 
-/** What of a face's openings (areas.js measured) is deducted and what not, in words; '' without any. */
+/** What of a face's openings, and of the spots Elements cover in it (areas.js measured), is deducted and what not, in words; '' without any. */
 const openingsText = (m, type) => [m.openings > 0 ? `openings of ${U.area(m.openings)} deducted` : '',
-  m.kept > 0 ? `${U.area(m.kept)} of openings under ${limitText(type)} not deducted` : ''].filter(Boolean).join(', ');
+  m.kept > 0 ? `${U.area(m.kept)} of openings under ${limitText(type)} not deducted` : '',
+  m.covered > 0 ? `${U.area(m.covered)} covered by elements deducted` : '',
+  m.coveredKept > 0 ? `${U.area(m.coveredKept)} covered in spots under ${limitText(type)} not deducted` : ''].filter(Boolean).join(', ');
 
 /** What an Area on x (an Element or a Part) keeps of the point it is found by, facing normal (Vector3s, as built): areas.js. */
 function areaSpec(x, at, normal) {
@@ -8150,7 +8154,8 @@ function areaNews() {
 
 /** Quantities of the Areas alone, a row for each type, and in it one for each Zone when some are split at them. */
 function quantitiesOfAreas() {
-  qto.spec = { groupBy: ['Type', ...(areaItems.all.some((a) => a.split) ? ['Zone'] : [])], columns: [countColumn(), ...['Net area', 'Openings', ...(areas.types.some((t) => t.min) ? ['Openings not deducted'] : []), 'Gross area'].map((name) => ({ name, agg: 'sum' }))], itemize: false, sort: null, of: 'areas' };
+  qto.spec = { groupBy: ['Type', ...(areaItems.all.some((a) => a.split) ? ['Zone'] : [])], columns: [countColumn(), ...['Net area', 'Openings', ...(areas.types.some((t) => t.min) ? ['Openings not deducted'] : []),
+    ...['Covered by elements', 'Covered not deducted'].filter((name) => areaItems.all.some((a) => a.d.paramNumbers[name] > 0)), 'Gross area'].map((name) => ({ name, agg: 'sum' }))], itemize: false, sort: null, of: 'areas' };
   saveQto();
   if (qtoEl.hidden) togglePanel($('#tb-qto'), qtoEl, true);
   renderQto();
@@ -8413,7 +8418,7 @@ window.viewer = {
   /** The Areas in the scene, those whose face is gone, and what is kept (areas.js save()). */
   areas: () => areaItems.all.map((a) => ({
     key: a.key, id: a.d.id, of: a.of.key, on: a.on.key, type: a.d.type, zone: a.d.zone ?? null, look: look.of(a), selected: selection.has(a),
-    net: a.m.net, openings: a.m.openings, kept: a.m.kept, facing: a.face.facing, curved: a.face.curved, piece: !!a.face.piece, by: a.by ?? null, lined: a.lined, shape: a.shape, split: a.split, inZone: a.zoneId,
+    net: a.m.net, openings: a.m.openings, kept: a.m.kept, covered: a.m.covered, coveredKept: a.m.coveredKept, facing: a.face.facing, curved: a.face.curved, piece: !!a.face.piece, by: a.by ?? null, lined: a.lined, shape: a.shape, split: a.split, inZone: a.zoneId,
     outline: (a.outline ?? []).map((m) => ({ ...lineBatches.drawnOf(m), first: lineBatches.firstOf(m) })), at: drawnSpot(a), params: a.d.params, own: { ...(a.d.own ?? {}) },
     box: (() => { const b = drawnBox(a); return [b.min.toArray(), b.max.toArray()]; })(), drawn: a.meshes.map((m) => batches.drawnOf(m)), colour: batches.colourOf(a.meshes[0]),
   })),

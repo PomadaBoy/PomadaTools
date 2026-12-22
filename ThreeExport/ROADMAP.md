@@ -338,8 +338,9 @@ Decided:
 - Openings under an Area type's limit are not deducted: each by its own whole size, also when a line
   or a wall divides it; one of exactly the limit is deducted. Without a limit all are.
 - Cut by elements marks the part clicked, one click for each part. Everything cuts but doors,
-  windows, furniture, railings, pipes and the like, Hidden or not, in any file. A small covered spot
-  (a beam's end) is an opening, with the same limit.
+  windows, furniture, railings, pipes and the like, Hidden or not, in any file. A covered spot
+  inside the face (a column, a beam's end) is taken off with the same limit, and shown on its own as
+  Covered by elements: the openings were bigger than the face's own before (December 22, 2026).
 - Where two faces share a corner in one plane, the area marked first keeps it. Two full faces both do.
 - A shape marks only what is inside it; the rest of the face stays unmarked. On a face with an Area of
   that type already, the shape cuts that one, so nothing is counted twice.

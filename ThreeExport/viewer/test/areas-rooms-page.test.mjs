@@ -133,14 +133,14 @@ test('Cut by elements: both m² by the pointer, the part clicked marked; a corne
   await page.click('#a-by [data-by="elements"]');
   assert.match(await note(page), /^Click a face: the part of it/);
   assert.equal(await page.inputValue('#a-near'), '0.01');
-  assert.equal(await tip(0.5, 0.5, 0), '13.65 m²\nfull face: 31.80 m²\nopenings of 1.35 m² deducted\nFormwork');
+  assert.equal(await tip(0.5, 0.5, 0), '13.65 m²\nfull face: 31.80 m²\nopenings of 1.20 m² deducted, 0.15 m² covered by elements deducted\nFormwork');
   await click(0.5, 0.5, 0);
-  assert.match(await note(page), /^Marked A1, Formwork: 13\.65 m² \(full face 31\.80 m²\), openings of 1\.35 m² deducted\. Undo$/);
+  assert.match(await note(page), /^Marked A1, Formwork: 13\.65 m² \(full face 31\.80 m²\), openings of 1\.20 m² deducted, 0\.15 m² covered by elements deducted\. Undo$/);
   await click(11.5, 2.7, 0);
   // two walls that cross: the corner once
   await click(15, 3, 0.1);
   await click(17.1, 3, 1);
-  assert.deepEqual(await numbers(page), [['A1', 13.65, 1.35, 0], ['A2', 12.6, 3, 0], ['A3', 1.8, 0, 0], ['A4', 0.51, 0, 0]]);
+  assert.deepEqual(await numbers(page), [['A1', 13.65, 1.2, 0], ['A2', 12.6, 3, 0], ['A3', 1.8, 0, 0], ['A4', 0.51, 0, 0]]);
   assert.match(await tip(17.1, 3, 0.15), /^A3 covers the face there$|^1\.80 m²\nFormwork: click to take it off$/);
   // the column is 8 mm away: nearer than that it does not cut
   await page.fill('#a-near', '5 mm');
@@ -176,7 +176,7 @@ test('Cut by elements: both m² by the pointer, the part clicked marked; a corne
   await page.close();
 
   const again = await open({ file: saved });
-  assert.deepEqual(await numbers(again.page), [['A1', 13.65, 1.35, 0], ['A2', 12.6, 3, 0], ['A3', 1.8, 0, 0], ['A4', 0.51, 0, 0]]);
+  assert.deepEqual(await numbers(again.page), [['A1', 13.65, 1.2, 0], ['A2', 12.6, 3, 0], ['A3', 1.8, 0, 0], ['A4', 0.51, 0, 0]]);
   assert.deepEqual((await areas(again.page)).map((a) => a.by), Array(4).fill('elements'));
   assert.deepEqual(await again.page.evaluate(() => window.viewer.areasChanged()), []);
   assert.deepEqual(again.errors(), []);
@@ -196,6 +196,13 @@ test('an area marked already: cut by elements and back in its details, several a
   assert.match(await note(page), /^A1 cut by elements\. Undo$/);
   assert.equal(await page.textContent('#panel h2'), 'Formwork · 13.65 m²');
   assert.equal(await page.getAttribute('#panel [data-area-act="by"]', 'aria-pressed'), 'true');
+  // the openings are the wall's own, as before; the beam's end has a row of its own
+  const rows = await page.$$eval('#panel table.key tr', (l) => Object.fromEntries(l.map((r) => [r.dataset.name ?? r.cells[0].textContent, r.cells[1].textContent.trim()])));
+  assert.deepEqual(['Openings', 'Covered by elements', 'Gross area'].map((k) => rows[k]?.match(/^[\d.]+ m²/)?.[0]), ['1.20 m²', '0.15 m²', '15.00 m²'], JSON.stringify(rows));
+  await page.click('#a-qto');
+  await page.waitForFunction(() => window.viewer.qto().rows.length > 0);
+  assert.deepEqual((await page.evaluate(() => window.viewer.qto())).head, ['Type', 'Count', 'Net area (m²)', 'Openings (m²)', 'Covered by elements (m²)', 'Gross area (m²)']);
+  await page.click('#q-close');
   assert.ok(await page.isVisible('#a-near-row'), 'the distance is there for it');
   // lines on that part only; the partition's side is an edge of it
   assert.equal(await page.textContent('#panel [data-area-act="cut"]'), 'Cut with lines');
@@ -205,7 +212,7 @@ test('an area marked already: cut by elements and back in its details, several a
   await page.keyboard.press('Enter');
   assert.equal(await page.textContent('#z-sketch-n'), '2 pieces: 11.15 m² and 2.50 m². Each becomes an area of its own.');
   await page.click('#z-form [data-za="finish"]');
-  assert.deepEqual((await numbers(page)).map((x) => x.slice(0, 3)), [['A1', 11.15, 1.35], ['A4', 2.5, 0], ['A2', 1.8, 0], ['A3', 1.2, 0]]);
+  assert.deepEqual((await numbers(page)).map((x) => x.slice(0, 3)), [['A1', 11.15, 1.2], ['A4', 2.5, 0], ['A2', 1.8, 0], ['A3', 1.2, 0]]);
   await click(0.5, 0.2, 0);
   assert.equal(await page.textContent('#panel [data-area-act="cut"]'), 'Edit the lines');
   // the two walls' tops, both at once

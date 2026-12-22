@@ -101,7 +101,23 @@ both('a click marks the part of the wall it is in, or all of it; both m² known 
   // the partition to the column 8 mm in front of it: 1.3 x 3; past the column 5.2 x 3 less the window (the pipe cuts nothing)
   o.click(...wall(6));
   o.click(...wall(7.5));
-  assert.deepEqual(o.now(), [['a1', 13.65, 1.35], ['a2', 3.9, 0], ['a3', 12.6, 3]]);
+  assert.deepEqual(o.now(), [['a1', 13.65, 1.2], ['a2', 3.9, 0], ['a3', 12.6, 3]]);
+  // the beam's end is no opening of the wall: a number of its own, off by the same limit
+  const beam = () => { const { covered, coveredKept, kept, gross, net, openings } = o.items.all[0].m; assert.equal(round(net + openings + covered), round(gross)); return [covered, coveredKept, kept, gross].map(round); }, p = () => o.items.all[0].d.paramNumbers;
+  assert.deepEqual(beam(), [0.15, 0, 0, 15]);
+  assert.deepEqual([round(p()['Covered by elements']), p()['Covered not deducted'], round(p().Openings)], [0.15, undefined, 1.2]);
+  const step = o.store.editType(o.store.active, { min: 0.5 });
+  o.update();
+  assert.deepEqual([beam(), round(o.items.all[0].m.net), round(p()['Covered not deducted'])], [[0, 0.15, 0, 15], 13.8, 0.15]);
+  o.store.undo(step.step);
+  o.update();
+  // cut by a line through the beam's end, it is shared and still none of the openings
+  const across = (x) => o.s.frames.toOwn(o.items.all[0].model, V(x, 0, 0), FRONT).p, over = (x) => o.s.frames.toOwn(o.items.all[0].model, V(x, 3, 0), FRONT).p, was = o.store.get('a1');
+  const lines = o.store.cut(['a1'], [{ from: 'a1', keep: true, p: was.p }, { from: 'a1', keep: false, p: o.s.frames.toOwn(o.items.all[0].model, V(4, 0.5, 0), FRONT).p }], [{ points: [across(3), over(3)], closed: false }]);
+  o.update();
+  assert.deepEqual(o.items.all.filter((a) => a.whole.id === o.items.all[0].whole.id && a.lined).map((a) => [round(a.m.openings), round(a.m.covered)]), [[1.2, 0.05], [0, 0.1]]);
+  o.store.undo(lines.step);
+  o.update();
   assert.deepEqual(o.items.all.map((a) => [a.by, a.lined, !!a.outline]), Array(3).fill(['elements', false, true]));
   assert.equal(new Set(o.items.all.map((a) => a.whole)).size, 1, 'one face for all of its parts: cut once');
   o.store.editType('t1', { min: 2.5 });
@@ -240,7 +256,7 @@ both('what covers a face as it stands in the scene: turned, mirrored, exploded; 
   const spot = 0.4 * (0.3 / Math.cos(Math.PI / 6));
   o.click('Wall along', V(14.5, 0.5, 0.3), FRONT);
   o.click('Wall along', V(17.8, 0.5, 0.3), FRONT);
-  assert.deepEqual(o.now(), [['a1', 9 - 0.16 - 0.4, 0.56], ['a2', round(2.7 * 3 - spot), round(spot)]]);
+  assert.deepEqual(o.now(), [['a1', 9 - 0.16 - 0.4, 0], ['a2', round(2.7 * 3 - spot), 0]]);
   // exploded: measured as built
   const e = o.s.els.find((x) => x.d.type === 'Mirrored');
   e.offset.set(0, 5, 0);
@@ -248,7 +264,7 @@ both('what covers a face as it stands in the scene: turned, mirrored, exploded; 
   e.obj.updateMatrixWorld(true);
   o.n++;
   o.update();
-  assert.deepEqual(o.now()[0], ['a1', 9 - 0.16 - 0.4, 0.56]);
+  assert.deepEqual([o.now()[0], round(o.items.all[0].m.covered)], [['a1', 9 - 0.16 - 0.4, 0], 0.56]);
   // a Part of the wall: the rest of the wall is not against it
   const wall = o.s.els.find((x) => x.d.type === 'Wall along');
   const part = { ...wall, key: `${wall.key}~z1`, part: true, of: wall, zone: 'z1' }, at = V(14.5, 0.5, 0.3);

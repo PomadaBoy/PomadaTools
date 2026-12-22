@@ -95,9 +95,9 @@ test('a type’s transparency: with its colour or alone, a step each; while it i
 
 test('openings smaller than a type’s limit are not deducted: each by its own whole size', () => {
   const face = { area: 15.5, openings: 5.5, opens: [{ area: 1.5, of: 1.5 }, { area: 3, of: 3 }, { area: 1, of: 2 }] };
-  assert.deepEqual(measured(face), { net: 15.5, openings: 5.5, kept: 0, gross: 21 });
-  assert.deepEqual(measured(face, { min: 2.5 }), { net: 18, openings: 3, kept: 2.5, gross: 21 });
-  assert.deepEqual(measured(face, { min: 2 }), { net: 17, openings: 4, kept: 1.5, gross: 21 }, 'the half of one of 2 m² counts as one of 2: not smaller');
+  assert.deepEqual(measured(face), { net: 15.5, openings: 5.5, kept: 0, covered: 0, coveredKept: 0, gross: 21 });
+  assert.deepEqual(measured(face, { min: 2.5 }), { net: 18, openings: 3, kept: 2.5, covered: 0, coveredKept: 0, gross: 21 });
+  assert.deepEqual(measured(face, { min: 2 }), { net: 17, openings: 4, kept: 1.5, covered: 0, coveredKept: 0, gross: 21 }, 'the half of one of 2 m² counts as one of 2: not smaller');
   assert.equal(measured({ area: 1, openings: 2.4999999, opens: [{ area: 2.4999999, of: 2.4999999 }] }, { min: 2.5 }).kept, 0, 'exactly the limit, as a file’s numbers have it: deducted');
 
   const s = new Areas();

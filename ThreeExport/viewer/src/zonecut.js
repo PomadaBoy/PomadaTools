@@ -56,7 +56,8 @@ function onPlane(cells, plane, [x0, y0, x1, y1]) {
 
 /**
  * The openings of a flat face (its gaps) in the Zones: [{ gap: which, id: the Zone's, area, ring:
- * its outline as one of a face's gaps: with holes, and of: the size of the whole opening }].
+ * its outline as one of a face's gaps: with holes, of: the size of the whole opening, and
+ * covered: true for a spot Elements cover (covered.js) }].
  */
 export function gapsIn(face, zones) {
   const gaps = face.gaps ?? [];
@@ -70,7 +71,7 @@ export function gapsIn(face, zones) {
   return gaps.flatMap((g, k) => {
     const of = g.of ?? Math.abs(ringArea(g)), mine = [];
     for (let z = -1; z < zones.length; z++) {
-      for (const x of all.join((r) => r.gap === k && r.zone === z)) mine.push({ gap: k, id: zones[z]?.id ?? '', area: x.area, ring: Object.assign(x.outline, { of, holes: x.holes }) });
+      for (const x of all.join((r) => r.gap === k && r.zone === z)) mine.push({ gap: k, id: zones[z]?.id ?? '', area: x.area, ring: Object.assign(x.outline, { of, holes: x.holes, ...(g.covered ? { covered: true } : {}) }) });
     }
     if (!mine.length) return [];
     const big = mine.reduce((a, b) => (b.area > a.area ? b : a)), kept = mine.filter((x) => x === big || x.area > TINY);
@@ -80,7 +81,7 @@ export function gapsIn(face, zones) {
 }
 
 /** Openings as a face has them: { openings, opens, gaps }. */
-const openingsOf = (list) => ({ openings: list.reduce((t, x) => t + x.area, 0), opens: list.map((x) => ({ area: x.area, of: x.ring.of })), gaps: list.map((x) => x.ring) });
+const openingsOf = (list) => ({ openings: list.reduce((t, x) => t + x.area, 0), opens: list.map((x) => ({ area: x.area, of: x.ring.of, ...(x.ring.covered ? { covered: true } : {}) })), gaps: list.map((x) => x.ring) });
 
 /**
  * A flat face divided among its Element's Parts. parts: [{ id: its Zone's, lines: the edges of its

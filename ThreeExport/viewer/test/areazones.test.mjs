@@ -177,11 +177,12 @@ test('cut by lines, a shape, the part Elements leave: each split after that; Zon
   o.store.cutBy('elements');
   // the part left of the partition, less the beam's end above 2.5
   o.click(o.of(wall), V(0.5, 0.5, 0));
-  assert.deepEqual(o.now().slice(3), [['a2', 'Zone 1', 6.9, 0.6, 0], ['a2', 'Zone 2', 1.9, 0.6, 0], ['a2', '', 4.85, 0.15, 0]]);
+  assert.deepEqual(o.now().slice(3), [['a2', 'Zone 1', 6.9, 0.6, 0], ['a2', 'Zone 2', 1.9, 0.6, 0], ['a2', '', 4.85, 0, 0]]);
+  assert.deepEqual(o.items.all.slice(3).map((a) => round(a.m.covered)), [0, 0, 0.15]);
   // whole again, and the marks are what drawing and cutting go on with
   o.store.setSplit(['a1', 'a2'], false);
   o.update();
-  assert.deepEqual(o.now(), [['a1', '', 6.3, 1.2, 0], ['a2', '', 13.65, 1.35, 0]]);
+  assert.deepEqual(o.now(), [['a1', '', 6.3, 1.2, 0], ['a2', '', 13.65, 1.2, 0]]);
   assert.deepEqual(o.items.all.map((a) => [a.key, a.split, !!a.mark.pieces]), [['m1/Long wall#a1', false, false], ['m1/Long wall#a2', false, false]]);
 });
 

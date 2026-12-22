@@ -33,7 +33,7 @@ export const NEAR = 0.01, NEAR_MOST = 0.5;
 /** The category of every Area, as Filter, Colour by and Quantities read it. */
 export const AREA_CATEGORY = 'Areas';
 /** An Area's own numbers, as Quantities and Filter name them. Not "Area": that is Revit's, on the Elements. */
-export const AREA_NUMBERS = ['Net area', 'Openings', 'Openings not deducted', 'Gross area', 'Perimeter'];
+export const AREA_NUMBERS = ['Net area', 'Openings', 'Openings not deducted', 'Covered by elements', 'Covered not deducted', 'Gross area', 'Perimeter'];
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
@@ -362,13 +362,15 @@ export const limitText = (type) => areaText(type.min, { trim: true, decimals: 6 
 
 /**
  * A face (faces.js wholeFace, or a piece of one) measured for a type (areas.js; null: none):
- * { net, openings: those deducted, kept: those too small for the type to be, gross }, m². One that
- * two pieces share is as big as the whole of it. Net and openings always make the gross.
+ * { net, openings: those deducted, kept: those too small for the type to be, covered: the spots in it
+ * that Elements cover (cut by Elements: a column, a beam's end), coveredKept: those too small, gross },
+ * m². One that two pieces share is as big as the whole of it. Net, openings and covered always make the gross.
  */
 export function measured(face, type = null) {
   // a hair under: 2.5 m² in a File's single precision is 2.4999999
-  const kept = type?.min ? face.opens.reduce((t, o) => (o.of < type.min - 1e-5 ? t + o.area : t), 0) : 0;
-  return { net: face.area + kept, openings: Math.max(0, face.openings - kept), kept, gross: face.area + face.openings };
+  const small = (o) => !!type?.min && o.of < type.min - 1e-5, sum = (is) => face.opens.reduce((t, o) => (is(o) ? t + o.area : t), 0);
+  const kept = sum((o) => !o.covered && small(o)), coveredKept = sum((o) => o.covered && small(o)), covered = sum((o) => o.covered && !small(o));
+  return { net: face.area + kept + coveredKept, openings: Math.max(0, face.openings - kept - coveredKept - covered), kept, covered, coveredKept, gross: face.area + face.openings };
 }
 
 const m2 = (v) => `${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)} m²`;
@@ -383,7 +385,8 @@ export function areaData(a, { type, face, host, key, zone = '', piece = false, m
   const perimeter = face.border.reduce((n, [p, q]) => n + Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), 0);
   const m = measured(face, type);
   const own = {
-    'Net area': [m2(m.net), m.net], Openings: [m2(m.openings), m.openings], ...(type.min ? { 'Openings not deducted': [m2(m.kept), m.kept] } : {}), 'Gross area': [m2(m.gross), m.gross],
+    'Net area': [m2(m.net), m.net], Openings: [m2(m.openings), m.openings], ...(type.min ? { 'Openings not deducted': [m2(m.kept), m.kept] } : {}),
+    ...(a.by ? { 'Covered by elements': [m2(m.covered), m.covered] } : {}), ...(a.by && type.min ? { 'Covered not deducted': [m2(m.coveredKept), m.coveredKept] } : {}), 'Gross area': [m2(m.gross), m.gross],
     Perimeter: [`${perimeter.toFixed(3)} m`, perimeter],
   };
   const params = {}, paramNumbers = {};
