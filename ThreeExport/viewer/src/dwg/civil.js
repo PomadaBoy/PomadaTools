@@ -55,6 +55,9 @@ const isSurface = (kind) => /surface/i.test(kind);
 /** The proxy graphics' 4×4 (AcGeMatrix3d, row-major) as our transform. */
 const matrixOf = (m) => [m.m00, m.m01, m.m02, m.m03, m.m10, m.m11, m.m12, m.m13, m.m20, m.m21, m.m22, m.m23, m.m30 ?? 0, m.m31 ?? 0, m.m32 ?? 0, m.m33 ?? 1];
 
+/** The number a shape's record holds: acad-ts leaves a true colour's in its bytes. */
+const numberOf = (g) => (g.value ?? new DataView(g.data.buffer, g.data.byteOffset, g.data.byteLength).getUint32(0, true)) >>> 0;
+
 /** An AcCmEntityColor (SubentTrueColor): 0xC0 by layer, 0xC1 by block, 0xC2 RGB, 0xC3 an index. */
 function trueColour(v) {
   const method = (v >>> 24) & 0xff;
@@ -104,11 +107,12 @@ export function customItems(e, ctx, env) {
     return out;
   };
 
-  for (const g of e.proxyGeometries ?? []) {
+  /** Draws one shape, or takes what it sets for those after it. */
+  const shape = (g) => {
     switch (g.graphicsType) {
       case G.LAYER: layer = env.layers[g.value] ?? own; break;
       case G.COLOUR: spec = { index: g.value }; break;
-      case G.TRUE_COLOUR: spec = trueColour(g.value >>> 0); break;
+      case G.TRUE_COLOUR: spec = trueColour(numberOf(g)); break;
       case G.PUSH: case G.PUSH2: stack.push(m); m = mul(m, matrixOf(g.matrix)); break;
       case G.POP: m = stack.pop() ?? ctx.m; break;
       case G.POLYLINE: case G.POLYGON: case G.POLYLINE_NORMAL: {
@@ -162,6 +166,13 @@ export function customItems(e, ctx, env) {
         break;
       }
       default: break; // text, extents, markers, clips: not drawn
+    }
+  };
+  for (const g of e.proxyGeometries ?? []) {
+    try { shape(g); } catch {
+      // cut short, in a damaged file; after a transform the rest of the object has no known place
+      env.skip(`${kind}, a damaged shape`);
+      if (g.graphicsType === G.PUSH || g.graphicsType === G.PUSH2) break;
     }
   }
   function addLocal(local) {

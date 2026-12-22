@@ -7,6 +7,7 @@ import { IDENTITY, mul, translation, scaling, rotationZ, ocs, pushPoint, arcPoin
 import { customItems } from './civil.js';
 import { readAcis } from './acis.js';
 import { meshAcis, volume6 } from './acismesh.js';
+import { curvePoint, curveRange } from './nurbs.js';
 
 /** $INSUNITS to metres; 0 (unitless) is not here: the page decides (metres unless chosen). */
 export const UNIT_METRES = {
@@ -33,10 +34,11 @@ export function formatOf(bytes) {
 }
 
 /**
- * Reads the drawing. acad: the acad-ts module. Civil 3D and other custom objects are kept, with
- * the shapes AutoCAD saved with them (proxy graphics). Throws on a file that is not a drawing.
+ * Reads the drawing: { doc, format, damaged: how many of its objects could not be read }. acad:
+ * the acad-ts module. Civil 3D and other custom objects are kept, with the shapes AutoCAD saved
+ * with them (proxy graphics). Throws on a file that is not a drawing.
  */
-export function readDrawing(acad, bytes, notify = () => {}) {
+export function readDrawing(acad, bytes) {
   const format = formatOf(bytes);
   if (!format) throw new Error('not a DWG or DXF file');
   if (format === 'dxf') fixDxfReading(acad);
@@ -44,19 +46,24 @@ export function readDrawing(acad, bytes, notify = () => {}) {
   cfg.ignoreProxyGraphics = false;
   cfg.keepUnknownEntities = true;
   cfg.failsafe = true;
+  // what it cannot read it leaves out and tells (as an error; its many warnings are no loss)
+  let damaged = 0;
+  const notify = (_, e) => { if (e?.notificationType === acad.NotificationType.Error) damaged++; };
   const doc = format === 'dwg'
     ? acad.DwgReader.readFromStreamWithConfig(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), cfg, notify)
     : acad.DxfReader.readFromStreamWithConfig(bytes, cfg, notify);
-  return { doc, format };
+  return { doc, format, damaged };
 }
 
 /**
- * Two things acad-ts 3.10 gets wrong reading a DXF, put right before it reads one:
+ * Three things acad-ts 3.10 gets wrong reading a DXF, put right before it reads one:
  * - it reads a point one coordinate at a time into the point a property already holds, and every
  *   block starts with one shared zero point as its base point, so each block got the base point
  *   read last: the property gets a point of its own before a coordinate is written;
  * - it reads a 16-bit number without its sign (-5 as 65531), so a layer switched off (its colour
- *   negative) came back on: a negative number stays negative.
+ *   negative) came back on: a negative number stays negative;
+ * - it passes over an entity's paper space mark (67), so in a DXF that does not say whose an
+ *   entity is (older ones) paper space came into the model: a marked entity keeps pbPaper.
  */
 function fixDxfReading(acad) {
   const proto = acad.DxfPropertyBase?.prototype;
@@ -83,9 +90,61 @@ function fixDxfReading(acad) {
     });
     reader.pbSignedShort = true;
   }
+  const section = acad.DxfSectionReaderBase?.prototype;
+  if (section?.readCommonEntityCodes && !section.pbPaperMark) {
+    const common = section.readCommonEntityCodes;
+    section.readCommonEntityCodes = function (template, ...rest) {
+      if (this._reader.code === 67 && Number(this._reader.value) === 1 && template?.cadObject) template.cadObject.pbPaper = true;
+      return common.call(this, template, ...rest);
+    };
+    section.pbPaperMark = true;
+  }
 }
 
 const iter = (c) => (c && typeof c[Symbol.iterator] === 'function' ? c : []);
+
+// a geolocation's own coordinates: the drawing's x and y are the grid's, or a local grid's
+const ON_GRID = 2, LOCAL_GRID = 1;
+
+/**
+ * Where the drawing's geolocation (the GEODATA on model space) puts it, as { shared: { origin,
+ * basisX, basisY, basisZ } (metres: the drawing's coordinates to East, North, height, as a Revit
+ * model's shared coordinates) }: as they are when it is drawn on the grid; from a point of it
+ * and its north, in the drawing and on the grid, when that is local. { note } for a local one
+ * given in latitude and longitude, which need the grid's projection. null without one. Heights
+ * stay the drawing's.
+ */
+export function geolocationOf(doc, { unitlessMetres = 1 } = {}) {
+  let geo = null;
+  try {
+    const d = doc.modelSpace?.xDictionary;
+    for (const v of iter(typeof d?.values === 'function' ? d.values() : d)) {
+      const o = Array.isArray(v) ? v[1] : v;
+      if (o?.objectName === 'GEODATA') geo = o;
+    }
+  } catch { return null; } // no dictionary we can read
+  if (geo?.coordinatesType === ON_GRID) return { shared: { origin: [0, 0, 0], basisX: [1, 0, 0], basisY: [0, 1, 0], basisZ: [0, 0, 1] } };
+  if (geo?.coordinatesType !== LOCAL_GRID) return null;
+  const at = geo.referencePoint, from = geo.designPoint, north = geo.northDirection;
+  if (Math.abs(at.x) <= 180 && Math.abs(at.y) <= 90) {
+    return { note: 'Its geolocation is a latitude and longitude, not a place on a grid: placed by its own coordinates' };
+  }
+  const metres = unitMetres(doc, unitlessMetres);
+  // the grid's own unit: metres, unless its definition names feet
+  const def = geo.coordinateSystemDefinition ?? '';
+  const grid = !/uom="[^"]*(foot|feet)/i.test(def) ? 1 : /uom="[^"]*(us|survey)[^"]*(foot|feet)/i.test(def) ? 1200 / 3937 : 0.3048;
+  const l = Math.hypot(north?.x ?? 0, north?.y ?? 0);
+  // turned so its north runs along the grid's y
+  const [c, s] = l > 0 ? [north.y / l, north.x / l] : [1, 0];
+  const x = from.x * metres, y = from.y * metres;
+  return { shared: { origin: [at.x * grid - (c * x - s * y), at.y * grid - (s * x + c * y), 0], basisX: [c, s, 0], basisY: [-s, c, 0], basisZ: [0, 0, 1] } };
+}
+
+/** The drawing's unit in metres; unitless: what it is read in. */
+function unitMetres(doc, unitlessMetres) {
+  const insUnits = Number(doc.header?.insUnits ?? 0);
+  return insUnits === 0 ? unitlessMetres : (UNIT_METRES[insUnits] ?? 1);
+}
 
 /** The foreground colour 7 (black or white by the background) and 0 have no fixed colour. */
 export function colourOf(color) {
@@ -131,7 +190,7 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
   const items = [];
 
   for (const e of iter(doc.modelSpace?.entities)) {
-    if (e.isInvisible) continue;
+    if (e.isInvisible || e.pbPaper) continue;
     const layer = layerByName.get(e.layer?.name) ?? null;
     const hidden = !!layer && (!layer.on || layer.frozen);
     if (isCustom(e)) {
@@ -151,10 +210,17 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
       for (const a of iter(e.attributes)) if (a.tag) attributes[a.tag] = a.value ?? '';
       if (Object.keys(attributes).length) item.attributes = attributes;
     }
-    if (!draw(e, MODEL, item, env)) {
+    let drew = tryDraw(e, MODEL, item, env);
+    if (!drew && env.leftOff) { // a block with everything in it on layers switched off: Hidden, as they are
+      drew = tryDraw(e, { ...MODEL, off: true }, item, env);
+      item.hidden = true;
+    }
+    env.leftOff = false;
+    if (!drew) {
       skip(kind);
       continue;
     }
+    if (Number.isNaN(item.elevation)) delete item.elevation;
     item.parts = item.parts.list();
     if (!item.parts.length) continue;
     // a volume only when all its faces are closed solids'
@@ -180,19 +246,17 @@ export function drawingEnv(doc, { unitlessMetres = 1 } = {}) {
   const skipped = {};
   // the AutoCAD colour index's colours, from acad-ts (for the colours in Civil 3D objects' shapes)
   const Color = layers[0]?.layer?.color?.constructor;
-  const insUnits = Number(doc.header?.insUnits ?? 0);
-  const metres = insUnits === 0 ? unitlessMetres : (UNIT_METRES[insUnits] ?? 1);
   return {
     doc, layers, layerByName: new Map(layers.map((l) => [l.name, l])), skipped, notes: [], notedXrefs: new Set(),
-    sag: 0.001 / metres,
+    sag: 0.001 / unitMetres(doc, unitlessMetres), leftOff: false,
     skip: (kind, n = 1) => { skipped[kind] = (skipped[kind] ?? 0) + n; },
     aci: (i) => (Color?.getIndexRGB ? Color.getIndexRGB(i).slice(0, 3) : [255, 255, 255]),
     layerFor, entityColour,
   };
 }
 
-/** Civil 3D, AEC and other objects of programs built on AutoCAD, and proxies. */
-const isCustom = (e) => e.objectType === 0 || e.objectType === -999 || e.objectName === 'ACAD_PROXY_ENTITY';
+/** Civil 3D, AEC and other objects of programs built on AutoCAD, and proxies (acad-ts gives MESH and some more of AutoCAD's own the same type). */
+const isCustom = (e) => ((e.objectType === 0 || e.objectType === -999) && !KINDS[e.objectName]) || e.objectName === 'ACAD_PROXY_ENTITY';
 
 /** The layer an entity is drawn on: one on layer 0 inside a block takes the insert's layer. */
 function layerFor(e, ctx, env) {
@@ -217,6 +281,35 @@ function transformFlat(m, flat) {
   const out = [];
   for (let i = 0; i < flat.length; i += 3) pushPoint(out, m, flat[i], flat[i + 1], flat[i + 2]);
   return out;
+}
+
+/** draw, false for an entity with something missing or wrong in it: one of those does not stop the drawing. */
+function tryDraw(e, ctx, item, env) {
+  try { return draw(e, ctx, item, env); } catch { return false; }
+}
+
+/** How many samples a spline is drawn with; its points, the last one the first again when it is closed. */
+function splinePoints(e) {
+  const c = e.controlPoints ?? [], fit = e.fitPoints ?? [], knots = e.knots ?? [], degree = e.degree;
+  const n = Math.min(512, Math.max(16, c.length * 8, fit.length * 4));
+  let points = [];
+  if (degree > 0 && c.length > degree && knots.length === c.length + degree + 1) {
+    const w = e.weights?.length === c.length ? e.weights : null;
+    const bs = { degree, knots, n: c.length, ctrl: c.flatMap((p, i) => [p.x, p.y, p.z ?? 0, w ? w[i] : 1]) };
+    const [a, b] = curveRange(bs);
+    if (b > a) for (let i = 0; i < n; i++) { const p = curvePoint(bs, a + ((b - a) * i) / (n - 1)); points.push({ x: p[0], y: p[1], z: p[2] }); }
+  } else {
+    const r = e.tryPolygonalVertexes?.(n);
+    if (r?.success) points = r.points;
+  }
+  if (!points.length) points = [...(fit.length ? fit : c)];
+  if ((e.isClosed || e.isPeriodic) && points.length > 2) {
+    const a = points[0], b = points[points.length - 1];
+    const size = Math.max(...points.map((p) => Math.hypot(p.x - a.x, p.y - a.y, (p.z ?? 0) - (a.z ?? 0))));
+    if (Math.hypot(b.x - a.x, b.y - a.y, (b.z ?? 0) - (a.z ?? 0)) <= 1e-9 * size) points.pop();
+    points.push(a);
+  }
+  return points;
 }
 
 /**
@@ -259,36 +352,13 @@ function draw(e, ctx, item, env) {
       return true;
     }
     case 'SPLINE': {
-      const n = Math.min(512, Math.max(16, (e.controlPoints?.length ?? 0) * 8, (e.fitPoints?.length ?? 0) * 4));
-      let points = null;
-      try {
-        const r = e.tryPolygonalVertexes ? e.tryPolygonalVertexes(n) : { success: true, points: e.polygonalVertexes(n) };
-        if (r?.success) points = r.points;
-      } catch { points = null; }
-      points ??= e.fitPoints?.length ? e.fitPoints : e.controlPoints;
-      if (!points?.length) return false;
+      const points = splinePoints(e);
+      if (!points.length) return false;
       line(pts(points));
       return true;
     }
-    case 'LWPOLYLINE': {
-      const v = e.vertices ?? [];
-      if (!v.length) return false;
-      const z = e.elevation ?? 0;
-      const flat2 = [v[0].location.x, v[0].location.y];
-      const n = v.length, closed = e.isClosed;
-      for (let i = 0; i < n - 1 + (closed ? 1 : 0); i++) {
-        const a = v[i].location, b = v[(i + 1) % n].location;
-        flat2.push(...bulgePoints(a.x, a.y, b.x, b.y, v[i].bulge));
-      }
-      const flat = [];
-      const o = mul(m, ocs(e.normal));
-      for (let i = 0; i < flat2.length; i += 2) pushPoint(flat, o, flat2[i], flat2[i + 1], z);
-      if (n === 1) { parts.point(colour, flat[0], flat[1], flat[2]); return true; }
-      item.length += parts.polyline(colour, flat, false);
-      if (isFlat(e.normal)) item.elevation = z;
-      return true;
-    }
-    case 'POLYLINE': return drawPolyline(e, ctx, item, colour, env);
+    case 'LWPOLYLINE': return drawFlatPolyline(e, e.vertices ?? [], e.elevation ?? 0, m, item, colour);
+    case 'POLYLINE': return drawPolyline(e, ctx, item, colour);
     case '3DFACE': {
       const c = [e.firstCorner, e.secondCorner, e.thirdCorner, e.fourthCorner];
       const same = (a, b) => a.x === b.x && a.y === b.y && a.z === b.z;
@@ -326,7 +396,31 @@ const isFlat = (n) => !n || (Math.abs(n.x ?? 0) < 1e-12 && Math.abs(n.y ?? 0) < 
 /** Vertices of a polyline that are drawn: not a spline's frame (flag 16). */
 const drawnVertices = (e) => [...iter(e.vertices)].filter((v) => !(Number(v.flags ?? 0) & 16));
 
-function drawPolyline(e, ctx, item, colour, env) {
+/**
+ * A 2D polyline: in its plane at z, with bulges. The item's elevation is the world height it
+ * stands at, when level; NaN once two in a block differ.
+ */
+function drawFlatPolyline(e, v, z, m, item, colour) {
+  const n = v.length;
+  if (!n) return false;
+  const flat2 = [v[0].location.x, v[0].location.y];
+  for (let i = 0; i < n - 1 + (e.isClosed ? 1 : 0); i++) {
+    const a = v[i].location, b = v[(i + 1) % n].location;
+    flat2.push(...bulgePoints(a.x, a.y, b.x, b.y, v[i].bulge));
+  }
+  const flat = [];
+  const o = mul(m, ocs(e.normal));
+  for (let i = 0; i < flat2.length; i += 2) pushPoint(flat, o, flat2[i], flat2[i + 1], z);
+  if (n === 1) { item.parts.point(colour, flat[0], flat[1], flat[2]); return true; }
+  item.length += item.parts.polyline(colour, flat, false);
+  if (isFlat(e.normal) && Math.abs(m[8]) < 1e-12 && Math.abs(m[9]) < 1e-12) {
+    const h = flat[2];
+    item.elevation = item.elevation === undefined || Math.abs(item.elevation - h) < 1e-9 * (1 + Math.abs(h)) ? h : NaN;
+  }
+  return true;
+}
+
+function drawPolyline(e, ctx, item, colour) {
   const m = ctx.m;
   const parts = item.parts;
   switch (e.objectType) {
@@ -366,43 +460,36 @@ function drawPolyline(e, ctx, item, colour, env) {
       item.length += parts.polyline(colour, flat, e.isClosed);
       return true;
     }
-    default: { // 2D polyline: in its plane at its elevation, with bulges
+    default: { // 2D polyline, at its elevation
       const v = drawnVertices(e);
-      if (!v.length) return false;
-      const z = e.elevation || v[0].location.z || 0;
-      const n = v.length, closed = e.isClosed;
-      const flat2 = [v[0].location.x, v[0].location.y];
-      for (let i = 0; i < n - 1 + (closed ? 1 : 0); i++) {
-        const a = v[i].location, b = v[(i + 1) % n].location;
-        flat2.push(...bulgePoints(a.x, a.y, b.x, b.y, v[i].bulge));
-      }
-      const flat = [];
-      const o = mul(m, ocs(e.normal));
-      for (let i = 0; i < flat2.length; i += 2) pushPoint(flat, o, flat2[i], flat2[i + 1], z);
-      if (n === 1) { parts.point(colour, flat[0], flat[1], flat[2]); return true; }
-      item.length += parts.polyline(colour, flat, false);
-      if (isFlat(e.normal)) item.elevation = z;
-      return true;
+      return drawFlatPolyline(e, v, e.elevation || v[0]?.location.z || 0, m, item, colour);
     }
   }
 }
 
 /**
- * A 3D solid, region or body: its ACIS data (acis.js) meshed (acismesh.js). Its faces that
- * could not be meshed are counted; a closed solid adds its volume to the item's.
+ * A 3D solid, region or body: its ACIS data (acis.js) meshed (acismesh.js), to 1 mm as inserted.
+ * Its faces that could not be meshed are counted; a closed solid adds its volume to the item's,
+ * one that is not closed or could not be read leaves the item without.
  */
 function drawSolid(e, ctx, item, colour, env) {
+  const drew = meshSolid(e, ctx, item, colour, env);
+  if (!drew) item.volumeOpen = true;
+  return drew;
+}
+
+function meshSolid(e, ctx, item, colour, env) {
   let data = null;
   try { data = e.isBinaryAcisData ? e.acisData : (e.getAcisText?.() ?? e.acisData); } catch { data = null; }
   if (!data?.length) return false;
-  let body, mesh;
+  let m, mesh;
   try {
-    body = readAcis(data);
-    mesh = meshAcis(body, { sag: env.sag });
+    const body = readAcis(data);
+    m = body.transform ? mul(ctx.m, body.transform) : ctx.m;
+    mesh = meshAcis(body, { sag: env.sag / (stretchOf(m) || 1) });
   } catch { return false; }
   for (const [kind, n] of Object.entries(mesh.skipped)) env.skip(kind, n);
   if (!mesh.tri.length) return false;
-  const m = body.transform ? mul(ctx.m, body.transform) : ctx.m;
   const t = item.parts.part(colour.rgb, colour.fg).tri;
   const flat = transformFlat(m, mesh.tri);
   const det = det3(m);
@@ -419,9 +506,16 @@ function drawSolid(e, ctx, item, colour, env) {
 /** How a row-major 4×4 matrix scales volumes. */
 const det3 = (m) => m[0] * (m[5] * m[10] - m[6] * m[9]) - m[1] * (m[4] * m[10] - m[6] * m[8]) + m[2] * (m[4] * m[9] - m[5] * m[8]);
 
+/** How much a transform lengthens the one of its axes it lengthens most. */
+const stretchOf = (m) => Math.max(Math.hypot(m[0], m[4], m[8]), Math.hypot(m[1], m[5], m[9]), Math.hypot(m[2], m[6], m[10]));
+
 const MAX_DEPTH = 16;
 
-/** A block insert: its block's entities through the insert's transform (rows and columns too). */
+/**
+ * A block insert: its block's entities through the insert's transform (rows and columns too).
+ * Those on a layer of their own that is switched off or frozen are left out (env.leftOff says
+ * there were some), unless ctx.off.
+ */
 function drawInsert(e, ctx, item, colour, env) {
   const block = e.block;
   if (!block || ctx.depth >= MAX_DEPTH) return false;
@@ -447,21 +541,23 @@ function drawInsert(e, ctx, item, colour, env) {
     for (let c = 0; c < cols; c++) {
       const sub = {
         m: mul(ctx.m, placeOf(c * (e.columnSpacing || 0), r * (e.rowSpacing || 0))),
-        layer, colour, depth: ctx.depth + 1, inBlock: true,
+        layer, colour, depth: ctx.depth + 1, inBlock: true, off: ctx.off,
       };
       for (const x of iter(block.entities)) {
         if (x.isInvisible || x.objectName === 'ATTDEF') continue;
-        const l = layerFor(x, sub, env);
-        if (l && (!l.on || l.frozen) && l.name !== '0') continue;
+        // (one on layer 0 is on the insert's: that one's switch is the Element's)
+        const l = env.layerByName.get(x.layer?.name);
+        if (l && (!l.on || l.frozen) && l.name !== '0' && !ctx.off) { env.leftOff = true; continue; }
         if (isCustom(x)) {
           for (const it of customItems(x, sub, env)) {
+            if (it.hidden && it.layer !== layer?.name && !ctx.off) { env.leftOff = true; continue; }
             for (const p of it.parts) mergePart(item.parts, p);
             item.length += it.length ?? 0;
             drew = true;
           }
           continue;
         }
-        if (draw(x, sub, item, env)) drew = true;
+        if (tryDraw(x, sub, item, env)) drew = true;
         else env.skip(kindOf(x));
       }
     }

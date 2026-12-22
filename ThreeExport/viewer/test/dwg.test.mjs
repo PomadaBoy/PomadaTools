@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import validator from 'gltf-validator';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import * as acad from '@node-projects/acad-ts';
-import { readDrawing, walkDrawing, formatOf, drawingEnv, MODEL } from '../src/dwg/read.js';
+import { readDrawing, walkDrawing, formatOf, drawingEnv, geolocationOf, MODEL } from '../src/dwg/read.js';
 import { customItems, customKind, isAnnotation } from '../src/dwg/civil.js';
 import { convertDrawing, drawingScene, SURVEY_DISTANCE } from '../src/dwg/convert.js';
 
@@ -15,7 +15,38 @@ import { boxSat, cylinderSat, toSab } from './acis-sample.mjs';
 import { volume6 } from '../src/dwg/acismesh.js';
 
 const { XYZ } = acad;
+const BOTH = [['dxf', dxfBytes], ['dwg', dwgBytes]];
 
+/** An empty drawing in metres (6) or another unit. */
+function drawing(units = 6) {
+  const doc = new acad.CadDocument();
+  doc.header.insUnits = units;
+  return doc;
+}
+const line = (a, b) => new acad.Line(new XYZ(...a), new XYZ(...b));
+const layerOf = (doc, name, { off = false, frozen = false } = {}) => {
+  const l = new acad.Layer(name);
+  if (off) l.isOn = false;
+  if (frozen) l.layerFlags = 1;
+  doc.layers.add(l);
+  return l;
+};
+/** A block with these entities in it, and an insert of it in model space (on a layer, if given). */
+function insertOf(doc, name, entities, layer) {
+  const block = new acad.BlockRecord(name);
+  for (const e of entities) block.entities.add(e);
+  doc.blockRecords.add(block);
+  const ins = new acad.Insert(block);
+  if (layer) ins.layer = layer;
+  doc.entities.add(ins);
+  return ins;
+}
+const solidOf = (sat) => { const s = new acad.Solid3D(); s.acisData = new TextEncoder().encode(sat); return s; };
+const walked = (doc, bytesOf) => walkDrawing(readDrawing(acad, bytesOf(doc)).doc);
+const sceneOf = (doc, bytesOf = dxfBytes) => {
+  const read = readDrawing(acad, bytesOf(doc));
+  return drawingScene(walkDrawing(read.doc), { name: 'x', geolocation: geolocationOf(read.doc) });
+};
 
 const flat = (it, k) => it.parts.flatMap((p) => [...p[k]]);
 const byName = (items, name) => items.find((i) => i.name === name || i.block === name);
@@ -65,9 +96,9 @@ for (const [format, bytesOf] of [['dxf', dxfBytes], ['dwg', dwgBytes]]) {
   });
 }
 
-function near(a, b, msg) {
+function near(a, b, msg, tol = 1e-9) {
   assert.equal(a.length, b.length, msg);
-  a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < 1e-9, `${msg}: ${a} vs ${b}`));
+  a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) < tol, `${msg}: ${a} vs ${b}`));
 }
 
 test('the .glb: valid, Elements by layer, lines and points as glTF lines and points', async () => {
@@ -166,9 +197,184 @@ test('3D solids: meshed closed, their volume a computed volume; a region, an ope
   }
 });
 
+test('a block with a solid that cannot be read has no volume', () => {
+  const unreadable = '700 0 1 0\n@2 PB @2 xx @2 yy\n1 1e-6 1e-10\nEnd-of-ACIS-data\n';
+  for (const [format, bytesOf] of BOTH) {
+    for (const [sat, volume] of [[boxSat(1, 1, 1), 25], [unreadable, undefined], [boxSat(1, 1, 1).replace(/plane-surface/g, 'law-surface'), undefined]]) {
+      const doc = drawing();
+      insertOf(doc, 'TWO', [solidOf(boxSat(2, 3, 4)), solidOf(sat)]);
+      const w = walked(doc, bytesOf);
+      assert.equal(w.items.length, 1);
+      assert.equal(w.items[0].volume === undefined ? undefined : +w.items[0].volume.toFixed(9), volume, `${format}: ${JSON.stringify(w.skipped)}`);
+    }
+  }
+});
+
+test('a solid in a scaled block keeps to 1 mm, and is not made finer than that', () => {
+  for (const [scale, r] of [[1000, 0.5], [1, 500], [0.01, 50000]]) {
+    const doc = drawing(4); // millimetres; always a cylinder of radius 500 mm
+    const ins = insertOf(doc, 'UNIT', [solidOf(cylinderSat(r, r))]);
+    ins.xScale = ins.yScale = ins.zScale = scale;
+    const tri = walked(doc, dxfBytes).items[0].parts[0].tri;
+    // the curved side's triangles: from one end to the other
+    let worst = 0;
+    for (let i = 0; i < tri.length; i += 9) {
+      if (tri[i + 2] === tri[i + 5] && tri[i + 5] === tri[i + 8]) continue;
+      for (const [a, b] of [[0, 3], [3, 6], [6, 0]]) worst = Math.max(worst, 500 - Math.hypot((tri[i + a] + tri[i + b]) / 2, (tri[i + a + 1] + tri[i + b + 1]) / 2));
+    }
+    assert.ok(worst > 0.3 && worst <= 1 + 1e-6, `scale ${scale}: ${worst} mm off`);
+  }
+});
+
+test('a block on a layer switched off or frozen starts Hidden, whatever is in it', () => {
+  for (const [format, bytesOf] of BOTH) {
+    for (const how of [{ off: true }, { frozen: true }]) {
+      // its content on layer 0 takes the insert's layer; content on a layer switched off, the insert on one that is on
+      const doc = drawing();
+      insertOf(doc, 'PIER', [line([0, 0, 0], [1, 0, 0])], layerOf(doc, 'PIERS', how));
+      const inner = line([0, 0, 0], [2, 0, 0]);
+      inner.layer = layerOf(doc, 'INNER', how);
+      insertOf(doc, 'INSIDE', [inner], layerOf(doc, 'SHOWN'));
+      const w = walked(doc, bytesOf);
+      assert.deepEqual(w.items.map((i) => [i.block, i.layer, i.hidden, i.length]), [['PIER', 'PIERS', true, 1], ['INSIDE', 'SHOWN', true, 2]], format);
+      assert.deepEqual(w.skipped, {});
+    }
+  }
+});
+
+test('a polyline in a block: its elevation is where it stands, none when a block has several', () => {
+  const flatAt = (z) => { const p = new acad.LwPolyline([new acad.XY(0, 0), new acad.XY(1, 0)]); p.elevation = z; return p; };
+  for (const [, bytesOf] of BOTH) {
+    const doc = drawing();
+    insertOf(doc, 'PAD', [flatAt(2)]).insertPoint = new XYZ(0, 0, 50);
+    insertOf(doc, 'PADS', [flatAt(2), flatAt(3)]);
+    doc.entities.add(flatAt(7));
+    assert.deepEqual(walked(doc, bytesOf).items.map((i) => i.elevation), [52, undefined, 7]);
+  }
+});
+
+test('a closed spline comes back to its start; so does a periodic one, along its own curve', () => {
+  const P = Array.from({ length: 8 }, (_, i) => new XYZ(10 * Math.cos((i * Math.PI) / 4), 10 * Math.sin((i * Math.PI) / 4), 0));
+  const spline = (points, knots, set) => { const s = new acad.Spline(); s.degree = 3; s.controlPoints = points; s.weights = points.map(() => 1); s.knots = knots; Object.assign(s, set); return s; };
+  // clamped, its first control point again at the end; and periodic as AutoCAD writes it: the
+  // first three again, the knots running past both ends
+  const clamped = [0, 0, 0, 0, 1, 2, 3, 4, 5, 6, 6, 6, 6], periodic = Array.from({ length: 15 }, (_, i) => i - 3);
+  for (const [, bytesOf] of BOTH) {
+    const doc = drawing();
+    doc.entities.add(spline([...P, P[0]], clamped, { isClosed: true }));
+    doc.entities.add(spline([...P, ...P.slice(0, 3)], periodic, { isClosed: true, isPeriodic: true }));
+    doc.entities.add(spline([...P], [0, 0, 0, 0, 1, 2, 3, 4, 5, 5, 5, 5], {}));
+    const [a, b, open] = walked(doc, bytesOf).items;
+    for (const it of [a, b]) assert.deepEqual(flat(it, 'seg').slice(0, 3), flat(it, 'seg').slice(-3), 'its end is its start');
+    // a uniform cubic through a regular octagon's corners: round, its radius at a knot 10 (2 + cos 45°) / 3
+    const at = flat(b, 'seg').slice(0, 2), radii = [];
+    for (let i = 0; i < flat(b, 'seg').length; i += 3) radii.push(Math.hypot(...flat(b, 'seg').slice(i, i + 2)));
+    assert.ok(Math.abs(Math.hypot(...at) - (10 * (2 + Math.SQRT1_2)) / 3) < 1e-9);
+    assert.ok(Math.max(...radii) - Math.min(...radii) < 0.05, 'no kink');
+    assert.notDeepEqual(flat(open, 'seg').slice(0, 3), flat(open, 'seg').slice(-3));
+  }
+});
+
+test('a mesh (MESH) is drawn as its faces', () => {
+  for (const [, bytesOf] of BOTH) {
+    const doc = drawing(), m = new acad.Mesh();
+    m.vertices = [new XYZ(0, 0, 0), new XYZ(1, 0, 0), new XYZ(1, 1, 0), new XYZ(0, 1, 0)];
+    m.faces = [[0, 1, 2, 3]];
+    m.edges = [];
+    doc.entities.add(m);
+    const w = walked(doc, bytesOf);
+    assert.deepEqual(w.skipped, {});
+    assert.equal(w.items[0].kind, 'Mesh');
+    assert.deepEqual(flat(w.items[0], 'tri'), [0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 0, 1, 1, 0, 0, 1, 0]);
+  }
+});
+
+test('paper space is not the model, also in a DXF that does not say whose an entity is', () => {
+  const entity = (y, paper) => ['0', 'LINE', ...(paper ? ['67', '1'] : []), '8', '0', '10', '0', '20', y, '30', '0', '11', '1', '21', y, '31', '0'];
+  const dxf = ['  0', 'SECTION', '2', 'ENTITIES', ...entity('0'), ...entity('1'), ...entity('5', true), '0', 'ENDSEC', '0', 'EOF', ''].join('\r\n');
+  const w = walkDrawing(readDrawing(acad, new TextEncoder().encode(dxf)).doc);
+  assert.deepEqual(w.items.map((i) => flat(i, 'seg')[1]), [0, 1]);
+});
+
+test('one stray shape moves neither the origin nor the choice of survey coordinates', () => {
+  const at = (x, y) => line([x, y, 0], [x + 0.1, y, 0]);
+  // a drawing on the state grid with something left at 0,0
+  const grid = drawing();
+  for (let i = 0; i < 9; i++) grid.entities.add(at(6_601_534 + i, 4_699_571));
+  grid.entities.add(at(0, 0));
+  const far = sceneOf(grid);
+  assert.ok(far.rootExtras.sharedCoordinates, 'most of it is far from the origin: survey coordinates');
+  near(far.rootExtras.revitOffsetMetres, [6_601_538, 4_699_571, 0], 'the origin among the work', 2);
+  // and a drawing at its own origin with something 50 km away
+  const local = drawing();
+  for (let i = 0; i < 9; i++) local.entities.add(at(i, 0));
+  local.entities.add(at(50_000, 0));
+  const own = sceneOf(local);
+  assert.equal(own.rootExtras.sharedCoordinates, undefined, 'its own coordinates');
+  near(own.rootExtras.revitOffsetMetres, [4, 0, 0], 'the origin among the work', 2);
+});
+
+test('a geolocation: the grid itself, or a local grid with its point and north on it; in degrees: its own coordinates, and a note', () => {
+  const geo = (doc, set) => {
+    const g = new acad.GeoData();
+    g.name = 'ACAD_GEOGRAPHICDATA';
+    Object.assign(g, set);
+    const d = new acad.CadDictionary('x');
+    d.add(g);
+    g.hostBlock = doc.modelSpace;
+    doc.modelSpace.xDictionary = d;
+  };
+  for (const [, bytesOf] of BOTH) {
+    const made = (set, units = 6) => { const doc = drawing(units); doc.entities.add(line([0, 0, 0], [100, 0, 0])); geo(doc, set); return sceneOf(doc, bytesOf); };
+    const grid = made({ coordinatesType: 2, designPoint: new XYZ(10, 20, 0), referencePoint: new XYZ(19.3, 42.4, 0) });
+    assert.deepEqual([grid.rootExtras.sharedCoordinates.origin, grid.rootExtras.sharedCoordinates.basisX], [[0, 0, 0], [1, 0, 0]], 'drawn on the grid');
+
+    // in millimetres, its point (1000, 0) at a place on the grid, north towards its x
+    const turned = made({ coordinatesType: 1, designPoint: new XYZ(1000, 0, 0), referencePoint: new XYZ(6_601_534, 4_699_571, 0), northDirection: new acad.XY(1, 0) }, 4);
+    const sc = turned.rootExtras.sharedCoordinates;
+    near(sc.basisX, [0, 1, 0], 'its x runs north');
+    near(sc.basisY, [-1, 0, 0], 'its y west');
+    near(sc.origin, [6_601_534, 4_699_570, 0], 'the drawing origin, 1 m south of the point');
+
+    const degrees = made({ coordinatesType: 1, designPoint: new XYZ(0, 0, 0), referencePoint: new XYZ(19.3, 42.4, 0) });
+    assert.equal(degrees.rootExtras.sharedCoordinates, undefined);
+    assert.match(degrees.rootExtras.notes[0], /latitude and longitude/);
+  }
+});
+
+test('what the reader could not read is counted, and a drawing with nothing to show says so', () => {
+  const failing = {
+    ...acad,
+    DwgReader: { readFromStreamWithConfig: (bytes, cfg, notify) => {
+      const doc = acad.DwgReader.readFromStreamWithConfig(bytes, cfg, notify);
+      for (const h of [1, 2]) notify(null, new acad.NotificationEventArgs(`Could not read 18 with handle: ${h}`, acad.NotificationType.Error));
+      notify(null, new acad.NotificationEventArgs('Entry not found', acad.NotificationType.Warning));
+      return doc;
+    } },
+  };
+  const some = convertDrawing(failing, dwgBytes(makeDrawing()), { name: 'x' });
+  assert.equal(some.stats.skipped['Damaged, could not be read'], 2);
+  assert.deepEqual(some.stats.notes, []);
+  const none = convertDrawing(failing, dwgBytes(drawing()), { name: 'x' });
+  assert.deepEqual(none.stats.notes, ['Nothing to show was found in it: the file is damaged.']);
+  assert.deepEqual(convertDrawing(acad, dwgBytes(drawing()), { name: 'x' }).stats.notes, ['Nothing to show was found in its model space.']);
+});
+
+test('shapes with no length are left out and counted, not Elements', () => {
+  const doc = drawing();
+  doc.entities.add(line([0, 0, 0], [1, 1, 0]));
+  const dot = line([1, 1, 0], [1, 1, 0]);
+  dot.layer = layerOf(doc, 'EMPTY');
+  doc.entities.add(dot);
+  const scene = sceneOf(doc);
+  assert.equal(scene.rootExtras.elementCount, 1);
+  assert.deepEqual(scene.rootExtras.layers.map((l) => [l.name, l.elements]), [['0', 1]]);
+  assert.deepEqual(scene.rootExtras.skipped, { 'Without length or area': 1 });
+});
+
 // ---- Civil 3D objects, through the shapes saved with them (proxy graphics) ----
 
-const G = { SHELL: 9, POLYLINE: 6, LAYER: 16, COLOUR: 14, PUSH: 29, POP: 31, CIRCLE: 2 };
+const G = { SHELL: 9, POLYLINE: 6, LAYER: 16, COLOUR: 14, PUSH: 29, POP: 31, CIRCLE: 2, ARC: 4 };
 const pt = (x, y, z) => ({ x, y, z });
 function civilEnv() {
   const env = drawingEnv(readDrawing(acad, dxfBytes(makeDrawing())).doc);
@@ -194,6 +400,50 @@ test('a Civil 3D surface: one Element per layer its parts are on', () => {
   assert.deepEqual(items[0].parts[0].rgb, [0, 255, 0], 'by layer: TERRAIN');
   assert.deepEqual(items[1].parts[0].seg, [10, 0, 0, 11, 0, 0, 0, 0, 0, 0, 1, 0], 'the pushed transform, then back');
   assert.deepEqual(env.notes, []);
+});
+
+test("a Civil 3D object's damaged shape is left out and counted, the rest of it drawn", () => {
+  const seg = (x) => ({ graphicsType: G.POLYLINE, points: [pt(x, 0, 0), pt(x, 1, 0)] });
+  // what acad-ts gives for a shape cut short: its bytes
+  const cut = (graphicsType) => ({ graphicsType, data: new Uint8Array(24) });
+  for (const type of [G.CIRCLE, G.ARC]) {
+    const { env } = civilEnv();
+    const items = customItems(object('AECC_PIPE', [seg(0), cut(type), seg(5)]), MODEL, env);
+    assert.deepEqual(items[0].parts[0].seg, [0, 0, 0, 0, 1, 0, 5, 0, 0, 5, 1, 0]);
+    assert.deepEqual(env.skipped, { 'Pipe, a damaged shape': 1 });
+  }
+  // a transform cut short: what comes after it has no known place
+  const { env } = civilEnv();
+  const items = customItems(object('AECC_PIPE', [seg(0), cut(G.PUSH), seg(5)]), MODEL, env);
+  assert.deepEqual(items[0].parts[0].seg, [0, 0, 0, 0, 1, 0]);
+  assert.deepEqual(env.skipped, { 'Pipe, a damaged shape': 1 });
+});
+
+test('an entity that cannot be drawn is counted, the drawing still read', () => {
+  const bad = { objectName: 'CIRCLE', objectType: 18, handle: 7, layer: { name: '0' }, color: acad.Color.byLayer, center: null, radius: 1 };
+  const good = { objectName: 'LINE', objectType: 19, handle: 8, layer: { name: '0' }, color: acad.Color.byLayer, startPoint: pt(0, 0, 0), endPoint: pt(1, 0, 0) };
+  const block = { name: 'B', entities: [bad, good] };
+  const insert = { objectName: 'INSERT', objectType: 7, handle: 9, layer: { name: '0' }, color: acad.Color.byLayer, block };
+  const w = walkDrawing({ layers: [], modelSpace: { entities: [bad, good, insert] } });
+  assert.deepEqual(w.items.map((i) => i.kind), ['Line', 'Block']);
+  assert.equal(w.skipped.Circle, 2);
+});
+
+test("a Civil 3D object's true colours, from the bytes acad-ts leaves them in", () => {
+  const { env } = civilEnv();
+  const colour = (...bytes) => ({ graphicsType: 22, data: Uint8Array.from(bytes) });
+  const seg = { graphicsType: G.POLYLINE, points: [pt(0, 0, 0), pt(1, 0, 0)] };
+  const items = customItems(object('AECC_PIPE', [colour(30, 20, 10, 0xc2), seg, colour(3, 0, 0, 0xc3), seg]), MODEL, env);
+  assert.deepEqual(items[0].parts.map((p) => p.rgb), [[10, 20, 30], [0, 255, 0]]);
+});
+
+test('a Civil 3D object in a block: its parts on a layer switched off are left out, as any entity there', () => {
+  const { env, index } = civilEnv();
+  const seg = (x) => ({ graphicsType: G.POLYLINE, points: [pt(x, 0, 0), pt(x, 1, 0)] });
+  const surface = object('AECC_TIN_SURFACE', [{ graphicsType: G.LAYER, value: index('OFF') }, seg(0), { graphicsType: G.LAYER, value: index('WALLS') }, seg(5)]);
+  const insert = { objectName: 'INSERT', objectType: 7, handle: 9, layer: { name: 'WALLS' }, color: acad.Color.byLayer, block: { name: 'B', entities: [{ ...surface, objectType: 0 }] } };
+  const w = walkDrawing({ layers: env.doc.layers, modelSpace: { entities: [insert] } });
+  assert.deepEqual(flat(w.items[0], 'seg'), [5, 0, 0, 5, 1, 0]);
 });
 
 test('a surface saved as contours: its contours, and a note', () => {

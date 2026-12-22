@@ -6,10 +6,13 @@
 // Coordinates: the drawing's world (x East, y North, z up) in metres, minus revitOffsetMetres,
 // turned to glTF's Y up as the Revit exporter does: glTF (x, y, z) = (X, Z, −Y). Each Element
 // has its own origin, so float32 positions keep their precision in survey coordinates.
-// A drawing with a geolocation, or more than 10 km from its origin, is in survey coordinates:
-// its root says so (sharedCoordinates, the identity), so it is placed by them.
+// The origin is in the middle of the work: the middle one of the Elements, each way, so a shape
+// left far away does not move it (the page draws in float32, and is exact near the origin).
+// A drawing with a geolocation, or that lies more than 10 km from its origin, has survey
+// coordinates: its root says how they come from its own (sharedCoordinates: the identity, but for
+// a geolocation of a local grid), so it is placed by them.
 // Pure: testable in Node (acad is the acad-ts module).
-import { readDrawing, walkDrawing, UNIT_METRES } from './read.js';
+import { readDrawing, walkDrawing, geolocationOf, UNIT_METRES } from './read.js';
 import { writeGlb, POINTS, LINES } from '../ifc/glbwrite.js';
 
 /** Units a drawing without units can be read in, to metres. */
@@ -23,46 +26,33 @@ const FAR_PLAN = 1e8, FAR_HEIGHT = 1e6;
 // light grey for faces; the viewer may change it with the theme (extras.foreground)
 const FG_LINE = [64, 64, 64], FG_FACE = [205, 205, 205];
 
-const iter = (c) => (c && typeof c[Symbol.iterator] === 'function' ? c : []);
-
-/** Whether the drawing has a geolocation (a GEODATA object on model space). */
-export function hasGeolocation(doc) {
-  try {
-    const d = doc.modelSpace?.xDictionary;
-    if (!d) return false;
-    const values = typeof d.values === 'function' ? d.values() : d;
-    for (const v of iter(values)) {
-      const o = Array.isArray(v) ? v[1] : v;
-      if (o?.objectName === 'GEODATA') return true;
-    }
-  } catch { /* no dictionary we can read */ }
-  return false;
-}
-
 /**
  * Converts a drawing. bytes: its file (Uint8Array). options: { name, unitless ('m' by default),
  * onProgress(text) }. Returns { glb: Uint8Array, stats }.
  */
 export function convertDrawing(acad, bytes, { name = 'Drawing', unitless = 'm', onProgress = () => {} } = {}) {
   onProgress('Reading the drawing');
-  const { doc, format } = readDrawing(acad, bytes);
+  const { doc, format, damaged } = readDrawing(acad, bytes);
   onProgress('Converting');
-  const walk = walkDrawing(doc, { unitlessMetres: UNITLESS[unitless] ?? 1 });
-  const scene = drawingScene(walk, { name, format, unitless, geolocated: hasGeolocation(doc) });
+  const unitlessMetres = UNITLESS[unitless] ?? 1;
+  const walk = walkDrawing(doc, { unitlessMetres });
+  const scene = drawingScene(walk, { name, format, unitless, damaged, geolocation: geolocationOf(doc, { unitlessMetres }) });
   onProgress('Writing the model');
   const { glb, stats } = writeGlb(scene);
   return { glb, stats: { ...stats, ...scene.stats } };
 }
 
-/** The scene writeGlb writes, from walkDrawing's result. */
-export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', geolocated = false }) {
+/** The scene writeGlb writes, from walkDrawing's result. damaged, geolocation: as read.js gives them. */
+export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', damaged = 0, geolocation = null }) {
   const insUnits = walk.units.insUnits;
   const scale = insUnits === 0 ? (UNITLESS[unitless] ?? 1) : (UNIT_METRES[insUnits] ?? 1);
   const skipped = { ...walk.skipped };
+  const count = (kind, n = 1) => { skipped[kind] = (skipped[kind] ?? 0) + n; };
+  if (damaged) count('Damaged, could not be read', damaged);
 
-  // the items in metres, those far outside dropped
+  // the items in metres, those far outside dropped; the middle of each
   const items = [];
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  const middles = [[], [], []];
   for (const it of walk.items) {
     let bad = false;
     const parts = it.parts.map((p) => {
@@ -80,9 +70,10 @@ export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', geolo
       return out;
     });
     if (bad) {
-      skipped['Far outside the model'] = (skipped['Far outside the model'] ?? 0) + 1;
+      count('Far outside the model');
       continue;
     }
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
     for (const p of parts) {
       for (const a of [p.tri, p.seg, p.pts]) {
         for (let i = 0; i < a.length; i += 3) {
@@ -90,14 +81,18 @@ export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', geolo
         }
       }
     }
+    for (let k = 0; k < 3; k++) middles[k].push((lo[k] + hi[k]) / 2);
     items.push({
       ...it, parts, length: (it.length ?? 0) * scale, elevation: it.elevation === undefined ? undefined : it.elevation * scale,
       volume: it.volume === undefined ? undefined : it.volume * scale ** 3,
     });
   }
   const empty = !items.length;
-  const centre = empty ? [0, 0, 0] : [0, 1, 2].map((k) => Math.round((lo[k] + hi[k]) / 2));
-  const survey = !empty && (geolocated || Math.hypot(centre[0], centre[1]) > SURVEY_DISTANCE);
+  const centre = middles.map((m) => (empty ? 0 : Math.round(m.sort((a, b) => a - b)[m.length >> 1])));
+  const shared = geolocation?.shared;
+  const survey = !empty && (!!shared || Math.hypot(centre[0], centre[1]) > SURVEY_DISTANCE);
+  const notes = [...walk.notes];
+  if (geolocation?.note && !survey) notes.push(geolocation.note);
 
   // materials, one per colour (the foreground one twice: for lines and for faces)
   const materials = [];
@@ -122,12 +117,14 @@ export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', geolo
     // the Element's origin: the lowest corner of its box, in glTF's frame
     const o = elementOrigin(it.parts, centre);
     const parts = [];
+    // (a triangle with no area, a line with no length: nothing left of it)
+    const add = (p, face, g) => { if (g.positions.length) parts.push({ geometry: geometries.push(g) - 1, material: material(p, face), matrix: at(o) }); };
     for (const p of it.parts) {
-      if (p.tri.length) parts.push({ geometry: geometries.push(meshGeometry(p.tri, centre, o)) - 1, material: material(p, true), matrix: at(o) });
-      if (p.seg.length) parts.push({ geometry: geometries.push(lineGeometry(p.seg, centre, o)) - 1, material: material(p, false), matrix: at(o) });
-      if (p.pts.length) parts.push({ geometry: geometries.push(pointGeometry(p.pts, centre, o)) - 1, material: material(p, false), matrix: at(o) });
+      add(p, true, meshGeometry(p.tri, centre, o));
+      add(p, false, lineGeometry(p.seg, centre, o));
+      add(p, false, pointGeometry(p.pts, centre, o));
     }
-    if (!parts.length) continue;
+    if (!parts.length) { count('Without length or area'); continue; }
     layerCount.set(it.layer, (layerCount.get(it.layer) ?? 0) + 1);
     elements.push({ name: it.name, category: it.layer, extras: extrasOf(it), parts });
   }
@@ -144,15 +141,16 @@ export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', geolo
   if (insUnits === 0) rootExtras.unitless = unitless;
   if (survey) {
     rootExtras.sharedCoordinates = {
-      location: 'Drawing coordinates', from: geolocated ? 'DWG geolocation' : 'DWG coordinates (far from the origin)',
-      origin: [0, 0, 0], basisX: [1, 0, 0], basisY: [0, 1, 0], basisZ: [0, 0, 1],
+      location: 'Drawing coordinates', from: shared ? 'DWG geolocation' : 'DWG coordinates (far from the origin)',
+      ...(shared ?? { origin: [0, 0, 0], basisX: [1, 0, 0], basisY: [0, 1, 0], basisZ: [0, 0, 1] }),
     };
   }
+  if (!elements.length) notes.push(damaged ? 'Nothing to show was found in it: the file is damaged.' : 'Nothing to show was found in its model space.');
   if (Object.keys(skipped).length) rootExtras.skipped = skipped;
-  if (walk.notes.length) rootExtras.notes = walk.notes;
+  if (notes.length) rootExtras.notes = notes;
   return {
     name, rootExtras, elements, geometries, materials, generator: 'PB Viewer drawing import', packed: true,
-    stats: { format, layers: layers.length, survey, units: walk.units.name, skipped, notes: walk.notes },
+    stats: { format, layers: layers.length, survey, units: walk.units.name, skipped, notes },
   };
 }
 
