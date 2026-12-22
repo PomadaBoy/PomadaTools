@@ -25,6 +25,7 @@ import { SHAVE } from './split.js';
 import { fileOfKey } from './keys.js';
 import { prismCells, prismWalls, faceEdges, pieceArea, pieceOverlap } from './sketch.js';
 import { bandOutline } from './stations.js';
+import { numberOf } from './colour.js';
 import { toSI } from './units.js';
 
 export const SHOW_MODES = ['parts', 'original', 'both'];
@@ -429,10 +430,10 @@ export class Zones {
 /** A Part's key: its Element's key and its Zone's id (nothing after the ~ for the rest, in no Zone). */
 export const partKey = (elementKey, zoneId) => `${elementKey}~${zoneId ?? ''}`;
 
-const VOLUME_UNITS = /^(m³|m3|cm³|mm³|dm³|l|L)$/;
-const AREA_UNITS = /^(m²|m2|cm²|mm²|dm²|ha)$/;
-const MASS_UNITS = /^(kg|t|g|tonnes?|kN)$/;
-const LENGTH_UNITS = /^(m|cm|mm|dm|km)$/;
+const VOLUME_UNITS = /^([cdm]?m[³3]|l|L|(ft|in|yd)[³3]|C[FY]|gal)$/;
+const AREA_UNITS = /^([cdmk]?m[²2]|ha|(ft|in|yd)[²2]|S[FY]|acres?)$/;
+const MASS_UNITS = /^(k?g|t|tonnes?|[kMd]?N|lbs?|lbf|kips?|tons?|tonf)$/;
+const LENGTH_UNITS = /^([cdmk]?m|ft|in|yd|LF|['"′″])$/;
 const ADDING_LENGTH = /length|perimeter|duljina|dužina|obim/i;
 
 /**
@@ -522,19 +523,27 @@ export const NO_ZONE = '(no zone)';
  * volume; by: 'area' for a shape that is not closed), and the numbers that add up (volume,
  * area, mass, lengths that add up) shared; everything else as the Element has it. volume: the
  * Part's own, used when the Element has no volume of its own. item: how a list of single
- * Parts names it, "843064 · Zone 1".
+ * Parts names it, "843064 · Zone 1". A number of its type (a weight of each) is shared as one of
+ * its own; so is one a file has as text only (exported before the exact numbers came).
  */
 export function partData(d, { zone, share, volume = null, by = 'volume' }) {
-  const params = { ...(d.params ?? {}) }, paramNumbers = { ...(d.paramNumbers ?? {}) }, shared = [];
-  for (const [name, v] of Object.entries(d.paramNumbers ?? {})) {
-    if (!finite(v) || !adds(name, d.params?.[name])) continue;
-    paramNumbers[name] = v * share;
-    params[name] = sharedText(d.params[name], v, v * share);
-    shared.push(name);
-  }
+  const shared = [];
+  const share1 = (texts, exact) => {
+    const params = { ...(texts ?? {}) }, numbers = { ...(exact ?? {}) };
+    for (const [name, text] of Object.entries(params)) {
+      if (!adds(name, text)) continue;
+      const v = finite(numbers[name]) ? numbers[name] : numberOf(String(text));
+      if (!finite(v)) continue;
+      numbers[name] = v * share;
+      params[name] = sharedText(text, v, v * share);
+      shared.push(name);
+    }
+    return [params, numbers];
+  };
+  const [params, paramNumbers] = share1(d.params, d.paramNumbers), [typeParams, typeParamNumbers] = share1(d.typeParams, d.typeParamNumbers);
   const own = finite(d.volume_m3) && d.volume_m3 > 0 ? d.volume_m3 * share : volume;
   return {
-    ...d, params, paramNumbers, zone, share, shared, item: `${d.id} · ${zone || NO_ZONE}`,
+    ...d, params, paramNumbers, ...(d.typeParams ? { typeParams, typeParamNumbers } : {}), zone, share, shared, item: `${d.id} · ${zone || NO_ZONE}`,
     volume_m3: own, volumeSource: by === 'area' ? 'shared by area' : 'shared',
   };
 }

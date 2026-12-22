@@ -5,6 +5,7 @@
 import { fieldValue, NONE, dateKey } from './filter.js';
 import { compareDates } from './dates.js';
 import { valueKey, numberOf } from './colour.js';
+import { isUnit } from './units.js';
 
 export const COUNT = 'Count';
 export const ELEMENT_ID = 'Element ID';
@@ -20,8 +21,12 @@ export const AGGREGATES = [
 ];
 /** A text column whose elements have different values. */
 export const VARIES = Object.freeze({ varies: true });
-/** Identifiers, never added up even when they look like numbers. */
-const TEXT_FIELDS = new Set([ELEMENT_ID, 'Unique ID', 'Mark', 'Type Mark', 'Type Id']);
+/** Identifiers and names, never added up even when they look like numbers (a type called 200). */
+const TEXT_FIELDS = new Set([ELEMENT_ID, UNIQUE_ID, 'Mark', 'Type Mark', 'Type Id', 'Category', 'Family', 'Type', 'Level', 'Material', 'File', 'Link', 'Zone']);
+/** How a header says that its column isn't added up. */
+const NOT_SUM = { avg: ', average', min: ', min', max: ', max' };
+/** The unit a name says itself: "m³" for "Volume (m³)"; '' for "Area (gross)". */
+const unitIn = (name) => { const u = /\(([^()]*)\)\s*$/.exec(name)?.[1] ?? ''; return isUnit(u) ? u : ''; };
 
 const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
@@ -57,7 +62,7 @@ export function exactNumber(d, name) {
   if (TEXT_FIELDS.has(name)) return NaN;
   if (own(d.params, name)) return pick(d.paramNumbers, name, d.params[name]);
   if (own(d.typeParams, name)) return pick(d.typeParamNumbers, name, d.typeParams[name]);
-  if (name === 'Volume (m³)') return typeof d.volume_m3 === 'number' ? d.volume_m3 : NaN;
+  if (name === VOLUME) return typeof d.volume_m3 === 'number' ? d.volume_m3 : NaN;
   const v = fieldValue(d, name);
   return Array.isArray(v) ? NaN : numberOf(valueKey(v));
 }
@@ -69,15 +74,16 @@ function pick(numbers, name, text) {
 /**
  * What a column holds over these elements: numbers with one unit (added up), or text.
  * places: decimals to show, as the display text has them; 2 when the text is rounded to
- * whole numbers but the exact values are not ("86 m²" is 86.37).
+ * whole numbers but the exact values are not ("86 m²" is 86.37). text: its values are no numbers
+ * whatever they look like (a date, "12.2026").
  */
-export function describeColumn(ds, name) {
+export function describeColumn(ds, name, text = false) {
   let numbers = 0, texts = 0, decimals = 0, fractional = false;
   const units = new Set();
   for (const d of ds) {
     const key = valueKey(fieldValue(d, name));
     if (key === NONE) continue;
-    const n = exactNumber(d, name);
+    const n = text ? NaN : exactNumber(d, name);
     if (!Number.isFinite(n)) { texts++; continue; }
     numbers++;
     units.add(unitOf(key));
@@ -213,14 +219,16 @@ export function qtoSpec(raw) {
  *         sort.by: a head key ('k0', 'count', 'c2' ...: c and the index in spec.columns), dir 1 or -1
  *   opts  { resolve(name) -> the name as written in the model, convert(unit) -> { scale, unit, places }
  *         or null: a column of numbers in `unit` ("mm", "m²") added up in another (Settings >
- *         Units, units.js; scale: how many of it in one of `unit`) }
+ *         Units, units.js; scale: how many of it in one of `unit`), isDate(name): an own
+ *         parameter of dates, which are never added up }
  * Returns {
- *   head: [{ key, kind: 'key'|'count'|'value', name, label, numeric, unit, places, agg, formula, error }],
+ *   head: [{ key, kind: 'key'|'count'|'value', name, label, numeric, unit, places, agg, formula, error,
+ *            without: how many of ds have no number for a column of numbers: they are not in its total }],
  *   rows: [{ kind: 'group'|'item'|'subtotal'|'total', keys: [text], cells: [number|string|VARIES|null], members: [index into ds] }],
  * }  cells line up with head; keys with the 'key' columns (first in head).
  */
 export function buildQto(ds, spec, opts = {}) {
-  const resolve = opts.resolve ?? ((n) => n);
+  const resolve = opts.resolve ?? ((n) => n), isDate = opts.isDate ?? (() => false);
   const groupBy = (spec.groupBy ?? []).map(resolve);
   const keyNames = spec.itemize ? [...groupBy, ELEMENT_ID] : groupBy;
   // Count first when the spec has no place for it (saved before it could move), unless taken away
@@ -236,21 +244,22 @@ export function buildQto(ds, spec, opts = {}) {
     if (c.formula != null) {
       try {
         const f = compileFormula(c.formula);
+        for (const n of f.refs.map(resolve)) if (describeColumn(ds, n, isDate(n)).mixedUnits) throw new Error(`${n} is in different units, so nothing is worked out with it`);
         col.info = { numeric: true, unit: '', places: 2 };
-        col.value = (d) => f.evaluate((n) => exactNumber(d, resolve(n)));
+        col.value = (d) => f.evaluate((n) => (isDate(resolve(n)) ? NaN : exactNumber(d, resolve(n))));
       } catch (err) {
         col.info = { numeric: false, unit: '', places: 0 };
         col.error = err.message;
         col.value = () => NaN;
       }
     } else {
-      col.info = describeColumn(ds, col.name);
+      col.info = describeColumn(ds, col.name, isDate(col.name));
       col.value = col.info.numeric ? (d) => exactNumber(d, col.name) : (d) => valueKey(fieldValue(d, col.name));
       // the volume field is m³ (its numbers carry no unit); a parameter's unit is its text's
       const to = col.info.numeric && opts.convert?.(col.name === VOLUME ? 'm³' : col.info.unit);
       if (to) {
         col.info = { ...col.info, unit: to.unit, places: to.places };
-        col.label = /\([^()]*\)\s*$/.test(col.name) ? col.name.replace(/\([^()]*\)\s*$/, `(${to.unit})`) : `${col.name} (${to.unit})`;
+        col.label = unitIn(col.name) ? col.name.replace(/\([^()]*\)\s*$/, `(${to.unit})`) : `${col.name} (${to.unit})`;
         col.value = (d) => exactNumber(d, col.name) * to.scale;
       }
     }
@@ -258,18 +267,19 @@ export function buildQto(ds, spec, opts = {}) {
   }).filter(Boolean);
   if (firstCount) columns.unshift({ count: true });
 
+  // each element's values once
+  const values = ds.map((d) => columns.map((c) => (c.count ? null : c.value(d))));
+  const without = (ci) => values.reduce((n, v) => n + !Number.isFinite(v[ci]), 0);
   const countHead = { key: 'count', kind: 'count', name: COUNT, label: COUNT, numeric: true, places: 0 };
   const head = [
     ...keyNames.map((n, i) => ({ key: `k${i}`, kind: 'key', name: n, label: n })),
-    ...columns.map((c) => (c.count ? countHead : {
+    ...columns.map((c, ci) => (c.count ? countHead : {
       key: `c${c.i}`, kind: 'value', name: c.name, numeric: c.info.numeric, unit: c.info.unit, places: c.info.places,
       agg: c.info.numeric ? c.agg : null, formula: c.formula ?? null, error: c.error ?? null, mixedUnits: !!c.info.mixedUnits,
-      label: c.label ?? (c.info.unit && !/\(.*\)\s*$/.test(c.name) ? `${c.name} (${c.info.unit})` : c.name),
+      label: (c.label ?? (c.info.unit && !unitIn(c.name) ? `${c.name} (${c.info.unit})` : c.name)) + ((c.info.numeric && NOT_SUM[c.agg]) || ''),
+      ...(c.info.numeric ? { without: without(ci) } : {}),
     })),
   ];
-
-  // each element's values once
-  const values = ds.map((d) => columns.map((c) => (c.count ? null : c.value(d))));
   const cellsOf = (members) => [
     ...columns.map((c, ci) => {
       if (c.count) return members.length;
@@ -285,12 +295,12 @@ export function buildQto(ds, spec, opts = {}) {
     }),
   ];
 
-  // leaves: one per distinct combination of the key values
+  // leaves: one per distinct combination of the key values, or one per element: two of the same ID (in two files, a link placed twice) are two
   const leaves = new Map();
   ds.forEach((d, i) => {
     // one row per element; a Part has a row of its own ("843064 · Zone 1", zones.js partData)
     const keys = keyNames.map((n, k) => (spec.itemize && k === keyNames.length - 1 ? String(d.item ?? d.id) : valueKey(fieldValue(d, n))));
-    const k = JSON.stringify(keys);
+    const k = spec.itemize ? i : JSON.stringify(keys);
     let g = leaves.get(k);
     if (!g) leaves.set(k, (g = { keys, members: [] }));
     g.members.push(i);
@@ -448,7 +458,8 @@ export const decimalSeparator = (locale) => (1.5).toLocaleString(locale).replace
 
 /**
  * CSV that Excel opens right in the reader's region: ";" between fields where the decimal
- * separator is a comma, else ","; numbers without digit grouping; UTF-8 with a BOM.
+ * separator is a comma, else ","; numbers without digit grouping, with the column's decimals, or
+ * more where those would change them (0.0042 is not 0.00), to six; UTF-8 with a BOM.
  */
 export function toCsv(table, locale) {
   table = forFile(table);
@@ -457,7 +468,11 @@ export function toCsv(table, locale) {
   const quote = (s) => (/[",;\n\r]/.test(s) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
   const field = (v, h) => {
     if (v == null || v === VARIES) return '';
-    if (typeof v === 'number') return v.toFixed(h.kind === 'count' ? 0 : h.places ?? 2).replace('.', decimal);
+    if (typeof v === 'number') {
+      let k = h.kind === 'count' ? 0 : h.places ?? 2;
+      while (k < 6 && Math.abs(Number(v.toFixed(k)) - v) > 1e-9 * Math.abs(v)) k++;
+      return v.toFixed(k).replace('.', decimal);
+    }
     return quote(String(v));
   };
   const lines = [table.head.map((h) => quote(h.label)).join(sep)];

@@ -19,8 +19,9 @@ export const NOT_A_NUMBER = 'Not a number';
 const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 const LEADING_NUMBER = /^\s*[-+−]?(?:\d[\d.,]*|[.,]\d+)/;
 // A number as Revit writes one: "8.53 m³", "1,5", "1 234,5", "-3", "25.0280". Codes such as
-// "5.1.3" and sizes such as "25 x 40" are text: after the number comes no digit.
-const NUMBER_VALUE = /^\s*[-+−]?(?:\d{1,3}(?:[,. ' ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[.,]\d+)(?:\s*[^\d\s.,][^\d]*)?\s*$/;
+// "5.1.3" and sizes such as "25 x 40" are text: after the number comes no digit
+// but a unit's own ("12 m3", "2400 kg/m3").
+const NUMBER_VALUE = /^\s*[-+−]?(?:\d{1,3}(?:[,. ' ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[.,]\d+)(?:\s*(?:[a-zA-Z€$]+\/)?(?:[kcdm]?m|ft|in|yd)[23](?:\/[a-zA-Z]+)?|\s*[^\d\s.,][^\d]*)?\s*$/;
 
 /** The number in a value written as a number (with or without a unit); NaN for anything else. */
 export function numberOf(key) {

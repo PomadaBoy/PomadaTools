@@ -68,7 +68,7 @@ namespace RevitThreeExport
                 { "level", LevelName(doc, e) },
                 { "mark", Bip(doc, e, BuiltInParameter.ALL_MODEL_MARK) },
                 { "comments", Bip(doc, e, BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS) },
-                { "volume_m3", Math.Round(Volume(rec) * Ft3, 4) },
+                { "volume_m3", Math.Round(Volume(rec) * Ft3, 9) },
                 {
                     "materials", rec.ByMaterial.Keys
                         .Select(i => i >= 0 && i < materials.Count ? materials[i] : new GlbMaterial())

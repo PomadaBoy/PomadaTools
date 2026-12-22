@@ -4023,19 +4023,33 @@ const QTO_ACTS =
 
 // remembered per model in this browser (columns, grouping, height)
 const qtoStore = () => `rte-qto:${frames.info.document ?? ''}`;
-function saveQto() {
-  try { localStorage.setItem(qtoStore(), JSON.stringify({ spec: qto.spec, scope: qto.scope, height: qto.height })); } catch { /* not remembered */ }
+let qtoAsMade = null;      // the spec nobody has changed yet: its columns go by the files there are
+/** table: what it groups by and shows was changed, not only its height or whom it counts. */
+function saveQto(table = true) {
+  if (table) qtoAsMade = null;
+  try { localStorage.setItem(qtoStore(), JSON.stringify({ spec: qtoAsMade === qto.spec ? null : qto.spec, scope: qto.scope, height: qto.height })); } catch { /* not remembered */ }
 }
 function loadQto() {
   try {
     const s = JSON.parse(localStorage.getItem(qtoStore()) ?? 'null');
-    const spec = qtoSpec(s?.spec);   // saved before Count could move: Count first
-    if (!spec) return false;
-    qto.spec = spec;
+    if (!s) return false;
     qto.scope = s.scope === 'all' ? 'all' : 'visible';
     qto.height = Number(s.height) || null;
+    const spec = qtoSpec(s.spec);   // saved before Count could move: Count first
+    if (!spec) return false;
+    qto.spec = spec;
     return true;
   } catch { return false; }
+}
+
+/**
+ * The columns to start with: Count, and the file's Volume and Area. Where a volume isn't in the
+ * parameter Volume (an IFC beside a Revit export), the volume every element may have, so the total has them all.
+ */
+function startColumns() {
+  const known = (n) => canonicalName.has(n.toLocaleLowerCase()), volume = resolveName('Volume');
+  const everywhere = known('Volume') && !elements.some((e) => e.d.volume_m3 > 0 && fieldValue(e.d, volume) == null);
+  return [countColumn(), { name: everywhere ? volume : 'Volume (m³)', agg: 'sum' }, ...(known('Area') ? [{ name: resolveName('Area'), agg: 'sum' }] : [])];
 }
 
 /** What Quantities count, of what is there: the elements, the Areas, or both (spec.of; the choice shows only with Areas). */
@@ -4054,7 +4068,8 @@ function renderQto() {
   if (qtoEl.hidden) return;
   const counted = qtoCounted(), word = countedWord(qtoOf());
   qto.items = counted.filter(inQto);
-  const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName, convert: U.columnIn });
+  if (qtoAsMade === qto.spec) qto.spec.columns = startColumns();
+  const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName, convert: U.columnIn, isDate: (n) => ownParams.def(n)?.kind === 'date' });
   qto.table = t;
   const n = qto.items.length;
   $('#q-count').textContent = n === counted.length ? `${n} ${word}` : `${n} of ${counted.length} ${word}`;
@@ -4100,7 +4115,8 @@ function renderQtoChips(t) {
       ? `<button type="button" class="link" data-edit="${i}" title="${esc(`${c.name} = ${c.formula}`)} (click to change)">${esc(c.name)} =</button>`
       : `<span>${esc(resolveName(c.name))}</span>`;
     const note = h?.error ? `<span class="q-warn" title="${esc(h.error)}">formula error</span>`
-      : h?.mixedUnits ? '<span class="q-warn" title="The values have different units, so they are not added up">mixed units</span>' : '';
+      : h?.mixedUnits ? '<span class="q-warn" title="The values have different units, so they are not added up">mixed units</span>'
+        : h?.without ? `<span class="q-without" title="${esc(`${h.without.toLocaleString()} of ${qto.items.length.toLocaleString()} have no ${h.name}: they are not in its total`)}">${h.without.toLocaleString()} without</span>` : '';
     const agg = h?.numeric
       ? `<select data-c="${i}" aria-label="${esc(c.name)}: total as">${AGGREGATES.map((a) =>
         `<option value="${a.id}"${a.id === (c.agg ?? 'sum') ? ' selected' : ''}>${a.label}</option>`).join('')}</select>`
@@ -4182,15 +4198,16 @@ function setQtoHeight(h) {
 /** Lines above the table in the Excel file: what was counted, from which model. */
 function qtoMeta() {
   const n = qto.items.length, of = qtoCounted().length, what = countedWord(qtoOf());
-  const which = qto.scope === 'all' ? `All ${n} ${what} in the file`
-    : n === of ? `All ${n} ${what}` : `${n} of ${of}: the ${what} shown in the viewer (filter, hide and isolate applied)`;
+  const which = qto.scope === 'all' || n === of ? `All ${n} ${what}` : `${n} of ${of}: the ${what} shown in the viewer (not those left out, hidden or ghosts)`;
   const meta = [
-    ['Model', frames.info.document ?? ''], ['Revit view', frames.info.view ?? ''], ['Exported from Revit', frames.info.exportedAt ?? ''],
+    [models.length > 1 ? 'Models' : 'Model', models.length > 1 ? models.map((r) => r.name).join(', ') : frames.info.document ?? ''], ['Revit view', frames.info.view ?? ''], ['Exported from Revit', frames.info.exportedAt ?? ''],
     ['Table made', new Date().toLocaleString()], ['Elements', which],
     ['Grouped by', qto.spec.groupBy.map(resolveName).join(', ') || '(not grouped)'],
   ];
   const formulas = qto.spec.columns.filter((c) => c.formula != null);
   if (formulas.length) meta.push(['Formulas', formulas.map((c) => `${c.name} = ${c.formula}`).join('; ')]);
+  const without = qto.table.head.filter((h) => h.without);
+  if (without.length) meta.push(['Not in a total', without.map((h) => `${h.name}: ${h.without} of ${n} have none`).join('; ')]);
   return meta;
 }
 
@@ -4337,9 +4354,8 @@ function setupQto() {
     });
   }
   if (!loadQto()) {
-    const known = (n) => canonicalName.has(n.toLocaleLowerCase());
-    const cols = ['Volume', 'Area'].filter(known).map((name) => ({ name: resolveName(name), agg: 'sum' }));
-    qto.spec.columns = [countColumn(), ...(cols.length ? cols : [{ name: 'Volume (m³)', agg: 'sum' }])];
+    qto.spec.columns = startColumns();
+    qtoAsMade = qto.spec;
   }
   if (qto.height) qtoEl.style.height = `${qto.height}px`;
   trackHeight(qtoEl, '--qto-h');
@@ -4485,7 +4501,7 @@ function setupQto() {
       grip.removeEventListener('pointermove', move);
       grip.removeEventListener('pointerup', up);
       grip.removeEventListener('pointercancel', up);
-      saveQto();
+      saveQto(false);
     };
     grip.addEventListener('pointermove', move);
     grip.addEventListener('pointerup', up);
@@ -4495,7 +4511,7 @@ function setupQto() {
     if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
     ev.preventDefault();
     setQtoHeight(qtoEl.offsetHeight + (ev.key === 'ArrowUp' ? 40 : -40));
-    saveQto();
+    saveQto(false);
   });
   $('#q-close').addEventListener('click', () => togglePanel($('#tb-qto'), qtoEl, false));
 }

@@ -301,3 +301,44 @@ test('Count is a column: it moves among the columns, is taken away and comes bac
   assert.equal(qtoSpec({ groupBy: 'Category', columns: [] }), null);
   assert.equal(qtoSpec(null), null);
 });
+
+test('what must not be added up, or not silently: mixed units in a formula, dates, names that look like numbers; how many have no value', () => {
+  const mm = { id: 1, category: 'Beams', type: '200', params: { Length: '3500 mm' }, paramNumbers: { Length: 3500 }, own: { 'Pour month': '12.2026' } };
+  const m = { id: 2, category: 'Beams', type: '300', params: { Length: '4 m' }, paramNumbers: { Length: 4 }, own: { 'Pour month': '01.2027' } };
+  const none = { id: 3, category: 'Beams', type: '200', params: {} };
+  const spec = { groupBy: ['Category'], count: false, columns: [{ name: 'Length' }, { name: 'Cost', formula: '[Length] * 10' }, { name: 'Pour month' }, { name: 'Type' }] };
+  const t = buildQto([mm, m], spec, { isDate: (n) => n === 'Pour month' });
+  assert.deepEqual([t.head[1].mixedUnits, t.head[2].error], [true, 'Length is in different units, so nothing is worked out with it']);
+  assert.deepEqual(t.rows.at(-1).cells.slice(1), [VARIES, null, VARIES, VARIES]);
+  assert.deepEqual(buildQto([mm], spec, { isDate: (n) => n === 'Pour month' }).rows.at(-1).cells.slice(1), [3500, 35000, '12.2026', '200']);
+  // a date is no number in a formula either
+  assert.equal(buildQto([mm], { groupBy: [], count: false, columns: [{ name: 'x', formula: '[Pour month] * 1' }] }, { isDate: () => true }).rows[0].cells[0], null);
+  const w = buildQto([mm, none], spec).head;
+  assert.deepEqual([w[1].without, w[2].without, w[4].without], [1, 1, undefined]);
+});
+
+test('a number with a unit of its own digit is one: m3, m2, kg/m3; sizes and codes are text still', () => {
+  const of = (text) => exactNumber({ own: { a: text } }, 'a');
+  assert.deepEqual(['12.5 m3', '7,5 m2', '2400 kg/m3', '3 m3/h', '12 ft3', '1 250 m3'].map(of), [12.5, 7.5, 2400, 3, 12, 1250]);
+  for (const text of ['25 x 40', '300x600', '5.1.3', '12A3', '2 m2x3', '40 M12', '12 m25']) assert.ok(Number.isNaN(of(text)), text);
+  const t = buildQto([{ own: { Pour: '12.5 m3' } }, { own: { Pour: '7.5 m3' } }], { groupBy: [], columns: [{ name: 'Pour' }, { name: 'Cost', formula: '[Pour] * 100' }] });
+  assert.deepEqual([t.head.map((h) => h.label), t.rows[0].cells], [['Count', 'Pour (m3)', 'Cost'], [2, 20, 2000]]);
+});
+
+test('headers: a word in brackets is no unit; a column that is no sum says so', () => {
+  const d = { params: { 'Area (gross)': '20 m²', 'Area (net)': '15 m²', 'Length (m)': '3 m' }, paramNumbers: { 'Area (gross)': 20, 'Area (net)': 15, 'Length (m)': 3 } };
+  const spec = { groupBy: [], columns: [{ name: 'Area (gross)' }, { name: 'Area (net)', agg: 'avg' }, { name: 'Length (m)', agg: 'max' }, { name: 'Volume (m³)', agg: 'min' }] };
+  const labels = (opts) => buildQto([{ ...d, volume_m3: 2 }], spec, opts).head.slice(1).map((h) => h.label);
+  assert.deepEqual(labels(), ['Area (gross) (m²)', 'Area (net) (m²), average', 'Length (m), max', 'Volume (m³), min']);
+  const convert = (u) => ({ 'm²': { scale: 1e4, unit: 'cm²', places: 0 }, m: { scale: 100, unit: 'cm', places: 0 } })[u] ?? null;
+  assert.deepEqual(labels({ convert }), ['Area (gross) (cm²)', 'Area (net) (cm²), average', 'Length (cm), max', 'Volume (m³), min']);
+  assert.match(toCsv(buildQto([d], spec), 'en'), /Area \(net\) \(m²\), average/);
+});
+
+test('one row per element: two of the same ID, in two files, are two; CSV rounds no small number away', () => {
+  const a = { id: 123, uniqueId: 'x1', category: 'IfcWall', volume_m3: 0.0042 }, b = { id: 123, uniqueId: 'x2', category: 'IfcWall', volume_m3: 3 };
+  const t = buildQto([a, b], { groupBy: ['Category'], columns: [{ name: 'Volume (m³)' }], itemize: true });
+  assert.deepEqual(t.rows.filter((r) => r.kind === 'item').map((r) => [r.uid, r.cells.at(-1)]).sort(), [['x1', 0.0042], ['x2', 3]]);
+  const lines = toCsv(t, 'en').split('\r\n');
+  assert.ok(lines.some((l) => l.endsWith(',0.0042')) && !lines.some((l) => l.endsWith(',0.00')), lines.join('\n'));
+});

@@ -45,7 +45,7 @@ export function roomsGlb({ elements = ROOMS, name = 'Rooms', changed = {} } = {}
     geometries: list.map((e) => e.solid), materials: [{ name: 'Concrete', rgb: [190, 190, 185], alpha: 1 }],
     elements: list.map((e, i) => ({
       name: e.name, category: e.category, parts: [{ geometry: i, material: 0, matrix: null }],
-      extras: { id: e.id ?? 100 + ROOMS.findIndex((x) => x.name === e.name), uniqueId: `rooms-${e.name}`, category: e.category, type: e.type ?? e.name, level: 'L1', materials: ['Concrete'], params: {}, paramNumbers: {} },
+      extras: { id: e.id ?? 100 + ROOMS.findIndex((x) => x.name === e.name), uniqueId: `rooms-${e.name}`, category: e.category, type: e.type ?? e.name, level: 'L1', materials: ['Concrete'], params: e.params ?? {}, paramNumbers: e.numbers ?? {}, ...e.more },
     })),
   });
   return glb;

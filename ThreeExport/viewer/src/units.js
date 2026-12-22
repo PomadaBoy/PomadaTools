@@ -174,6 +174,10 @@ export function columnIn(unit) {
   return { scale: r.si * inUnit(r.kind, 1), unit: units[r.kind].unit, places: units[r.kind].decimals };
 }
 
+const UNIT = /^(?:(?:[kcdmµ]?m|ft|in|yd)[²³23]?|k?g|t|tonnes?|lbs?|kips?|[kMGd]?N|[kMG]?Pa|bar|[lL]|gal|ha|CF|CY|SF|SY|LF|h|min|s|°|°C|k?W|%|‰|€|\$|EUR|USD|RSD|din|pcs|kom)$/;
+/** Whether a text is a unit, or units multiplied or divided: "m³", "kg/m³", "kN·m"; "gross" and "planned" are none. */
+export const isUnit = (text) => String(text ?? '').split(/[/·*]/).every((u) => UNIT.test(u.trim()));
+
 /** A number written in `unit` ("m²", "kg", "mm"), in SI: { kind, si }; null when the unit is none of those. */
 export function toSI(value, unit) {
   for (const kind of KINDS) {

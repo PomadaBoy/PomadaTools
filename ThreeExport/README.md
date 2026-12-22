@@ -70,12 +70,18 @@ the filter: an element shows when the filter shows it and it is not hidden by ha
 rounded: Area "86 m²" may be 86.37), so totals match Revit's schedules; files exported before
 this change add up the text. A column of numbers shows the unit and the decimals of the
 text, and at least two decimals when the text is rounded to whole numbers; values with
-different units in one column are not added up. Text columns show the value when a group
+different units in one column are not added up, nor worked out in a formula. Elements with no
+value are not in a column's total: its chip says how many ("5 without"), and so does Excel. The
+first Volume column is the file's own Volume, or, where some elements have no such parameter (an
+IFC beside a Revit export), **Volume (m³)**, which every element has. A column that isn't a sum
+says so in its header ("Volume (m³), average"); dates, categories, types and levels are never
+added up. Text columns show the value when a group
 has one, else *varies*. Formula columns use `[Parameter]` names (any case), numbers,
 `+ - * /` and brackets; an element without one of the values is left out of that total.
-The Excel file has the model, view, date and which elements were counted above the table,
+The Excel file has the models, view, date and which elements were counted above the table,
 and keeps numbers as numbers; the CSV uses `;` and decimal commas where the computer's
-region writes decimals with a comma, so Excel opens it in columns. The columns and grouping
+region writes decimals with a comma, so Excel opens it in columns, and more decimals where
+the table's would round a small number away. The columns and grouping
 are remembered for each model in that browser.
 
 ### Speed
