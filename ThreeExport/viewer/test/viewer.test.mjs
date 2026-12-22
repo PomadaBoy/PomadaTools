@@ -968,7 +968,7 @@ test('Cut: Add cut on the clicked face, move it, Flip and Remove; clicks skip wh
   await page.locator('#cut-list input[type="range"]').fill(String(through));
   c = await cutState(page);
   assert.ok(Math.abs(c.planes[0].offset - through) < 1e-6);
-  assert.match(await page.textContent('#cut-list output'), /^\+\d+\.\d{3} m$/);
+  assert.match(await page.textContent('#cut-list output'), /^−\d+\.\d{3} m$/, 'into the element');
   await page.evaluate(() => document.activeElement.blur());
   await page.keyboard.press('Escape');
   await page.mouse.click(...mid);

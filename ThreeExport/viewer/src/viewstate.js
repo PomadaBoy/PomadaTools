@@ -110,8 +110,29 @@ export function measureOut(item) {
       label: b.label, colour: b.colour, d: b.d, from: k(b.from), to: k(b.to), at: b.at ? [k(b.at[0]), k(b.at[1]), b.at[2]] : null,
     }));
     out.info = item.info;
+    if (item.stale) out.stale = true;
   }
   return out;
+}
+
+/**
+ * Saved measurements after a File moved: its points go with it (change: a Matrix4 in the scene's
+ * frame), and every laser is to be taken again (stale): what is in its way may have moved. True
+ * when there was one to change.
+ */
+export function moveMeasures(list, { key, change }) {
+  let any = false;
+  const p = new THREE.Vector3();
+  for (const m of Array.isArray(list) ? list : []) {
+    m.anchors?.forEach((a, i) => {
+      if (fileOfKey(a.k) !== key) return;
+      a.p = p.fromArray(a.p).applyMatrix4(change).toArray();
+      if (i === 0 && m.info?.n) m.info = { ...m.info, n: p.fromArray(m.info.n).transformDirection(change).toArray() };
+      any = true;
+    });
+    if (m.kind === 'laser') any = m.stale = true;
+  }
+  return any;
 }
 
 /** Adds saved measurement m to `measure` (measure.js); its Elements found by key in byKey (none: a free point). */
@@ -126,7 +147,8 @@ export function measureIn(m, measure, byKey) {
       label: b.label, colour: b.colour, d: b.d, from: a[b.from], to: a[b.to],
       at: b.at && a[b.at[0]] && a[b.at[1]] ? [a[b.at[0]], a[b.at[1]], b.at[2]] : undefined,
     }));
-    measure.addLaser(a[0], beams, m.info ?? null);
+    const item = measure.addLaser(a[0], beams, m.info ?? null);
+    if (m.stale && item) item.stale = true;
   }
 }
 

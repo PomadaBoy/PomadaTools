@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { ViewState, viewFeatures } from '../src/viewstate.js';
+import { moveMeasures, ViewState, viewFeatures } from '../src/viewstate.js';
 import { Look } from '../src/look.js';
 import { Cuts } from '../src/cuts.js';
 import { FACETS, emptyFilter } from '../src/filter.js';
@@ -141,6 +141,24 @@ test('every feature\'s state goes into a View and comes back the same, drawn onc
   const d = scene();
   d.view.apply(withLaser);
   assert.deepEqual(d.view.capture().measures, withLaser.measures);
+});
+
+test('saved measurements after a File moved: its points go with it, turned too; lasers are to be taken again', () => {
+  const list = () => [
+    { kind: 'distance', anchors: [{ k: 'm1/a', p: [1, 0, 0] }, { k: 'm2/b', p: [2, 0, 0] }] },
+    { kind: 'laser', anchors: [{ k: 'm2/b', p: [2, 0, 0] }, { k: 'm1/a', p: [1, 0, 0] }], beams: [], info: { n: [1, 0, 0], clear: 1 } },
+    { kind: 'point', anchors: [{ k: null, p: [5, 5, 5] }] },
+  ];
+  const near = (a, b) => assert.ok(a.every((v, i) => Math.abs(v - b[i]) < 1e-12), `${a} is not ${b}`);
+  const l = list(), quarter = new THREE.Matrix4().makeRotationY(Math.PI / 2).setPosition(0, 3, 0);
+  assert.equal(moveMeasures(l, { key: 'm2', change: quarter }), true);
+  near(l[0].anchors[0].p, [1, 0, 0]);
+  near(l[0].anchors[1].p, [0, 3, -2]);
+  near(l[1].info.n, [0, 0, -1]);
+  assert.deepEqual([l[1].stale, l[1].info.clear, l[2].anchors[0].p], [true, 1, [5, 5, 5]]);
+  const other = [list()[0]];
+  assert.equal(moveMeasures(other, { key: 'm3', change: quarter }), false);
+  assert.deepEqual([other, moveMeasures(undefined, { key: 'm1', change: quarter })], [[list()[0]], false]);
 });
 
 test('the selection is cleared first and comes back after the scene is drawn and the camera has flown; not when it is hidden', () => {

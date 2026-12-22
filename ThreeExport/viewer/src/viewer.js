@@ -49,7 +49,7 @@ import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
 import { Axes } from './axes.js';
 import { Look } from './look.js';
 import { elementKeys, fileOfKey, newKey } from './keys.js';
-import { ViewState, viewFeatures, measureOut, measureIn } from './viewstate.js';
+import { ViewState, viewFeatures, measureOut, measureIn, moveMeasures } from './viewstate.js';
 import { ClickModes } from './clickmode.js';
 import { Selection, clickHow } from './selection.js';
 
@@ -3199,6 +3199,7 @@ function fittedBox(list) {
 const degrees = (a) => Math.round(THREE.MathUtils.radToDeg(a) * 100) / 100;
 
 let cutsKey = '', cutsBefore = 0;
+let cutTyped = null;   // the slider or the turn field being changed by hand now: it is not written over
 function renderCuts() {
   invalidate(2);
   const size = $('#z-new-size');   // + Box's form
@@ -3231,12 +3232,13 @@ function renderCuts() {
   for (const item of cuts.items) {
     const li = list.querySelector(`li[data-id="${item.id}"]`);
     const input = li.querySelector('input');
-    if (document.activeElement !== input) input.value = String(item.offset);
-    li.querySelector('output').textContent = `${item.offset >= 0 ? '+' : '−'}${U.len(Math.abs(item.offset))}`;
+    if (cutTyped !== input) input.value = String(item.offset);
+    // out + and in −, as by the pointer when its arrow is dragged
+    li.querySelector('output').textContent = `${item.offset <= 0 ? '+' : '−'}${U.len(Math.abs(item.offset))}`;
   }
   if (cuts.box) {
     const turn = list.querySelector('li[data-id="box"] input');
-    if (document.activeElement !== turn) turn.value = String(degrees(cuts.box.angle));
+    if (cutTyped !== turn) turn.value = String(degrees(cuts.box.angle));
   }
   $('#cut-count').textContent = n ? `${n}` : '';
 }
@@ -3247,8 +3249,10 @@ function setupCuts() {
   list.addEventListener('input', (ev) => {
     const li = ev.target.closest('li');
     const item = li && itemOf(li);
+    cutTyped = ev.target;
     if (item?.kind === 'plane') cuts.setOffset(item, Number(ev.target.value));
     else if (item?.kind === 'box' && ev.target.value.trim() !== '') cuts.setBoxAngle(THREE.MathUtils.degToRad(Number(ev.target.value)));
+    cutTyped = null;
   });
   list.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-a]');
@@ -3335,6 +3339,7 @@ function measureClick(ev) {
 
 const LASER = { a: '#e34948', b: '#2a78d6', clear: '#008300', thickness: '#eda100' };
 const LASER_LIFT = 0.01;   // m above the clicked face: the ray along it that other elements stop
+const LASER_SKIN = 0.001;  // m under it: another that comes up to the face stops it too (a column in a wall), one cast deeper in doesn't
 
 /** The triangle corners of a mesh in world space, for faceEdgeDirection (three reused vectors). */
 function meshCorners(mesh) {
@@ -3352,7 +3357,8 @@ function meshCorners(mesh) {
  *   along the face's nearest edge and square to it (so a skewed footing is measured along its
  *   own sides, not the project grid); on a wall: along it and up it. These rays run half way
  *   into the element, so they leave it at its edges and don't graze small steps on the face,
- *   and curved faces don't end them early. A second ray just above the face (LASER_LIFT) stops
+ *   and curved faces don't end them early; what is cast in it (bars, a pipe) doesn't either. A
+ *   cut ends them where it cuts. Rays just above the face (LASER_LIFT) and just under it stop
  *   each one sooner at another element standing in the way, as a laser on the surface would (a
  *   wall on a footing): to the element's own edges only where nothing stands on it, so with it
  *   isolated, all the way. Shown as one total each: length, width or height.
@@ -3365,18 +3371,41 @@ function meshCorners(mesh) {
  * batches) stays exploded.
  */
 function laser(s) {
-  frames.asBuilt(elements, () => laserAsBuilt(s));
+  frames.asBuilt(elements, () => laserAsBuilt({ e: s.e, mesh: s.mesh, P: frames.built(s.e, s.hit), n: s.normal.clone().normalize() }));
 }
 
-/** The laser, in the model as built (see laser): s is the clicked surface, where it is drawn. */
-function laserAsBuilt(s) {
-  const P = frames.built(s.e, s.hit);   // the clicked point, as built
-  const n = s.normal.clone().normalize();          // the face normal, towards the viewer
+/** The first face of one Element that a ray meets, whatever else is in or on it, cut away or not: a raycaster's hit, or null. */
+function hitOf(e, from, dir) {
+  raycaster.set(from, dir);
+  return raycaster.intersectObject(e.obj, true).find((h) => h.face && h.distance >= 1e-4) ?? null;
+}
+
+/**
+ * Lasers taken again from where they were clicked, a File having moved: what stood in their way,
+ * or across from them, may be elsewhere now. One whose face isn't there to click (hidden, cut
+ * away, saved before its direction was kept) stays as it was.
+ */
+function retakeLasers(items) {
+  if (!items.length) return;
+  frames.asBuilt(elements, () => {
+    for (const item of items) {
+      const [{ e, local }] = item.anchors, n = item.info?.n && new THREE.Vector3().fromArray(item.info.n), at = measure.items.indexOf(item);
+      if (!e || !n || look.of(e) !== 'shown' || !cuts.isKept(frames.drawn(e, local))) continue;
+      const hit = hitOf(e, local.clone().addScaledVector(n, LASER_LIFT), n.clone().negate());
+      if (!hit || Math.abs(hit.distance - LASER_LIFT) > 1e-3 || !laserAsBuilt({ e, mesh: hit.object, P: local.clone(), n })) continue;
+      measure.replace(item, measure.items.at(-1));
+    }
+  });
+  renderMeasures();
+}
+
+/** The laser, in the model as built (see laser): P the clicked point, n the face's normal towards the viewer, mesh: of Element e, the one clicked. False when there is nothing to measure. */
+function laserAsBuilt({ e, mesh, P, n }) {
   const up = REVIT_AXES.Z;
   const flat = Math.abs(n.dot(up)) > 0.7;          // floors, decks, footings, roofs
   let a;
   if (flat) {
-    const corners = meshCorners(s.mesh);
+    const corners = meshCorners(mesh);
     a = faceEdgeDirection(corners.at, corners.count, n, P)
       ?? REVIT_AXES.X.clone().addScaledVector(n, -n.dot(REVIT_AXES.X)).normalize();
   } else {
@@ -3390,16 +3419,16 @@ function laserAsBuilt(s) {
     raycaster.far = Infinity;
     return h;
   };
-  const lifted = P.clone().addScaledVector(n, LASER_LIFT);
+  const beside = [LASER_LIFT, -LASER_SKIN].map((h) => P.clone().addScaledVector(n, h));
   const anchorAt = (p, e) => ({ e, local: p.clone() });   // points as built are already local
-  const origin = anchorAt(P, s.e);
+  const origin = anchorAt(P, e);
   const beams = [];
 
-  // through the element: only the same element's other side counts as its thickness
-  const back = cast(P, n.clone().negate());
-  const thickness = back && back.e === s.e ? back.distance : null;
+  // through the element, whatever is cast in it or lies on its other side
+  const down = n.clone().negate(), back = hitOf(e, P, down);
+  const thickness = back && back.distance <= cuts.reach(frames.drawn(e, P), down) ? back.distance : null;
   if (thickness != null) {
-    const to = anchorAt(back.point, back.e);
+    const to = anchorAt(back.point, e);
     beams.push({ label: 'thickness', colour: LASER.thickness, from: origin, to, d: thickness, at: [origin, to, 1] });
   }
   // straight out to the next surface
@@ -3412,17 +3441,17 @@ function laserAsBuilt(s) {
   const along = [];
   for (const [dir, colour] of [[a, LASER.a], [b, LASER.b]]) {
     const end = {}, half = {};
+    let cut = false;
     for (const sign of [1, -1]) {
       const way = dir.clone().multiplyScalar(sign);
-      const h = cast(Q, way);
-      half[sign] = h ? h.distance : null;
+      const edge = hitOf(e, Q, way)?.distance ?? null, until = cuts.reach(frames.drawn(e, P), way);
       // another element in the way before the edge: the laser stops at it
-      const block = h ? cast(lifted, way, s.e) : null;
-      if (block && block.distance < h.distance) half[sign] = block.distance;
-      end[sign] = h ? anchorAt(P.clone().addScaledVector(way, half[sign]), s.e) : origin;
+      half[sign] = edge != null ? Math.min(edge, until, ...beside.map((from) => cast(from, way, e)?.distance ?? Infinity)) : null;
+      cut ||= half[sign] === until;
+      end[sign] = edge != null ? anchorAt(P.clone().addScaledVector(way, half[sign]), e) : origin;
     }
     const span = half[1] != null || half[-1] != null ? (half[1] ?? 0) + (half[-1] ?? 0) : null;
-    along.push({ dir, colour, plus: half[1], minus: half[-1], span, from: end[-1], to: end[1] });
+    along.push({ dir, colour, plus: half[1], minus: half[-1], span, cut, from: end[-1], to: end[1] });
   }
   // names: on a wall, length along it and height up it; on a floor, the longer one is the length
   if (flat) {
@@ -3439,12 +3468,13 @@ function laserAsBuilt(s) {
     const far = (x.plus ?? 0) >= (x.minus ?? 0) ? x.to : x.from;
     beams.push({ label: x.name, colour: x.colour, from: x.from, to: x.to, d: x.span, at: [origin, far, 0.5] });
   }
-  if (!beams.length) { mState.note = 'Nothing to measure from there.'; return; }
+  if (!beams.length) { mState.note = 'Nothing to measure from there.'; return false; }
   const info = {
-    along: along.map(({ name, plus, minus, span }) => ({ name, plus, minus, span })),
-    thickness, clear: front ? front.distance : null,
+    along: along.map(({ name, plus, minus, span, cut }) => ({ name, plus, minus, span, ...(cut ? { cut } : {}) })),
+    thickness, clear: front ? front.distance : null, n: n.toArray(),
   };
   measure.addLaser(origin, beams, info);
+  return true;
 }
 
 function renderMeasures() {
@@ -4567,6 +4597,7 @@ function drawView(changed, { animate }) {
   if (changed.has('colour')) renderLegend();
   if (changed.has('explode') || explode.f > 0) updateExplode(animate);
   if (changed.has('files')) renderFiles();
+  if (changed.has('measures')) retakeLasers(measure.items.filter((m) => m.stale));   // a File moved since the view was saved
   invalidate(2);
 }
 
@@ -7126,17 +7157,15 @@ function setMove(rec, move, deg = rec.rotate, pivot = rec.pivot, again = false) 
     }
     place(e);
   }
+  // the points measured on it go with it, in the saved views too; lasers are taken again (a view's when it is shown)
+  const move1 = { key: rec.key, change: turned ? change : new THREE.Matrix4().makeTranslation(delta) };
+  for (const s of views.list) if (moveMeasures(s.state.measures, move1)) views.dirty = true;
   if (measure?.items.length) {
     const kept = measure.items.map(measureOut);
-    for (const m of kept) {
-      for (const a of m.anchors) {
-        if (fileOfKey(a.k) !== rec.key) continue;
-        const p = new THREE.Vector3().fromArray(a.p);
-        a.p = (turned ? p.applyMatrix4(change) : p.add(delta)).toArray();
-      }
-    }
+    moveMeasures(kept, move1);
     measure.clear();
     for (const m of kept) measureIn(m, measure, byKey);
+    retakeLasers(measure.items.filter((m) => m.stale));
     renderMeasures();
   }
   if (explode.f > 0) updateExplode(false);

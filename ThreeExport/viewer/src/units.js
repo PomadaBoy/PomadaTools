@@ -114,17 +114,28 @@ export const lengthWord = () => WORDS[units.length.unit];
 
 // ---------- reading what is typed ----------
 const LENGTH_IN = { km: 1000, m: 1, dm: 0.1, cm: 0.01, mm: 0.001 };
-const NUMBER = '[-+−]?(?:\\d+(?:[.,]\\d*)?|[.,]\\d+)';
-const ONE = new RegExp(`^(${NUMBER})(km|dm|cm|mm|m)?$`, 'i');
+/**
+ * A number as typed, or as the viewer writes it: "2.5", "2,5", "1,234.5", "1 234,5", "12 500".
+ * One mark with three digits after it ("1,500") is a decimal point; whole: in a unit nobody types
+ * thousandths of (mm, cm) it sets the thousands apart, as the viewer writes them. NaN for anything else.
+ */
+function typedNumber(text, whole) {
+  const t = text.replace('−', '-').replace(/[\u00a0\u202f]/g, ' ').replace('’', "'");
+  if (/^[-+]?(\d+([.,]\d*)?|[.,]\d+)$/.test(t)) return Number(whole && /^[-+]?[1-9]\d{0,2}[.,]\d{3}$/.test(t) ? t.replace(/[.,]/, '') : t.replace(',', '.'));
+  const m = /^([-+]?\d{1,3})(?:([.,' ])\d{3})(?:\2\d{3})*(?:([.,])\d+)?$/.exec(t);
+  if (!m || m[3] === m[2]) return NaN;
+  return Number(t.replaceAll(m[2], '').replace(',', '.'));
+}
+const SIGNS = "[-+−]?[\\d.,'’ \u00a0\u202f]*\\d[.,]?";
+const ONE = new RegExp(`^(${SIGNS})\\s*(km|dm|cm|mm|m)?$`, 'i');
 
 /** One length typed, in metres: "2.5" or "2,5" in the length unit now, or with its own ("2500 mm", "2.5m"); null when it is no length. */
 export function readLength(text) {
-  const t = String(text ?? '').trim().replace(/\s+(?=[a-z])/gi, '');
-  const m = ONE.exec(t);
+  const m = ONE.exec(String(text ?? '').trim());
   if (!m) return null;
-  const v = Number(m[1].replace('−', '-').replace(',', '.'));
+  const own = m[2]?.toLowerCase(), v = typedNumber(m[1].trim(), ['mm', 'cm'].includes(own ?? units.length.unit));
   if (!Number.isFinite(v)) return null;
-  return m[2] ? v * LENGTH_IN[m[2].toLowerCase()] : fromUnit('length', v);
+  return own ? v * LENGTH_IN[own] : fromUnit('length', v);
 }
 
 /** Several lengths typed, in metres: "12; 24,5 37" or "12 m; 2500 mm" -> [12, 24.5, 37]; null when one is no length or none is typed. */
@@ -137,10 +148,11 @@ export function readLengths(text) {
 
 /** One area typed, in m²: "2.5" or "2,5" in the area unit now, or with its own ("2.5 m²", "2500 cm2"); null when it is no area. */
 export function readArea(text) {
-  const m = new RegExp(`^(${NUMBER})\\s*(?:(m|dm|cm|mm)[²2])?$`, 'i').exec(String(text ?? '').trim());
-  const v = m && Number(m[1].replace('−', '-').replace(',', '.'));
-  if (!m || !Number.isFinite(v)) return null;
-  return m[2] ? v * IN_SI.area[`${m[2].toLowerCase()}²`] : fromUnit('area', v);
+  const m = new RegExp(`^(${SIGNS})\\s*(?:(m|dm|cm|mm)[²2])?$`, 'i').exec(String(text ?? '').trim());
+  if (!m) return null;
+  const own = m[2]?.toLowerCase(), v = typedNumber(m[1].trim(), ['mm', 'cm'].includes(own ?? units.area.unit.replace(/[²2]$/, '')));
+  if (!Number.isFinite(v)) return null;
+  return own ? v * IN_SI.area[`${own}²`] : fromUnit('area', v);
 }
 
 // ---------- a parameter's number, by the unit its text is written in ----------

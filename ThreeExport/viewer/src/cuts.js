@@ -102,6 +102,18 @@ export class Cuts {
 
   isKept(p) { return keptBy(this.planes, p); }
 
+  /** How far a line from p goes (dir: a unit vector) until a cut: to the plane as it was put, not the hair it leaves (SNUG). Infinity when none is in its way. */
+  reach(p, dir) {
+    let t = Infinity;
+    const until = (plane, snug) => {
+      const k = plane.normal.dot(dir);
+      if (k < -1e-9) t = Math.min(t, Math.max(0, (plane.distanceToPoint(p) - (snug ? SNUG : 0)) / -k));
+    };
+    for (const i of this.items) until(i.plane, i.snug);
+    this.box?.planes.forEach((plane, i) => until(plane, this.box.snug.has(`${'xyz'[i >> 1]}:${i % 2 ? 'max' : 'min'}`)));
+    return t;
+  }
+
   /** A plane through `point` that keeps the side `keep` points to; size: width of the drawn frame. */
   addPlane(point, keep, size) {
     const normal = keep.clone().normalize();

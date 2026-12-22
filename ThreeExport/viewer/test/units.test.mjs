@@ -101,6 +101,7 @@ test('an area typed: in the unit now, or in its own; shown again as exact as it 
   setUnit('area', 'cm²');
   assert.equal(readArea('500'), 0.05);
   assert.equal(readArea('2 m²'), 2);
+  assert.deepEqual(['1,500', '1 250', '1.500 m²'].map(readArea), [0.15, 0.125, 1.5]);
   assert.equal(areaInput(0.05), '500');
   resetUnits();
 });
@@ -119,8 +120,15 @@ test('a length typed: in the unit now, or in its own; a decimal comma; none when
   setUnit('length', 'mm');
   assert.equal(readLength('2500'), 2.5);
   assert.equal(readLength('2.5 m'), 2.5);
+  // as the viewer writes them, in any country's way: 1,500 mm is not 1.5 mm; in metres it is 1.5 m
+  assert.deepEqual(['1,500', '1.500', '12 500', '12 500', "1'500", '1,234.5', '1.234,5', '1,5', '1.25', '0,500', '-1,500'].map(readLength), [1.5, 1.5, 12.5, 12.5, 1.5, 1.2345, 1.2345, 0.0015, 0.00125, 0.0005, -1.5]);
+  for (const m of [1.5, 12.5, 0.02, 1234.567, -3]) for (const locale of ['en', 'de', 'fr', 'sr-Latn', 'de-CH']) assert.ok(Math.abs(readLength(len(m, { locale })) - m) < 1e-9 && Math.abs(readLength(lenN(m, { locale })) - m) < 1e-9, `${len(m, { locale })}, ${locale}`);
+  assert.equal(readLength('1,500 m'), 1.5);
+  for (const bad of ['1,23,456', '1 23', '12,3456,7', '1,234,5']) assert.equal(readLength(bad), null, bad);
   setUnit('length', 'cm');
   assert.equal(readLength('12,5'), 0.125);
+  resetUnits();
+  assert.deepEqual(['1,500', '1.500', '1,500 mm', '1,234.5'].map(readLength), [1.5, 1.5, 1.5, 1234.5]);
 });
 
 test('several lengths typed: ; or spaces between them, each with its unit or none', () => {

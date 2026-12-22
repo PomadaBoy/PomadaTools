@@ -62,8 +62,8 @@ export function axisParam(origin, dir, rayOrigin, rayDir) {
   return (b * e - d) / denom;
 }
 
-/** A face normal within `deg` degrees of an axis becomes that axis (Revit models are mostly square). */
-export function snapNormal(n, deg = 6) {
+/** A face normal within `deg` degrees of an axis becomes that axis: less than a millimetre in 50 m, so a face's rounding, never its slope. */
+export function snapNormal(n, deg = 0.001) {
   const out = n.clone().normalize();
   const c = Math.cos((deg * Math.PI) / 180);
   for (const k of ['x', 'y', 'z']) {
@@ -95,8 +95,9 @@ export function nearestWithin(points, at, px) {
  *   count                   number of corners (3 per triangle)
  *   n, p                    the face's unit normal and the clicked point
  * The face is every triangle of the mesh in the clicked plane; its edges are the triangle
- * edges used once (shared ones are diagonals inside the face). Edges shorter than a fifth of
- * the longest are skipped, so a small notch or chamfer doesn't decide. null when none is found.
+ * edges used once (shared ones are diagonals inside the face). Edges that go on from each other
+ * with a small turn (a curve drawn with chords) count as one. One shorter than a fifth of the
+ * longest is skipped, so a small notch or chamfer doesn't decide. null when none is found.
  */
 export function faceEdgeDirection(corners, count, n, p, planeTol = 1e-3) {
   const key = (v) => `${Math.round(v.x * 1e4)},${Math.round(v.y * 1e4)},${Math.round(v.z * 1e4)}`;
@@ -118,12 +119,11 @@ export function faceEdgeDirection(corners, count, n, p, planeTol = 1e-3) {
   }
   const outline = [...edges.values()].filter((e) => e.count === 1);
   if (!outline.length) return null;
-  const longest = Math.max(...outline.map((e) => e.u.distanceTo(e.v)));
+  const lengths = curveLengths(outline, key), longest = Math.max(...lengths);
   let best = null, bestD = Infinity;
   const q = new Vector3(), d = new Vector3();
-  for (const e of outline) {
-    const len = e.u.distanceTo(e.v);
-    if (len < longest * 0.2) continue;
+  for (const [i, e] of outline.entries()) {
+    if (lengths[i] < longest * 0.2) continue;
     // distance from p to the segment
     d.subVectors(e.v, e.u);
     const t = Math.max(0, Math.min(1, q.subVectors(p, e.u).dot(d) / d.lengthSq()));
@@ -133,6 +133,19 @@ export function faceEdgeDirection(corners, count, n, p, planeTol = 1e-3) {
   const dir = new Vector3().subVectors(best.v, best.u);
   dir.addScaledVector(n, -dir.dot(n));                                 // in the face plane
   return dir.lengthSq() > 1e-12 ? dir.normalize() : null;
+}
+
+/** The least turn between two edges that is a corner, not a curve drawn with chords: its cosine (25°, so a column with 16 sides is round). */
+const CORNER = Math.cos((25 * Math.PI) / 180);
+/** For every edge ({ u, v }) of an outline: how long the curve is that it is a chord of; its own length when it is straight on its own. key(point): the same for points at one place. */
+function curveLengths(edges, key) {
+  const ends = new Map(), of = edges.map((_, i) => i), root = (i) => { while (of[i] !== i) i = of[i] = of[of[i]]; return i; };
+  edges.forEach((e, i) => { for (const p of [e.u, e.v]) { const k = key(p), at = ends.get(k); if (at) at.push(i); else ends.set(k, [i]); } });
+  const away = (e, k) => (key(e.u) === k ? new Vector3().subVectors(e.v, e.u) : new Vector3().subVectors(e.u, e.v)).normalize();
+  for (const [k, at] of ends) if (at.length === 2 && -away(edges[at[0]], k).dot(away(edges[at[1]], k)) > CORNER) of[root(at[0])] = root(at[1]);
+  const sums = new Map();
+  edges.forEach((e, i) => { const r = root(i); sums.set(r, (sums.get(r) ?? 0) + e.u.distanceTo(e.v)); });
+  return edges.map((_, i) => sums.get(root(i)));
 }
 
 /** Convex hull of plan points (flat [x0, y0, x1, y1, ...]), anticlockwise, as [[x, y], ...]. */

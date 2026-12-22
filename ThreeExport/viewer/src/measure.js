@@ -140,6 +140,15 @@ export class Measure {
     return this.add({ kind: 'laser', anchors: [origin, ...ends], origin: this.revit(origin), info, beams, lines, marks });
   }
 
+  /** One put in another's place in the list, as the same one. */
+  replace(item, by) {
+    const at = this.items.indexOf(item);
+    this.remove(item);
+    this.items.splice(this.items.indexOf(by), 1);
+    this.items.splice(at, 0, by);
+    by.id = item.id;
+  }
+
   remove(item) {
     for (const l of item.lines) { this.overlay.remove(l); l.geometry.dispose(); }
     for (const m of item.marks) m.el.remove();
@@ -171,7 +180,7 @@ export class Measure {
     const { along, thickness, clear } = item.info;
     return {
       title: 'Laser',
-      detail: `${along.map((x) => `${x.name} ${m(x.span)}`).join(' · ')} · thickness ${m(thickness)} · clear ${m(clear)} ${U.unitOf('length')}`,
+      detail: `${along.map((x) => `${x.name} ${m(x.span)}${x.cut ? ' (to the cut)' : ''}`).join(' · ')} · thickness ${m(thickness)} · clear ${m(clear)} ${U.unitOf('length')}`,
     };
   }
 

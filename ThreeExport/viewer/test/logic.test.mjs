@@ -423,8 +423,22 @@ test('axisParam: where along a handle axis the pointer ray passes closest', () =
   assert.equal(axisParam(new Vector3(0, 0, 0), X, new Vector3(-5, 0, 0), X), null);
 });
 
-test('snapNormal: nearly square faces become square; slopes stay', () => {
-  assert.deepEqual(snapNormal(new Vector3(0.03, 0.999, 0)).toArray(), [0, 1, 0]);
+test('how far a line goes until a cut: planes and the box, to where they were put, not the 1 mm a snapped one leaves', async () => {
+  const { Cuts } = await import('../src/cuts.js'), { Scene, Box3 } = await import('three');
+  const cuts = new Cuts(new Scene(), () => {}), X = new Vector3(1, 0, 0), o = new Vector3(1, 0, 0);
+  assert.equal(cuts.reach(o, X), Infinity);
+  const item = cuts.addPlane(new Vector3(6, 0, 0), new Vector3(-1, 0, 0), 2);   // keeps x < 6
+  assert.ok(Math.abs(cuts.reach(o, X) - 5) < 1e-9);
+  cuts.setOffset(item, 0, true);
+  assert.ok(Math.abs(cuts.reach(o, X) - 5) < 1e-9, 'snapped onto a face');
+  assert.deepEqual([cuts.reach(o, new Vector3(-1, 0, 0)), cuts.reach(o, new Vector3(0, 0, 1))], [Infinity, Infinity]);
+  cuts.setBox(new Box3(new Vector3(-2, -2, -2), new Vector3(4, 2, 3)), 0, { snug: ['x:max', 'z:min'] });
+  assert.deepEqual([[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, 0, 1], [0, 0, -1]].map((d) => Math.round(cuts.reach(o, new Vector3(...d)) * 1e6) / 1e6), [3, 3, 2, 3, 2]);
+});
+
+test('snapNormal: a face square but for rounding becomes square; slopes stay, a crossfall of 0.1 % too', () => {
+  assert.deepEqual(snapNormal(new Vector3(1e-6, 1, -5e-6)).toArray(), [0, 1, 0]);
+  assert.ok(Math.abs(snapNormal(new Vector3(0.001, 1, 0)).x - 0.001) < 1e-8);
   assert.deepEqual(snapNormal(new Vector3(0, 0, -1)).toArray(), [0, 0, -1]);
   const roof = snapNormal(new Vector3(0, 0.9, 0.3));   // about 18° slope
   assert.ok(Math.abs(roof.length() - 1) < 1e-12 && roof.z > 0.3);
@@ -476,6 +490,15 @@ test('faceEdgeDirection: the laser follows the element, not the grid', async () 
   assert.ok(Math.abs(dir(at(1.4, 0)).dot(long)) < 1e-9);
   // a face in another plane is not this face
   assert.equal(faceEdgeDirection((i) => tris[i], 6, new Vector3(0, 1, 0), at(0, 0, 5)), null);
+
+  // a strip 2 m wide on a curve of 20 m, its chords 0.35 m: along the chord beside the point, not the strip's end; a chamfer of 0.2 m decides nothing
+  const arc = (r, i) => new Vector3(r * Math.cos(i / 57), 0, r * Math.sin(i / 57)), curve = [];
+  for (let i = 0; i < 40; i++) curve.push(arc(20, i), arc(22, i), arc(22, i + 1), arc(20, i), arc(22, i + 1), arc(20, i + 1));
+  const beside = faceEdgeDirection((i) => curve[i], curve.length, new Vector3(0, 1, 0), arc(21.7, 20.5));
+  assert.ok(Math.abs(beside.dot(arc(1, 20.5))) < 1e-6, 'square to the radius');
+  const cham = [[0, 0], [5.8, 0], [6, 0.2], [6, 4], [0, 4]].map(([x, z]) => new Vector3(x, 0, z)), fan = [0, 1, 2, 0, 2, 3, 0, 3, 4].map((i) => cham[i]);
+  const corner = faceEdgeDirection((i) => fan[i], fan.length, new Vector3(0, 1, 0), new Vector3(5.88, 0, 0.12));
+  assert.ok(Math.min(Math.abs(corner.x), Math.abs(corner.z)) < 1e-9, 'along a side');
 });
 
 test('bestTurn: the box turns to fit a skewed element; square and round ones stay square', async () => {
