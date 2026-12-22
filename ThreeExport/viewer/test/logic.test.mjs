@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseNumber, testRule, matches, emptyFilter, filterActive, searchText, ruleComplete, facetValues, FACETS, NONE,
+  parseNumber, testRule, matches, emptyFilter, filterActive, searchText, ruleComplete, facetValues, FACETS, NONE, isDate, renameValue, ruleUnread,
 } from '../src/filter.js';
 import { explodeOffsets } from '../src/explode.js';
 
@@ -19,6 +19,44 @@ const floor = {
   typeParams: { Width: '0.1200', Function: 'Interior' },
 };
 const rule = (name, op, value = '') => ({ name, op, value });
+
+test('equals a number: with a unit or none, never a code or a size that starts like it; grouped digits; the exact number beside an ambiguous text', () => {
+  const eq = (v, value, more = {}) => testRule({ params: { P: v }, ...more }, { name: 'P', op: 'eq', value });
+  for (const v of ['12', '12 m²', '12.00 m²', '12,0 m²', '12 bags', '12m', '12 kg/m3']) assert.ok(eq(v, '12') || v === '12.00', v);
+  for (const v of ['12A', '12 A', '12/3', '012', '12x60', '12.5', '5.1.3', 'M12', '1 2']) assert.ok(!eq(v, '12'), v);
+  assert.ok(!eq('300x600', '300') && !eq('1.10', '1.1') && eq('1,1', '1.1') && eq('1.10', '1.10') && !eq('12', '012'));
+  assert.ok(eq('1.10', '1.1', { paramNumbers: { P: 1.1 } }), 'a number of the file, not a mark');
+  assert.ok(testRule({ params: { P: '12A' } }, { name: 'P', op: 'ne', value: '12' }) && !testRule({ params: { P: '12 m' } }, { name: 'P', op: 'ne', value: '12' }));
+  // more and less, with the thousands set apart in the value or in the rule
+  const is = (v, op, value, more = {}) => testRule({ params: { P: v }, ...more }, { name: 'P', op, value });
+  assert.deepEqual([parseNumber('1 234.5 m³'), parseNumber('12\u202f500,5'), parseNumber("-1'200"), parseNumber('1 23')], [1234.5, 12500.5, -1200, 1]);
+  assert.ok(is('1 234.5 m³', 'gt', '100') && !is('900 m³', 'gt', '1 200') && is('1 300 m³', 'gt', '1 200') && eq('1 200 m³', '1200') && eq('1200', '1 200'));
+  // "1,234 m²" is 1234 or 1.234: the file knows
+  assert.ok(is('1,234 m²', 'gt', '1000', { paramNumbers: { P: 1233.7 } }) && !is('1,234 m²', 'gt', '1000', { paramNumbers: { P: 1.2337 } }) && !is('1,234 m²', 'gt', '1000'));
+  assert.ok(is('8.53 m³', 'ge', '8.53', { paramNumbers: { P: 8.5254 } }), 'as it is written, not a hair less');
+});
+
+test('dates in rules: a year too; what is no date matches none and is said', () => {
+  const is = (v, op, value, more = {}) => testRule({ own: { P: v }, ...more }, { name: 'P', op, value });
+  assert.ok(is('10.12.2026', 'lt', '2027') && is('2026-12-10', 'lt', '2027') && !is('10.12.2026', 'gt', '2026') && is('10.12.2026', 'ge', '2026') && is('12.2026', 'eq', '2026') && !is('12.2026', 'eq', '2025'));
+  for (const op of ['gt', 'ge', 'lt', 'le', 'eq']) assert.ok(!is('10.12.2026', op, '10/12/2027') && !is('10.12.2026', op, '5'), op);
+  assert.deepEqual(['10/12/2027', '2027', '12.2027', '2027-12-10', 'abc'].map((value) => ruleUnread({ name: 'P', op: 'gt', value })), [true, false, false, false, true]);
+  assert.deepEqual([ruleUnread({ name: 'P', op: 'contains', value: 'abc' }), ruleUnread({ name: 'P', op: 'gt', value: '' })], [false, false]);
+  assert.deepEqual([isDate({ own: { P: '10.12.2026' } }, 'P'), isDate({ params: { P: '12.2026' }, paramNumbers: { P: 12.2026 } }, 'P'), isDate({}, 'P')], [true, false, false]);
+  // a number that looks like a month is a number
+  assert.ok(testRule({ params: { P: '12.2026' }, paramNumbers: { P: 12.2026 } }, { name: 'P', op: 'gt', value: '12' }));
+});
+
+test('a Zone or a File called otherwise: unticked still, and in rules that ask for it, live or saved', () => {
+  const live = emptyFilter();
+  live.excluded.zone.add('Pour 1');
+  live.rules = [{ name: 'zone', op: 'eq', value: 'pour 1' }, { name: 'Zone', op: 'contains', value: 'Pour 1' }, { name: 'File', op: 'eq', value: 'Pour 1' }];
+  assert.equal(renameValue(live, 'zone', 'Pour 1', 'Deck'), true);
+  assert.deepEqual([[...live.excluded.zone], live.rules.map((r) => r.value)], [['Deck'], ['Deck', 'Pour 1', 'Pour 1']]);
+  const saved = { excluded: { file: ['A', 'B'] } };
+  assert.equal(renameValue(saved, 'file', 'A', 'A v2'), true);
+  assert.deepEqual([saved.excluded.file, renameValue(saved, 'file', 'A', 'x'), renameValue(undefined, 'file', 'A', 'x'), renameValue({}, 'zone', 'A', 'x')], [['A v2', 'B'], false, false, false]);
+});
 
 test('parseNumber reads the leading number of display strings', () => {
   const cases = {

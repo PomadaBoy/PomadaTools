@@ -249,7 +249,7 @@
   .own-manage li { display: grid; gap: 4px; }
   .own-note { margin: 0; font-size: 12px; color: var(--muted); }
   .own-note:empty { display: none; }
-  .own-note.error { color: #c4361f; }
+  :is(.own-note, .r-unread).error { color: #c4361f; }
   /* phones: 16 px text, so a tap on a field does not zoom the page */
   #f-set { margin-left: auto; }
   #f-set-form { display: grid; gap: 6px; padding: 8px 0 2px; }
@@ -386,7 +386,7 @@
   .fl .c { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; padding-left: 8px; }
   .fl input { accent-color: var(--accent); margin: 0; flex: none; }
   .rule { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: 5px; padding: 7px; background: var(--well); border-radius: 8px; }
-  .rule .r-name { grid-column: 1 / -1; }
+  .rule .r-name, .rule .r-unread { grid-column: 1 / -1; margin: 0; }
   .rule button.icon { font-size: 18px; }
   .res-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
   .res-head h3 { margin: 0; }

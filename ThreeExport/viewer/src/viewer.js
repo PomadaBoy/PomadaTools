@@ -10,7 +10,7 @@ import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { explodeOffsets } from './explode.js';
 import {
   OPERATORS, FACETS, FIELDS, NONE, emptyFilter, filterActive, matches, searchText, facetValues,
-  operatorNeedsValue, fieldValue,
+  operatorNeedsValue, fieldValue, isDate, renameValue, ruleUnread,
 } from './filter.js';
 import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, MAX_TRANSPARENCY } from './colour.js';
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
@@ -1916,16 +1916,24 @@ const GHOST_KEY = 'rte-ghost';
 let listOrder = [];              // elements sorted for the results list
 const LIST_LIMIT = 300;
 const canonicalName = new Map(); // lower-case parameter name -> name as written in the model
-const resolveName = (n) => canonicalName.get(n.toLocaleLowerCase()) ?? n;
+const knownNames = new Set();    // every name as written: two may differ in capitals only (MATERIAL, Material)
+const resolveName = (n) => (knownNames.has(n) ? n : canonicalName.get(n.toLocaleLowerCase()) ?? n);
 
 function debounce(fn, ms) {
   let t = 0;
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
+const dated = new Map();   // a parameter's name -> whether elements have dates in it, until values change
+function hasDates(name) {
+  if (!dated.has(name)) dated.set(name, sceneItems().some((e) => isDate(e.d, name)));
+  return dated.get(name);
+}
+
 /** Which elements and Parts match the filter (e.match: each on its own values), and the counts of those in the scene. */
 function countMatches() {
   const active = filterActive(filter);
+  document.querySelectorAll('#f-rules .rule').forEach((row, i) => { const r = filter.rules[i]; row.querySelector('.r-unread').hidden = !r || !ruleUnread(r) || !hasDates(resolveName(r.name.trim())); });
   for (const e of allItems()) e.match = !active || matches(e, filter, resolveName);
   const shown = sceneItems();
   const n = shown.reduce((k, e) => k + (e.match ? 1 : 0), 0);
@@ -2380,7 +2388,7 @@ setForm.addEventListener('submit', (ev) => {
   if (raw == null || raw === '') { say('Give a value (or Clear).', null, true); input.focus(); return; }
   const r = ownParams.parse(def.name, raw);
   if (r.add != null) {
-    say(`“${r.add}” is not in the list of ${def.name}.`, { label: 'Add it', run: () => setOwnOn(keys, def.name, r.add, say) });
+    say(`“${r.add}” is not in the list of ${def.name}.`, { label: 'Add it', run: () => setOwnOn(matchingKeys(), def.name, r.add, say) });   // (those that match then)
     return;
   }
   if (r.error) { say(`${def.name}: ${r.error}.`, null, true); input.focus(); return; }
@@ -2618,6 +2626,7 @@ $('#oi-close').addEventListener('click', () => { importCard.hidden = true; impor
  */
 function ownChanged(keys = null, defsChanged = false) {
   ownDirty = true;
+  dated.clear();
   for (const e of keys ? keys.map((k) => byKey.get(k)).filter(Boolean) : [...elements, ...areaItems.all]) e.text = searchText(e.d);
   if (layered.size || parts.byKey.size) layerOwn();   // a Zone's or an Element's value reaches its Parts
   if (defsChanged) { refreshFilterData(); if (!setForm.hidden) renderSetForm(); }
@@ -2632,6 +2641,7 @@ function ownChanged(keys = null, defsChanged = false) {
 function renameEverywhere(from, to) {
   renameIn({ filter, colour, qto }, from, to);
   for (const v of views.list) if (renameIn(v.state, from, to)) views.dirty = true;
+  if (clash.checks.eachFilter((f) => renameIn({ filter: f }, from, to))) clashesDirty = true;
   const picked = Object.keys(customColours).find((k) => foldName(k) === foldName(from));
   if (picked) { customColours[to] = customColours[picked]; delete customColours[picked]; rememberColours(); }
   const see = Object.keys(customTransparency).find((k) => foldName(k) === foldName(from));
@@ -2934,12 +2944,35 @@ function markListSelection() {
   }
 }
 
+/** Whether a facet is there to tick: File with several Files, Zone with Zones. */
+const facetShown = (f) => (f.key === 'file' ? models.length > 1 : f.key === 'zone' ? !!zones.list.length : true);
+/** What is unticked in a facet that isn't there any more counts for nothing: nobody could tick it again. */
+function dropGoneTicks() {
+  for (const f of FACETS) if (!facetShown(f)) filter.excluded[f.key].clear();
+}
+const zoneNames = new Map();   // a Zone's id -> its name, as the filters know it
+/** Zones renamed (and Undo of that): what filters untick or ask for by their names goes with them. */
+function followZoneNames() {
+  for (const z of zones.list) {
+    const was = zoneNames.get(z.id);
+    if (was != null && was !== z.name) renameValueEverywhere('zone', was, z.name);
+    zoneNames.set(z.id, z.name);
+  }
+}
+/** A Zone's or a File's new name in the filter, the saved views' and the clash checks'. */
+function renameValueEverywhere(facet, from, to) {
+  if (renameValue(filter, facet, from, to)) renderRules();
+  for (const v of views.list) if (renameValue(v.state.filter, facet, from, to)) views.dirty = true;
+  if (clash.checks.eachFilter((f) => renameValue(f, facet, from, to))) clashesDirty = true;
+}
+
 function buildFacets() {
   const host = $('#f-facets');
   host.innerHTML = '';
+  followZoneNames();
+  dropGoneTicks();
   for (const f of FACETS) {
-    if (f.key === 'file' && models.length < 2) continue;
-    if (f.key === 'zone' && !zones.list.length) continue;
+    if (!facetShown(f)) continue;
     const counts = new Map();
     for (const e of sceneItems()) for (const v of new Set(facetValues(e.d, f))) counts.set(v, (counts.get(v) ?? 0) + 1);
     const values = [...counts.keys()].sort((a, b) =>
@@ -2954,21 +2987,21 @@ function buildFacets() {
       `<ul class="fl">${values.map((v) =>
         `<li><label><input type="checkbox" checked value="${esc(v)}"><span class="v">${esc(v)}</span>` +
         `<span class="c">${counts.get(v)}</span></label></li>`).join('')}</ul>`;
-    const excluded = filter.excluded[f.key];
+    const excluded = () => filter.excluded[f.key];   // (a View puts others in its place)
     const off = det.querySelector('.off');
     const sync = () => {
-      for (const cb of det.querySelectorAll('input')) cb.checked = !excluded.has(cb.value);
-      off.hidden = !excluded.size;
-      off.textContent = `${excluded.size} off`;
+      for (const cb of det.querySelectorAll('input')) cb.checked = !excluded().has(cb.value);
+      off.hidden = !excluded().size;
+      off.textContent = `${excluded().size} off`;
     };
     det.addEventListener('change', (ev) => {
       const cb = ev.target;
-      if (cb.checked) excluded.delete(cb.value); else excluded.add(cb.value);
+      if (cb.checked) excluded().delete(cb.value); else excluded().add(cb.value);
       sync();
       applyFilter();
     });
-    det.querySelector('[data-all]').onclick = () => { excluded.clear(); sync(); applyFilter(); };
-    det.querySelector('[data-none]').onclick = () => { for (const v of values) excluded.add(v); sync(); applyFilter(); };
+    det.querySelector('[data-all]').onclick = () => { excluded().clear(); sync(); applyFilter(); };
+    det.querySelector('[data-none]').onclick = () => { for (const v of values) excluded().add(v); sync(); applyFilter(); };
     det.sync = sync;
     host.appendChild(det);
   }
@@ -2985,7 +3018,8 @@ function renderRules() {
       `<select class="field r-op" aria-label="Operator">${OPERATORS.map((o) =>
         `<option value="${o.id}"${o.id === rule.op ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>` +
       `<input class="field r-val" placeholder="Value" aria-label="Value" value="${esc(rule.value)}">` +
-      '<button type="button" class="icon r-del" title="Remove this rule" aria-label="Remove this rule">×</button>';
+      '<button type="button" class="icon r-del" title="Remove this rule" aria-label="Remove this rule">×</button>' +
+      '<p class="note error r-unread" role="status" hidden>These are dates: write 10.12.2027, 2027-12-10, 12.2027 or 2027.</p>';
     const val = row.querySelector('.r-val');
     const syncValue = () => { val.disabled = !operatorNeedsValue(rule.op); };
     row.querySelector('.r-name').addEventListener('input', (ev) => { rule.name = ev.target.value; applyFilterSoon(); });
@@ -3013,7 +3047,10 @@ function refreshFilterData() {
   fileNames = new Set([...names, ...Object.keys(FIELDS)].map(foldName));
   for (const def of ownParams.defs) names.add(def.name);
   const sorted = [...names].sort((a, b) => a.localeCompare(b));
+  dated.clear();
   canonicalName.clear();
+  knownNames.clear();
+  for (const n of sorted) knownNames.add(n);
   for (const n of sorted) if (!canonicalName.has(n.toLocaleLowerCase())) canonicalName.set(n.toLocaleLowerCase(), n);
   $('#f-names').innerHTML = sorted.map((n) => `<option value="${esc(n)}"></option>`).join('');
 
@@ -3995,8 +4032,7 @@ function filterOnValue(field, value, any = false) {
   const rule = any ? { name: field, op: 'has', value: '' }
     : String(value ?? '').trim() === '' ? { name: field, op: 'hasnot', value: '' }
       : { name: field, op: 'eq', value: String(value) };
-  const key = field.toLocaleLowerCase();
-  const i = filter.rules.findIndex((r) => r.name.trim().toLocaleLowerCase() === key && (r.op === 'eq' || r.op === 'hasnot' || r.op === 'has'));
+  const i = filter.rules.findIndex((r) => resolveName(r.name.trim()) === resolveName(field) && (r.op === 'eq' || r.op === 'hasnot' || r.op === 'has'));
   if (i >= 0) filter.rules[i] = rule; else filter.rules.push(rule);
   renderRules();
   togglePanel($('#tb-filter'), $('#filter'), true);
@@ -4174,7 +4210,7 @@ function addToQto(field) {
   const name = resolveName(field);
   const def = ownParams.def(name);
   const numeric = def ? def.kind === 'number' : describeColumn([...elements, ...areaItems.all].map((e) => e.d), name).numeric;
-  const same = (n) => resolveName(n).toLocaleLowerCase() === name.toLocaleLowerCase();
+  const same = (n) => resolveName(n) === name;
   let changed = false;
   if (numeric) {
     if (!qto.spec.columns.some((c) => c.formula == null && !c.count && same(c.name))) { qto.spec.columns.push({ name, agg: 'sum' }); changed = true; }
@@ -4594,6 +4630,7 @@ function measuresShown() {
 /** After a view was taken (viewstate.js): its panels show it, and the scene is drawn once. changed: the features it set. */
 function drawView(changed, { animate }) {
   if (changed.has('filter')) {
+    dropGoneTicks();
     $('#f-search').value = filter.search;
     $('#f-combine').value = filter.combine;
     for (const det of document.querySelectorAll('#f-facets details')) det.sync();
@@ -7461,8 +7498,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   viewState.give(share);
   startHidden(next, (e) => !was.has(e.key));   // (the others are as they were)
   // the File facet names files: a value unticked stays unticked
-  const off = filter.excluded.file;
-  if (off?.delete(old.name)) off.add(name);
+  renameValueEverywhere('file', old.name, name);
   filesChanged(elementsOf(next));
   const again = sel.map((k) => byKey.get(k)).filter((e) => e && look.of(e) === 'shown');
   if (selection.set(again)) selectionChanged();

@@ -186,6 +186,16 @@ test('a distance: in each other, touching (what reads as 0 mm) or apart; two ope
   assert.deepEqual(new Clashes(JSON.parse(JSON.stringify(c.save()))).shown.items.map(nearness).sort(), ['overlap', 'touch']);
 });
 
+test('a name in a Side\'s filter is another now: no other question, so the last run is still what the check asks', () => {
+  const c = new Clashes(), { check } = c.add({ a: { filter: { rules: [{ name: 'Pour', op: 'eq', value: '1' }] } }, b: { file: 'm2' } });
+  run(c, check.id, []);
+  const rename = (f) => { const r = f.rules.find((x) => x.name === 'Pour'); if (r) r.name = 'Pour no.'; return !!r; };
+  assert.deepEqual([c.eachFilter(rename), check.a.filter.rules[0].name, c.changed(check), c.eachFilter(rename)], [true, 'Pour no.', false, false]);
+  c.edit(check.id, { limit: 0.5 });
+  c.eachFilter((f) => { f.search = 'x'; return true; });
+  assert.equal(c.changed(check), true, 'changed otherwise since');
+});
+
 test('Undo of each change; nothing changed is no step', () => {
   const c = new Clashes(), one = c.add({ name: ' First ' }), two = c.add({ kind: 'height', limit: 4.5 });
   assert.deepEqual([one.check.name, two.check.kind, two.check.limit, c.shown.id], ['First', 'height', 4.5, 'c2']);

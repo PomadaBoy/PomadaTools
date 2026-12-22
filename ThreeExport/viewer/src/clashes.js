@@ -186,6 +186,17 @@ export class Clashes {
   }
   _out(c) { const at = this.list.indexOf(c); if (at >= 0) this.list.splice(at, 1); }
 
+  /** The saved filters its checks' Sides have, each given to change(filter), true when it changed it (a name in it is another now): no other question. Whether any was. */
+  eachFilter(change) {
+    let any = false;
+    for (const c of this.list) {
+      const same = !!c.run && !this.changed(c);
+      for (const s of [c.a, c.b]) if (s.filter && change(s.filter)) any = true;
+      if (same) c.run.asked = askedFor(c);
+    }
+    return any;
+  }
+
   /** Whether the check asks something else than its last run did. */
   changed(c) { return !!c.run && c.run.asked !== askedFor(c); }
   /**

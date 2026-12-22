@@ -60,10 +60,14 @@ Colours come from the materials, not from view overrides.
 | **.glb** (top bar) | the 3D model as glTF binary, for Blender and other tools |
 
 Numeric rules read the number at the start of a value, so `Volume > 8` matches
-"8.53 m³", and `Faktor ≤ 1,5` works with decimal commas.
+"8.53 m³", and `Faktor ≤ 1,5` works with decimal commas and `> 1 200` with thousands set apart.
+*Equals* a number asks for that number, with a unit or without: `12` is "12.00 m²" but not the
+marks "12A", "12/3" or "012". Dates compare with a day, a month or a year (`< 2027`); a rule says
+when what it is given is no date.
 
 **Filter on value** adds the rule *parameter equals value*; a second value of the same
-parameter replaces the first instead of matching nothing. Hide and isolate work on top of
+parameter replaces the first instead of matching nothing. A zone or a file unticked stays so when
+it gets another name, in saved views too. Hide and isolate work on top of
 the filter: an element shows when the filter shows it and it is not hidden by hand.
 
 **Quantities** add up the exact values the exporter writes next to Revit's text (the text is

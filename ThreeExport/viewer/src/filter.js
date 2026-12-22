@@ -3,6 +3,7 @@
 // facet and the rules (combined with AND or OR).
 
 import { readDate, compareDates } from './dates.js';
+import { isUnit } from './units.js';
 
 export const OPERATORS = [
   { id: 'eq', label: 'equals' },
@@ -18,7 +19,6 @@ export const OPERATORS = [
   { id: 'hasnot', label: 'has no value' },
 ];
 const NO_VALUE = new Set(['has', 'hasnot']);
-const NUMERIC = new Set(['gt', 'ge', 'lt', 'le']);
 const NEGATIVE = { ne: 'eq', ncontains: 'contains', hasnot: 'has' };
 
 export const NONE = '(none)';
@@ -60,15 +60,18 @@ export const FIELDS = {
   Zone: (d) => d.zone,
 };
 
+/** A text that starts with a number, its thousands set apart with spaces or apostrophes ("1 234.5 m³", "12'500"): without those. */
+const ungrouped = (s) => s.replace(/^([-+]?\d{1,3})((?:[ \u00a0\u202f'’]\d{3})+)(?!\d)/, (_, first, rest) => first + rest.replace(/\D/g, ''));
+
 /**
  * The leading number of a display string: "8.53 m³" -> 8.53, "1,5" -> 1.5,
- * "25.0280" -> 25.028, "-3" -> -3, "1.234,5" -> 1234.5, "1,234.5" -> 1234.5.
+ * "25.0280" -> 25.028, "-3" -> -3, "1.234,5" -> 1234.5, "1,234.5" and "1 234.5" -> 1234.5.
  * NaN when the text does not start with a number.
  */
 export function parseNumber(v) {
   if (typeof v === 'number') return v;
   if (v == null) return NaN;
-  const s = String(v).trim().replace(/−/g, '-');
+  const s = ungrouped(String(v).trim().replace(/−/g, '-'));
   const m = s.match(/^[-+]?(?:\d[\d.,]*|[.,]\d+)/);
   if (!m) return NaN;
   let t = m[0].replace(/[.,]+$/, '');
@@ -86,7 +89,25 @@ export function parseNumber(v) {
   return parseFloat(t);
 }
 
-const isPlainNumber = (s) => /^\s*[-+−]?(?:\d+(?:[.,]\d+)?|[.,]\d+)\s*$/.test(String(s));
+/** A number typed and nothing else, no code such as "012". */
+const isPlainNumber = (s) => /^\s*[-+−]?(?:(?!0\d)\d+(?:[.,]\d+)?|[.,]\d+)\s*$/.test(ungrouped(String(s).trim()));
+/**
+ * What follows the number a value is: its unit ("8.53 m³" -> "m³", "12 bags" -> "bags"), '' for
+ * none; null when it is no number, or a code or a size that starts like one ("012", "12A", "12/3",
+ * "300x600", "5.1.3").
+ */
+function unitAfter(text) {
+  const m = /^[-+]?(\d[\d.,]*|[.,]\d+)(\s*)(.*)$/s.exec(ungrouped(String(text).trim().replace(/−/g, '-')));
+  if (!m || /^0\d/.test(m[1]) || !/^(?:\d*[.,]?\d+|\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*(?:[.,]\d+)?)$/.test(m[1])) return null;
+  return !m[3] || isUnit(m[3]) || (m[2] && /^\p{L}{2,}[\p{L}.²³/ ]*$/u.test(m[3])) ? m[3] : null;
+}
+/** A value's number; exact: the number the file has beside its text, which tells "1,234 m²" (1234) from "1,234 m²" (1.234). */
+function numberIn(v, exact) {
+  const n = parseNumber(v);
+  if (typeof exact !== 'number' || !Number.isFinite(exact) || Math.abs(n - exact) <= 0.005 * Math.abs(exact)) return n;
+  const whole = parseNumber(String(v).trim().replace(/^([-+−]?\d{1,3})[.,](\d{3})(?!\d)/, '$1$2'));
+  return Math.abs(whole - exact) <= 0.005 * Math.abs(exact) ? whole : n;
+}
 const lower = (v) => String(v).trim().toLocaleLowerCase();
 
 /**
@@ -110,44 +131,42 @@ const hasValue = (v) => v != null && String(v).trim() !== '';
 export function dateKey(v) {
   return v == null ? null : readDate(v, true)?.key ?? null;
 }
-/** A rule's value against a value that is a date: read the way it was typed ("1.2027" too). */
-const typedDate = (dv, value) => (dv ? readDate(value)?.key ?? null : null);
+/**
+ * A rule's value against one that is a date (dv, its key): before it (-1), in it (0) or after
+ * (1), read the way it was typed ("1.2027" too); a day or a month and a year ("2027"): the days
+ * of that year. NaN when it is no date.
+ */
+function dateAgainst(dv, value) {
+  const dw = readDate(value)?.key;
+  if (dw) return compareDates(dv, dw);   // a day and a month: the days of that month
+  const year = /^\s*(\d{4})\s*$/.exec(String(value))?.[1];
+  return year ? Math.sign(Number(dv.slice(0, 4)) - Number(year)) : NaN;
+}
+const SIZE = { gt: (c) => c > 0, ge: (c) => c >= 0, lt: (c) => c < 0, le: (c) => c <= 0 };
 
-function testOne(v, op, value) {
+/** exact: the number the file has beside the text v, when it has one. */
+function testOne(v, op, value, exact) {
+  const number = typeof exact === 'number' || typeof v === 'number';
   switch (op) {
     case 'has': return hasValue(v);
     case 'eq': {
       if (!hasValue(v)) return false;
       if (lower(v) === lower(value)) return true;
-      const dv = dateKey(v), dw = typedDate(dv, value);
-      if (dv && dw) return compareDates(dv, dw) === 0;   // a day and a month: the days of that month
-      // "8.53" equals "8.53 m³", "1.5" equals "1,5"
-      if (isPlainNumber(value)) {
-        const a = parseNumber(v), b = parseNumber(value);
-        return Number.isFinite(a) && Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
-      }
-      return false;
+      const dv = number ? null : dateKey(v), c = dv ? dateAgainst(dv, value) : NaN;
+      if (!Number.isNaN(c)) return c === 0;
+      // "8.53" equals "8.53 m³", "1.5" equals "1,5"; 12 is not 12A, 12/3 or 012, and a mark 1.1 is not 1.10
+      const unit = isPlainNumber(value) ? unitAfter(v) : null;
+      if (unit == null) return false;
+      if (!unit && !number) return ungrouped(lower(v)).replace(',', '.') === ungrouped(lower(value)).replace(',', '.');
+      const a = numberIn(v, exact), b = parseNumber(value);
+      return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
     }
     case 'contains': return hasValue(v) && lower(v).includes(lower(value));
     case 'begins': return hasValue(v) && lower(v).startsWith(lower(value));
     default: {
-      // dates: later and earlier
-      const dv = dateKey(v), dw = typedDate(dv, value);
-      if (dv && dw) {
-        const c = compareDates(dv, dw);
-        if (op === 'gt') return c > 0;
-        if (op === 'ge') return c >= 0;
-        if (op === 'lt') return c < 0;
-        if (op === 'le') return c <= 0;
-        return false;
-      }
-      const a = parseNumber(v), b = parseNumber(value);
-      if (!Number.isFinite(a) || !Number.isFinite(b)) return false;
-      if (op === 'gt') return a > b;
-      if (op === 'ge') return a >= b;
-      if (op === 'lt') return a < b;
-      if (op === 'le') return a <= b;
-      return false;
+      // dates: later and earlier; against what is no date (ruleUnread says so): neither
+      const dv = number ? null : dateKey(v), a = numberIn(v, exact), b = parseNumber(value);
+      return SIZE[op]?.(dv ? dateAgainst(dv, value) : a === b ? 0 : a - b) ?? false;
     }
   }
 }
@@ -158,19 +177,32 @@ export function ruleComplete(rule) {
 }
 
 export const operatorNeedsValue = (op) => !NO_VALUE.has(op);
-export const operatorIsNumeric = (op) => NUMERIC.has(op);
 
 /**
  * Tests one rule. Multi-valued fields (Material) match when any value matches;
  * the negative operators then mean that no value matches.
  */
 export function testRule(d, rule, resolveName = (n) => n) {
-  const v = fieldValue(d, resolveName(rule.name.trim()));
+  const name = resolveName(rule.name.trim()), v = fieldValue(d, name), exact = exactBeside(d, name);
   const positive = NEGATIVE[rule.op] ?? rule.op;
   const values = Array.isArray(v) ? v : [v];
-  const any = (values.length ? values : [undefined]).some((x) => testOne(x, positive, rule.value ?? ''));
+  const any = (values.length ? values : [undefined]).some((x) => testOne(x, positive, rule.value ?? '', exact));
   return NEGATIVE[rule.op] ? !any : any;
 }
+const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
+/** The exact number the file has beside the text fieldValue gives, or undefined. */
+function exactBeside(d, name) {
+  if (has(d.own, name)) return undefined;
+  return has(d.params, name) ? d.paramNumbers?.[name] : has(d.typeParams, name) ? d.typeParamNumbers?.[name] : undefined;
+}
+
+/** Whether a parameter's value on an element is a date. */
+export function isDate(d, name) {
+  const v = exactBeside(d, name) == null ? fieldValue(d, name) : null;
+  return typeof v === 'string' && !!dateKey(v);
+}
+/** Whether a rule compares with something that is no date ("10/12/2027"): among dates it matches none, whichever way it asks. */
+export const ruleUnread = (rule) => ruleComplete(rule) && (rule.op in SIZE || rule.op === 'eq' || rule.op === 'ne') && Number.isNaN(dateAgainst('2000-01-01', rule.value));
 
 /** Text the search box looks in: ID, names and every parameter value, lower case. */
 export function searchText(d) {
@@ -199,6 +231,23 @@ export function readFilter(saved, f = emptyFilter()) {
   f.rules = Array.isArray(saved.rules) ? saved.rules.map((r) => ({ name: String(r.name ?? ''), op: String(r.op ?? 'eq'), value: String(r.value ?? '') })) : [];
   for (const { key } of FACETS) f.excluded[key] = new Set((Array.isArray(saved.excluded?.[key]) ? saved.excluded[key] : []).map(String));
   return f;
+}
+
+/**
+ * A value's new name (a Zone renamed, a File replaced by a version called otherwise) in a
+ * filter, the live one or one as a View saves it: where it is unticked, and in rules that ask for
+ * it. Whether anything changed.
+ */
+export function renameValue(f, facet, from, to) {
+  if (!f || from === to) return false;
+  let changed = false;
+  const off = f.excluded?.[facet], label = lower(FACETS.find((x) => x.key === facet).label);
+  if (off instanceof Set) { if (off.delete(from)) { off.add(to); changed = true; } } else if (Array.isArray(off) && off.includes(from)) {
+    f.excluded[facet] = off.map((v) => (v === from ? to : v));
+    changed = true;
+  }
+  for (const r of f.rules ?? []) if ((r.op === 'eq' || r.op === 'ne') && lower(r.name) === label && lower(r.value) === lower(from)) { r.value = to; changed = true; }
+  return changed;
 }
 
 export function filterActive(state) {
