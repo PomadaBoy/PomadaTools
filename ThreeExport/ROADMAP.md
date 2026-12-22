@@ -154,9 +154,11 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   and inside one file.
 - Decided (December 22, 2026): each side is a file and its categories, or what is selected, or
   what the filter shows, and a check keeps its name and is run again on a newer version; a clash
-  clicked shows its two elements in colour and the rest as ghosts.
+  clicked shows its two elements in colour and the rest as ghosts. Reinforcement is checked against
+  reinforcement only: it is always in concrete.
 - Overlaps deeper than a limit (10 mm to start with), distances shorter than one, and free height
-  lower than one. Exact on the triangles, terrain included, in several workers at once.
+  lower than one. What is thinner than the limit counts when it is gone right through (a pipe
+  through a steel web). Exact on the triangles, terrain included, in several workers at once.
 - The list grouped by categories, types, element, level or status; new, active, accepted and
   resolved, with notes, kept in Save file and Views; Excel.
 - Not yet: the volume two elements share (for what is counted twice in quantities); two elements'

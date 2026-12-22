@@ -222,7 +222,7 @@ test('one file in itself: the beam and the twin wall, not the slab on the wall; 
   await page.close();
 });
 
-test('distance and free height; a limit that is none; sides picked by hand and by the filter; units', async () => {
+test('distance and free height; a limit that is none; the elements selected as a side, and what the filter shows; units', async () => {
   const { page, errors } = await open();
   await page.click('#tb-clashes');
   await page.selectOption('#cl-kind', 'distance');

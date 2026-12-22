@@ -146,7 +146,7 @@ export function clashPanel(v, saved) {
   const members = (side) => onSide(side, v.elements, passes).filter((e) => e.meshes.length);
 
   function sideHtml(k) {
-    const s = form[k], picked = !!s.keys, inAll = members({ ...s, categories: null }), counts = new Map();
+    const s = form[k], chosen = !!s.keys, inAll = members({ ...s, categories: null }), counts = new Map();
     for (const e of inAll) counts.set(String(e.d.category), (counts.get(String(e.d.category)) ?? 0) + 1);
     // those asked for that are not here now stay on the list, to be unticked
     for (const c of s.categories ?? []) if (!counts.has(c)) counts.set(c, 0);
@@ -154,7 +154,7 @@ export function clashPanel(v, saved) {
     const n = members(s).length, ticked = taken ? list.filter(([c]) => taken.has(c)).length : list.length;
     return `<div class="cl-side" role="group" aria-label="Side ${k.toUpperCase()}" data-side="${k}"><span class="cl-ab"><i class="cl-sw ${k}"></i>${k.toUpperCase()}</span>
       <select class="field" data-src aria-label="Side ${k.toUpperCase()}: which elements">${sources(s)}</select>
-      ${picked ? `<p class="note">${plural(n, 'element')}</p>` : `<details class="facet cl-cats"${form.open === k ? ' open' : ''}><summary>${ticked === list.length ? 'All categories' : `${ticked} of ${list.length} categories`} <span class="off">${plural(n, 'element')}</span></summary>
+      ${chosen ? `<p class="note">${plural(n, 'element')}</p>` : `<details class="facet cl-cats"${form.open === k ? ' open' : ''}><summary>${ticked === list.length ? 'All categories' : `${ticked} of ${list.length} categories`} <span class="off">${plural(n, 'element')}</span></summary>
         <div class="cl-ticks"><div class="ctl-row"><button type="button" class="link" data-ticks="all">All</button><button type="button" class="link" data-ticks="none">None</button></div>
         ${list.map(([c, m]) => `<label><input type="checkbox" data-cat="${esc(c)}"${!taken || taken.has(c) ? ' checked' : ''}> <span class="nm">${esc(c)}</span> <span class="n">${m.toLocaleString()}</span></label>`).join('')}</div></details>`}</div>`;
   }

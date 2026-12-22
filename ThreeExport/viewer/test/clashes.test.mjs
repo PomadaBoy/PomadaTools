@@ -13,7 +13,7 @@ const FILES = new Map([['m1', 'x'], ['m2', 'y']]);
 const run = (c, id, found, at = '2026-12-22T10:00:00Z', files = FILES) => c.take(id, found, { at, files });
 const list = (c, id) => c.get(id).items.map((x) => [x.a, x.b, x.value, x.status]);
 
-test('a Side: a File, a link in it, categories, Elements picked by hand, a filter; no spaces and grids', () => {
+test('a Side: a File, a link in it, categories, Elements selected, what is shown; no spaces and grids', () => {
   const all = [el('m1', 1, 'Walls'), el('m1', 2, 'Floors'), el('m1', 3, 'Walls', { link: 'Arch.rvt' }), el('m2', 4, 'IfcWall'), el('m2', 5, 'IfcSpace'), el('m1', 6, 'Rooms')];
   const on = (more, passes) => onSide(newSide(more), all, passes).map((e) => e.d.id);
   assert.deepEqual(on({}), [1, 2, 3, 4]);
