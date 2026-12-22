@@ -3,7 +3,7 @@
 // as the page does it where there are no workers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkName, Clashes, grouped, hasBody, madeFrom, MOST, newSide, onSide, seen, sideText, usual } from '../src/clashes.js';
+import { checkName, Clashes, grouped, hasBody, madeFrom, mixed, MOST, newSide, onSide, seen, sideText, usual } from '../src/clashes.js';
 import { runCheck, workersFor } from '../src/clashrun.js';
 
 const el = (file, id, category, more = {}) => ({ key: `${file}/${id}`, d: { id, category, ...more }, model: { key: file } });
@@ -24,6 +24,7 @@ test('a Side: a File, a link in it, categories, Elements picked by hand, a filte
   assert.deepEqual(on({ categories: [] }), []);
   assert.deepEqual(on({ categories: ['IfcSpace'] }), [5], 'asked for by name');
   assert.deepEqual(on({ keys: ['m2/4', 'm1/6', 'm1/9'] }), [4, 6]);
+  assert.deepEqual(on({ without: { keys: ['m1/2'], files: ['m2'] } }), [1, 3], 'what is shown: one hidden, a File switched off');
   assert.deepEqual(on({ filter: { search: 'x' } }, (f) => (e) => f.search === 'x' && e.d.id % 2 === 0), [2, 4]);
   assert.equal(hasBody('IfcSpace') || hasBody('Grids') || hasBody(' areas '), false);
   assert.equal(hasBody('IfcSlab') && hasBody('Topography') && hasBody('Areaways'), true);
@@ -33,6 +34,7 @@ test('a Side: a File, a link in it, categories, Elements picked by hand, a filte
   assert.equal(sideText(newSide({ keys: ['m1/1'] }), files), '1 element');
   assert.equal(checkName({ name: '', a: newSide({ file: 'm1' }), b: newSide({ file: 'm2' }) }, files), 'Structure × Building');
   assert.equal(checkName({ name: '', a: newSide({ file: 'm1' }), b: newSide({ file: 'm1' }) }, files), 'Structure, in itself');
+  assert.deepEqual([sideText(newSide({ filter: {} })), sideText(newSide({ without: { keys: [], files: ['m1'] } }))], ['filter', 'shown']);
   assert.equal(checkName({ name: 'Mine', a: newSide(), b: newSide() }, files), 'Mine');
 });
 
@@ -212,7 +214,7 @@ test('a limit put up and down again: accepted is accepted still, what is noted k
 });
 
 test('saved and read back: the checks, each Element once, points to 0.1 mm; damaged data is left out', () => {
-  const c = new Clashes(), { check } = c.add({ name: 'Pipes', a: { file: 'm1', link: '', categories: ['Walls'] }, b: { filter: { search: 'a' } }, kind: 'distance', limit: 0.05 });
+  const c = new Clashes(), { check } = c.add({ name: 'Pipes', a: { file: 'm1', link: '', categories: ['Walls'] }, b: { filter: { search: 'a', files: ['m2'] }, without: { keys: ['m1/9'], files: [] } }, kind: 'distance', limit: 0.05 });
   run(c, check.id, [{ ...hit('m1/1', 'm2/1', 0.0123456), at: [1.23456, 2, 3], from: [1, 2, 3], to: [4, 5, 6] }, hit('m1/1', 'm2/2', 0)]);
   c.set(check.id, [check.items[0]], { status: 'accepted', note: '<b>ok</b>' });
   const data = JSON.parse(JSON.stringify(c.save()));
@@ -243,6 +245,11 @@ test('groups: by categories either way round, types, Elements, level, status; th
   assert.deepEqual(grouped(items, 'level', of).map((g) => [g.label, g.items.length]), [['L2', 2], ['L1', 1]]);
   assert.deepEqual(grouped(items, 'status', of).map((g) => [g.label, g.items.length]), [['New', 2], ['Resolved', 1]]);
   assert.equal(grouped(items, 'types', of)[0].label, 'W200 × Floors name');
+  // by Element: each with all of its Clashes, whichever side of them it is
+  const wall = [hit('m1/1', 'm1/2', 1), hit('m1/3', 'm1/1', 1), hit('m1/1', 'm1/4', 1), hit('m1/3', 'm1/4', 1)];
+  assert.deepEqual(grouped(wall, 'element', of).map((g) => [g.key, g.items.length]), [['m1/1', 3], ['m1/3', 2], ['m1/4', 2], ['m1/2', 1]]);
+  const check = (a, b, list) => ({ a: newSide(a), b: newSide(b), items: list });
+  assert.deepEqual([mixed(check({ file: 'm1' }, { file: 'm1' }, [])), mixed(check({ file: 'm1' }, { file: 'm2' }, [hit('m1/1', 'm2/1', 1)])), mixed(check({ file: 'm1' }, {}, wall))], [true, false, true]);
 });
 
 test('no more Clashes than a check keeps: the worst of them', () => {

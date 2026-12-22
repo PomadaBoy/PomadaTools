@@ -4736,7 +4736,7 @@ const clash = clashPanel({
   select: (e) => select(e.obj),
   unselect: () => { if (selection.clear()) selectionChanged(); },
   filterNow: () => (filterActive(filter) ? viewState.features.find((f) => f.name === 'filter').save().filter : null),
-  handHidden: () => { const v = look.summary(); return v.hidden + v.off > 0 || v.isolated != null || models.some((r) => r.hidden); },
+  isolated: () => look.summary().isolated != null,
   survey: (at) => { const own = frames.own(new THREE.Vector3(...at)); return frames.surveyOf(own) ?? own; },
   free: () => {
     const a = freeArea(), r = viewport.getBoundingClientRect(), [W, H] = [r.width, r.height];

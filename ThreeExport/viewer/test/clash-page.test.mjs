@@ -328,6 +328,92 @@ test('a file replaced by one as large, taken out, put back, another added: said 
   await page.close();
 });
 
+test('what is shown now as a side: what is hidden by hand stays out of it, what a newer version brings is in; isolated by hand, only those', async () => {
+  const { page, errors } = await open();
+  // selected from the filter's list, then hidden (or isolated)
+  const byHand = async (name, how) => {
+    await page.click('#tb-filter');
+    await page.locator('#f-list button', { hasText: name }).first().click();
+    await page.click(`#pk-${how}`);
+    await page.click('#tb-filter');
+  };
+  await byHand('Duct', 'hide');
+  await page.click('#tb-clashes');
+  await page.selectOption('#cl-kind', 'distance');
+  await page.selectOption('[data-side="b"] [data-src]', 'shown');
+  const { b } = (await state(page)).form, key = await page.evaluate(() => window.viewer.elements().find((e) => e.type === 'Duct').key);
+  assert.deepEqual([b.keys, b.filter, b.without], [null, null, { keys: [key], files: [] }]);
+  assert.equal(await page.locator('[data-side="b"] [data-src] option:checked').textContent(), 'What was shown when chosen');
+  await page.click('[data-side="b"] summary');
+  await page.click('[data-side="b"] [data-ticks="none"]');
+  for (const c of ['Pipes', 'Ducts']) if (await page.locator(`[data-side="b"] [data-cat="${c}"]`).count()) await page.check(`[data-side="b"] [data-cat="${c}"]`);
+  assert.deepEqual(await check(page), [['Wall', 'Pipe', -150, 'new']], 'the duct, 30 mm off, was hidden');
+  // the next version has one more pipe
+  await page.click('#tb-files');
+  const more = [...SERVICES, { id: 14, name: 'Pipe 2', category: 'Pipes', solid: box(5, 1, -1, 5.1, 1.1, 1) }];
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#fl-list li[data-key="m2"] [data-a="replace"]')]);
+  await chooser.setFiles([glb(more, 'Services v2')]);
+  await page.waitForFunction(() => window.viewer.models().some((m) => m.name === 'Services v2'));
+  await page.click('#tb-clashes');
+  assert.deepEqual(await check(page, '#cl-run'), [['Wall', 'Pipe', -150, 'active'], ['Wall', 'Pipe 2', -150, 'new']]);
+  // isolated by hand
+  await byHand('Pipe', 'isolate');
+  await page.click('#tb-clashes');
+  await page.click('#cl-new');
+  await page.selectOption('[data-side="b"] [data-src]', 'shown');
+  assert.equal((await state(page)).form.b.keys.length, 1);
+  // a file unticked in the filter stays out when it is replaced, whatever the new one is called
+  await page.click('#cl-cancel');
+  await page.click('#vis-all');
+  await page.click('#tb-filter');
+  await page.locator('#f-facets summary', { hasText: 'File' }).click();
+  await page.locator('#f-facets label', { hasText: 'Services v2' }).locator('input').uncheck();
+  await page.click('#tb-clashes');
+  await page.click('#cl-new');
+  await page.selectOption('[data-side="b"] [data-src]', 'shown');
+  assert.deepEqual((await state(page)).form.b.filter.files, ['m2']);
+  const count = () => page.locator('[data-side="b"] summary .off').textContent(), were = await count();
+  await check(page);
+  await page.click('#tb-files');
+  const [again] = await Promise.all([page.waitForEvent('filechooser'), page.click('#fl-list li[data-key="m2"] [data-a="replace"]')]);
+  await again.setFiles([glb(more, 'Services v3')]);
+  await page.waitForFunction(() => window.viewer.models().some((m) => m.name === 'Services v3'));
+  await page.click('#tb-clashes');
+  await page.click('#cl-edit');
+  assert.deepEqual([were, await count()], ['6 elements', '6 elements']);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+// three walls in a row, each through the next
+const ROW = [
+  { id: 1, name: 'First', category: 'Walls', solid: box(0, 0, 0, 5, 3, 0.2) },
+  { id: 2, name: 'Middle', category: 'Walls', solid: box(4, 0, -4, 4.3, 3, 4) },
+  { id: 3, name: 'Last', category: 'Walls', solid: box(3, 0, 3, 8, 3, 3.2) },
+];
+
+test('one file in itself, by element: each with all of its clashes; the arrow keys go through them', async () => {
+  const { page, errors } = await open({ files: [glb(ROW, 'Row')] });
+  await page.click('#tb-clashes');
+  assert.equal((await check(page)).length, 2);
+  assert.deepEqual(await page.locator('#cl-by option').allTextContents(), ['Categories', 'Types', 'Element', 'Level', 'Status']);
+  await page.selectOption('#cl-by', 'element');
+  assert.deepEqual((await page.locator('.cl-gh').allTextContents()).map((t) => t.replace(/\s+/g, ' ')), ['Middle2', 'First1', 'Last1']);
+  const at = () => page.evaluate(() => [...document.querySelectorAll('#cl-list li')].findIndex((li) => li.getAttribute('aria-current')));
+  await page.locator('.cl-go').nth(0).click();
+  const seen = [await at()];
+  for (let k = 0; k < 4; k++) { await page.keyboard.press('ArrowDown'); seen.push(await at()); }
+  assert.deepEqual(seen, [0, 1, 2, 3, 3]);
+  assert.equal(await page.locator('#cl-list li[aria-current]').count(), 1);
+  assert.equal(await page.locator('#cl-list li').count(), 4);
+  // by status, set to another: it goes with its group
+  await page.selectOption('#cl-by', 'status');
+  await page.selectOption('.cl-more [data-set]', 'accepted');
+  assert.equal(await page.locator('.cl-g', { hasText: 'Accepted' }).locator('li[aria-current]').count(), 1);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 // a plate of 8 mm: a rod right through it, a stud 5 mm into it
 const THIN = [
   { id: 1, name: 'Plate', category: 'Plates', solid: box(0, 0, 0, 1, 1, 0.008) },

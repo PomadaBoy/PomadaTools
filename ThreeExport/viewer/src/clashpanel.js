@@ -8,7 +8,7 @@ import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { makeBody } from './body.js';
 import { crossLines } from './clash.js';
-import { Clashes, checkName, grouped, hasBody, KIND_LABELS, LIMITS, MOST, newSide, onSide, seen, STATUSES, STATUS_LABELS } from './clashes.js';
+import { Clashes, checkName, grouped, hasBody, KIND_LABELS, LIMITS, mixed, MOST, newSide, onSide, seen, STATUSES, STATUS_LABELS } from './clashes.js';
 import { runCheck, workersFor } from './clashrun.js';
 import { emptyFilter, FACETS, filterActive, matches } from './filter.js';
 import { numbers } from './partscene.js';
@@ -30,7 +30,7 @@ const KIND_NOTES = {
   distance: 'The shortest way between them. What touches is 0; what overlaps is below 0.',
   height: 'Straight up from one to the other, where they are over each other: a bridge over a road or the terrain.',
 };
-const GROUPS = { categories: 'Categories', types: 'Types', a: 'Element of A', b: 'Element of B', level: 'Level', status: 'Status' };
+const GROUPS = { categories: 'Categories', types: 'Types', element: 'Element', a: 'Element of A', b: 'Element of B', level: 'Level', status: 'Status' };
 
 /** A small length as a clash is read: "20 mm" where the unit is metres, else as the unit has it. */
 export const clashLength = (m) => (U.unitOf('length') === 'm' && Math.abs(m) < 0.9995 ? `${Math.round(m * 1000) || 0} mm` : U.len(m));
@@ -47,7 +47,7 @@ export const valueText = (x) => (x.value == null ? 'cross' : `${x.through ? 'thr
  * v: what the card needs of the viewer: esc, noteIn, overlay, marks, camera, controls, 
  *   elements, models (the lists), byKey, look, selection, nameOf(e), select(e),
  *   unselect(), filterNow(): the filter as a View saves it, null when it is off; resolveName,
- *   handHidden(): something hidden or isolated by hand, card(open): this card,
+ *   isolated(): whether only what is isolated by hand can show, card(open): this card,
  *   free(): the middle of the view no card covers (x, y: -1 to 1) and its share of it (w, h: to 1),
  *   survey(p): [x, y, z] for a point of the scene, fly(position, target, animate), apply(): the Look drawn again,
  *   unexplode(), invalidate(), changed(): the checks are not in the file yet, step(step): into the Undo history,
@@ -59,7 +59,7 @@ export function clashPanel(v, saved) {
   const steps = new WeakSet();
   let form = null;            // the check being asked: { id or null for a new one, a, b, kind, limit, usual, name }
   let running = null;         // { abort, id, text }
-  let now = null;             // the Clash looked at: { id: its check's, x }
+  let now = null;             // the Clash looked at: { id: its check's, x, g: the key of the group it is looked at in }
   let by = 'categories';
   const on = new Set(['new', 'active']);   // the statuses listed
   const open = new Set(), more = new Map();   // groups open, and how many rows each shows
@@ -116,13 +116,13 @@ export function clashPanel(v, saved) {
         <div class="ctl-row cl-acts"><button id="cl-run" class="ghost" type="button"></button><button id="cl-edit" class="ghost" type="button">Edit</button><button id="cl-xlsx" class="ghost" type="button" title="The clashes listed below, with the elements' IDs and the coordinates">Excel</button><button id="cl-del" class="link" type="button">Delete check</button></div>
         <p id="cl-old" class="note cl-old" role="status" hidden></p>
         <div id="cl-status" class="cl-chips" role="group" aria-label="Statuses listed"></div>
-        <label class="ctl-row" id="cl-by-row">Group by <select id="cl-by" class="field">${Object.entries(GROUPS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+        <label class="ctl-row" id="cl-by-row">Group by <select id="cl-by" class="field"></select></label>
         <div id="cl-list"></div>
       </div>
     </div>`;
 
   // ---------- the form ----------
-  const sideOf = (s) => (s.keys ? 'keys' : s.filter ? 'filter' : !s.file ? 'all' : s.link === undefined ? `f:${s.file}` : `l:${s.file}:${s.link}`);
+  const sideOf = (s) => (s.keys ? 'keys' : s.filter || s.without ? 'was' : !s.file ? 'all' : s.link === undefined ? `f:${s.file}` : `l:${s.file}:${s.link}`);
   const linksOf = (rec) => [...new Set(v.elements.slice(rec.first, rec.first + rec.count).map((e) => e.d.link ?? ''))].filter(Boolean).sort();
   function sources(side) {
     const at = sideOf(side), out = [];
@@ -133,11 +133,11 @@ export function clashPanel(v, saved) {
       const links = linksOf(r);
       if (links.length) { opt(`l:${r.key}:`, `${r.name}, without its links`); for (const l of links) opt(`l:${r.key}:${l}`, `Link: ${l}`); }
     }
-    if (side.keys) opt('keys', `${plural(side.keys.length, 'element')} picked before`);
-    if (side.filter) opt('filter', 'By the filter it was made with');
+    if (side.keys) opt('keys', `${plural(side.keys.length, 'element')}, as chosen`);
+    if (side.filter || side.without) opt('was', 'What was shown when chosen');
     const n = v.selection.all.filter((e) => !e.area).length;
     if (n) opt('selected', `Selected (${n.toLocaleString()})`);
-    opt('shown', 'Shown now (your filter)');
+    opt('shown', 'What is shown now');
     return out.join('');
   }
   const passes = (s) => {
@@ -146,6 +146,7 @@ export function clashPanel(v, saved) {
     f.combine = s.combine === 'or' ? 'or' : 'and';
     f.rules = Array.isArray(s.rules) ? s.rules : [];
     for (const x of FACETS) f.excluded[x.key] = new Set(s.excluded?.[x.key] ?? []);
+    if (s.files) f.excluded.file = new Set(v.models.filter((r) => s.files.includes(r.key)).map((r) => r.name));
     return (e) => !filterActive(f) || matches(e, f, v.resolveName) !== (s.mode === 'hide');
   };
   const members = (side) => onSide(side, v.elements, passes).filter((e) => e.meshes.length);
@@ -195,19 +196,29 @@ export function clashPanel(v, saved) {
   function setSource(k, value) {
     const s = form[k], was = s.categories;
     form.open = null;
-    if (value === 'keys' || value === 'filter') return;
+    if (value === 'keys' || value === 'was') return;
     if (value === 'selected') form[k] = newSide({ keys: v.selection.all.filter((e) => !e.area).map((e) => (e.part ? e.of : e).key).filter((x, i, all) => all.indexOf(x) === i) });
-    else if (value === 'shown') {
-      // the filter alone decides: kept as a filter, so a newer version's elements are found by it too
-      const f = v.filterNow();
-      form[k] = f && !v.handHidden() ? newSide({ filter: f }) : newSide({ keys: v.elements.filter((e) => (e.parts?.length ? e.parts.some((p) => v.look.of(p) === 'shown') : v.look.of(e) === 'shown') && hasBody(e.d.category)).map((e) => e.key) });
-    } else if (value === 'all') form[k] = newSide({ categories: was });
+    else if (value === 'shown') form[k] = shownNow();
+    else if (value === 'all') form[k] = newSide({ categories: was });
     else {
       const [, how, file, link] = /^([fl]):([^:]*):?(.*)$/s.exec(value);
       form[k] = newSide({ file, ...(how === 'l' ? { link } : {}) });
       const have = new Set(members({ ...form[k], categories: null }).map((e) => String(e.d.category)));
       if (was?.some((c) => have.has(c))) form[k].categories = was.filter((c) => have.has(c));
     }
+  }
+  /**
+   * What is shown now, as a Side: the filter, and what is hidden by hand or switched off left
+   * out, so what comes with a newer version is on it too. Isolated by hand: those Elements only.
+   */
+  function shownNow() {
+    const bodies = v.elements.filter((e) => hasBody(e.d.category)), shown = (e) => (e.parts?.length ? e.parts : [e]).some((x) => v.look.of(x) === 'shown');
+    if (v.isolated()) return newSide({ keys: bodies.filter(shown).map((e) => e.key) });
+    const f = v.filterNow(), names = f?.excluded.file ?? [], filter = f && { ...f, files: v.models.filter((r) => names.includes(r.name)).map((r) => r.key) }, on = filter ? passes(filter) : () => true;
+    const without = { keys: bodies.filter((e) => !e.model.hidden && on(e) && !shown(e)).map((e) => e.key), files: v.models.filter((r) => r.hidden).map((r) => r.key) };
+    const some = without.keys.length || without.files.length;
+    if (!filter && !some) return newSide({ file: v.models.length === 1 ? v.models[0].key : null });
+    return newSide({ filter, ...(some ? { without } : {}) });
   }
   function readLimit() {
     const t = $('#cl-limit').value, m = U.readLength(t);
@@ -349,7 +360,9 @@ export function clashPanel(v, saved) {
     const n = checks.counts(c);
     $('#cl-status').innerHTML = STATUSES.map((s) => `<button type="button" data-st="${s}" aria-pressed="${on.has(s)}"${n[s] ? '' : ' hidden'}><i class="cl-dot ${s}"></i>${STATUS_LABELS[s]} <b>${n[s].toLocaleString()}</b></button>`).join('');
     $('#cl-by-row').hidden = !c.items.length;
-    $('#cl-by').value = by;
+    const one = mixed(c), ways = Object.keys(GROUPS).filter((k) => (one ? k !== 'a' && k !== 'b' : k !== 'element'));
+    if (!ways.includes(by)) by = one ? 'element' : 'a';
+    $('#cl-by').innerHTML = ways.map((k) => `<option value="${k}"${k === by ? ' selected' : ''}>${GROUPS[k]}</option>`).join('');
     renderList(c);
   }
   /** What a File of a check is called; one taken out, as it was when the check ran. */
@@ -364,6 +377,8 @@ export function clashPanel(v, saved) {
   function renderList(c = checks.shown) {
     const list = listed(c), el = $('#cl-list'), at = root.querySelector('.f-body').scrollTop;
     groups = grouped(list, by, (k) => v.byKey.get(k));
+    // (the one looked at may be in another group now: another status)
+    if (now && !groups.some((g) => g.key === now.g && g.items.includes(now.x))) open.add(now.g = groupOf(now.x));
     if (anew) { open.clear(); more.clear(); if (groups.length === 1 || list.length <= SHORT) for (const g of groups) open.add(g.key); }
     anew = false;
     el.innerHTML = groups.map((g, i) => `<section class="cl-g" data-g="${i}"><button type="button" class="cl-gh" aria-expanded="${open.has(g.key)}"><span class="nm">${esc(g.label)}</span><span class="n">${g.items.length.toLocaleString()}</span></button>${open.has(g.key) ? rowsOf(g, c) : ''}</section>`).join('')
@@ -374,22 +389,21 @@ export function clashPanel(v, saved) {
     const most = more.get(g.key) ?? ROWS, rows = g.items.slice(0, most), at = now ? g.items.indexOf(now.x) : -1;
     if (at >= most) rows.push(g.items[at]);
     const cat = by === 'categories' && g.items[0].names;
-    return `<div class="cl-gacts"><button type="button" class="link" data-ga="accept">Accept all</button>${cat ? '<button type="button" class="link" data-ga="skip" title="These two categories are not checked against each other any more">Leave out of the check</button>' : ''}</div><ol>${rows.map((x) => row(x, c)).join('')}</ol>` +
+    return `<div class="cl-gacts"><button type="button" class="link" data-ga="accept">Accept all</button>${cat ? '<button type="button" class="link" data-ga="skip" title="These two categories are not checked against each other any more">Leave out of the check</button>' : ''}</div><ol>${rows.map((x) => row(x, c, g)).join('')}</ol>` +
       (g.items.length > most ? `<button type="button" class="link" data-ga="more">Show ${Math.min(ROWS, g.items.length - most)} more of ${(g.items.length - most).toLocaleString()}</button>` : '');
   }
-  function row(x, c) {
-    const here = now?.x === x, n = c.items.indexOf(x);
+  function row(x, c, g) {
+    const here = now?.x === x && now.g === g.key, n = c.items.indexOf(x);
     const one = (k) => { const e = v.byKey.get(x[k]); return `<button type="button" class="cl-el" data-el="${k}"${e ? ' title="Select it: its properties"' : ' disabled title="Not in the scene"'}><i class="cl-sw ${k}"></i><span class="nm">${esc(x.names[k].name)}</span><code>${esc(e?.d.id ?? '')}</code></button>`; };
     return `<li data-n="${n}"${here ? ' aria-current="true"' : ''}><button type="button" class="cl-go"><i class="cl-dot ${x.status}" title="${STATUS_LABELS[x.status]}"></i><span class="nm">${esc(x.names.a.name)}</span><span>×</span><span class="nm">${esc(x.names.b.name)}</span><span class="v">${esc(valueText(x))}</span></button>` +
       (here ? `<div class="cl-more">${one('a')}${one('b')}<div class="ctl-row"><select class="field" data-set aria-label="Status">${STATUSES.map((s) => `<option value="${s}"${s === x.status ? ' selected' : ''}>${STATUS_LABELS[s]}</option>`).join('')}</select><button type="button" class="ghost" data-step="-1" title="The one before (↑)" aria-label="The one before">↑</button><button type="button" class="ghost" data-step="1" title="The next one (↓)" aria-label="The next one">↓</button></div>
         <input class="field" data-note placeholder="Note" aria-label="Note" autocomplete="off" value="${esc(x.note)}"></div>` : x.note ? `<p class="cl-nt">${esc(x.note)}</p>` : '') + '</li>';
   }
   const itemAt = (el) => checks.shown?.items[Number(el.closest('li[data-n]')?.dataset.n)];
-  /** The Clashes in the order listed: opens the groups they are in on the way. */
-  const inOrder = () => groups.flatMap((g) => g.items);
+  /** The Clash d further on in the order listed, looked at; its group is opened. */
   function step(d) {
-    const list = inOrder(), at = list.indexOf(now?.x), next = list[at < 0 ? 0 : at + d];
-    if (next) show(next, { open: true });
+    const list = groups.flatMap((g) => g.items.map((x) => ({ x, g: g.key }))), at = list.findIndex((p) => p.x === now?.x && p.g === now.g), next = list[at < 0 ? 0 : at + d];
+    if (next) show(next.x, { open: true, group: next.g });
   }
 
   $('#cl-close').addEventListener('click', () => { leave(); v.card(false); });
@@ -397,7 +411,7 @@ export function clashPanel(v, saved) {
   $('#cl-edit').addEventListener('click', () => ask(checks.shown));
   $('#cl-run').addEventListener('click', () => run(checks.shown));
   $('#cl-pick').addEventListener('change', (ev) => { leave(); checks.current = ev.target.value; anew = true; note(''); render(); });
-  $('#cl-by').addEventListener('change', (ev) => { by = ev.target.value; anew = true; render(); if (now) { openGroupOf(now.x); renderList(); } });
+  $('#cl-by').addEventListener('change', (ev) => { by = ev.target.value; anew = true; if (now) now.g = groupOf(now.x); render(); if (now) { open.add(now.g); renderList(); } });
   $('#cl-del').addEventListener('click', () => { leave(); done(checks.remove(checks.current).step); });
   $('#cl-xlsx').addEventListener('click', toExcel);
   $('#cl-status').addEventListener('click', (ev) => {
@@ -415,7 +429,7 @@ export function clashPanel(v, saved) {
       const { a, b: d } = g.items[0].names;
       if (now && g.items.includes(now.x)) leave();
       done(checks.leaveOut(c.id, a.category, d.category).step);
-    } else if (b.matches('.cl-go')) { const x = itemAt(b); if (now?.x === x) leave(); else show(x, { focus: true }); } else if (b.dataset.step) step(Number(b.dataset.step)); else if (b.dataset.el) { const e = v.byKey.get(itemAt(b)[b.dataset.el]); if (e) v.select(e); }
+    } else if (b.matches('.cl-go')) { const x = itemAt(b); if (now?.x === x && now.g === g.key) leave(); else show(x, { focus: true, group: g.key }); } else if (b.dataset.step) step(Number(b.dataset.step)); else if (b.dataset.el) { const e = v.byKey.get(itemAt(b)[b.dataset.el]); if (e) v.select(e); }
   });
   $('#cl-list').addEventListener('change', (ev) => {
     const t = ev.target, x = itemAt(t);
@@ -456,7 +470,7 @@ export function clashPanel(v, saved) {
   v.marks.appendChild(label);
   let lines = null;
   const spot = new THREE.Vector3(), ndc = new THREE.Vector3();
-  function openGroupOf(x) { const g = grouped([x], by, (k) => v.byKey.get(k))[0]; if (g) open.add(g.key); }
+  const groupOf = (x) => grouped([x], by, (k) => v.byKey.get(k))[0].key;
   function undraw() {
     if (lines) { v.overlay.remove(lines); lines.geometry.dispose(); lines = null; }
     label.hidden = true;
@@ -471,12 +485,12 @@ export function clashPanel(v, saved) {
     return `${clashLength(x.value)} ${kind === 'height' ? 'high' : 'apart'}`;
   }
 
-  /** Shows a Clash of the check listed in the model. fly: the camera goes there. */
-  function show(x, { fly = true, open: expand = false, focus: keys = expand } = {}) {
+  /** Shows a Clash of the check listed in the model. fly: the camera goes there; group: the one of the list it is looked at in, opened with `open`. */
+  function show(x, { fly = true, open: expand = false, focus: keys = expand, group = groupOf(x) } = {}) {
     const c = checks.shown, a = v.byKey.get(x.a), b = v.byKey.get(x.b);
     undraw();
-    now = { id: c.id, x };
-    if (expand) openGroupOf(x);
+    now = { id: c.id, x, g: group };
+    if (expand) open.add(group);
     note(a && b ? '' : `${[!a && x.names.a.name, !b && x.names.b.name].filter(Boolean).join(' and ')}: not in the scene.`);
     v.unexplode();
     // the bigger one see-through, so what is in it shows
@@ -544,7 +558,7 @@ export function clashPanel(v, saved) {
   function toExcel() {
     const c = checks.shown, head = (t, right = false) => ({ v: t, style: 'head', ...(right ? { align: 'right' } : {}) });
     const mm = U.unitOf('length') === 'm', unit = mm ? 'mm' : U.unitOf('length'), places = mm ? 0 : U.units.length.decimals;
-    const name = checkName(c, files()), fileOf = files(), e = (k) => v.byKey.get(k), list = inOrder();
+    const name = checkName(c, files()), fileOf = files(), e = (k) => v.byKey.get(k), list = [...new Set(groups.flatMap((g) => g.items))];
     const cells = (k, n) => { const x = e(k); return [n.category, n.name, x?.d.id == null ? '' : String(x.d.id), x?.d.level ?? '', fileOf.get(k.slice(0, k.indexOf('/'))) ?? '']; };
     const rows = [
       [{ v: `Clashes – ${name}`, style: 'title' }],

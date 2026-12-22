@@ -115,7 +115,7 @@ When several things decide an Element's Look, the first one in this list wins: H
 ### Clashes
 
 **Clash check**:
-A question asked of the scene and kept under a name: the Elements of side A against those of side B, what counts, and from what limit. A side is a File (or a linked model in it, or all Files) with all of its categories or some; or Elements selected; or what the filter shows. The same File on both sides checks it in itself. It can be run again, after a File is replaced or moved.
+A question asked of the scene and kept under a name: the Elements of side A against those of side B, what counts, and from what limit. A side is a File (or a linked model in it, or all Files) with all of its categories or some; or Elements selected or isolated by hand; or what is shown when it is chosen: by the filter, without what is hidden by hand, so an Element that comes with a newer version is on it too. The same File on both sides checks it in itself. It can be run again, after a File is replaced or moved.
 _Avoid_: test (Navisworks' word), rule
 
 **Clash**:

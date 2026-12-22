@@ -11,8 +11,10 @@
 //          asked: what was asked then, so a check changed since is known
 // A Side: { file: a File's entry, or null for all; link: a linked model in that File ('' for the
 //   File without its links), or undefined for both; categories: [those taken], or null for all;
-//   keys: [Element keys], of Elements picked by hand, or null; filter: a saved filter
-//   (viewstate.js), or null }
+//   keys: [Element keys], of Elements selected or isolated by hand, or null; filter: a saved
+//   filter (viewstate.js), or null, and in it files: the Files it leaves out, by entry (a newer
+//   version has another name); without: { keys, files }: hidden by hand and switched off when the
+//   Side was taken from what is shown, or undefined }
 // A Clash: { a, b: Element keys, value (metres, or null), at, from?, to?, through?, status, note, since,
 //   names: { a, b: { category, name } }, as they were, for when an Element is gone }
 //   status  'new' found for the first time (or again, after it was resolved), 'active' found
@@ -37,7 +39,7 @@ export const MOST = 20000;
 export const newSide = (more = {}) => ({ file: null, link: undefined, categories: null, keys: null, filter: null, ...more });
 
 // ---------- what is in no check, and what is left out in one ----------
-/** Categories that are no bodies: spaces, openings, grids. Never on a Side, unless picked by hand. */
+/** Categories that are no bodies: spaces, openings, grids. Never on a Side, unless selected. */
 const NO_BODY = /^(ifc(space|spatialzone|zone|opening|virtual|grid|annotation|alignment).*|rooms|spaces|areas|grids|levels|lines|mass|zones)$/i;
 export const hasBody = (category) => !NO_BODY.test(String(category ?? '').trim());
 const BAR = /(rebar|reinforc|reinforcing|tendon)/i, INSULATION = /(insulation|lining)/i, PIPE = /(pipe|duct|flowsegment|flowfitting|distribution)/i;
@@ -62,10 +64,11 @@ const pairKey = (x) => pairOf(x.a, x.b);
  * filter; it is asked for once.
  */
 export function onSide(side, elements, passes = null) {
-  const keys = side.keys && new Set(side.keys), categories = side.categories && new Set(side.categories), test = side.filter && passes ? passes(side.filter) : null;
+  const keys = side.keys && new Set(side.keys), off = side.without && new Set(side.without.keys), categories = side.categories && new Set(side.categories), test = side.filter && passes ? passes(side.filter) : null;
   return elements.filter((e) => {
     if (keys) return keys.has(e.key);
     if (side.file && e.model.key !== side.file) return false;
+    if (off && (off.has(e.key) || side.without.files.includes(e.model.key))) return false;
     if (side.link !== undefined && (e.d.link ?? '') !== side.link) return false;
     if (categories ? !categories.has(String(e.d.category)) : !hasBody(e.d.category)) return false;
     return !test || test(e);
@@ -78,7 +81,7 @@ export function sideText(side, files = new Map()) {
   const short = (n) => String(n).replace(/\.(ifc|rvt|glb|html?|dwg|dxf)$/i, '');
   const where = side.link ? short(side.link) : side.file ? short(files.get(side.file) ?? side.file) : '';
   const what = side.categories?.length ? (side.categories.length <= 2 ? side.categories.join(', ') : `${side.categories.length} categories`) : '';
-  return [where, what, side.filter ? 'filter' : ''].filter(Boolean).join(': ') || 'Everything';
+  return [where, what, side.filter ? 'filter' : side.without ? 'shown' : ''].filter(Boolean).join(': ') || 'Everything';
 }
 export function checkName(c, files = new Map()) {
   if (c.name) return c.name;
@@ -294,10 +297,23 @@ export class Clashes {
 const worse = (kind) => (x, y) => (x.status === 'resolved') - (y.status === 'resolved')
   || (kind === 'overlap' ? (y.value ?? Infinity) - (x.value ?? Infinity) || 0 : x.value - y.value);
 
-/** Groups of Clashes, the biggest first: [{ key, label, items }]. by: 'categories', 'types', 'a', 'b', 'level', 'status'; of(key): the Element there now, or undefined. */
+/** Whether an Element of a check can be A in one Clash and B in the next: its Sides are the same, or have Elements in common. */
+export function mixed(c) {
+  if (JSON.stringify(c.a) === JSON.stringify(c.b)) return true;
+  const inB = new Set(c.items.map((x) => x.b));
+  return c.items.some((x) => inB.has(x.a));
+}
+
+/**
+ * Groups of Clashes, the biggest first: [{ key, label, items }]. by: 'categories', 'types',
+ * 'element' (each Element with all of its Clashes: a Clash is in two groups), 'a', 'b', 'level',
+ * 'status'; of(key): the Element there now, or undefined.
+ */
 export function grouped(items, by, of) {
   const groups = new Map();
+  const put = (x, key, label) => { const g = groups.get(key); if (g) g.items.push(x); else groups.set(key, { key, label, items: [x] }); };
   for (const x of items) {
+    if (by === 'element') { for (const k of ['a', 'b']) put(x, x[k], x.names[k].name); continue; }
     let key, label;
     if (by === 'types') {
       const [p, q] = ['a', 'b'].map((k) => of(x[k])?.d.type || x.names[k].name);
@@ -307,8 +323,7 @@ export function grouped(items, by, of) {
       key = pairOf(x.names.a.category, x.names.b.category);
       label = `${x.names.a.category} × ${x.names.b.category}`;
     }
-    const g = groups.get(key);
-    if (g) g.items.push(x); else groups.set(key, { key, label, items: [x] });
+    put(x, key, label);
   }
   const list = [...groups.values()];
   return by === 'status' ? STATUSES.map((s) => groups.get(s)).filter(Boolean) : list.sort((p, q) => q.items.length - p.items.length);
@@ -327,7 +342,8 @@ function clean(spec) {
 const texts = (v) => (Array.isArray(v) ? v.map(String) : null);
 function readSide(s) {
   const link = typeof s?.link === 'string' ? { link: s.link } : {};
-  return newSide({ file: s?.file ? String(s.file) : null, ...link, categories: texts(s?.categories), keys: texts(s?.keys), filter: s?.filter && typeof s.filter === 'object' ? s.filter : null });
+  const without = s?.without && typeof s.without === 'object' ? { without: { keys: texts(s.without.keys) ?? [], files: texts(s.without.files) ?? [] } } : {};
+  return newSide({ file: s?.file ? String(s.file) : null, ...link, categories: texts(s?.categories), keys: texts(s?.keys), filter: s?.filter && typeof s.filter === 'object' ? s.filter : null, ...without });
 }
 const point = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
 function readCheck(c) {
