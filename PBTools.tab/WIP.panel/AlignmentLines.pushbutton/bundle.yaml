@@ -1,0 +1,3 @@
+title: "Alignment\nLines"
+tooltip: Makes Revit lines from an alignment in a linked DWG, as paths for Generic Model sweeps and swept blends (press it before Model In-Place, then use Pick Path). Click the alignment near its start - connected pieces are followed; optionally only a part, split at piers, or whole DWG layers. Type the height at the start and the end, or keep the DWG's. Sweep - the exact lines and arcs. Swept blend - one smooth curve at most 1 mm off, or with a slope a thin helper bar whose top edge you pick. Line style 'PB Alignment', one Undo step.
+author: Slobodan Vesovic
