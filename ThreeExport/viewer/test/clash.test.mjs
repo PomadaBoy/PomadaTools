@@ -156,6 +156,14 @@ test('something thin gone right through counts whatever the limit, and says how 
     assert.equal(said(one, made(solid(beam, [], -2, 2, then(([x, y, z]) => turnY(Math.PI / 2, [x, y + 0.292, z]))))), null, 'a beam on a beam, 8 mm into each other: all of neither');
     const light = section(0.3, 0.15, 0.0071, 0.008);
     assert.equal(said(made(solid(light, [], -2, 2, all)), made(solid(light, [], -2, 2, then(([x, y, z]) => turnY(Math.PI / 2, [x, y + 0.292, z]))))), null, 'all of a flange in the other: 8 mm up and it is out');
+    // thick ones a few mm into each other on a slope, the lower one higher at its end: the line at the upper one's corner cuts that off, a hair thick
+    for (const [deep, slope, along, across, at, half, long] of [[0.007, 0.005, 0.007, 0.001, 0.688, 0.074, 2], [0.005, 0.037, 0.013, 0.018, 0.697, 0.431, 2.2], [0.003, 0.029, 0.008, -0.009, 0.136, 0.257, 0.37], [0.006, -0.006, -0.019, -0.016, 0.739, 0.345, 0.33]]) {
+      const wall = [[-4, -0.75], [4, -0.75], [4, 0], [-3, 0], [-3, 0.5], [-4, 0.5]], kerb = [[0, -deep], [long, slope * long - deep], [long, 0.3], [0, 0.3]];
+      const leans = ([x, y, z]) => [x, y > -0.1 && y < 0.2 ? y + across * z + along * x : y, z], on = (p) => { const [x, y, z] = turnY(at, p); return [x, y + across * z + along * x, z]; };
+      assert.equal(said(made(solid(wall, [], -4, 4, then(leans))), made(solid(kerb, [], -half, half, then(on)))), null, `${deep * 1000} mm into its top`);
+    }
+    // a sheet just under a thick slab's top: the sheet is the thin one
+    assert.equal(said(made(solid(rect(-1, -0.75, 1, 0), [], -1, 1, all)), made(solid(rect(-0.4, -0.0085, 0.4, -0.0025), [], -0.4, 0.4, all))), 'through 6');
     // a nut a hair tighter than its bolt: stuck, but nowhere through
     assert.equal(said(made(solid(round(0.01), [], -0.2, 0.2, all)), made(solid(round(0.016, 6), [round(0.0094, 24)], 0, 0.02, all))), null);
   }
@@ -218,7 +226,11 @@ test('open surfaces: a terrain goes into a pier; over it and under it is none; t
   assert.equal(mm(overlap(flat, pier, 0.01)), 500);
   assert.equal(overlap(box([-3, 2, -1, 3, 3, 1]), flat, 0.01), null);
   assert.equal(overlap(box([-3, -2, -1, 3, -1, 1]), flat, 0.01), null);
-  assert.equal(mm(overlap(terrain((x) => 0.3 * x), flat, 0.01)), 'cross');
+  const askew = terrain((x) => 0.3 * x);
+  assert.equal(mm(overlap(askew, flat, 0.01)), 'cross');
+  // for a distance: 0, and that they cross; not so when they only touch, or one is solid
+  const near = (a, b) => { const r = measure(a, b, 'distance', 0.05); return [r.value === 0 ? 0 : Math.round(r.value * 1000), r.crosses ?? false]; };
+  assert.deepEqual([near(askew, flat), near(box([-3, 0, -1, 3, 1, 1]), flat), near(pier, flat)], [[0, true], [0, false], [-500, false]]);
 });
 
 test('how far apart: faces, corners, touching, in each other; more than the limit is none', () => {

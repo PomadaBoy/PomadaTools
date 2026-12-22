@@ -96,7 +96,8 @@ export function candidates(boxes, sideA, sideB, kind, limit) {
  * One pair measured. Returns null when it is no Clash, else { value, at, ... }:
  *   overlap   value: how deep, metres (null: two open surfaces that cross); at: the deepest point;
  *             through: true for something thin, value: its thickness
- *   distance  value: how far apart (0: they touch; below 0: how deep they go into each other);
+ *   distance  value: how far apart (0: they touch; below 0: how deep they go into each other;
+ *             0 with crosses: true: two open surfaces that cross);
  *             from, to: the two nearest points, at between them
  *   height    value: the height between them (0: they cross); from, to: one straight above the other
  */
@@ -105,7 +106,7 @@ export function measure(a, b, kind, limit) {
   if (kind === 'overlap') return overlap(a, b, limit);
   // in each other: more than the rounding of two faces on each other
   const deep = boxesMeet(a.box, b.box, 'overlap', 0.001) ? overlap(a, b, 0.001) : null;
-  if (deep) return { value: deep.value == null || kind === 'height' ? 0 : -deep.value, at: deep.at };
+  if (deep) return { value: deep.value == null || kind === 'height' ? 0 : -deep.value, at: deep.at, ...(deep.value == null && kind === 'distance' ? { crosses: true } : {}) };
   if (kind === 'height') {
     const r = heightBetween(a, b, limit);
     return r && { value: r.d, at: middleOf(r.a, r.b), from: r.a, to: r.b };
@@ -157,13 +158,18 @@ function through(a, b, spots, limit) {
   }
   return null;
 }
-/** How thick a Body is at a point in it, when it is a plate there (its faces near look one way and the other); else 0. */
+/**
+ * How thick a Body is at a point in it, when it is a plate there (its faces near look one way and
+ * the other); else 0. Twice the limit or thicker is none: its middle would be as deep as the
+ * limit (a sheet just under a slab's top: the sheet is the thin one, not the slab).
+ */
 function plate(b, { x, y, z }, limit) {
   const faces = b.solid ? facing(b, x, y, z, limit, WAYS) : [];
   if (!faces.length) return 0;
   const [[dx, dy, dz]] = faces;
   if (faces.some((n) => Math.abs(n[0] * dx + n[1] * dy + n[2] * dz) < 0.7)) return 0;
-  return leaves(b, x, y, z, dx, dy, dz) + leaves(b, x, y, z, -dx, -dy, -dz);
+  const t = leaves(b, x, y, z, dx, dy, dz) + leaves(b, x, y, z, -dx, -dy, -dz);
+  return t < 2 * limit ? t : 0;
 }
 
 /**
@@ -181,10 +187,18 @@ function held(a, b, { x, y, z }, limit) {
 /** One way out, d: a, moved that way from where it goes through the point, is still in b after the limit, or lies all in b (or b in it) along that line. */
 function stuck(a, b, x, y, z, [dx, dy, dz], limit) {
   for (let n = 0; n < 4; n++) {
-    const b2 = leaves(b, x, y, z, dx, dy, dz), j = 3 * found.tri, a1 = leaves(a, x, y, z, -dx, -dy, -dz), i = 3 * found.tri;
+    const b2 = exit(b, x, y, z, dx, dy, dz), j = 3 * found.tri, a1 = exit(a, x, y, z, -dx, -dy, -dz), i = 3 * found.tri;
     if (a1 + b2 >= limit) return true;
-    const a2 = leaves(a, x, y, z, dx, dy, dz), b1 = leaves(b, x, y, z, -dx, -dy, -dz), least = Math.min(a1 + a2, b1 + b2);
+    const a2 = exit(a, x, y, z, dx, dy, dz), k = 3 * found.tri, b1 = exit(b, x, y, z, -dx, -dy, -dz), l = 3 * found.tri, least = Math.min(a1 + a2, b1 + b2);
     if (b2 + a1 >= WHOLE * least) {
+      // at an edge of something thick the line only cuts its corner off: on from where it is as thick as it is
+      const [thin, other, ...ends] = a1 + a2 < b1 + b2 ? [a, b, k, i] : [b, a, j, l];
+      const q = n < 3 ? inward([x, y, z], [dx, dy, dz], thin.N, ends, 1.1 * limit - least, 2 * limit) : null;
+      if (q && inside(thin, ...q) && leaves(thin, ...q, dx, dy, dz) + leaves(thin, ...q, -dx, -dy, -dz) >= limit) {
+        if (!inside(other, ...q)) return false;
+        [x, y, z] = q;
+        continue;
+      }
       // all in each other here; the two as a whole: a beam's flange in another's is out again when it is moved by its thickness
       const [p0, p1] = extent(a, dx, dy, dz), [q0, q1] = extent(b, dx, dy, dz);
       return q1 - p0 >= Math.min(limit, WHOLE * (p1 - p0), WHOLE * (q1 - q0)) - ROUNDING;
@@ -199,6 +213,24 @@ function stuck(a, b, x, y, z, [dx, dy, dz], limit) {
     if (!inside(a, x, y, z) || !inside(b, x, y, z)) return false;
   }
   return false;
+}
+/** How far a line from a point in a solid goes until it leaves it, and by which face (found); one that never does starts on its surface, a hair outside. */
+function exit(b, x, y, z, dx, dy, dz) {
+  const t = leaves(b, x, y, z, dx, dy, dz);
+  if (t < Infinity) return t;
+  nearest(b, x, y, z);
+  return 0;
+}
+/**
+ * From p, on a line along d that ends at two faces of a Body (e where it leaves, f where it comes
+ * in: places in its normals N): sideways to where the line is `more` longer in it, if the faces go
+ * on. Null when the two lie about square to the line (as long beside it), or that is further than `most`.
+ */
+function inward(p, d, N, [e, f], more, most) {
+  const along = (i) => N[i] * d[0] + N[i + 1] * d[1] + N[i + 2] * d[2], s = along(e), t = along(f);
+  if (!(s > 1e-6 && t < -1e-6)) return null;
+  const g = [0, 1, 2].map((c) => N[f + c] / t - N[e + c] / s), size = Math.hypot(...g), go = more / size;
+  return size > 0.5 && go > 0 && go < most ? p.map((v, c) => v + (g[c] / size) * go) : null;
 }
 /** The same of an open surface s in a solid b: whichever way out of b, s goes on in it for the limit. */
 function cutBy(s, b, x, y, z, limit) {
