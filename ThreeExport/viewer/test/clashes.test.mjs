@@ -1,0 +1,198 @@
+// Unit tests for the clash checks (src/clashes.js): their Sides, what a run does to what was
+// known, statuses and notes, what is left out, Undo, how they are saved; and a run (src/clashrun.js)
+// as the page does it where there are no workers.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { checkName, Clashes, grouped, hasBody, MOST, newSide, onSide, sideText, usual } from '../src/clashes.js';
+import { runCheck, workersFor } from '../src/clashrun.js';
+
+const el = (file, id, category, more = {}) => ({ key: `${file}/${id}`, d: { id, category, ...more }, model: { key: file } });
+const names = (a, b) => ({ a: { category: a, name: `${a} name` }, b: { category: b, name: `${b} name` } });
+const hit = (a, b, value, cats = ['Walls', 'Floors']) => ({ a, b, value, at: [1, 2, 3], names: names(...cats) });
+const FILES = new Map([['m1', 'x'], ['m2', 'y']]);
+const run = (c, id, found, at = '2026-12-22T10:00:00Z', files = FILES) => c.take(id, found, { at, files });
+const list = (c, id) => c.get(id).items.map((x) => [x.a, x.b, x.value, x.status]);
+
+test('a Side: a File, a link in it, categories, Elements picked by hand, a filter; no spaces and grids', () => {
+  const all = [el('m1', 1, 'Walls'), el('m1', 2, 'Floors'), el('m1', 3, 'Walls', { link: 'Arch.rvt' }), el('m2', 4, 'IfcWall'), el('m2', 5, 'IfcSpace'), el('m1', 6, 'Rooms')];
+  const on = (more, passes) => onSide(newSide(more), all, passes).map((e) => e.d.id);
+  assert.deepEqual(on({}), [1, 2, 3, 4]);
+  assert.deepEqual(on({ file: 'm1' }), [1, 2, 3]);
+  assert.deepEqual(on({ file: 'm1', link: '' }), [1, 2], 'without its links');
+  assert.deepEqual(on({ file: 'm1', link: 'Arch.rvt' }), [3]);
+  assert.deepEqual(on({ categories: ['Walls'] }), [1, 3]);
+  assert.deepEqual(on({ categories: [] }), []);
+  assert.deepEqual(on({ categories: ['IfcSpace'] }), [5], 'asked for by name');
+  assert.deepEqual(on({ keys: ['m2/4', 'm1/6', 'm1/9'] }), [4, 6]);
+  assert.deepEqual(on({ filter: { search: 'x' } }, (f) => (e) => f.search === 'x' && e.d.id % 2 === 0), [2, 4]);
+  assert.equal(hasBody('IfcSpace') || hasBody('Grids') || hasBody(' areas '), false);
+  assert.equal(hasBody('IfcSlab') && hasBody('Topography') && hasBody('Areaways'), true);
+  const files = new Map([['m1', 'Structure.ifc'], ['m2', 'Building.ifc']]);
+  assert.equal(sideText(newSide({ file: 'm1', categories: ['Walls', 'Floors'] }), files), 'Structure: Walls, Floors');
+  assert.equal(sideText(newSide({ file: 'm1', categories: ['A', 'B', 'C'] }), files), 'Structure: 3 categories');
+  assert.equal(sideText(newSide({ keys: ['m1/1'] }), files), '1 element');
+  assert.equal(checkName({ name: '', a: newSide({ file: 'm1' }), b: newSide({ file: 'm2' }) }, files), 'Structure × Building');
+  assert.equal(checkName({ name: '', a: newSide({ file: 'm1' }), b: newSide({ file: 'm1' }) }, files), 'Structure, in itself');
+  assert.equal(checkName({ name: 'Mine', a: newSide(), b: newSide() }, files), 'Mine');
+});
+
+test('what always is in each other: bars in concrete, insulation on its pipe', () => {
+  assert.equal(usual('Structural Rebar', 'Floors') && usual('IfcSlab', 'IfcReinforcingBar') && usual('IfcTendon', 'IfcBeam'), true);
+  assert.equal(usual('Pipe Insulations', 'Pipes') && usual('Ducts', 'Duct Insulations'), true);
+  assert.equal(usual('Structural Rebar', 'Structural Rebar'), false, 'bars in bars are a clash');
+  assert.equal(usual('Pipe Insulations', 'Walls') || usual('Pipes', 'Walls') || usual('IfcCovering', 'IfcPipeSegment'), false);
+});
+
+test('a run again: new, then active; accepted stays, with its note; gone is resolved, back is new; the worst first', () => {
+  const c = new Clashes(), { check } = c.add({ a: { file: 'm1' }, b: { file: 'm2' } }), id = check.id;
+  assert.deepEqual(run(c, id, [hit('m1/1', 'm2/1', 0.02), hit('m1/2', 'm2/2', 0.1), hit('m1/3', 'm2/3', null)]), { found: 3, fresh: 3, back: 0, resolved: 0, more: 0 });
+  assert.deepEqual(list(c, id), [['m1/3', 'm2/3', null, 'new'], ['m1/2', 'm2/2', 0.1, 'new'], ['m1/1', 'm2/1', 0.02, 'new']]);
+  c.set(id, [check.items[1]], { status: 'accepted' });
+  c.set(id, [check.items[1]], { note: 'agreed' });
+  // the other way round is the same pair; one is deeper now, one gone, one new
+  const r = run(c, id, [hit('m2/1', 'm1/1', 0.05), hit('m1/2', 'm2/2', 0.1), hit('m1/4', 'm2/4', 0.03)], '2026-12-23T10:00:00Z');
+  assert.deepEqual(r, { found: 3, fresh: 1, back: 0, resolved: 1, more: 0 });
+  assert.deepEqual(list(c, id), [['m1/2', 'm2/2', 0.1, 'accepted'], ['m2/1', 'm1/1', 0.05, 'active'], ['m1/4', 'm2/4', 0.03, 'new'], ['m1/3', 'm2/3', null, 'resolved']]);
+  assert.deepEqual([check.items[0].note, check.items[1].since, check.items[2].since], ['agreed', '2026-12-22T10:00:00Z', '2026-12-23T10:00:00Z']);
+  assert.deepEqual(c.counts(check), { new: 1, active: 1, accepted: 1, resolved: 1 });
+  // back again
+  assert.equal(run(c, id, [hit('m1/3', 'm2/3', null)]).back, 1);
+  assert.equal(check.items.find((x) => x.a === 'm1/3').status, 'new');
+});
+
+test('a File not in the scene: its Clashes stay as they were; a check changed: those not found go, unless accepted or noted', () => {
+  const c = new Clashes(), { check } = c.add({}), id = check.id;
+  run(c, id, [hit('m1/1', 'm2/1', 0.02), hit('m1/2', 'm1/3', 0.02), hit('m1/4', 'm1/5', 0.015), hit('m1/6', 'm1/7', 0.012)]);
+  run(c, id, [], undefined, new Map([['m1', 'x']]));
+  assert.deepEqual(c.counts(check), { new: 1, active: 0, accepted: 0, resolved: 3 });
+  assert.equal(check.items.find((x) => x.b === 'm2/1').status, 'new');
+  run(c, id, [hit('m1/1', 'm2/1', 0.02), hit('m1/2', 'm1/3', 0.02), hit('m1/4', 'm1/5', 0.015), hit('m1/6', 'm1/7', 0.012)]);
+  c.set(id, [check.items.find((x) => x.a === 'm1/4')], { status: 'accepted' });
+  c.set(id, [check.items.find((x) => x.a === 'm1/6')], { note: 'look at it' });
+  assert.equal(c.changed(check), false);
+  c.edit(id, { limit: 0.05 });
+  assert.equal(c.changed(check), true);
+  assert.equal(run(c, id, []).resolved, 2);
+  assert.deepEqual(check.items.map((x) => x.a).sort(), ['m1/4', 'm1/6']);
+  assert.equal(c.changed(check), false);
+});
+
+test('what a File was when it ran: moved, or with other Elements in it, is said', () => {
+  const c = new Clashes(), { check } = c.add({}), id = check.id;
+  assert.deepEqual(c.outOfDate(check, FILES), [], 'not run yet');
+  run(c, id, []);
+  assert.deepEqual(c.outOfDate(check, FILES), []);
+  assert.deepEqual(c.outOfDate(check, new Map([['m1', 'x'], ['m2', 'moved'], ['m3', 'z']])), ['m2']);
+  assert.deepEqual(c.outOfDate(check, new Map([['m1', 'x']])), [], 'one taken out is not out of date');
+});
+
+test('two categories left out: now and in later runs; back in; bars in concrete by a switch', () => {
+  const c = new Clashes(), { check } = c.add({}), id = check.id;
+  run(c, id, [hit('m1/1', 'm1/2', 0.02), hit('m1/3', 'm1/4', 0.02, ['Floors', 'Walls']), hit('m1/5', 'm1/6', 0.02, ['Walls', 'Walls'])]);
+  const { n, step } = c.leaveOut(id, 'Floors', 'Walls');
+  assert.deepEqual([n, step.text, check.items.length], [2, 'Floors × Walls left out, 2 clashes', 1]);
+  assert.equal(c.changed(check), false, 'the run is still what it asks');
+  const skips = c.skips(check);
+  assert.deepEqual([skips('Walls', 'Floors'), skips('Floors', 'Walls'), skips('Walls', 'Walls'), skips('Structural Rebar', 'Walls')], [true, true, false, true]);
+  step.undo();
+  assert.deepEqual([check.items.length, check.skip.length], [3, 0]);
+  c.leaveOut(id, 'Floors', 'Walls');
+  c.takeIn(id, 0);
+  assert.deepEqual([check.skip, c.changed(check)], [[], true]);
+  c.edit(id, { usual: false });
+  assert.equal(c.skips(check)('Structural Rebar', 'Walls'), false);
+});
+
+test('Undo of each change; nothing changed is no step', () => {
+  const c = new Clashes(), one = c.add({ name: ' First ' }), two = c.add({ kind: 'height', limit: 4.5 });
+  assert.deepEqual([one.check.name, two.check.kind, two.check.limit, c.shown.id], ['First', 'height', 4.5, 'c2']);
+  two.step.undo();
+  assert.deepEqual([c.list.length, c.shown.id], [1, 'c1']);
+  assert.deepEqual(c.edit('c1', { name: 'First', kind: 'overlap' }), {});
+  const e = c.edit('c1', { kind: 'distance', limit: 0.05, a: { file: 'm1' } });
+  assert.deepEqual([one.check.kind, one.check.a.file], ['distance', 'm1']);
+  e.step.undo();
+  assert.deepEqual([one.check.kind, one.check.limit, one.check.a.file], ['overlap', 0.01, null]);
+  assert.deepEqual(c.edit('c1', { limit: -1, kind: 'other' }), {}, 'no limit, no kind');
+  run(c, 'c1', [hit('m1/1', 'm2/1', 0.02), hit('m1/2', 'm2/2', 0.03)]);
+  const s = c.set('c1', one.check.items, { status: 'accepted' });
+  assert.equal(s.step.text, 'Accepted: 2 clashes');
+  assert.deepEqual(c.set('c1', one.check.items, { status: 'accepted' }), {});
+  s.step.undo();
+  assert.equal(c.counts(one.check).new, 2);
+  const gone = c.remove('c1');
+  assert.deepEqual([c.list.length, c.shown], [0, null]);
+  gone.step.undo();
+  assert.deepEqual([c.shown.id, c.shown.items.length], ['c1', 2]);
+});
+
+test('saved and read back: the checks, each Element once, points to 0.1 mm; damaged data is left out', () => {
+  const c = new Clashes(), { check } = c.add({ name: 'Pipes', a: { file: 'm1', link: '', categories: ['Walls'] }, b: { filter: { search: 'a' } }, kind: 'distance', limit: 0.05 });
+  run(c, check.id, [{ ...hit('m1/1', 'm2/1', 0.0123456), at: [1.23456, 2, 3], from: [1, 2, 3], to: [4, 5, 6] }, hit('m1/1', 'm2/2', 0)]);
+  c.set(check.id, [check.items[0]], { status: 'accepted', note: '<b>ok</b>' });
+  const data = JSON.parse(JSON.stringify(c.save()));
+  assert.equal(data.checks[0].elements.length, 3);
+  const d = new Clashes(data), back = d.shown;
+  assert.deepEqual([back.name, back.a, back.b, back.kind, back.limit], ['Pipes', check.a, check.b, 'distance', 0.05]);
+  assert.deepEqual(back.items.map((x) => [x.a, x.b, x.value, x.status, x.note, x.at, x.from ?? null]),
+    [['m1/1', 'm2/2', 0, 'accepted', '<b>ok</b>', [1, 2, 3], null], ['m1/1', 'm2/1', 0.01235, 'new', '', [1.2346, 2, 3], [1, 2, 3]]]);
+  assert.deepEqual(back.items[0].names, names('Walls', 'Floors'));
+  assert.equal(d.changed(back), false, 'its run is still what it asks');
+  assert.equal(d.add({}).check.id, 'c2');
+  assert.equal(new Clashes().save(), null);
+  assert.equal(new Clashes({ version: 99, checks: data.checks }).list.length, 0);
+  const bad = new Clashes({ version: 1, checks: [null, { id: 'c7', clashes: [[0, 9, 1, [0, 0, 0]], [0, 1, 'x', [0, 0, 0]], [0, 1, 1, [0, 0]], 5], elements: [['m1/1', 'W', 'n'], ['m1/2', 'W', 'n']] }] });
+  assert.deepEqual([bad.list.length, bad.list[0].items.length, bad.add({}).check.id], [1, 0, 'c8']);
+});
+
+test('groups: by categories either way round, types, Elements, level, status; the biggest first', () => {
+  const items = [hit('m1/1', 'm1/2', 1), hit('m1/3', 'm1/4', 1, ['Floors', 'Walls']), hit('m1/1', 'm1/5', 1, ['Walls', 'Doors'])].map((x, i) => ({ ...x, status: i ? 'new' : 'resolved' }));
+  const of = (k) => ({ 'm1/1': { d: { level: 'L2', type: 'W200' } }, 'm1/4': { d: { level: 'L1' } } })[k];
+  assert.deepEqual(grouped(items, 'categories', of).map((g) => [g.label, g.items.length]), [['Walls × Floors', 2], ['Walls × Doors', 1]]);
+  assert.deepEqual(grouped(items, 'a', of).map((g) => [g.key, g.items.length]), [['m1/1', 2], ['m1/3', 1]]);
+  assert.deepEqual(grouped(items, 'level', of).map((g) => [g.label, g.items.length]), [['L2', 2], ['L1', 1]]);
+  assert.deepEqual(grouped(items, 'status', of).map((g) => [g.label, g.items.length]), [['New', 2], ['Resolved', 1]]);
+  assert.equal(grouped(items, 'types', of)[0].label, 'W200 × Floors name');
+});
+
+test('no more Clashes than a check keeps: the worst of them', () => {
+  const c = new Clashes(), { check } = c.add({});
+  const r = run(c, check.id, Array.from({ length: MOST + 5 }, (_, i) => hit(`m1/a${i}`, `m1/b${i}`, (i + 1) / 1000)));
+  assert.deepEqual([r.more, check.items.length, check.items[0].value, check.items.at(-1).value], [5, MOST, (MOST + 5) / 1000, 0.006]);
+});
+
+const FACES = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7];
+/** n x n columns, and as many slabs of 1 m that each stand 20 mm in one; for runCheck. */
+function site(n) {
+  const boxes = [];
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) boxes.push([3 * i, 0, 3 * j, 3 * i + 0.3, 3, 3 * j + 0.3]);
+  for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) boxes.push([3 * i + 0.28, 1, 3 * j, 3 * i + 1.28, 1.2, 3 * j + 0.3]);
+  let made = 0;
+  const meshes = (k) => {
+    made++;
+    const [a, b, c, x, y, z] = boxes[k];
+    return [{ positions: Float32Array.from([a, b, c, x, b, c, x, y, c, a, y, c, a, b, z, x, b, z, x, y, z, a, y, z]), index: Uint16Array.from(FACES), matrix: null }];
+  };
+  const half = n * n, no = Array.from({ length: 2 * half }, (_, k) => k);
+  return { boxes, meshes, made: () => made, A: no.slice(0, half), B: no.slice(half), half, triangles: () => 12 };
+}
+
+test('a run: every pair once, an Element made ready once, progress, pairs left out, stopped', async () => {
+  const s = site(24), ask = { boxes: s.boxes, sideA: s.A, sideB: s.B, kind: 'overlap', limit: 0.01, meshes: s.meshes, triangles: s.triangles };
+  const told = [];
+  const r = await runCheck({ ...ask, progress: (...x) => told.push(x) });
+  assert.deepEqual([r.pairs, r.found.length], [s.half, s.half]);
+  assert.ok(r.found.every(([a, b, m]) => b === a + s.half && Math.abs(m.value - 0.02) < 1e-5));
+  assert.equal(s.made(), 2 * s.half);
+  assert.deepEqual([told[0], told.at(-1), told.length > 2], [[0, s.half, 0], [s.half, s.half, s.half], true]);
+  // one slab under all the columns: made ready once, not for each portion
+  const big = site(24);
+  big.boxes.push([-1, -0.2, -1, 80, 0.05, 80]);
+  const under = await runCheck({ ...ask, boxes: big.boxes, sideA: big.A, sideB: [2 * big.half], meshes: big.meshes });
+  assert.deepEqual([under.found.length, big.made()], [big.half, big.half + 1]);
+  const half = await runCheck({ ...ask, skip: (a) => a % 2 === 0 });
+  assert.equal(half.pairs, s.half / 2);
+  const abort = new AbortController();
+  assert.equal(await runCheck({ ...ask, signal: abort.signal, progress: (n) => { if (n) abort.abort(); } }), null);
+  assert.deepEqual([workersFor(1), workersFor(4), workersFor(24), workersFor(24, true)], [1, 3, 12, 2]);
+});

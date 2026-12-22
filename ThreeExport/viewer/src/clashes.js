@@ -1,0 +1,283 @@
+// Clash checks (CONTEXT.md: Clash check, Clash): which Elements are checked against which, what
+// counts, and what the last run found. The measuring is clash.js, run over a whole check by
+// clashrun.js; the card is clashpanel.js.
+//
+// A check: { id, name ('' : made from its sides), a, b: its Sides, kind, limit (metres), usual,
+//   skip: [[category, category], ...], run: null or { at (ISO time), files, asked }, items }
+//   usual  leaves out what always is in each other: bars in concrete, insulation on its pipe
+//   run    files: what each File was then (seen()), so a run that is out of date is said;
+//          asked: what was asked then, so a check changed since is known
+// A Side: { file: a File's entry, or null for all; link: a linked model in that File ('' for the
+//   File without its links), or undefined for both; categories: [those taken], or null for all;
+//   keys: [Element keys], of Elements picked by hand, or null; filter: a saved filter
+//   (viewstate.js), or null }
+// A Clash: { a, b: Element keys, value (metres, or null), at, from?, to?, status, note, since,
+//   names: { a, b: { category, name } }, as they were, for when an Element is gone }
+//   status  'new' found for the first time (or again, after it was resolved), 'active' found
+//           before, 'accepted' it may stay, 'resolved' no longer found
+// Every change that can be undone gives a step { text, undo }.
+// Pure: testable in Node.
+import { KINDS } from './clash.js';
+import { fileOfKey } from './keys.js';
+
+export const VERSION = 1;
+export const STATUSES = ['new', 'active', 'accepted', 'resolved'];
+export const STATUS_LABELS = { new: 'New', active: 'Active', accepted: 'Accepted', resolved: 'Resolved' };
+export const KIND_LABELS = { overlap: 'Overlap', distance: 'Distance', height: 'Free height' };
+/** The limit a new check starts with, metres. */
+export const LIMITS = { overlap: 0.01, distance: 0.05, height: 4.5 };
+/** The most Clashes a check keeps: more is a check to be asked differently. */
+export const MOST = 20000;
+
+export const newSide = (more = {}) => ({ file: null, link: undefined, categories: null, keys: null, filter: null, ...more });
+
+// ---------- what is in no check, and what is left out in one ----------
+/** Categories that are no bodies: spaces, openings, grids. Never on a Side, unless picked by hand. */
+const NO_BODY = /^(ifc(space|spatialzone|zone|opening|virtual|grid|annotation|alignment).*|rooms|spaces|areas|grids|levels|lines|mass|zones)$/i;
+export const hasBody = (category) => !NO_BODY.test(String(category ?? '').trim());
+const BAR = /(rebar|reinforc|reinforcing|tendon)/i, INSULATION = /(insulation|lining)/i, PIPE = /(pipe|duct|flowsegment|flowfitting|distribution)/i;
+/** Whether two categories are in each other as they should be: bars in concrete, insulation on a pipe. */
+export function usual(a, b) {
+  const x = String(a ?? ''), y = String(b ?? '');
+  if (BAR.test(x) !== BAR.test(y)) return true;
+  return (INSULATION.test(x) && PIPE.test(y) && !INSULATION.test(y)) || (INSULATION.test(y) && PIPE.test(x) && !INSULATION.test(x));
+}
+const pairOf = (a, b) => (String(a) <= String(b) ? [a, b] : [b, a]).join('\n');
+
+/**
+ * The Elements ({ key, d, model: { key } }) on a Side. passes(filter): a test for one, of a saved
+ * filter; it is asked for once.
+ */
+export function onSide(side, elements, passes = null) {
+  const keys = side.keys && new Set(side.keys), categories = side.categories && new Set(side.categories), test = side.filter && passes ? passes(side.filter) : null;
+  return elements.filter((e) => {
+    if (keys) return keys.has(e.key);
+    if (side.file && e.model.key !== side.file) return false;
+    if (side.link !== undefined && (e.d.link ?? '') !== side.link) return false;
+    if (categories ? !categories.has(String(e.d.category)) : !hasBody(e.d.category)) return false;
+    return !test || test(e);
+  });
+}
+
+/** What a Side is, in a word or two: for a check's name. files: entry -> name. */
+export function sideText(side, files = new Map()) {
+  if (side.keys) return `${side.keys.length} element${side.keys.length === 1 ? '' : 's'}`;
+  const short = (n) => String(n).replace(/\.(ifc|rvt|glb|html?|dwg|dxf)$/i, '');
+  const where = side.link ? short(side.link) : side.file ? short(files.get(side.file) ?? side.file) : '';
+  const what = side.categories?.length ? (side.categories.length <= 2 ? side.categories.join(', ') : `${side.categories.length} categories`) : '';
+  return [where, what, side.filter ? 'filter' : ''].filter(Boolean).join(': ') || 'Everything';
+}
+export function checkName(c, files) {
+  if (c.name) return c.name;
+  const [a, b] = [sideText(c.a, files), sideText(c.b, files)];
+  return a === b ? `${a}, in itself` : `${a} × ${b}`;
+}
+
+/** What a check asks for, as text: another text, another question. */
+const askedFor = (c) => JSON.stringify([c.a, c.b, c.kind, c.limit, c.usual, c.skip]);
+/** What a File is now, as far as its Clashes go: where it is and what is in it. rec: { root: { matrixWorld }, count }. */
+export const seen = (rec) => `${rec.count}@${[...rec.root.matrixWorld.elements].map((v) => Math.round(v * 1e4) / 1e4).join(',')}`;
+
+export class Clashes {
+  constructor(saved = null) {
+    this.list = [];
+    this._next = 1;
+    if (saved && saved.version === VERSION && Array.isArray(saved.checks)) {
+      for (const c of saved.checks) { const x = readCheck(c); if (x && !this.get(x.id)) this.list.push(x); }
+    }
+    for (const c of this.list) this._next = Math.max(this._next, Number(/^c(\d+)$/.exec(c.id)?.[1] ?? 0) + 1);
+    this.current = this.list.find((c) => c.id === saved?.current)?.id ?? this.list[0]?.id ?? null;
+  }
+
+  get(id) { return this.list.find((c) => c.id === id); }
+  get shown() { return this.get(this.current) ?? null; }
+
+  /** A new check, with these: { name, a, b, kind, limit, usual }. */
+  add(spec) {
+    const c = { id: `c${this._next++}`, name: '', a: newSide(), b: newSide(), kind: 'overlap', limit: LIMITS.overlap, usual: true, skip: [], run: null, items: [], ...clean(spec) };
+    this.list.push(c);
+    const before = this.current;
+    this.current = c.id;
+    return { check: c, step: { text: 'Check added', undo: () => { this._out(c); this.current = before; } } };
+  }
+
+  /** What a check asks, changed; what it found stays until it is run again. */
+  edit(id, spec) {
+    const c = this.get(id), next = clean(spec), was = {};
+    for (const k of Object.keys(next)) was[k] = c[k];
+    if (Object.keys(next).every((k) => JSON.stringify(was[k]) === JSON.stringify(next[k]))) return {};
+    Object.assign(c, next);
+    return { step: { text: 'Check changed', undo: () => Object.assign(c, was) } };
+  }
+
+  remove(id) {
+    const at = this.list.findIndex((c) => c.id === id), [c] = this.list.splice(at, 1), before = this.current;
+    if (before === id) this.current = (this.list[at] ?? this.list[at - 1])?.id ?? null;
+    return { step: { text: 'Check deleted', undo: () => { this.list.splice(at, 0, c); this.current = before; } } };
+  }
+  _out(c) { const at = this.list.indexOf(c); if (at >= 0) this.list.splice(at, 1); }
+
+  /** Whether the check asks something else than its last run did. */
+  changed(c) { return !!c.run && c.run.asked !== askedFor(c); }
+  /** The Files (entries) that are not as they were in its last run, moved or replaced, of those in `files` (entry -> seen()). */
+  outOfDate(c, files) { return c.run ? Object.keys(c.run.files).filter((k) => files.has(k) && files.get(k) !== c.run.files[k]) : []; }
+
+  /** Whether a pair is left out: by the usual ones, or by hand. */
+  skips(c) {
+    const pairs = new Set(c.skip.map(([a, b]) => pairOf(a, b))), told = new Map();
+    return (a, b) => {
+      const key = pairOf(a, b);
+      let out = told.get(key);
+      if (out === undefined) { out = pairs.has(key) || (c.usual && usual(a, b)); told.set(key, out); }
+      return out;
+    };
+  }
+
+  /** Two categories left out of a check from now on, and the Clashes between them taken off. */
+  leaveOut(id, a, b) {
+    const c = this.get(id), items = c.items, skip = c.skip, run = c.run, pair = pairOf(a, b);
+    // (no other question: what is left is what the run would have found)
+    c.skip = [...skip, [a, b]];
+    c.items = items.filter((x) => pairOf(x.names.a.category, x.names.b.category) !== pair);
+    if (run && run.asked === askedFor({ ...c, skip })) c.run = { ...run, asked: askedFor(c) };
+    const n = items.length - c.items.length;
+    return { n, step: { text: `${a} × ${b} left out, ${n} clash${n === 1 ? '' : 'es'}`, undo: () => { c.skip = skip; c.items = items; c.run = run; } } };
+  }
+  /** Two categories back in: the next run looks at them again. */
+  takeIn(id, k) {
+    const c = this.get(id), skip = c.skip;
+    c.skip = skip.filter((_, i) => i !== k);
+    return { step: { text: `${skip[k].join(' × ')} checked again at the next run`, undo: () => { c.skip = skip; } } };
+  }
+
+  /**
+   * What a run found put to what was known: found: [{ a, b, value, at, from?, to?, names }];
+   * files: entry -> seen() of those that were in it. A Clash found again keeps its status and
+   * note (a new one is active from then on); one no longer found is resolved, or goes when the
+   * check asked something else before (it may be there still). Returns { found, fresh, back,
+   * resolved, more: not kept, past MOST }.
+   */
+  take(id, found, { at, files }) {
+    const c = this.get(id), changed = this.changed(c), known = new Map(c.items.map((x) => [pairOf(x.a, x.b), x]));
+    const r = { found: found.length, fresh: 0, back: 0, resolved: 0, more: 0 };
+    let list = found;
+    if (list.length > MOST) { r.more = list.length - MOST; list = [...list].sort(worse(c.kind)).slice(0, MOST); }
+    const items = [];
+    for (const f of list) {
+      const key = pairOf(f.a, f.b), was = known.get(key);
+      known.delete(key);
+      const x = { ...f, status: 'new', note: '', since: at };
+      if (was) {
+        x.note = was.note;
+        x.since = was.since;
+        if (was.status === 'resolved') { r.back++; x.since = at; } else x.status = was.status === 'new' ? 'active' : was.status;
+      } else r.fresh++;
+      items.push(x);
+    }
+    for (const was of known.values()) {
+      // a File taken out: not looked at, so nothing is known
+      const looked = [was.a, was.b].every((k) => files.has(fileOfKey(k)));
+      if (!looked || was.status === 'resolved') { items.push(was); continue; }
+      if (changed && was.status !== 'accepted' && !was.note) continue;
+      r.resolved++;
+      items.push({ ...was, status: 'resolved' });
+    }
+    items.sort(worse(c.kind));
+    c.items = items;
+    c.run = { at, files: Object.fromEntries(files), asked: askedFor(c) };
+    return r;
+  }
+
+  /** A status, or a note, for these Clashes of a check. */
+  set(id, list, { status, note }) {
+    const was = list.map((x) => [x, x.status, x.note]);
+    if (list.every((x) => (status === undefined || x.status === status) && (note === undefined || x.note === note))) return {};
+    for (const x of list) { if (status !== undefined) x.status = status; if (note !== undefined) x.note = note; }
+    const what = status !== undefined ? STATUS_LABELS[status] : note ? 'Note' : 'Note cleared';
+    return { step: { text: list.length === 1 ? what : `${what}: ${list.length} clashes`, undo: () => { for (const [x, s, n] of was) { x.status = s; x.note = n; } } } };
+  }
+
+  /** How many of each status. */
+  counts(c) {
+    const n = Object.fromEntries(STATUSES.map((s) => [s, 0]));
+    for (const x of c.items) n[x.status]++;
+    return n;
+  }
+
+  /** The checks as a page keeps them, or null when there are none. An Element is written once, however many Clashes it has. */
+  save() {
+    if (!this.list.length) return null;
+    return {
+      version: VERSION, current: this.current,
+      checks: this.list.map(({ items, ...c }) => {
+        const keys = new Map(), names = [];
+        const at = (k, n) => { let i = keys.get(k); if (i === undefined) { i = names.length; keys.set(k, i); names.push([k, n.category, n.name]); } return i; };
+        const r = (p) => p.map((v) => Math.round(v * 1e4) / 1e4);
+        return {
+          ...c,
+          clashes: items.map((x) => [at(x.a, x.names.a), at(x.b, x.names.b), x.value == null ? null : Math.round(x.value * 1e5) / 1e5, r(x.at), STATUSES.indexOf(x.status), x.since,
+            ...(x.note || x.from ? [x.note] : []), ...(x.from ? [r(x.from), r(x.to)] : [])]),
+          elements: names,
+        };
+      }),
+    };
+  }
+}
+
+/** The worst first: the deepest, the nearest, the lowest; the resolved last. */
+const worse = (kind) => (x, y) => (x.status === 'resolved') - (y.status === 'resolved')
+  || (kind === 'overlap' ? (y.value ?? Infinity) - (x.value ?? Infinity) || 0 : x.value - y.value);
+
+/** Groups of Clashes, the biggest first: [{ key, label, items }]. by: 'categories', 'types', 'a', 'b', 'level', 'status'; of(key): the Element there now, or undefined. */
+export function grouped(items, by, of) {
+  const groups = new Map();
+  for (const x of items) {
+    let key, label;
+    if (by === 'types') {
+      const [p, q] = ['a', 'b'].map((k) => of(x[k])?.d.type || x.names[k].name);
+      key = pairOf(p, q);
+      label = `${p} × ${q}`;
+    } else if (by === 'status') { key = x.status; label = STATUS_LABELS[key]; } else if (by === 'level') { key = label = String(of(x.a)?.d.level || of(x.b)?.d.level || '(no level)'); } else if (by === 'a' || by === 'b') { key = x[by]; label = x.names[by].name; } else {
+      key = pairOf(x.names.a.category, x.names.b.category);
+      label = `${x.names.a.category} × ${x.names.b.category}`;
+    }
+    const g = groups.get(key);
+    if (g) g.items.push(x); else groups.set(key, { key, label, items: [x] });
+  }
+  const list = [...groups.values()];
+  return by === 'status' ? STATUSES.map((s) => groups.get(s)).filter(Boolean) : list.sort((p, q) => q.items.length - p.items.length);
+}
+
+// ---------- saved data, read back ----------
+function clean(spec) {
+  const out = {};
+  if (spec.name !== undefined) out.name = String(spec.name).trim();
+  for (const s of ['a', 'b']) if (spec[s]) out[s] = readSide(spec[s]);
+  if (KINDS.includes(spec.kind)) out.kind = spec.kind;
+  if (Number.isFinite(spec.limit) && spec.limit > 0) out.limit = spec.limit;
+  if (spec.usual !== undefined) out.usual = !!spec.usual;
+  return out;
+}
+const texts = (v) => (Array.isArray(v) ? v.map(String) : null);
+function readSide(s) {
+  const link = typeof s?.link === 'string' ? { link: s.link } : {};
+  return newSide({ file: s?.file ? String(s.file) : null, ...link, categories: texts(s?.categories), keys: texts(s?.keys), filter: s?.filter && typeof s.filter === 'object' ? s.filter : null });
+}
+const point = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFinite);
+function readCheck(c) {
+  if (!c || typeof c.id !== 'string') return null;
+  const check = {
+    id: c.id, name: '', a: newSide(), b: newSide(), kind: 'overlap', limit: LIMITS.overlap, usual: true, ...clean(c),
+    skip: Array.isArray(c.skip) ? c.skip.filter((p) => Array.isArray(p) && p.length === 2).map((p) => p.map(String)) : [],
+    run: c.run && typeof c.run === 'object' && c.run.files ? { at: String(c.run.at ?? ''), files: { ...c.run.files }, asked: String(c.run.asked ?? '') } : null,
+    items: [],
+  };
+  const name = (i) => { const e = c.elements?.[i]; return Array.isArray(e) ? { key: String(e[0]), name: { category: String(e[1] ?? ''), name: String(e[2] ?? '') } } : null; };
+  for (const x of Array.isArray(c.clashes) ? c.clashes : []) {
+    if (!Array.isArray(x)) continue;
+    const [i, j, value, at, status, since, note, from, to] = x, a = name(i), b = name(j);
+    if (!a || !b || !point(at) || !(value === null || Number.isFinite(value))) continue;
+    check.items.push({ a: a.key, b: b.key, value, at, ...(point(from) && point(to) ? { from, to } : {}), status: STATUSES[status] ?? 'new', note: String(note ?? ''), since: String(since ?? ''), names: { a: a.name, b: b.name } });
+  }
+  return check;
+}
