@@ -115,7 +115,7 @@ When several things decide an Element's Look, the first one in this list wins: H
 ### Clashes
 
 **Clash check**:
-A question asked of the scene and kept under a name: the Elements of side A against those of side B, what counts, and from what limit. A side is a File (or a linked model in it, or all Files) with all of its categories or some; or Elements selected or isolated by hand; or what is shown when it is chosen: by the filter, without what is hidden by hand, so an Element that comes with a newer version is on it too. The same File on both sides checks it in itself. It can be run again, after a File is replaced or moved.
+A question asked of the scene and kept under a name: the Elements of side A against those of side B, what counts, and from what limit. A side is a File (or a linked model in it, or all Files) with all of its categories or some; or Elements selected or isolated by hand; or what is shown when it is chosen: by the filter, without what is hidden by hand, so an Element that comes with a newer version is on it too. The same File on both sides checks it in itself. It can leave out by hand two categories against each other, or, against everything, a type (by its name, in every category) or one Element: their Clashes are set aside, neither listed nor counted, and are back as they were once put back. It can be run again, after a File is replaced or moved.
 _Avoid_: test (Navisworks' word), rule
 
 **Clash**:
@@ -127,7 +127,7 @@ What a Clash check measures by default: how far one of the two Elements goes int
 _Avoid_: hard clash, penetration
 
 **Distance** (of a Clash):
-The shortest way between the two Elements, for those nearer than the limit: 0 when they touch, below 0 when they overlap.
+The shortest way between the two Elements, for those nearer than the limit: a Gap, or none when they Touch (less than half a millimetre: two faces on each other are a hair apart by rounding), or how deep they Overlap. The list shows any of the three, or not.
 _Avoid_: soft clash, clearance
 
 **Free height**:
@@ -145,7 +145,7 @@ _Avoid_: tool (the toolbar's Filter, Colour… are tools that do not change what
 
 **Selection**:
 The Elements selected: one with a click, or several with Ctrl+click (Shift+click takes one out). The one picked last is the current one: Properties shows its parameters, a bubble at the clicked point has Hide, Isolate and Cut, and a right-click on the model opens the same at the pointer instead (the bubble back once that menu closes). Hide, Isolate and Cut act on the whole Selection, and a View keeps it. The view turns about the Selection's middle.
-_Avoid_: picked elements, selection set
+_Avoid_: picked elements, selection set (Navisworks' word for Elements kept under a name, which the roadmap has)
 
 ### Views
 

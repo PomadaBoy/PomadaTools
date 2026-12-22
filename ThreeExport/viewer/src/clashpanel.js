@@ -9,7 +9,7 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { trianglesOf } from './areascene.js';
 import { makeBody } from './body.js';
 import { crossLines } from './clash.js';
-import { Clashes, checkName, grouped, hasBody, KIND, mixed, MOST, newAsk, newSide, onSide, seen, STATUSES, STATUS_LABELS } from './clashes.js';
+import { Clashes, checkName, grouped, hasBody, KIND, leavesOut, mixed, MOST, nearness, NEARNESS, newAsk, newSide, onSide, seen, STATUSES, STATUS_LABELS, typeOf } from './clashes.js';
 import { runCheck, workersFor } from './clashrun.js';
 import { filterActive, matches, readFilter } from './filter.js';
 import { fileOfKey } from './keys.js';
@@ -24,6 +24,8 @@ const LINE = '#e01b24';
 const THROUGH = 0.45;
 /** Rows of a group drawn at once. */
 const ROWS = 100;
+/** Types listed at once in the form, to leave one out. */
+const TYPES = 60;
 /** A list no longer than this has all its groups open. */
 const SHORT = 30;
 const GROUPS = { categories: 'Categories', types: 'Types', element: 'Element', a: 'Element of A', b: 'Element of B', level: 'Level', status: 'Status' };
@@ -36,8 +38,12 @@ function hashed(a, h) {
   for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619);
   return h;
 }
-/** What was measured, in words for a row. */
-export const valueText = (x) => (x.value == null ? 'cross' : `${x.through ? 'through ' : ''}${clashLength(x.value)}`);
+/** What was measured by a check of that kind, in words for a row. */
+export function valueText(x, kind) {
+  if (x.value == null || x.crosses) return 'cross';
+  if (kind !== 'distance') return `${x.through ? 'through ' : ''}${clashLength(x.value)}`;
+  return { overlap: `${clashLength(-x.value)} deep`, touch: 'touch', gap: clashLength(x.value) }[nearness(x)];
+}
 
 /**
  * v: what the card needs of the viewer: esc, noteIn, overlay, marks, camera, controls, 
@@ -53,12 +59,17 @@ export function clashPanel(v, saved) {
   const { esc } = v, root = document.querySelector('#clashes'), $ = (s) => root.querySelector(s);
   const checks = new Clashes(saved);
   const steps = new WeakSet();
-  let form = null;            // the check being asked: { id or null for a new one, a, b, kind, limit, usual, name }
+  let form = null;            // the check being asked: { id or null for a new one, a, b, kind, limit, usual, name, skip, out,
+                              //   open: the side whose categories are open, leaving: whether the types are, find: what is typed to find one, fresh: as it opened }
+  let types = new Map();      // the types on the form's sides, left out or not: name -> { n, categories }
   let running = null;         // { abort, id, text }
   let now = null;             // the Clash looked at: { id: its check's, x, g: the key of the group it is looked at in }
   let by = 'categories';
+  let asking = null;          // the Element of the Clash looked at ('a', 'b') whose Leave out is open
   const on = new Set(['new', 'active']);   // the statuses listed
+  const near = new Set(['overlap', 'gap']);   // of a check of distances: which are listed
   const open = new Set(), more = new Map();   // groups open, and how many rows each shows
+  const had = new Set();      // the groups this list has had: one not among them, in a short list, is opened
   let apart = 0;              // how far the model was exploded before a Clash was looked at
   let anew = true;            // another list: its groups closed, or all open when it is short
   let groups = [];
@@ -113,7 +124,9 @@ export function clashPanel(v, saved) {
       <div id="cl-res" hidden>
         <div class="ctl-row cl-acts"><button id="cl-run" class="ghost" type="button"></button><button id="cl-edit" class="ghost" type="button">Edit</button><button id="cl-xlsx" class="ghost" type="button" title="The clashes listed below, with the elements' IDs and the coordinates">Excel</button><button id="cl-del" class="link" type="button">Delete check</button></div>
         <p id="cl-old" class="note cl-old" role="status" hidden></p>
+        <p id="cl-left" class="note" hidden></p>
         <div id="cl-status" class="cl-chips" role="group" aria-label="Statuses listed"></div>
+        <div id="cl-near" class="cl-chips" role="group" aria-label="Which of them are listed"></div>
         <label class="ctl-row" id="cl-by-row">Group by <select id="cl-by" class="field"></select></label>
         <div id="cl-list"></div>
       </div>
@@ -132,11 +145,17 @@ export function clashPanel(v, saved) {
       if (links.length) { opt(`l:${r.key}:`, `${r.name}, without its links`); for (const l of links) opt(`l:${r.key}:${l}`, `Link: ${l}`); }
     }
     if (side.keys) opt('keys', `${plural(side.keys.length, 'element')}, as chosen`);
-    if (side.filter || side.without) opt('was', 'What was shown when chosen');
+    const was = side.filter || side.without, still = was && asShown(side);
+    if (was) { const text = still ? 'What is shown now' : 'What was shown when chosen'; opt('was', side.file && v.models.length > 1 ? `${files().get(side.file) ?? 'A file'}: ${text[0].toLowerCase()}${text.slice(1)}` : text); }
     const n = v.selection.all.filter((e) => !e.area).length;
     if (n) opt('selected', `Selected (${n.toLocaleString()})`);
-    opt('shown', 'What is shown now');
+    if (!still || side.file) opt('shown', 'What is shown now');
     return out.join('');
+  }
+  /** Whether a Side taken from what was shown is what is shown still. */
+  function asShown(side) {
+    const { filter, without } = shownNow(side.file);
+    return JSON.stringify([filter, without]) === JSON.stringify([side.filter, side.without]);
   }
   const passes = (s) => {
     const f = readFilter(s);
@@ -144,46 +163,82 @@ export function clashPanel(v, saved) {
     return (e) => !filterActive(f) || matches(e, f, v.resolveName) !== (s.mode === 'hide');
   };
   const members = (side) => onSide(side, v.elements, passes).filter((e) => e.meshes.length);
+  /** The Elements on a Side of a check (or the form), without those it leaves out by hand. */
+  const checked = (c, side) => { const out = leavesOut(c.out); return members(side).filter((e) => !out(e)); };
 
   function sideHtml(k) {
-    const s = form[k], chosen = !!s.keys, inAll = members({ ...s, categories: null }), counts = new Map();
+    const s = form[k], chosen = !!s.keys, inAll = checked(form, { ...s, categories: null }), counts = new Map();
     for (const e of inAll) counts.set(String(e.d.category), (counts.get(String(e.d.category)) ?? 0) + 1);
     // those asked for that are not here now stay on the list, to be unticked
     for (const c of s.categories ?? []) if (!counts.has(c)) counts.set(c, 0);
     const list = [...counts].sort(([x], [y]) => x.localeCompare(y)), taken = s.categories && new Set(s.categories);
-    const n = members(s).length, ticked = taken ? list.filter(([c]) => taken.has(c)).length : list.length;
+    const n = checked(form, s).length, ticked = taken ? list.filter(([c]) => taken.has(c)).length : list.length;
+    const part = s.filter || s.without, many = part ? `${n.toLocaleString()} of ${plural(members(newSide({ file: s.file })).length, 'element')}` : plural(n, 'element');
+    const why = [s.filter && 'by the filter', s.without && 'without what is hidden'].filter(Boolean).join(', ');
     return `<div class="cl-side" role="group" aria-label="Side ${k.toUpperCase()}" data-side="${k}"><span class="cl-ab"><i class="cl-sw ${k}"></i>${k.toUpperCase()}</span>
       <select class="field" data-src aria-label="Side ${k.toUpperCase()}: which elements">${sources(s)}</select>
-      ${chosen ? `<p class="note">${plural(n, 'element')}</p>` : `<details class="facet cl-cats"${form.open === k ? ' open' : ''}><summary>${ticked === list.length ? 'All categories' : `${ticked} of ${list.length} categories`} <span class="off">${plural(n, 'element')}</span></summary>
+      ${chosen ? `<p class="note">${plural(n, 'element')}</p>` : `<details class="facet cl-cats"${form.open === k ? ' open' : ''}><summary>${ticked === list.length ? 'All categories' : `${ticked} of ${list.length} categories`} <span class="off">${many}</span></summary>
         <div class="cl-ticks"><div class="ctl-row"><button type="button" class="link" data-ticks="all">All</button><button type="button" class="link" data-ticks="none">None</button></div>
-        ${list.map(([c, m]) => `<label><input type="checkbox" data-cat="${esc(c)}"${!taken || taken.has(c) ? ' checked' : ''}> <span class="nm">${esc(c)}</span> <span class="n">${m.toLocaleString()}</span></label>`).join('')}</div></details>`}</div>`;
+        ${list.map(([c, m]) => `<label><input type="checkbox" data-cat="${esc(c)}"${!taken || taken.has(c) ? ' checked' : ''}> <span class="nm">${esc(c)}</span> <span class="n">${m.toLocaleString()}</span></label>`).join('')}</div></details>${part ? `<p class="note">${why[0].toUpperCase()}${why.slice(1)}${asShown(s) ? '' : ', as it was when chosen'}</p>` : ''}`}</div>`;
+  }
+  /** What is left out by hand: the types to choose from, and what is chosen, to put back. */
+  function leaveHtml() {
+    types = new Map();
+    for (const e of new Set([...members(form.a), ...members(form.b)])) {
+      if (!e.d.type) continue;
+      const t = types.get(e.d.type) ?? { n: 0, categories: new Set() };
+      t.n++;
+      t.categories.add(String(e.d.category));
+      types.set(e.d.type, t);
+    }
+    const chip = (attr, text) => `<button type="button" class="ghost" ${attr} title="Put it back: check it again">${esc(text)} ×</button>`;
+    const chips = [
+      ...form.out.map((o, i) => chip(`data-in="${i}"`, o.type ? `${o.type} (${(types.get(o.type)?.n ?? 0).toLocaleString()})` : `${o.name} ${v.byKey.get(o.key)?.d.id ?? ''}`.trim())),
+      ...form.skip.map(([a, b], i) => chip(`data-skip="${i}"`, `${a} × ${b}`)),
+    ];
+    return `<details class="facet cl-leave"${form.leaving ? ' open' : ''}><summary>Leave out a type</summary>
+        <input id="cl-find" class="field" type="search" placeholder="Find a type" aria-label="Find a type" autocomplete="off" value="${esc(form.find ?? '')}">
+        <div id="cl-types" class="cl-ticks">${typesHtml()}</div></details>
+      ${chips.length ? `<div class="cl-skips"><span class="note">Left out:</span>${chips.join('')}</div>` : ''}`;
+  }
+  function typesHtml() {
+    const asked = (form.find ?? '').trim().toLowerCase(), gone = new Set(form.out.map((o) => o.type));
+    const list = [...types].filter(([t]) => !gone.has(t) && t.toLowerCase().includes(asked)).sort(([x], [y]) => x.localeCompare(y));
+    return list.slice(0, TYPES).map(([t, { n, categories }]) => `<button type="button" data-type="${esc(t)}" title="Leave it out"><span class="nm">${esc(t)}</span><span class="cats">${esc([...categories].sort().join(', '))}</span><span class="n">${n.toLocaleString()}</span></button>`).join('')
+      + (list.length > TYPES ? `<p class="note">…and ${(list.length - TYPES).toLocaleString()} more. Type to find one.</p>` : list.length ? '' : `<p class="note">${asked ? 'No type called that.' : 'No type.'}</p>`);
   }
   function renderForm() {
     const el = $('#cl-form');
     el.hidden = !form;
     if (!form) { el.innerHTML = ''; return; }
-    const at = el.querySelector('.cl-ticks')?.scrollTop ?? 0;
+    const lists = ['.cl-cats[open] .cl-ticks', '#cl-types'], at = lists.map((s) => el.querySelector(s)?.scrollTop ?? 0);
     const ghost = checkName({ ...form, name: '' }, files());
     el.innerHTML = `${sideHtml('a')}${sideHtml('b')}
       <div class="ctl-row cl-ask"><select id="cl-kind" class="field" aria-label="What is a clash">${Object.entries(KIND).map(([k, { ask: t }]) => `<option value="${k}"${k === form.kind ? ' selected' : ''}>${t}</option>`).join('')}</select>
         <input id="cl-limit" class="field" autocomplete="off" aria-label="Limit" value="${esc(form.typed ?? clashLength(form.limit))}"></div>
       <p class="note">${KIND[form.kind].note}</p>
       <label class="cl-usual" title="Reinforcement and anything but reinforcement, as bars are always in concrete; insulation and the pipe or duct it is on; a Revit Part and the element it was made from, when the view exported shows both"><input type="checkbox" id="cl-usual"${form.usual ? ' checked' : ''}> Leave out what belongs in each other: bars (checked against bars only), insulation on pipes, Revit Parts in their element</label>
-      ${form.skip?.length ? `<div class="cl-skips"><span class="note">Left out:</span>${form.skip.map(([a, b], i) => `<button type="button" class="ghost" data-skip="${i}" title="Check these again">${esc(a)} × ${esc(b)} ×</button>`).join('')}</div>` : ''}
+      ${leaveHtml()}
       <input id="cl-name" class="field" autocomplete="off" aria-label="Name of the check" placeholder="${esc(ghost)}" value="${esc(form.name)}">
       <div class="ctl-row"><button id="cl-go" class="primary" type="submit">Check</button>${checks.list.length ? '<button id="cl-cancel" class="ghost" type="button">Cancel</button>' : ''}</div>`;
-    const ticks = el.querySelector('.cl-cats[open] .cl-ticks');
-    if (ticks) ticks.scrollTop = at;
+    lists.forEach((s, i) => { const list = el.querySelector(s); if (list) list.scrollTop = at[i]; });
   }
-  /** What a new check starts as: the first File against the second, or the one there is in itself. */
+  /**
+   * What a new check starts as: the first File against the second, or the one there is in itself;
+   * while a filter is on, what it shows of them.
+   */
   function blank() {
-    const [first, second] = v.models;
-    return newAsk({ id: null, a: newSide({ file: first?.key ?? null }), b: newSide({ file: (second ?? first)?.key ?? null }) });
+    let [a, b = a] = v.models.map((r) => newSide({ file: r.key }));
+    if (v.filterNow()) {
+      const all = shownNow(), some = all.keys ? [] : v.models.filter((r) => members({ ...all, file: r.key }).length);
+      [a, b] = some.length > 1 ? some.map((r) => shownNow(r.key)) : [all, all];
+    }
+    return newAsk({ id: null, a: newSide(a), b: newSide(b), fresh: true });
   }
   /** The form open: for a new check, or one there is. */
   function ask(c = null) {
     leave();
-    form = c ? JSON.parse(JSON.stringify({ id: c.id, name: c.name, a: c.a, b: c.b, kind: c.kind, limit: c.limit, usual: c.usual, skip: c.skip })) : blank();
+    form = c ? JSON.parse(JSON.stringify({ id: c.id, name: c.name, a: c.a, b: c.b, kind: c.kind, limit: c.limit, usual: c.usual, skip: c.skip, out: c.out })) : blank();
     note('');
     render();
   }
@@ -202,17 +257,17 @@ export function clashPanel(v, saved) {
     }
   }
   /**
-   * What is shown now, as a Side: the filter, and what is hidden by hand or switched off left
-   * out, so what comes with a newer version is on it too. Isolated by hand: those Elements only.
+   * What is shown now (of one File), as a Side: the filter, and what is hidden by hand or switched
+   * off left out, so what comes with a newer version is on it too. Isolated by hand: those Elements only.
    */
-  function shownNow() {
-    const bodies = v.elements.filter((e) => hasBody(e.d.category)), shown = (e) => (e.parts?.length ? e.parts : [e]).some((x) => v.look.of(x) === 'shown');
+  function shownNow(file = null) {
+    const bodies = v.elements.filter((e) => hasBody(e.d.category) && (!file || e.model.key === file)), shown = (e) => (e.parts?.length ? e.parts : [e]).some((x) => v.look.of(x) === 'shown');
     if (v.isolated()) return newSide({ keys: bodies.filter(shown).map((e) => e.key) });
     const f = v.filterNow(), names = f?.excluded.file ?? [], filter = f && { ...f, files: v.models.filter((r) => names.includes(r.name)).map((r) => r.key) }, on = filter ? passes(filter) : () => true;
-    const without = { keys: bodies.filter((e) => !e.model.hidden && on(e) && !shown(e)).map((e) => e.key), files: v.models.filter((r) => r.hidden).map((r) => r.key) };
+    const without = { keys: bodies.filter((e) => !e.model.hidden && on(e) && !shown(e)).map((e) => e.key), files: v.models.filter((r) => r.hidden && (!file || r.key === file)).map((r) => r.key) };
     const some = without.keys.length || without.files.length;
-    if (!filter && !some) return newSide({ file: v.models.length === 1 ? v.models[0].key : null });
-    return newSide({ filter, ...(some ? { without } : {}) });
+    if (!filter && !some) return newSide({ file: file ?? (v.models.length === 1 ? v.models[0].key : null) });
+    return newSide({ file, filter, ...(some ? { without } : {}) });
   }
   function readLimit() {
     const t = $('#cl-limit').value, m = U.readLength(t);
@@ -222,6 +277,8 @@ export function clashPanel(v, saved) {
   }
   $('#cl-form').addEventListener('change', (ev) => {
     const t = ev.target, k = t.closest('[data-side]')?.dataset.side;
+    if (t.id === 'cl-find' || !form) return;
+    form.fresh = false;
     if (t.matches('[data-src]')) setSource(k, t.value);
     else if (t.dataset.cat !== undefined) {
       const boxes = [...t.closest('.cl-ticks').querySelectorAll('[data-cat]')], ticked = boxes.filter((b) => b.checked).map((b) => b.dataset.cat);
@@ -236,10 +293,30 @@ export function clashPanel(v, saved) {
     const b = ev.target.closest('button');
     if (!b) return;
     const k = b.closest('[data-side]')?.dataset.side;
-    if (b.dataset.ticks) { form[k].categories = b.dataset.ticks === 'all' ? null : []; form.open = k; renderForm(); } else if (b.dataset.skip) { form.skip.splice(Number(b.dataset.skip), 1); renderForm(); } else if (b.id === 'cl-cancel') { form = null; note(''); render(); }
+    form.fresh = false;
+    if (b.dataset.type !== undefined) {
+      const at = [...$('#cl-types').querySelectorAll('[data-type]')].indexOf(b);
+      form.out.push({ type: b.dataset.type });
+      form.leaving = true;
+      renderForm();
+      const rows = $('#cl-types').querySelectorAll('[data-type]');
+      rows[Math.min(at, rows.length - 1)]?.focus({ preventScroll: true });
+    } else if (b.dataset.in) { form.out.splice(Number(b.dataset.in), 1); renderForm(); } else if (b.dataset.ticks) { form[k].categories = b.dataset.ticks === 'all' ? null : []; form.open = k; renderForm(); } else if (b.dataset.skip) { form.skip.splice(Number(b.dataset.skip), 1); renderForm(); } else if (b.id === 'cl-cancel') { form = null; note(''); render(); }
+  });
+  $('#cl-form').addEventListener('input', (ev) => {
+    if (ev.target.id !== 'cl-find') return;
+    form.find = ev.target.value;
+    $('#cl-types').innerHTML = typesHtml();
+  });
+  $('#cl-form').addEventListener('keydown', (ev) => {
+    if (ev.target.id !== 'cl-find' || ev.key !== 'Enter') return;
+    ev.preventDefault();   // (not the check run)
+    if (ev.target.value.trim()) $('#cl-types [data-type]')?.click();
   });
   $('#cl-form').addEventListener('toggle', (ev) => {
-    if (!ev.target.matches?.('.cl-cats') || !form) return;
+    if (!form) return;
+    if (ev.target.matches?.('.cl-leave')) form.leaving = ev.target.open;
+    if (!ev.target.matches?.('.cl-cats')) return;
     const k = ev.target.closest('[data-side]').dataset.side;
     if (ev.target.open) form.open = k; else if (form.open === k) form.open = null;
   }, true);
@@ -247,9 +324,10 @@ export function clashPanel(v, saved) {
     ev.preventDefault();
     form.name = $('#cl-name').value.trim();
     if (!readLimit()) { note('Type a length such as 10 mm, or 4.5 m.', null, true); $('#cl-limit').focus(); return; }
-    for (const k of ['a', 'b']) if (!members(form[k]).length) { note(`Nothing is on side ${k.toUpperCase()}.`, null, true); return; }
-    const { id, open: _, typed, ...spec } = form;
+    for (const k of ['a', 'b']) if (!checked(form, form[k]).length) { note(emptySide(form, k), null, true); return; }
+    const { id, ...spec } = form;
     let c = id && checks.get(id);
+    if (c) nameNow(c);
     if (c) done(checks.edit(id, spec).step, ''); else {
       const r = checks.add(spec);
       c = r.check;
@@ -258,6 +336,8 @@ export function clashPanel(v, saved) {
     form = null;
     run(c);
   });
+
+  const emptySide = (c, k) => (members(c[k]).length ? `All of side ${k.toUpperCase()} is left out.` : `Nothing is on side ${k.toUpperCase()}.`);
 
   // ---------- a run ----------
   const shapes = new WeakMap();   // geometry -> its positions in order
@@ -275,10 +355,10 @@ export function clashPanel(v, saved) {
     if (running) return;
     leave();
     const list = v.elements, no = new Map(list.map((e, i) => [e, i])), where = filesNow(), abort = new AbortController();
-    const [sideA, sideB] = [c.a, c.b].map((s) => members(s).map((e) => no.get(e)));
+    const [sideA, sideB] = [c.a, c.b].map((s) => checked(c, s).map((e) => no.get(e)));
     if (!sideA.length || !sideB.length) {
       const gone = checks.since(c, where).gone.map((k) => nameOfFile(c, k)).join(', ');
-      note(`Nothing is on side ${sideA.length ? 'B' : 'A'}${gone ? `: ${gone} is not in the scene` : ''}. ${c.run ? 'What was found before stays.' : ''}`.trim(), null, true);
+      note(`${gone ? `Nothing is on side ${sideA.length ? 'B' : 'A'}: ${gone} is not in the scene.` : emptySide(c, sideA.length ? 'b' : 'a')} ${c.run ? 'What was found before stays.' : ''}`.trim(), null, true);
       checks.current = c.id;
       render();
       return;
@@ -323,11 +403,23 @@ export function clashPanel(v, saved) {
     note(`${plural(r.pairs, 'pair')} checked in ${s < 9.95 ? s.toFixed(1) : Math.round(s)} s${told.found ? '' : ': no clash'}${bits.length ? `: ${bits.join(', ')}` : ''}.`);
     render();
   }
-  const named = (e) => ({ category: String(e.d.category ?? ''), name: String(v.nameOf(e)) });
+  function named(e) {
+    const name = String(v.nameOf(e)), type = String(e.d.type ?? '');
+    return { category: String(e.d.category ?? ''), name, ...(type === name ? {} : { type }) };
+  }
+  /** What a check's Clashes call their Elements, as they are in the scene now: what is left out goes by it. */
+  function nameNow(c) {
+    for (const x of [...c.items, ...c.aside]) for (const k of ['a', 'b']) { const e = v.byKey.get(x[k]); if (e) x.names[k] = named(e); }
+  }
   $('#cl-stop').addEventListener('click', () => running?.abort.abort());
 
   // ---------- what was found ----------
-  const listed = (c) => c.items.filter((x) => on.has(x.status) || x === now?.x);
+  const listed = (c) => c.items.filter((x) => (on.has(x.status) && (c.kind !== 'distance' || near.has(nearness(x)))) || x === now?.x);
+  /** What a check leaves out by hand, in words, or ''. */
+  function leftText(c) {
+    const all = [...c.out.map((o) => o.type ?? o.name), ...c.skip.map((p) => p.join(' × '))];
+    return all.length ? `Left out: ${all.slice(0, 4).join(', ')}${all.length > 4 ? ` and ${all.length - 4} more` : ''}` : '';
+  }
   function render() {
     const c = checks.shown, busy = !!running;
     if (!checks.list.length && !busy && !form && !root.hidden && v.models.length) form = blank();   // nothing to list: the form
@@ -346,8 +438,14 @@ export function clashPanel(v, saved) {
     const old = outOfDate(c);
     $('#cl-old').hidden = !old;
     $('#cl-old').textContent = old;
+    $('#cl-left').textContent = leftText(c);
+    $('#cl-left').hidden = !leftText(c);
     const n = checks.counts(c);
     $('#cl-status').innerHTML = STATUSES.map((s) => `<button type="button" data-st="${s}" aria-pressed="${on.has(s)}"${n[s] ? '' : ' hidden'}><i class="cl-dot ${s}"></i>${STATUS_LABELS[s]} <b>${n[s].toLocaleString()}</b></button>`).join('');
+    const how = { overlap: 0, touch: 0, gap: 0 };
+    if (c.kind === 'distance') for (const x of c.items) if (on.has(x.status)) how[nearness(x)]++;
+    $('#cl-near').hidden = c.kind !== 'distance' || !c.items.length;
+    $('#cl-near').innerHTML = Object.entries(NEARNESS).map(([k, label]) => `<button type="button" data-near="${k}" aria-pressed="${near.has(k)}">${label} <b>${how[k].toLocaleString()}</b></button>`).join('');
     $('#cl-by-row').hidden = !c.items.length;
     const one = mixed(c), ways = Object.keys(GROUPS).filter((k) => (one ? k !== 'a' && k !== 'b' : k !== 'element'));
     if (!ways.includes(by)) by = one ? 'element' : 'a';
@@ -368,10 +466,12 @@ export function clashPanel(v, saved) {
     groups = grouped(list, by, (k) => v.byKey.get(k));
     // (the one looked at may be in another group now: another status)
     if (now && !groups.some((g) => g.key === now.g && g.items.includes(now.x))) open.add(now.g = groupOf(now.x));
-    if (anew) { open.clear(); more.clear(); if (groups.length === 1 || list.length <= SHORT) for (const g of groups) open.add(g.key); }
+    if (anew) for (const s of [open, more, had]) s.clear();
     anew = false;
+    if (groups.length === 1 || list.length <= SHORT) for (const g of groups) if (!had.has(g.key)) open.add(g.key);
+    for (const g of groups) had.add(g.key);
     el.innerHTML = groups.map((g, i) => `<section class="cl-g" data-g="${i}"><button type="button" class="cl-gh" aria-expanded="${open.has(g.key)}"><span class="nm">${esc(g.label)}</span><span class="n">${g.items.length.toLocaleString()}</span></button>${open.has(g.key) ? rowsOf(g, c) : ''}</section>`).join('')
-      || (c.items.length ? '<p class="note">None with these statuses.</p>' : c.run ? '<p class="note">No clash.</p>' : '');
+      || (c.items.length ? `<p class="note">${c.kind === 'distance' && c.items.some((x) => on.has(x.status)) ? 'None listed: Overlap, Touch and Gap above say which are.' : 'None with these statuses.'}</p>` : c.run ? '<p class="note">No clash.</p>' : '');
     root.querySelector('.f-body').scrollTop = at;
   }
   function rowsOf(g, c) {
@@ -383,10 +483,15 @@ export function clashPanel(v, saved) {
   }
   function row(x, c, g) {
     const here = now?.x === x && now.g === g.key, n = c.items.indexOf(x);
-    const one = (k) => { const e = v.byKey.get(x[k]); return `<button type="button" class="cl-el" data-el="${k}"${e ? ' title="Select it: its properties"' : ' disabled title="Not in the scene"'}><i class="cl-sw ${k}"></i><span class="nm">${esc(x.names[k].name)}</span><code>${esc(e?.d.id ?? '')}</code></button>`; };
-    return `<li data-n="${n}"${here ? ' aria-current="true"' : ''}><button type="button" class="cl-go"><i class="cl-dot ${x.status}" title="${STATUS_LABELS[x.status]}"></i><span class="nm">${esc(x.names.a.name)}</span><span>×</span><span class="nm">${esc(x.names.b.name)}</span><span class="v">${esc(valueText(x))}</span></button>` +
+    const one = (k) => { const e = v.byKey.get(x[k]); return `<div class="cl-elr"><button type="button" class="cl-el" data-el="${k}"${e ? ' title="Select it: its properties"' : ' disabled title="Not in the scene"'}><i class="cl-sw ${k}"></i><span class="nm">${esc(x.names[k].name)}</span><code>${esc(e?.d.id ?? '')}</code></button><button type="button" class="link" data-out="${k}" aria-expanded="${asking === k}" title="Leave it out of the check, against everything">Leave out</button></div>${asking === k ? outHtml(x, k, c) : ''}`; };
+    return `<li data-n="${n}"${here ? ' aria-current="true"' : ''}><button type="button" class="cl-go"><i class="cl-dot ${x.status}" title="${STATUS_LABELS[x.status]}"></i><span class="nm">${esc(x.names.a.name)}</span><span>×</span><span class="nm">${esc(x.names.b.name)}</span><span class="v">${esc(valueText(x, c.kind))}</span></button>` +
       (here ? `<div class="cl-more">${one('a')}${one('b')}<div class="ctl-row"><select class="field" data-set aria-label="Status">${STATUSES.map((s) => `<option value="${s}"${s === x.status ? ' selected' : ''}>${STATUS_LABELS[s]}</option>`).join('')}</select><button type="button" class="ghost" data-step="-1" title="The one before (↑)" aria-label="The one before">↑</button><button type="button" class="ghost" data-step="1" title="The next one (↓)" aria-label="The next one">↓</button></div>
         <input class="field" data-note placeholder="Note" aria-label="Note" autocomplete="off" value="${esc(x.note)}"></div>` : x.note ? `<p class="cl-nt">${esc(x.note)}</p>` : '') + '</li>';
+  }
+  /** What of it to leave out: every Element of its type, or itself. */
+  function outHtml(x, k, c) {
+    const e = v.byKey.get(x[k]), type = e ? e.d.type ?? '' : typeOf(x.names[k]), n = type && new Set([...members(c.a), ...members(c.b)].filter((e) => e.d.type === type)).size;
+    return `<div class="cl-outs" role="group" aria-label="Leave out of the check">${type ? `<button type="button" class="ghost" data-outof="type" data-t="${esc(type)}">All “${esc(type)}” (${n.toLocaleString()})</button>` : ''}<button type="button" class="ghost" data-outof="element">Only this one</button></div>`;
   }
   const itemAt = (el) => checks.shown?.items[Number(el.closest('li[data-n]')?.dataset.n)];
   /** The Clash d further on in the order listed, looked at; its group is opened. */
@@ -410,6 +515,13 @@ export function clashPanel(v, saved) {
     render();
     $(`#cl-status [data-st="${s}"]`)?.focus();
   });
+  $('#cl-near').addEventListener('click', (ev) => {
+    const k = ev.target.closest('button[data-near]')?.dataset.near;
+    if (!k) return;
+    if (!near.delete(k)) near.add(k);
+    render();
+    $(`#cl-near [data-near="${k}"]`)?.focus();
+  });
   $('#cl-list').addEventListener('click', (ev) => {
     const b = ev.target.closest('button');
     if (!b) return;
@@ -417,7 +529,17 @@ export function clashPanel(v, saved) {
     if (b.matches('.cl-gh')) { if (!open.delete(g.key)) open.add(g.key); renderList(); $(`.cl-g[data-g="${groups.indexOf(groups.find((y) => y.key === g.key))}"] .cl-gh`)?.focus({ preventScroll: true }); } else if (b.dataset.ga === 'more') { more.set(g.key, (more.get(g.key) ?? ROWS) + ROWS); renderList(); } else if (b.dataset.ga === 'accept') done(checks.set(c.id, g.items, { status: 'accepted' }).step); else if (b.dataset.ga === 'skip') {
       const { a, b: d } = g.items[0].names;
       if (now && g.items.includes(now.x)) leave();
-      done(checks.leaveOut(c.id, a.category, d.category).step);
+      done(checks.leaveOut(c.id, { pair: [a.category, d.category] }).step);
+    } else if (b.dataset.out) {
+      asking = asking === b.dataset.out ? null : b.dataset.out;
+      renderList();
+      $(`#cl-list ${asking ? '[data-outof]' : `[data-out="${b.dataset.out}"]`}`)?.focus({ preventScroll: true });
+    } else if (b.dataset.outof) {
+      const x = itemAt(b), k = asking;
+      nameNow(c);
+      leave();
+      done(checks.leaveOut(c.id, b.dataset.outof === 'type' ? { type: b.dataset.t } : { key: x[k], category: x.names[k].category, name: x.names[k].name }).step);
+      $('#cl-list button')?.focus({ preventScroll: true });
     } else if (b.matches('.cl-go')) { const x = itemAt(b); if (now?.x === x && now.g === g.key) leave(); else show(x, { focus: true, group: g.key }); } else if (b.dataset.step) step(Number(b.dataset.step)); else if (b.dataset.el) { const e = v.byKey.get(itemAt(b)[b.dataset.el]); if (e) v.select(e); }
   });
   let entered = false;   // a note ended with Enter
@@ -479,15 +601,17 @@ export function clashPanel(v, saved) {
 
   /** What the label at a Clash says. */
   function labelOf(x) {
-    if (x.value == null) return 'They cross';
+    if (x.value == null || x.crosses) return 'They cross';
     if (x.through) return `Right through, ${clashLength(x.value)}`;
-    return `${clashLength(Math.abs(x.value))} ${KIND[x.value < 0 ? 'overlap' : checks.shown.kind].is}`;
+    const { kind } = checks.shown, how = kind === 'distance' ? nearness(x) : '';
+    return how === 'touch' ? 'They touch' : `${clashLength(Math.abs(x.value))} ${KIND[how === 'overlap' ? how : kind].is}`;
   }
 
   /** Shows a Clash of the check listed in the model. fly: the camera goes there; group: the one of the list it is looked at in, opened with `open`. */
   function show(x, { fly = true, open: expand = false, focus: keys = expand, group = groupOf(x) } = {}) {
     const c = checks.shown, a = v.byKey.get(x.a), b = v.byKey.get(x.b);
     undraw();
+    if (now?.x !== x) asking = null;
     now = { id: c.id, x, g: group };
     if (expand) open.add(group);
     note(a && b ? '' : `${[!a && x.names.a.name, !b && x.names.b.name].filter(Boolean).join(' and ')}: not in the scene.`);
@@ -538,7 +662,7 @@ export function clashPanel(v, saved) {
   /** The Clash no longer looked at: the scene as it was, exploded again if it was. False when none was. */
   function leave({ draw = true } = {}) {
     if (!now) return false;
-    now = null;
+    now = asking = null;
     undraw();
     v.look.setFocus(null);
     if (draw) { asItWas(); render(); v.invalidate(2); }
@@ -566,7 +690,7 @@ export function clashPanel(v, saved) {
     const cells = (k, n) => { const x = e(k); return [n.category, n.name, x?.d.id == null ? '' : String(x.d.id), x?.d.level ?? '', fileOf.get(fileOfKey(k)) ?? '']; };
     const rows = [
       [{ v: `Clashes – ${name}`, style: 'title' }],
-      [{ v: `${KIND[c.kind].ask} ${clashLength(c.limit)} · ${plural(list.length, 'clash', 'clashes')} · run ${c.run ? new Date(c.run.at).toLocaleString() : ''}`, style: 'muted' }], [],
+      [{ v: `${KIND[c.kind].ask} ${clashLength(c.limit)} · ${plural(list.length, 'clash', 'clashes')} · run ${c.run ? new Date(c.run.at).toLocaleString() : ''}${leftText(c) && ` · ${leftText(c)}`}`, style: 'muted' }], [],
       ['No.', 'Status', 'A: category', 'A: name', 'A: ID', 'A: level', 'A: file', 'B: category', 'B: name', 'B: ID', 'B: level', 'B: file'].map((t) => head(t)).concat([`${KIND[c.kind].label} (${unit})`, 'X (m)', 'Y (m)', 'Z (m)'].map((t) => head(t, true)), ['Right through', 'Note', 'Found first'].map((t) => head(t))),
       ...list.map((x, i) => [{ v: i + 1, places: 0 }, STATUS_LABELS[x.status], ...cells(x.a, x.names.a), ...cells(x.b, x.names.b),
         x.value == null ? '' : { v: Math.round((mm ? x.value * 1000 : U.inUnit('length', x.value)) * 1e4) / 1e4, places }, ...v.survey(x.at).map((q) => ({ v: Math.round(q * 1e4) / 1e4, places: 3 })), x.through ? 'yes' : '', x.note, x.since.slice(0, 10)]),
@@ -584,7 +708,11 @@ export function clashPanel(v, saved) {
   return {
     checks,
     /** The card opened: with no check yet, on the form for one. Closed for another card, the Clash looked at stays: it can be measured, cut. */
-    opened(isOpen) { if (isOpen) render(); },
+    opened(isOpen) {
+      if (!isOpen) return;
+      if (form?.fresh) form = blank();   // nothing chosen in it yet: the filter may be another now
+      render();
+    },
     /** Files came, went or moved: a run under way is of what was, and so is the Clash looked at. */
     refresh() {
       running?.abort.abort();
@@ -620,7 +748,7 @@ export function clashPanel(v, saved) {
     hook: () => ({
       form: form && JSON.parse(JSON.stringify(form)), running: !!running, current: checks.current, looked: now ? { a: now.x.a, b: now.x.b } : null,
       note: $('#cl-note').textContent, label: label.hidden ? null : label.textContent, lines: lines ? lines.geometry.instanceCount : 0,
-      checks: checks.list.map((c) => ({ id: c.id, name: checkName(c, files()), kind: c.kind, limit: c.limit, run: !!c.run, counts: checks.counts(c), items: c.items.map((x) => ({ a: x.a, b: x.b, value: x.value, at: x.at, status: x.status, note: x.note })) })),
+      checks: checks.list.map((c) => ({ id: c.id, name: checkName(c, files()), kind: c.kind, limit: c.limit, out: c.out, aside: c.aside.length, run: !!c.run, counts: checks.counts(c), items: c.items.map((x) => ({ a: x.a, b: x.b, value: x.value, at: x.at, status: x.status, note: x.note })) })),
     }),
   };
 }

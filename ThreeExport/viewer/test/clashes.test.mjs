@@ -3,7 +3,7 @@
 // as the page does it where there are no workers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkName, Clashes, grouped, hasBody, madeFrom, mixed, MOST, newSide, onSide, seen, sideText, usual } from '../src/clashes.js';
+import { checkName, Clashes, grouped, hasBody, leavesOut, madeFrom, mixed, MOST, nearness, newSide, onSide, seen, sideText, usual } from '../src/clashes.js';
 import { runCheck, workersFor } from '../src/clashrun.js';
 
 const el = (file, id, category, more = {}) => ({ key: `${file}/${id}`, d: { id, category, ...more }, model: { key: file } });
@@ -118,18 +118,72 @@ test('what a File was when it ran: moved, or with other Elements in it, is said'
 test('two categories left out: now and in later runs; back in; bars in concrete by a switch', () => {
   const c = new Clashes(), { check } = c.add({}), id = check.id;
   run(c, id, [hit('m1/1', 'm1/2', 0.02), hit('m1/3', 'm1/4', 0.02, ['Floors', 'Walls']), hit('m1/5', 'm1/6', 0.02, ['Walls', 'Walls'])]);
-  const { n, step } = c.leaveOut(id, 'Floors', 'Walls');
+  const { n, step } = c.leaveOut(id, { pair: ['Floors', 'Walls'] });
   assert.deepEqual([n, step.text, check.items.length], [2, 'Floors × Walls left out, 2 clashes', 1]);
   assert.equal(c.changed(check), false, 'the run is still what it asks');
   const skips = (a, b) => c.skips(check)(el('m1', 1, a), el('m1', 2, b));
   assert.deepEqual([skips('Walls', 'Floors'), skips('Floors', 'Walls'), skips('Walls', 'Walls'), skips('Structural Rebar', 'Walls')], [true, true, false, true]);
   step.undo();
-  assert.deepEqual([check.items.length, check.skip.length], [3, 0]);
-  c.leaveOut(id, 'Floors', 'Walls');
+  assert.deepEqual([check.items.length, check.skip.length, c.changed(check)], [3, 0, false]);
+  c.leaveOut(id, { pair: ['Floors', 'Walls'] });
   c.edit(id, { skip: [] });
   assert.deepEqual([check.skip, c.changed(check)], [[], true]);
   c.edit(id, { usual: false });
   assert.equal(skips('Structural Rebar', 'Walls'), false);
+});
+
+test('a type left out, in any category, or one Element: its Clashes set aside, and back with their status and note; runs, Undo, saved', () => {
+  const c = new Clashes(), { check } = c.add({}), id = check.id;
+  const of = (a, b, value, p, q) => ({ a, b, value, at: [0, 0, 0], names: { a: p, b: q } }), wall = { category: 'Walls', name: 'W200' }, hi = { category: 'Roofs', name: 'HI' }, ifc = { category: 'IfcCovering', name: 'HI on the deck', type: 'HI' };
+  const all = [of('m1/1', 'm1/2', 0.05, wall, hi), of('m1/3', 'm1/1', 0.04, ifc, wall), of('m1/1', 'm1/4', 0.03, wall, wall), of('m1/5', 'm1/4', 0.02, hi, wall)];
+  run(c, id, all);
+  c.set(id, [check.items[0]], { status: 'accepted' });
+  c.set(id, [check.items[1]], { note: 'ask' });
+  const { n, step } = c.leaveOut(id, { type: 'HI' });
+  assert.deepEqual([n, step.text, check.items.map((x) => x.value), check.aside.length, c.changed(check), c.counts(check).new], [3, 'HI left out, 3 clashes', [0.03], 3, false, 1]);
+  assert.deepEqual(c.leaveOut(id, { type: 'HI' }), { n: 0 }, 'left out already');
+  const out = leavesOut(check.out), test = (key, type) => out({ key, d: { type } });
+  assert.deepEqual([test('m1/9', 'HI'), test('m1/9', 'hi'), test('m1/9', undefined)], [true, false, false]);
+  assert.equal(leavesOut([{ key: 'm1/2', category: 'Roofs', name: 'HI' }])({ key: 'm1/9', d: {} }), false, 'one with no type, when an Element is left out');
+  // run again without them: they are not resolved; saved with the file
+  assert.deepEqual(run(c, id, [all[2]]), { found: 1, fresh: 0, back: 0, resolved: 0, more: 0 });
+  assert.deepEqual([check.items.length, check.aside.length], [1, 3]);
+  const d = new Clashes(JSON.parse(JSON.stringify(c.save())));
+  assert.deepEqual([d.shown.items.length, d.shown.aside.length, d.shown.out, d.changed(d.shown)], [1, 3, [{ type: 'HI' }], false]);
+  for (const x of [c, d]) {
+    // put back: there at once, as they were, and asked for by the next run
+    const put = x.edit(id, { out: [] }).step, now = () => x.get(id).items.map((i) => [i.value, i.status, i.note]);
+    assert.deepEqual([now(), x.changed(x.get(id))], [[[0.05, 'accepted', ''], [0.04, 'new', 'ask'], [0.03, 'active', ''], [0.02, 'new', '']], true]);
+    put.undo();
+    assert.deepEqual([now().length, x.changed(x.get(id))], [1, false]);
+    x.edit(id, { out: [] });
+    run(x, id, all);
+    assert.deepEqual(now(), [[0.05, 'accepted', ''], [0.04, 'active', 'ask'], [0.03, 'active', ''], [0.02, 'active', '']]);
+  }
+  // one Element; another left out since: its own Undo puts back its own only
+  const one = c.leaveOut(id, { key: 'm1/2', category: 'Roofs', name: 'HI' }).step, two = c.leaveOut(id, { pair: ['Walls', 'Walls'] }).step;
+  assert.deepEqual([check.items.map((x) => x.value), one.text, check.out], [[0.04, 0.02], 'HI left out, 1 clash', [{ key: 'm1/2', category: 'Roofs', name: 'HI' }]]);
+  one.undo();
+  assert.deepEqual([check.items.map((x) => x.value), check.skip], [[0.05, 0.04, 0.02], [['Walls', 'Walls']]]);
+  two.undo();
+  assert.equal(check.items.length, 4);
+  // a status given before it was left out, taken back meanwhile
+  const given = c.set(id, [check.items[3]], { status: 'accepted' }).step;
+  c.leaveOut(id, { type: 'HI' });
+  given.undo();
+  assert.equal(check.aside.find((x) => x.value === 0.02).status, 'active');
+  // of another type in a newer version, and found: one Clash, no longer aside
+  run(c, id, [all[2], of('m1/1', 'm1/2', 0.05, wall, { category: 'Roofs', name: 'HI 2' })]);
+  assert.deepEqual([check.items.map((x) => [x.value, x.status]), check.aside.length], [[[0.05, 'accepted'], [0.03, 'active']], 2]);
+  assert.deepEqual(new Clashes({ version: 1, checks: [{ id: 'c1', out: [null, 5, {}, { type: 'HI', key: 'x' }, { key: 7 }] }] }).shown.out, [{ type: 'HI' }, { key: '7', category: '', name: '' }]);
+});
+
+test('a distance: in each other, touching (what reads as 0 mm) or apart; two open surfaces that cross are in each other', () => {
+  assert.deepEqual([-0.334, -1e-6, 0, 3e-6, 0.00049, 0.0006, 0.03].map((value) => nearness({ value })), ['overlap', 'overlap', 'touch', 'touch', 'touch', 'gap', 'gap']);
+  assert.equal(nearness({ value: 0, crosses: true }), 'overlap');
+  const c = new Clashes(), { check } = c.add({ kind: 'distance' });
+  run(c, check.id, [{ ...hit('m1/1', 'm1/2', 0), crosses: true }, hit('m1/1', 'm1/3', 0)]);
+  assert.deepEqual(new Clashes(JSON.parse(JSON.stringify(c.save()))).shown.items.map(nearness).sort(), ['overlap', 'touch']);
 });
 
 test('Undo of each change; nothing changed is no step', () => {
@@ -184,7 +238,7 @@ test('Undo of Leave out after a run: those taken off are back, and the run is no
   const all = [hit('m1/1', 'm1/2', 0.02), hit('m1/3', 'm1/4', 0.05), hit('m1/5', 'm1/6', 0.03, walls)];
   run(c, id, all);
   c.set(id, [check.items.find((x) => x.a === 'm1/1')], { status: 'accepted' });
-  const { step } = c.leaveOut(id, 'Walls', 'Floors');
+  const { step } = c.leaveOut(id, { pair: ['Walls', 'Floors'] });
   run(c, id, [all[2], hit('m1/7', 'm1/8', 0.04, walls)], '2026-12-23T10:00:00Z');
   assert.deepEqual([check.items.length, c.changed(check)], [2, false]);
   step.undo();

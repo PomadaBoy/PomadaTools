@@ -162,6 +162,9 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   through a steel web). Exact on the triangles, terrain included, in several workers at once.
 - The list grouped by categories, types, element, level or status; new, active, accepted and
   resolved, with notes, kept in Save file and Views; Excel.
+- A type (in every category) or one element left out of a check, from a clash or in the form; a new
+  check starts from the filter while one is on; overlaps, touching and gaps told apart in a check of
+  distances (asked for on December 22, 2026: waterproofing against everything it lies on).
 - Not yet: the volume two elements share (for what is counted twice in quantities); two elements'
   parts apart, by zone; a clash as an issue (with [BCF](#2-bcf-issues)).
 

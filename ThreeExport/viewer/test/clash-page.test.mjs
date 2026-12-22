@@ -11,7 +11,7 @@ import { readXlsx } from '../src/ownimport.js';
 import { box, roomsGlb } from './rooms-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
-const out = path.join(here, '..', '..', 'tests', 'out');
+const OUT = path.join(here, '..', '..', 'tests', 'out');
 const app = path.join(here, '..', 'dist', 'pb-viewer', 'index.html');
 const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
@@ -251,13 +251,13 @@ test('distance and free height; a limit that is none; the elements selected as a
   assert.equal((await label(page)).replace(/\s/g, ''), '5,900mmhigh');
   await page.keyboard.press('Escape');
 
-  // side A: the elements selected; side B: what the filter shows
+  // side A: a file; side B: what the filter shows (what a new check starts from while there is one)
   await page.click('#tb-filter');
   await page.fill('#f-search', 'Pipe');
   await page.press('#f-search', 'Enter');
   await page.click('#tb-clashes');
   await page.click('#cl-new');
-  await page.selectOption('[data-side="b"] [data-src]', 'shown');
+  await page.selectOption('[data-side="a"] [data-src]', 'f:m1');
   assert.equal((await state(page)).form.b.filter.search, 'Pipe');
   assert.deepEqual(await check(page), [['Wall', 'Pipe', 150, 'new']]);
   assert.deepEqual(errors(), []);
@@ -288,7 +288,7 @@ test('a file moved: said, and run again the clash is resolved; Save file, a View
   assert.deepEqual(line.slice(6, 13), ['Structure', 'Pipes', 'Pipe', '11', 'L1', 'Services', '150']);
   assert.ok(line[13] >= 4 && line[13] <= 4.1 && line[14] >= 0 && line[14] <= 0.3 && line[15] >= 1 && line[15] <= 1.1, `the point, z up: ${line.slice(13, 16)}`);
 
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(out, 'clash-saved.html');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(OUT, 'clash-saved.html');
   await dl.saveAs(saved);
   assert.deepEqual(errors(), []);
   await page.close();
@@ -373,7 +373,8 @@ test('what is shown now as a side: what is hidden by hand stays out of it, what 
   await page.selectOption('[data-side="b"] [data-src]', 'shown');
   const { b } = (await state(page)).form, key = await page.evaluate(() => window.viewer.elements().find((e) => e.type === 'Duct').key);
   assert.deepEqual([b.keys, b.filter, b.without], [null, null, { keys: [key], files: [] }]);
-  assert.equal(await page.locator('[data-side="b"] [data-src] option:checked').textContent(), 'What was shown when chosen');
+  assert.equal(await page.locator('[data-side="b"] [data-src] option:checked').textContent(), 'What is shown now');
+  assert.equal(await page.locator('[data-side="b"] > .note').textContent(), 'Without what is hidden');
   await page.click('[data-side="b"] summary');
   await page.click('[data-side="b"] [data-ticks="none"]');
   for (const c of ['Pipes', 'Ducts']) if (await page.locator(`[data-side="b"] [data-cat="${c}"]`).count()) await page.check(`[data-side="b"] [data-cat="${c}"]`);
@@ -400,7 +401,6 @@ test('what is shown now as a side: what is hidden by hand stays out of it, what 
   await page.locator('#f-facets label', { hasText: 'Services v2' }).locator('input').uncheck();
   await page.click('#tb-clashes');
   await page.click('#cl-new');
-  await page.selectOption('[data-side="b"] [data-src]', 'shown');
   assert.deepEqual((await state(page)).form.b.filter.files, ['m2']);
   const count = () => page.locator('[data-side="b"] summary .off').textContent(), were = await count();
   await check(page);
@@ -410,7 +410,160 @@ test('what is shown now as a side: what is hidden by hand stays out of it, what 
   await page.waitForFunction(() => window.viewer.models().some((m) => m.name === 'Services v3'));
   await page.click('#tb-clashes');
   await page.click('#cl-edit');
-  assert.deepEqual([were, await count()], ['6 elements', '6 elements']);
+  assert.deepEqual([were, await count()], ['6 of 10 elements', '6 of 10 elements']);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+// waterproofing, HI: a type in two categories, 20 mm in the wall and 30 mm in the slab, the beam through it
+const MEMBRANE = [
+  { id: 1, name: 'Wall', category: 'Walls', solid: box(0, 0, -0.3, 6, 3, 0) },
+  { id: 2, name: 'Slab', category: 'Floors', solid: box(-1, 2.95, -3, 7, 3.2, 1) },
+  { id: 3, name: 'Beam', category: 'Structural Framing', solid: box(2, 2, -0.15, 2.3, 2.5, 3) },
+  { id: 4, name: 'HI roof', type: 'HI', category: 'Roofs', solid: box(-1, 3.17, -3, 7, 3.25, 1) },
+  { id: 5, name: 'HI wall', type: 'HI', category: 'Walls', solid: box(0, 0, -0.02, 6, 2.9, 0.05) },
+];
+
+test('a type left out from a clash, in every category and with its clashes; back with their status and note; found in the form; one element; Save file, Excel', async () => {
+  const { page, errors } = await open({ files: [glb(MEMBRANE, 'Bridge')] });
+  await page.click('#tb-clashes');
+  const pairs = async () => (await found(page)).map(([a, b, , status]) => [[a, b].sort().join(' '), status].join(': ')).sort();
+  await check(page);
+  assert.deepEqual(await pairs(), ['Beam HI: new', 'Beam Wall: new', 'HI Slab: new', 'HI Wall: new', 'Slab Wall: new']);
+  const wall = page.locator('#cl-list .cl-go').filter({ hasText: 'Wall' }).filter({ hasText: 'HI' });
+  await wall.click();
+  await page.selectOption('.cl-more [data-set]', 'accepted');
+  await page.click('#cl-status [data-st="accepted"]');
+  await page.fill('.cl-more [data-note]', 'as drawn');
+  await page.press('.cl-more [data-note]', 'Enter');
+  // its two elements can each be left out: all of the type, or that one
+  const out = (name) => page.locator('.cl-elr', { hasText: name }).locator('[data-out]');
+  await out('HI').click();
+  assert.deepEqual(await page.locator('.cl-outs button').allTextContents(), ['All “HI” (2)', 'Only this one']);
+  await out('HI').click();
+  assert.equal(await page.locator('.cl-outs').count(), 0);
+  await out('HI').click();
+  await page.click('[data-outof="type"]');
+  let s = await state(page);
+  assert.match(s.note, /^HI left out, 3 clashes\. Undo$/);
+  assert.deepEqual([s.looked, s.checks[0].out, s.checks[0].aside, await page.textContent('#cl-left'), await page.isVisible('#cl-old')], [null, [{ type: 'HI' }], 3, 'Left out: HI', false]);
+  assert.deepEqual(await pairs(), ['Beam Wall: new', 'Slab Wall: new']);
+  await page.click('#cl-note .link');
+  assert.deepEqual([(await pairs()).length, await page.isVisible('#cl-left')], [5, false]);
+  await wall.click();
+  await out('HI').click();
+  await page.click('[data-outof="type"]');
+  await check(page, '#cl-run');
+  assert.deepEqual(await pairs(), ['Beam Wall: active', 'Slab Wall: active'], 'nothing resolved: they are not looked at');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click('#cl-xlsx')]);
+  assert.match(JSON.stringify(await readXlsx(new Uint8Array(fs.readFileSync(await file.path())))), /2 clashes · run [^"]* · Left out: HI/);
+
+  // kept in the file, and put back there
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(OUT, 'clash-out.html');
+  await dl.saveAs(saved);
+  assert.deepEqual(errors(), []);
+  await page.close();
+  const again = await open({ file: saved, files: [1] }), p = again.page;
+  await p.click('#tb-clashes');
+  assert.deepEqual([await p.textContent('#cl-left'), (await state(p)).checks[0].aside, await p.isVisible('#cl-old')], ['Left out: HI', 3, false]);
+  await p.click('#cl-edit');
+  assert.deepEqual(await p.locator('.cl-skips button').allTextContents(), ['HI (2) ×']);
+  assert.equal(await p.locator('[data-side="a"] summary .off').textContent(), '3 elements');
+  await p.click('.cl-skips button');
+  assert.equal(await p.locator('[data-side="a"] summary .off').textContent(), '5 elements');
+  await check(p);
+  s = (await state(p)).checks[0];
+  assert.deepEqual([s.items.length, s.items.filter((x) => x.status === 'accepted').map((x) => x.note), s.counts.active], [5, ['as drawn'], 4]);
+
+  // a type found in the form: by the letters typed, Enter takes the first
+  await p.click('#cl-edit');
+  await p.click('.cl-leave summary');
+  assert.deepEqual(await p.locator('#cl-types .nm').allTextContents(), ['Beam', 'HI', 'Slab', 'Wall']);
+  assert.equal(await p.locator('#cl-types button', { hasText: 'HI' }).textContent(), 'HIRoofs, Walls2');
+  await p.fill('#cl-find', 'sl');
+  assert.deepEqual(await p.locator('#cl-types .nm').allTextContents(), ['Slab']);
+  await p.press('#cl-find', 'Enter');
+  assert.deepEqual([(await state(p)).form.out, await p.locator('#cl-types').textContent()], [[{ type: 'Slab' }], 'No type called that.']);
+  await p.fill('#cl-find', '');
+  await p.press('#cl-find', 'Enter');
+  assert.deepEqual((await state(p)).form?.out, [{ type: 'Slab' }], 'Enter with nothing typed: not the check run');
+  await p.locator('#cl-types button', { hasText: 'HI' }).click();
+  assert.deepEqual(await p.locator('.cl-skips button').allTextContents(), ['Slab (1) ×', 'HI (2) ×']);
+  assert.deepEqual((await check(p)).map((x) => x.slice(0, 2).sort()), [['Beam', 'Wall']]);
+  await p.keyboard.press('Control+z');
+  assert.equal((await state(p)).checks[0].items.length, 5);
+  // all of a side left out: said, not run
+  await p.click('#cl-edit');
+  for (const t of ['Beam', 'HI', 'Slab', 'Wall']) { if (!await p.locator('.cl-leave').getAttribute('open').then((x) => x !== null)) await p.click('.cl-leave summary'); await p.locator('#cl-types button', { hasText: t }).click(); }
+  await p.click('#cl-go');
+  assert.equal((await state(p)).note, 'All of side A is left out.');
+  await p.click('#cl-cancel');
+
+  // only one of them
+  await p.locator('#cl-list .cl-go').filter({ hasText: 'Slab' }).filter({ hasText: 'HI' }).click();
+  await p.locator('.cl-elr', { hasText: 'HI' }).locator('[data-out]').click();
+  await p.click('[data-outof="element"]');
+  assert.match((await state(p)).note, /^HI left out, 1 clash\. Undo$/);
+  assert.equal((await check(p, '#cl-run')).length, 4);
+  await p.click('#cl-edit');
+  assert.deepEqual(await p.locator('.cl-skips button').allTextContents(), ['HI 4 ×']);
+  assert.deepEqual(again.errors(), []);
+  await p.close();
+});
+
+test('a new check while a filter is on starts from what it shows, and says so; not touched, it follows the filter; with two files, of each file', async () => {
+  const filterOut = async (page, type) => { await page.click('#tb-filter'); if (await page.locator('#f-facets details[data-facet="type"]').getAttribute('open') === null) await page.click('#f-facets details[data-facet="type"] summary'); await page.uncheck(`#f-facets details[data-facet="type"] input[value="${type}"]`); await page.click('#tb-clashes'); };
+  const source = (page, k) => page.locator(`[data-side="${k}"] [data-src] option:checked`).textContent(), said = (page, k) => page.locator(`[data-side="${k}"] > .note`).allTextContents(), many = (page, k) => page.locator(`[data-side="${k}"] summary .off`).textContent();
+  const { page, errors } = await open({ files: [glb(MEMBRANE, 'Bridge')] });
+  await page.click('#tb-clashes');
+  assert.deepEqual([await source(page, 'a'), await many(page, 'a'), await said(page, 'a')], ['Bridge', '5 elements', []]);
+  await filterOut(page, 'HI');
+  for (const k of ['a', 'b']) assert.deepEqual([await source(page, k), await many(page, k), await said(page, k)], ['What is shown now', '3 of 5 elements', ['By the filter']]);
+  assert.equal(await page.getAttribute('#cl-name', 'placeholder'), 'Bridge: filter, in itself');
+  // something chosen in it: it stays as it is, and says what it is
+  await page.click('[data-side="b"] summary');
+  await page.uncheck('[data-side="b"] [data-cat="Floors"]');
+  await filterOut(page, 'Beam');
+  assert.deepEqual([await source(page, 'a'), await many(page, 'a'), await said(page, 'a')], ['What was shown when chosen', '3 of 5 elements', ['By the filter, as it was when chosen']]);
+  assert.deepEqual((await check(page)).map((x) => x.slice(0, 2).sort().join(' ')).sort(), ['Beam Wall', 'Slab Wall']);
+  // the whole file again, by hand
+  await page.click('#cl-new');
+  assert.equal(await many(page, 'a'), '2 of 5 elements');
+  for (const k of ['a', 'b']) await page.selectOption(`[data-side="${k}"] [data-src]`, 'f:m1');
+  assert.equal((await check(page)).length, 5);
+  assert.deepEqual(errors(), []);
+  await page.close();
+
+  const two = await open();
+  await filterOut(two.page, 'Duct');
+  assert.deepEqual([await source(two.page, 'a'), await source(two.page, 'b'), await many(two.page, 'a'), await many(two.page, 'b')], ['Structure: what is shown now', 'Services: what is shown now', '6 of 6 elements', '2 of 3 elements']);
+  await two.page.selectOption('#cl-kind', 'distance');
+  assert.deepEqual(await check(two.page), [['Wall', 'Pipe', -150, 'new']]);
+  assert.deepEqual(two.errors(), []);
+  await two.page.close();
+});
+
+test('distances: overlaps, what touches and gaps told apart, each on the list or off it; touching is off to start with', async () => {
+  const near = { id: 7, name: 'Post', category: 'Structural Columns', solid: box(6.02, 0, -0.3, 6.3, 2.9, 0) };
+  const { page, errors } = await open({ files: [glb([...STRUCTURE, near], 'Structure')] });
+  await page.click('#tb-clashes');
+  await page.selectOption('#cl-kind', 'distance');
+  assert.deepEqual(await check(page), [['Twin 1', 'Twin 2', -100, 'new'], ['Wall', 'Beam', -20, 'new'], ['Wall', 'Slab', 0, 'new'], ['Wall', 'Post', 20, 'new']]);
+  const chips = () => page.locator('#cl-near button').evaluateAll((l) => l.map((b) => `${b.textContent}${b.getAttribute('aria-pressed') === 'true' ? ' on' : ''}`));
+  const values = () => page.locator('.cl-go .v').allTextContents().then((l) => l.sort());
+  assert.deepEqual([await chips(), await values()], [['Overlap 2 on', 'Touch 1', 'Gap 1 on'], ['100 mm deep', '20 mm', '20 mm deep']]);
+  await page.click('#cl-near [data-near="touch"]');
+  await row(page, 'Slab').click();
+  assert.deepEqual([await label(page), (await values()).includes('touch')], ['They touch', true]);
+  await row(page, 'Twin 2').click();
+  assert.equal(await label(page), '100 mm deep');
+  await page.keyboard.press('Escape');
+  for (const k of ['overlap', 'touch', 'gap']) await page.click(`#cl-near [data-near="${k}"]`);
+  assert.equal(await page.textContent('#cl-list'), 'None listed: Overlap, Touch and Gap above say which are.');
+  // a check of another kind has none of it
+  await page.click('#cl-new');
+  await check(page);
+  assert.equal(await page.isVisible('#cl-near'), false);
   assert.deepEqual(errors(), []);
   await page.close();
 });
@@ -462,7 +615,7 @@ test('something thinner than the limit, gone right through: found and said so, i
   const rows = await readXlsx(new Uint8Array(fs.readFileSync(await file.path())));
   const text = rows.map((r) => Array.from(r, (c) => (c && typeof c === 'object' ? c.v ?? c.text : c) ?? '').map(String)), at = text.find((r) => r.includes('Right through')).indexOf('Right through');
   assert.equal(text.find((r) => r.includes('Rod'))[at], 'yes');
-  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(out, 'clash-thin.html');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(OUT, 'clash-thin.html');
   await dl.saveAs(saved);
   assert.deepEqual(errors(), []);
   await page.close();
