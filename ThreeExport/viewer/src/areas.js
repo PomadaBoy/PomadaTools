@@ -11,10 +11,12 @@
 //     Z up: frames.js), so moving the File takes its Areas along; cut: only when the face was cut
 //     by lines, those lines ([{ points: [[x, y, z], ...], closed }], File's coordinates too): the
 //     Area is the piece of the face that p is in (facecut.js) }
-// A type: { id: 't1', name, colour: '#rrggbb', off: true when its Areas are not shown }.
+// A type: { id: 't1', name, colour: '#rrggbb', off: true when its Areas are not shown, min: only
+// when openings smaller than that (m²) are not deducted from its Areas }.
 // Pure: testable in Node.
 import { fileOfKey } from './keys.js';
 import { partKey } from './zones.js';
+import { area as areaText } from './units.js';
 
 /** Colours for types, in the order they are given: none is the Selection's blue or the wall grey. */
 export const AREA_COLOURS = ['#eda100', '#1baf7a', '#e87ba4', '#4a3aa7', '#eb6834', '#008300', '#e34948', '#0f9bb3'];
@@ -22,13 +24,14 @@ const STARTERS = ['Formwork', 'Paint'];
 /** The category of every Area, as Filter, Colour by and Quantities read it. */
 export const AREA_CATEGORY = 'Areas';
 /** An Area's own numbers, as Quantities and Filter name them. Not "Area": that is Revit's, on the Elements. */
-export const AREA_NUMBERS = ['Net area', 'Openings', 'Gross area', 'Perimeter'];
+export const AREA_NUMBERS = ['Net area', 'Openings', 'Openings not deducted', 'Gross area', 'Perimeter'];
 
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 const point = (p) => (Array.isArray(p) && p.length === 3 && p.every(finite) ? [...p] : null);
 const number = (id) => { const m = /^[at](\d+)$/.exec(String(id ?? '')); return m ? Number(m[1]) : 0; };
+const limit = (v) => (finite(v) && v > 0 ? v : null);
 const colour = (c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null);
 
 /** Lines a face is cut by, cleaned; null when there are none. */
@@ -66,7 +69,7 @@ export class Areas {
     for (const t of Array.isArray(saved?.types) ? saved.types : []) {
       const name = String(t?.name ?? '').trim().slice(0, 60);
       if (!name || !number(t.id) || this.type(t.id) || this.types.some((x) => fold(x.name) === fold(name))) continue;
-      this.types.push({ id: t.id, name, colour: colour(t.colour) ?? this._colour(), ...(t.off ? { off: true } : {}) });
+      this.types.push({ id: t.id, name, colour: colour(t.colour) ?? this._colour(), ...(t.off ? { off: true } : {}), ...(limit(t.min) ? { min: t.min } : {}) });
       this._nextType = Math.max(this._nextType, number(t.id) + 1);
     }
     if (!this.types.length) for (const name of STARTERS) this._newType(name);
@@ -158,8 +161,8 @@ export class Areas {
     return { ...r, type: made };
   }
 
-  /** A type's name or colour. */
-  editType(id, { name, colour: c }) {
+  /** A type's name, colour, or min: the size (m²) from which openings are deducted from its Areas (null: every one). */
+  editType(id, { name, colour: c, min }) {
     const t = this.type(id);
     if (!t) return { error: 'No such type' };
     const next = { ...t };
@@ -169,8 +172,10 @@ export class Areas {
       if (this.types.some((x) => x !== t && fold(x.name) === fold(next.name))) return { error: 'Another type is called that' };
     }
     if (c !== undefined) next.colour = colour(c) ?? t.colour;
-    if (next.name === t.name && next.colour === t.colour) return { step: null };
-    const text = next.name !== t.name ? `Renamed ${t.name} to ${next.name}` : `Another colour for ${t.name}`;
+    if (min !== undefined) { delete next.min; if (limit(min)) next.min = min; }
+    if (next.name === t.name && next.colour === t.colour && next.min === t.min) return { step: null };
+    const text = next.name !== t.name ? `Renamed ${t.name} to ${next.name}` : next.colour !== t.colour ? `Another colour for ${t.name}`
+      : next.min ? `${t.name}: openings under ${limitText(next)} not deducted` : `${t.name}: every opening deducted`;
     return this._step(text, () => { this.types = this.types.map((x) => (x === t ? next : x)); });
   }
 
@@ -198,7 +203,8 @@ export class Areas {
   show(id, on) {
     const t = this.type(id);
     if (!t || !t.off === on) return false;
-    this.types = this.types.map((x) => (x !== t ? x : { id: t.id, name: t.name, colour: t.colour, ...(on ? {} : { off: true }) }));
+    const { off: _, ...rest } = t;
+    this.types = this.types.map((x) => (x !== t ? x : { ...rest, ...(on ? {} : { off: true }) }));
     return true;
   }
 
@@ -214,10 +220,24 @@ export class Areas {
   /** For Save file: { version, active, types, areas }, the Areas on the Files in `present` (their keys); null when there is nothing to keep. */
   save(present = null) {
     const areas = this.list.filter((a) => !present || present.has(fileOfKey(a.on)));
-    const plain = this.types.length === STARTERS.length && this.types.every((t, i) => t.name === STARTERS[i] && t.colour === AREA_COLOURS[i]);
+    const plain = this.types.length === STARTERS.length && this.types.every((t, i) => t.name === STARTERS[i] && t.colour === AREA_COLOURS[i] && !t.min);
     if (!areas.length && plain) return null;
     return { version: 1, active: this.active, types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
   }
+}
+
+/** The size a type's openings are deducted from, as shown: "2.5 m²". */
+export const limitText = (type) => areaText(type.min, { trim: true, decimals: 6 });
+
+/**
+ * A face (faces.js wholeFace, or a piece of one) measured for a type (areas.js; null: none):
+ * { net, openings: those deducted, kept: those too small for the type to be, gross }, m². One that
+ * two pieces share is as big as the whole of it. Net and openings always make the gross.
+ */
+export function measured(face, type = null) {
+  // a hair under: 2.5 m² in a File's single precision is 2.4999999
+  const kept = type?.min ? face.opens.reduce((t, o) => (o.of < type.min - 1e-5 ? t + o.area : t), 0) : 0;
+  return { net: face.area + kept, openings: Math.max(0, face.openings - kept), kept, gross: face.area + face.openings };
 }
 
 const m2 = (v) => `${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)} m²`;
@@ -229,9 +249,9 @@ const m2 = (v) => `${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)} m²`;
  */
 export function areaData(a, { type, face, host, key, zone = '', material = null }) {
   const perimeter = face.border.reduce((n, [p, q]) => n + Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), 0);
-  const gross = face.area + face.openings;
+  const m = measured(face, type);
   const own = {
-    'Net area': [m2(face.area), face.area], Openings: [m2(face.openings), face.openings], 'Gross area': [m2(gross), gross],
+    'Net area': [m2(m.net), m.net], Openings: [m2(m.openings), m.openings], ...(type.min ? { 'Openings not deducted': [m2(m.kept), m.kept] } : {}), 'Gross area': [m2(m.gross), m.gross],
     Perimeter: [`${perimeter.toFixed(3)} m`, perimeter],
   };
   const params = {}, paramNumbers = {};

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Areas, areaKey, areaData, AREA_COLOURS } from '../src/areas.js';
+import { Areas, areaKey, areaData, measured, AREA_COLOURS } from '../src/areas.js';
 import { AreaItems } from '../src/areascene.js';
 import { Frames } from '../src/frames.js';
 import { Parts } from '../src/partscene.js';
@@ -71,6 +71,33 @@ test('saved and read back; damaged entries left out; only the Files in the page'
   assert.deepEqual(bad.types.map((t) => [t.name, t.colour]), [['Tiles', AREA_COLOURS[0]]]);
   assert.deepEqual(bad.list.map((a) => [a.id, a.type]), [['a7', 't4'], ['a8', 't4']]);
   assert.equal(new Areas({ types: 'no', areas: 5 }).types.length, 2);
+});
+
+test('openings smaller than a type’s limit are not deducted: each by its own whole size', () => {
+  const face = { area: 15.5, openings: 5.5, opens: [{ area: 1.5, of: 1.5 }, { area: 3, of: 3 }, { area: 1, of: 2 }] };
+  assert.deepEqual(measured(face), { net: 15.5, openings: 5.5, kept: 0, gross: 21 });
+  assert.deepEqual(measured(face, { min: 2.5 }), { net: 18, openings: 3, kept: 2.5, gross: 21 });
+  assert.deepEqual(measured(face, { min: 2 }), { net: 17, openings: 4, kept: 1.5, gross: 21 }, 'the half of one of 2 m² counts as one of 2: not smaller');
+  assert.equal(measured({ area: 1, openings: 2.4999999, opens: [{ area: 2.4999999, of: 2.4999999 }] }, { min: 2.5 }).kept, 0, 'exactly the limit, as a file’s numbers have it: deducted');
+
+  const s = new Areas();
+  s.add(click());
+  const set = s.editType('t1', { min: 2.5 });
+  assert.match(set.step.text, /^Formwork: openings under 2[.,]5 m² not deducted$/);
+  assert.equal(s.editType('t1', { min: 2.5 }).step, null);
+  s.show('t1', false);
+  s.show('t1', true);
+  assert.deepEqual(s.types.map((t) => t.min), [2.5, undefined], 'shown or not, it stays');
+  assert.deepEqual(new Areas(JSON.parse(JSON.stringify(s.save()))).types, s.types);
+  assert.equal(s.editType('t1', { min: null }).step.text, 'Formwork: every opening deducted');
+  assert.equal('min' in s.type('t1'), false);
+  s.undo(set.step);
+  assert.equal(s.type('t1').min, undefined);
+  s.remove(['a1']);
+  assert.equal(s.save(), null);
+  s.editType('t2', { min: 0.5 });
+  assert.equal(s.save().types[1].min, 0.5, 'kept without any Area');
+  for (const min of [0, -1, NaN, '2']) assert.equal(new Areas({ types: [{ id: 't1', name: 'X', min }] }).types[0].min, undefined);
 });
 
 test('cut into pieces: one goes on as the Area, the others new beside it; cut again; whole again; Undo; saved', () => {
@@ -176,6 +203,14 @@ test('a face marked: its numbers, its sheet 2 mm in front, one per type; again a
   assert.equal(items.faceAt(e, V(20, 0.5, -4.8), V(0, 0, 1)), null);
   // nothing changed: nothing drawn again
   assert.deepEqual(update(items, store, frames, [e]).made, []);
+  // a limit for openings: counted anew, not drawn anew
+  const limit = store.editType('t1', { min: 2.5 });
+  assert.deepEqual(update(items, store, frames, [e]).made, []);
+  assert.deepEqual(['Net area', 'Openings', 'Openings not deducted', 'Gross area'].map((k) => a.d.params[k]), ['12.00 m²', '0.00 m²', '1.50 m²', '12.00 m²']);
+  near(a.m.net, 12, 1e-5);
+  store.undo(limit.step);
+  update(items, store, frames, [e]);
+  assert.equal(a.d.params['Openings not deducted'], undefined);
   // exploded: it follows, and is measured as built
   e.offset.set(0, 0, 7);
   items.place(a);

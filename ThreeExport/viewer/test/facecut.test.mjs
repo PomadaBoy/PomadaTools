@@ -18,6 +18,7 @@ function face(outline, windows = [], doors = []) {
   const area = ringArea(outline) - windows.reduce((n, w) => n + ringArea(w), 0), gaps = [...windows, ...doors];
   return {
     ids: [0], id: 0, curved: false, normal: [0, 0, 1], facing: 'Side', area, gaps, openings: gaps.reduce((n, g) => n + ringArea(g), 0),
+    opens: gaps.map((g) => ({ area: ringArea(g), of: ringArea(g) })),
     flat: { plane, area, edges, tris: tris.map((t) => t.flatMap((i) => all[i])) },
     border: edges.map((e) => [to3(plane, [e[0], e[1]]), to3(plane, [e[2], e[3]])]),
   };
@@ -59,6 +60,7 @@ test('openings: a window whole in a piece is its own, one cut by the line is sha
   assert.deepEqual(through.pieces.map((x) => [+x.area.toFixed(6), +x.openings.toFixed(6)]), [[3.5, 0.25], [13.5, 0.75]]);
   near(sum(through, 'area'), w.area);
   near(sum(through, 'openings'), w.openings);
+  assert.deepEqual(through.pieces.map((x) => x.opens.map((o) => [+o.area.toFixed(6), +o.of.toFixed(6)])), [[[0.25, 1]], [[0.75, 1]]], 'each part knows how big the whole window is');
   // a door 1 × 2 from 3 to 4 in the bottom edge
   const d = face([[0, 0], [3, 0], [3, 2], [4, 2], [4, 0], [6, 0], [6, 3], [0, 3]], [], [rect(3, 0, 4, 2)]);
   const at = cutFace(d, [line([2, 0], [2, 3])]);

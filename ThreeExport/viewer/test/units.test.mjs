@@ -3,7 +3,7 @@
 // the browser, and a parameter's number taken to SI by the unit its text is written in.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { units, setUnit, resetUnits, loadUnits, saveUnits, atDefaults, fmt, len, lenN, area, volume, weight, inUnit, fromUnit, readLength, readLengths, toSI, UNITS } from '../src/units.js';
+import { units, setUnit, resetUnits, loadUnits, saveUnits, atDefaults, fmt, len, lenN, area, volume, weight, inUnit, fromUnit, readLength, readLengths, readArea, areaInput, toSI, UNITS } from '../src/units.js';
 
 const L = 'en-US';
 beforeEach(() => resetUnits());
@@ -92,6 +92,17 @@ test('kept in the browser: saved, taken back; nothing kept or a broken entry lea
   const blocked = { getItem() { throw new Error('blocked'); }, setItem() { throw new Error('blocked'); } };
   loadUnits(blocked);
   saveUnits(blocked);
+});
+
+test('an area typed: in the unit now, or in its own; shown again as exact as it was typed', () => {
+  assert.deepEqual(['2.5', ' 2,5 ', '2.5 m²', '2.5m2', '25000 cm²', '250 dm2', '0'].map(readArea), [2.5, 2.5, 2.5, 2.5, 2.5, 2.5, 0]);
+  for (const bad of ['', ' ', 'abc', '2.5 m', '2.5 ft²', '1;2', null]) assert.equal(readArea(bad), null, String(bad));
+  assert.equal(areaInput(0.125), '0.125');
+  setUnit('area', 'cm²');
+  assert.equal(readArea('500'), 0.05);
+  assert.equal(readArea('2 m²'), 2);
+  assert.equal(areaInput(0.05), '500');
+  resetUnits();
 });
 
 test('a length typed: in the unit now, or in its own; a decimal comma; none when it is no length', () => {

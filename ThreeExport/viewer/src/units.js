@@ -97,6 +97,9 @@ export const weight = (kg, opts) => fmt('weight', kg, { trim: true, ...opts });
 /** A length in the unit now for a field to edit: no digit grouping, a decimal point, zeros at the end dropped ("2.5", "2500"). */
 export const lenInput = (m) => String(Number(inUnit('length', m).toFixed(units.length.decimals)));
 
+/** An area in the unit now for a field to edit, as exact as it was typed: "2.5". */
+export const areaInput = (m2) => String(Number(inUnit('area', m2).toPrecision(10)));
+
 const WORDS = { m: 'metres', cm: 'centimetres', mm: 'millimetres', km: 'kilometres' };
 /** The length unit now in words, for notes and labels: "metres", "millimetres". */
 export const lengthWord = () => WORDS[units.length.unit];
@@ -122,6 +125,14 @@ export function readLengths(text) {
   const parts = t.split(/\s*;\s*|\s+/).filter(Boolean);
   const out = parts.map(readLength);
   return out.length && out.every((x) => x != null) ? out : null;
+}
+
+/** One area typed, in m²: "2.5" or "2,5" in the area unit now, or with its own ("2.5 m²", "2500 cm2"); null when it is no area. */
+export function readArea(text) {
+  const m = new RegExp(`^(${NUMBER})\\s*(?:(m|dm|cm|mm)[²2])?$`, 'i').exec(String(text ?? '').trim());
+  const v = m && Number(m[1].replace('−', '-').replace(',', '.'));
+  if (!m || !Number.isFinite(v)) return null;
+  return m[2] ? v * IN_SI.area[`${m[2].toLowerCase()}²`] : fromUnit('area', v);
 }
 
 // ---------- a parameter's number, by the unit its text is written in ----------

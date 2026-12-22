@@ -63,14 +63,15 @@ function intoGaps(lines) {
   return lines.map((l) => (l.closed || l.points.length < 2 ? l : { closed: false, points: [...on(l.points[0], l.points[1]), ...l.points, ...on(l.points.at(-1), l.points.at(-2))] }));
 }
 
-/** The openings each piece has (m²): one the lines cross or stop at is divided by them too, each part going to the piece it borders most. */
+/** The openings each piece has (faces.js opens): one the lines cross or stop at is divided by them too, each part going to the piece it borders most. */
 function openingsOf(face, pieces, lines) {
-  const out = pieces.map(() => 0), plane = face.flat.plane;
+  const out = pieces.map(() => []), plane = face.flat.plane;
   const edges = pieces.map((x) => [x.outline, ...x.holes, ...x.own].flatMap(sides).map((e) => ({ e, box: boxOf(e) })));
   const cuts = intoGaps(lines).map((l) => ({ l, box: boxOf(l.points) }));
   for (const gap of face.gaps ?? []) {
     const box = boxOf(gap), over = cuts.filter((x) => !apart(x.box, box)).map((x) => x.l);
-    let parts = [{ outline: gap, area: Math.abs(ringArea(gap)) }];
+    const of = Math.abs(ringArea(gap));
+    let parts = [{ outline: gap, area: of }];
     if (over.length) {
       const { all, tris } = triangles(gap);
       parts = sketchPieces({ plane, tris: tris.map((t) => t.flatMap((i) => all[i])), edges: sides(gap).map(([a, b]) => [...a, ...b]) }, over, { within: true }).pieces;
@@ -78,7 +79,7 @@ function openingsOf(face, pieces, lines) {
     for (const part of parts) {
       let best = 0, most = -1;
       edges.forEach((r, i) => { const n = sharedEdge(part.outline, r); if (n > most) { most = n; best = i; } });
-      out[best] += part.area;
+      out[best].push({ area: part.area, of });
     }
   }
   return out;
@@ -110,11 +111,11 @@ function middle(face, x) {
 export function cutFace(face, lines) {
   const r = sketchPieces(face.flat, lines, { within: true });
   const carried = [...r.lines, ...r.extensions.map((points) => ({ points, closed: false }))];
-  const openings = openingsOf(face, r.pieces, carried), plane = face.flat.plane;
+  const opens = openingsOf(face, r.pieces, carried), plane = face.flat.plane;
   const pieces = r.pieces.map((x, i) => {
     const holes = [...x.holes, ...x.own];
     return {
-      ...face, area: x.area, openings: openings[i], whole: face, at: middle(face, x), piece: { outline: x.outline, holes },
+      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i], whole: face, at: middle(face, x), piece: { outline: x.outline, holes },
       border: [x.outline, ...holes].flatMap(sides).map(([a, b]) => [to3(plane, a), to3(plane, b)]),
     };
   });

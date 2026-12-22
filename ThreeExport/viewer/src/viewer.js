@@ -33,7 +33,7 @@ import { paramsBook, readParamsBook, planParams, previewValues, applyParams } fr
 import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME_TOTAL, zoneCells, solidMeets } from './zones.js';
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid } from './partscene.js';
-import { Areas, areaKey, areaName } from './areas.js';
+import { Areas, areaKey, areaName, limitText, measured } from './areas.js';
 import { AreaItems } from './areascene.js';
 import { cutFace, matchPieces } from './facecut.js';
 import {
@@ -1490,7 +1490,7 @@ function setFolds(params, label = '', d = null) {
 }
 
 /** What the inspect panel calls an element: an IFC one by its name, a Revit one by its type. */
-const elementName = (e) => (e.area ? `${e.d.type} · ${U.area(e.face.area)}` : (/^ifc$/i.test(e.model.source) ? e.d.name || e.d.type : e.d.type || e.d.family) || 'Element') +
+const elementName = (e) => (e.area ? `${e.d.type} · ${U.area(e.m.net)}` : (/^ifc$/i.test(e.model.source) ? e.d.name || e.d.type : e.d.type || e.d.family) || 'Element') +
   (e.part ? ` · ${e.d.zone || NO_ZONE}` : '');
 
 /** Several selected: their names (one: its properties below; ×: out of the Selection), their total volume, Copy IDs. */
@@ -1501,7 +1501,7 @@ function selectionList() {
   const faces = list.filter((e) => e.area);
   const vol = (measured.length
     ? ` · ${U.volume(total)}${measured.length < list.length ? ` (${measured.length} of them have a volume)` : ''}`
-    : '') + (faces.length ? ` · ${U.area(faces.reduce((t, e) => t + e.face.area, 0))} net area` : '');
+    : '') + (faces.length ? ` · ${U.area(faces.reduce((t, e) => t + e.m.net, 0))} net area` : '');
   return '<section class="msel" aria-label="Selected elements">' +
     `<div class="msel-head"><strong>${list.length} ${faces.length === list.length ? 'areas' : faces.length ? 'elements and areas' : 'elements'} selected</strong><span class="vol">${vol}</span>` +
     `<button id="copy-ids" class="ghost" type="button" title="Their IDs, for Revit's Select by ID${faces.length ? ' (an area: its element)' : ''}">${ICONS.copy}<span>Copy IDs</span></button></div>` +
@@ -1530,10 +1530,11 @@ function areaTypeRow(list) {
 
 /** An Area in the details panel: its numbers, its type, its own parameters, and the element it is on. */
 function showAreaPanel(item) {
-  const d = item.d, f = item.face, host = item.on.d;
+  const d = item.d, f = item.face, m = item.m, host = item.on.d;
   const rows = [
-    ['Net area', 'Net area', U.area(f.area), d.params['Net area']], ['Openings', 'Openings', U.area(f.openings), d.params.Openings],
-    ['Gross area', 'Gross area', U.area(f.area + f.openings), d.params['Gross area']],
+    ['Net area', 'Net area', U.area(m.net), d.params['Net area']], ['Openings', 'Openings', U.area(m.openings), d.params.Openings],
+    ['Openings not deducted', 'Openings not deducted', d.params['Openings not deducted'] ? U.area(m.kept) : null, d.params['Openings not deducted']],
+    ['Gross area', 'Gross area', U.area(m.gross), d.params['Gross area']],
     ['Perimeter', 'Perimeter', U.len(d.paramNumbers.Perimeter), d.params.Perimeter], ['Facing', 'Facing', f.facing],
     ['Level', 'Level', d.level], ['Zone', 'Zone', d.zone], ['Material', 'Material', d.materials[0]], ['File', 'File', models.length > 1 ? d.file : null],
   ].filter(([, , v]) => v != null && v !== '');
@@ -2878,7 +2879,7 @@ function renderList() {
   // a Part by its key, named by its Zone: "Type · Zone 1"
   const items = shownItems.slice(0, LIST_LIMIT).map((e) =>
     `<li><button type="button" ${e.part || e.area ? `data-k="${esc(e.key)}"` : `data-i="${e.i}"`}${selection.has(e) ? ' aria-current="true"' : ''}${look.handHidden(e) ? ' class="off"' : ''}>` +
-    `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(e.d.type || e.d.family || '')}${e.part ? ` · ${esc(e.d.zone || NO_ZONE)}` : e.area ? ` · ${esc(U.area(e.face.area))}` : ''}</span>` +
+    `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(e.d.type || e.d.family || '')}${e.part ? ` · ${esc(e.d.zone || NO_ZONE)}` : e.area ? ` · ${esc(U.area(e.m.net))}` : ''}</span>` +
     `<code>${esc(e.d.id)}</code></button></li>`);
   if (shownItems.length > LIST_LIMIT) {
     items.push(`<li class="more">…and ${shownItems.length - LIST_LIMIT} more. Narrow the filter to list them.</li>`);
@@ -6155,7 +6156,7 @@ function sketchChanged(record = true) {
   if (f.area) {
     const r = cutFace(f.area.whole, lines), of = matchPieces(f.area.was, r.pieces);
     f.slivers = 0;
-    f.result = { ...r, joined: 0, pieces: r.pieces.map((x, i) => ({ ...x.piece, area: x.area, at: x.at, ...of[i] })) };
+    f.result = { ...r, joined: 0, pieces: r.pieces.map((x, i) => ({ ...x.piece, area: measured(x, f.area.type).net, at: x.at, ...of[i] })) };
   } else {
     const r = sketchPieces(f.face, lines);
     f.slivers = r.pieces.filter((x) => isSliver(x)).length;
@@ -7637,6 +7638,10 @@ function areaFaceAt(ev, passing = false) {
   return found && { found, at, normal: hit.normal };
 }
 
+/** What of a face's openings (areas.js measured) is deducted and what not, in words; '' without any. */
+const openingsText = (m, type) => [m.openings > 0 ? `openings of ${U.area(m.openings)} deducted` : '',
+  m.kept > 0 ? `${U.area(m.kept)} of openings under ${limitText(type)} not deducted` : ''].filter(Boolean).join(', ');
+
 /** A click while marking: the face an Area of the type picked, or, one already, no longer. */
 let areaClicked = null;
 function areaClick(ev) {
@@ -7655,7 +7660,8 @@ function areaClick(ev) {
       on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, f.at, f.normal),
       c: frames.toOwn(x.model, host.box0.getCenter(new THREE.Vector3()), f.normal).p, cut,
     });
-    areaDone(r, `: ${U.area(face.area)}${face.openings > 0 ? `, openings of ${U.area(face.openings)} left out` : ''}`);
+    const type = areas.type(areas.active), m = measured(face, type), openings = openingsText(m, type);
+    areaDone(r, `: ${U.area(m.net)}${openings ? `, ${openings}` : ''}`);
   }
   if (ev.pointerType === 'mouse') showAreaFace(areaItems.target(f.found, areas.active, f.at), ev);
 }
@@ -7704,7 +7710,8 @@ function showAreaFace(found, ev = null, heavy = false) {
     areaOver = { face: found.face, mark, type, group };
     invalidate();
   }
-  showAreaTip(`${U.area(found.face.area)}${found.face.openings > 0 ? ` · openings ${U.area(found.face.openings)}` : ''}\n` +
+  const m = measured(found.face, type), openings = openingsText(m, type);
+  showAreaTip(`${U.area(m.net)}\n${openings ? `${openings}\n` : ''}` +
     (mark ? `${type.name}: click to take it off` : type.name), ev, color);
 }
 /** The pointer passing over while marking. */
@@ -7746,7 +7753,7 @@ function drawOnArea(a) {
   const lines = (a.face.piece ? a.cutLines : []).map((l) => ({ points: l.points.map((q) => to2(flat.plane, q)), closed: l.closed }));
   Object.assign(zoneForm, {
     e: a.of, face, axes: faceAxes(face), lines, tool: lines.length ? 'modify' : 'line',
-    area: { whole, c, was, cut: !!a.face.piece, model: a.model },
+    area: { whole, c, was, cut: !!a.face.piece, model: a.model, type: areas.type(a.type) },
   });
   sketchChanged();
 }
@@ -7808,7 +7815,7 @@ function renderAreas() {
   b.setAttribute('aria-pressed', String(on));
   b.lastChild.textContent = on ? 'Clicking faces' : 'Click faces';
   const sums = new Map(areas.types.map((t) => [t.id, { n: 0, net: 0 }]));
-  for (const a of areaItems.all) { const x = sums.get(a.type); if (x) { x.n++; x.net += a.face.area; } }
+  for (const a of areaItems.all) { const x = sums.get(a.type); if (x) { x.n++; x.net += a.m.net; } }
   const list = $('#a-types'), busy = document.activeElement?.closest?.('#a-types li')?.dataset.id, what = document.activeElement?.className;
   list.innerHTML = areas.types.map((t) => {
     const { n, net } = sums.get(t.id), name = esc(t.name);
@@ -7818,7 +7825,10 @@ function renderAreas() {
       `<input class="a-name" value="${name}" aria-label="Name of ${name}" maxlength="60" autocomplete="off">` +
       `<button type="button" class="link a-sum" data-aa="select" title="Select them"${n ? '' : ' disabled'}>${n ? `${n} · ${esc(U.area(net))}` : 'none yet'}</button>` +
       `<button type="button" class="icon" data-aa="show" aria-pressed="${!t.off}" title="${t.off ? 'Not shown: show them' : 'Shown: do not show them'}" aria-label="Show ${name}">${t.off ? ICONS.hide : ICONS.eye}</button>` +
-      `<button type="button" class="icon" data-aa="remove" title="Remove this type and its areas" aria-label="Remove ${name}"${areas.types.length > 1 ? '' : ' disabled'}>×</button></li>`;
+      `<button type="button" class="icon" data-aa="remove" title="Remove this type and its areas" aria-label="Remove ${name}"${areas.types.length > 1 ? '' : ' disabled'}>×</button>` +
+      // the size openings are deducted from: of the type picked, and wherever there is one
+      (t.min || t.id === areas.active ? `<label class="a-lim" title="Openings smaller than this are not deducted from the areas of this type. Empty: every opening is deducted">Not deducted: openings under ` +
+        `<input class="field a-min" inputmode="decimal" autocomplete="off" placeholder="–" value="${t.min ? U.areaInput(t.min) : ''}" aria-label="Openings under this size are not deducted from ${name}, in ${U.unitOf('area')}"> ${U.unitOf('area')}</label>` : '') + '</li>';
   }).join('');
   if (busy) list.querySelector(`li[data-id="${busy}"] .${CSS.escape(what.split(' ').at(-1) || 'a-name')}`)?.focus();
   $('#a-qto').hidden = !areaItems.size;
@@ -7833,7 +7843,7 @@ function renderAreas() {
 
 /** Quantities of the Areas alone, a row for each type. */
 function quantitiesOfAreas() {
-  qto.spec = { groupBy: ['Type'], columns: [countColumn(), ...['Net area', 'Openings', 'Gross area'].map((name) => ({ name, agg: 'sum' }))], itemize: false, sort: null, of: 'areas' };
+  qto.spec = { groupBy: ['Type'], columns: [countColumn(), ...['Net area', 'Openings', ...(areas.types.some((t) => t.min) ? ['Openings not deducted'] : []), 'Gross area'].map((name) => ({ name, agg: 'sum' }))], itemize: false, sort: null, of: 'areas' };
   saveQto();
   if (qtoEl.hidden) togglePanel($('#tb-qto'), qtoEl, true);
   renderQto();
@@ -7859,11 +7869,21 @@ function setupAreas() {
       if (!clickModes.is(areaMode)) clickModes.start(areaMode); else renderAreas();
     } else if (t.matches('.a-col')) areaDone(areas.editType(id, { colour: t.value }));
     else if (t.matches('.a-name') && !areaDone(areas.editType(id, { name: t.value }))) t.value = areas.type(id).name;
+    else if (t.matches('.a-min')) {
+      const min = t.value.trim() ? U.readArea(t.value) : null, was = areas.type(id).min;
+      if (t.value.trim() && (min == null || min < 0)) areaNote('Type a size such as 2.5, or leave it empty: then every opening is deducted.', null, true);
+      else areaDone(areas.editType(id, { min }));
+      if (areas.type(id).min === was) t.value = was ? U.areaInput(was) : '';
+    }
   });
   list.addEventListener('keydown', (ev) => {
-    if (!ev.target.matches('.a-name')) return;
+    if (!ev.target.matches('.a-name, .a-min')) return;
     if (ev.key === 'Enter') ev.target.blur();
-    else if (ev.key === 'Escape') { ev.target.value = areas.type(idOf(ev.target)).name; ev.target.blur(); }
+    else if (ev.key === 'Escape') {
+      const t = areas.type(idOf(ev.target));
+      ev.target.value = ev.target.matches('.a-name') ? t.name : t.min ? U.areaInput(t.min) : '';
+      ev.target.blur();
+    }
   });
   list.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-aa]'), id = b && idOf(b);
@@ -8053,7 +8073,7 @@ window.viewer = {
   /** The Areas in the scene, those whose face is gone, and what is kept (areas.js save()). */
   areas: () => areaItems.all.map((a) => ({
     key: a.key, id: a.d.id, of: a.of.key, on: a.on.key, type: a.d.type, zone: a.d.zone ?? null, look: look.of(a), selected: selection.has(a),
-    net: a.face.area, openings: a.face.openings, facing: a.face.facing, curved: a.face.curved, piece: !!a.face.piece,
+    net: a.m.net, openings: a.m.openings, kept: a.m.kept, facing: a.face.facing, curved: a.face.curved, piece: !!a.face.piece,
     outline: (a.outline ?? []).map((m) => ({ ...lineBatches.drawnOf(m), first: lineBatches.firstOf(m) })), at: drawnSpot(a), params: a.d.params, own: { ...(a.d.own ?? {}) },
     box: (() => { const b = drawnBox(a); return [b.min.toArray(), b.max.toArray()]; })(), drawn: a.meshes.map((m) => batches.drawnOf(m)),
   })),

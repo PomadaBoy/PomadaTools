@@ -45,11 +45,11 @@ The piece of an Element inside one Zone, or what is left of a cut Element outsid
 _Avoid_: piece, fragment
 
 **Area**:
-A whole face of an Element (or of a Part) marked to be measured, for formwork, paint and the like. It is an item of its own beside the Elements: it has its own Look, its own values of Own parameters, and numbers (net area, openings, gross area, perimeter). It is Hidden, isolated and moved with what it lies on, but does not take over its Element's parameter values. A curved side is one face. Openings are the holes in the face and, on a wall, its doors; the net area leaves them out. One face can have an Area of each Area type. A flat Area can be cut by lines, drawn as a Sketch's: each piece becomes an Area of its own, with the type and values of the one cut, and the lines can be edited later; with no lines left it is one whole face again. When its face is no longer there (the Element changed, its Zone was removed) the Area is kept but not counted, until the face is back or it is removed.
+A whole face of an Element (or of a Part) marked to be measured, for formwork, paint and the like. It is an item of its own beside the Elements: it has its own Look, its own values of Own parameters, and numbers (net area, openings, gross area, perimeter). It is Hidden, isolated and moved with what it lies on, but does not take over its Element's parameter values. A curved side is one face. Openings are the holes in the face and, on a wall, its doors; the net area leaves them out, all but those smaller than its Area type's limit. One face can have an Area of each Area type. A flat Area can be cut by lines, drawn as a Sketch's: each piece becomes an Area of its own, with the type and values of the one cut, and the lines can be edited later; with no lines left it is one whole face again. When its face is no longer there (the Element changed, its Zone was removed) the Area is kept but not counted, until the face is back or it is removed.
 _Avoid_: surface, region, painted face; Part (for a piece of an Area: a Part is of an Element)
 
 **Area type**:
-What Areas are for: Formwork, Paint, or any other the user adds. It gives its Areas their name and colour, and switches them on and off together.
+What Areas are for: Formwork, Paint, or any other the user adds. It gives its Areas their name and colour, and switches them on and off together. It can have a limit for openings: one smaller than it (each by the size of the whole opening, also where a line divides it) is not deducted; without a limit every opening is.
 _Avoid_: area category, layer, paint
 
 **Parts visibility**:

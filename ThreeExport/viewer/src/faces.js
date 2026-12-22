@@ -224,6 +224,8 @@ function seedAt(s, m, point, N, reach) {
  *     area     without the openings, m²
  *     openings the holes in it and, on a wall, the doors (bites out of its bottom edge), m²; on a
  *              curved face the holes, no doors
+ *     opens    each of them: [{ area, of }], of: the size of the whole opening (a piece of the face
+ *              has a part of one its edge goes through: facecut.js)
  *     facing   'Up', 'Down', 'Side' (within 45° of level), or 'Mixed' }
  */
 export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) {
@@ -238,7 +240,8 @@ export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) 
   const ids = (face ? face.ids : curve).sort((a, b) => a - b);
   const out = { ids, id: ids[0], curved: !face, flat: face };
 
-  let area = 0, openings = 0;
+  let area = 0;
+  const opens = [];
   const sum = [0, 0, 0], ways = { Up: 0, Down: 0, Side: 0 };
   for (const f of ids) {
     const n = m.normal[f], c = dot(n, up), a = m.area[f];
@@ -262,7 +265,7 @@ export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) 
       if (a < -TINY) out.gaps.push([...r].reverse());
       else if (a > 0 && wall) out.gaps.push(...doorRings(r, top).map((d) => (ringArea(d) < 0 ? [...d].reverse() : d)));
     }
-    openings = out.gaps.reduce((t, g) => t + ringArea(g), 0);
+    for (const g of out.gaps) opens.push(ringArea(g));
   } else {
     // its border: the edges only one of its triangles has, the face on the left of each
     const mine = new Set(ids), edges = edgesOf(s, m), pairs = [];
@@ -284,10 +287,11 @@ export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) 
         for (let k = 0; k < 3; k++) { v[k] += c[k] / 2; n[k] += w[k]; }
       }
       const size = len(v), nl = len(n);
-      if (size > TINY && nl > 0 && dot(v, n) < -0.5 * size * nl) openings += size;
+      if (size > TINY && nl > 0 && dot(v, n) < -0.5 * size * nl) opens.push(size);
     }
   }
   out.area = area;
-  out.openings = openings;
+  out.openings = opens.reduce((t, a) => t + a, 0);
+  out.opens = opens.map((a) => ({ area: a, of: a }));
   return out;
 }

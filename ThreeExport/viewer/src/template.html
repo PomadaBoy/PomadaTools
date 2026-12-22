@@ -692,12 +692,14 @@
   #a-types .a-name:hover, #a-types .a-name:focus { border-color: var(--line); background: var(--card-solid); }
   #a-types .a-sum { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
   #a-types .a-sum:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+  #a-types .a-lim { grid-column: 3 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 5px; padding: 0 5px 2px; font-size: 12px; color: var(--muted); }
+  #a-types .a-min { width: 56px; padding: 2px 5px; font-size: 12px; text-align: right; }
   #a-types button.icon { font-size: 15px; width: 26px; height: 26px; }
   #a-types button.icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   #a-types button[aria-pressed="false"] { color: var(--muted); }
   #panel .a-props { margin: 8px 0; align-items: center; justify-content: space-between; }
   #panel .a-props label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-  @media (max-width: 640px) { #a-types .a-name { font-size: 16px; } }
+  @media (max-width: 640px) { #a-types :is(.a-name, .a-min) { font-size: 16px; } }
 
   /* Measure */
   #measure { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }

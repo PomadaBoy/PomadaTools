@@ -47,6 +47,7 @@ test('a wall with a window and a door: the area without them, the openings, the 
   const f = wholeFace(s, [0.5, 0.5, 0.2], [0, 0, 1]);
   near(f.area, 18 - 1.5 - 0.9 * 2.1);
   near(f.openings, 1.5 + 0.9 * 2.1);
+  assert.deepEqual(f.opens.map((o) => [+o.area.toFixed(5), +o.of.toFixed(5)]).sort(), [[1.5, 1.5], [1.89, 1.89]], 'each of them');
   assert.equal(f.facing, 'Side');
   assert.equal(f.curved, false);
   near(f.normal[2], 1);
@@ -149,6 +150,7 @@ test('a hole in a curved wall is an opening', () => {
   const one = 6 * Math.sin(Math.PI / 36) * 0.5;
   near(f.area, 44 * one, 1e-5);
   near(f.openings, one, 1e-5);
+  assert.equal(f.opens.length, 1);
 });
 
 test('a face that moved a little in a newer version is found straight in front of or behind it', () => {

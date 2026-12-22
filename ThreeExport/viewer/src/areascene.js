@@ -6,7 +6,7 @@
 //
 // An Area is a record like an Element's, so the Look, the Selection, Filter, Colour by and
 // Quantities take it as they take an Element: { key, area: true, id, type, of (its Element), on
-// (that Element, or the Part it is on), face (faces.js), d (areas.js areaData), obj (its group;
+// (that Element, or the Part it is on), face (faces.js), m (its m²: areas.js measured), d (areas.js areaData), obj (its group;
 // obj.userData is d), meshes, model, offset (its Element's: they move together), box0, center0
 // (as built), match }. Its Element gets e.areas: its Areas, or null. One cut by lines is a piece
 // of its face (facecut.js: face.piece, face.whole) and has outline: [a LineSegments], its edges.
@@ -15,7 +15,7 @@ import { asBuiltSolid } from './partscene.js';
 import { wholeFace, REACH } from './faces.js';
 import { inFace, normalOf, to2, to3, triangles } from './sketch.js';
 import { cutFace, inPiece, pieceAt } from './facecut.js';
-import { areaKey, areaData } from './areas.js';
+import { areaKey, areaData, measured } from './areas.js';
 
 /** How far in front of its face an Area is drawn (metres). */
 const LIFT = 0.002;
@@ -221,6 +221,7 @@ export class AreaItems {
         Object.assign(rec, { cut: a.cut ?? null, cutKey: f.cutKey, cutLines: f.lines, side: f.r.side, _piece: f.piece, _p: a.p });
       }
       Object.assign(rec, { key, type: a.type, of: e, on: f.on, model: e.model, offset: e.offset, absent: !!type.off });
+      rec.m = measured(rec.face, type);
       rec.d = areaData(a, {
         type, face: rec.face, host: e.d, key, material: rec._src,
         zone: f.on.part ? f.on.d.zone : e.zone ? zoneName(e.zone) : '',

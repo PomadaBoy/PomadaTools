@@ -274,9 +274,10 @@ Asked for on December 22, 2026: click faces of elements, each becoming an item f
 its own parameters. In three steps, each published on its own:
 
 1. Clicking whole faces. Done.
-2. Cutting an Area by lines drawn on it. Done, for flat faces. Maybe later: where other elements
-   meet it (a room's part of a wall that runs past it; tried out, it works), at Zones, and a curved
+2. Cutting an Area by lines drawn on it. Done, for flat faces. Maybe later: at Zones, and a curved
    face by levels.
+   - Openings smaller than a limit of the Area type not deducted. Done.
+   - Next: a switch between the full face and the face cut by the elements that meet it.
 3. Drawing a shape on a face, for a piece of it only.
 
 Decided:
