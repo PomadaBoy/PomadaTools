@@ -318,6 +318,11 @@ export class OwnParams {
     return { step: { kind: 'remove', def: copyDef(def), at, values, count: values.length, text: `Deleted ${def.name}` } };
   }
 
+  /** Gives `to` the values `from` has, as a new piece of an Area takes them. No step: they go with what was made. */
+  copy(from, to) {
+    for (const [name, v] of this._values.get(from) ?? []) this._put(to, name, v);
+  }
+
   /**
    * Sets name to value (already parsed: see parse; null clears it) on the Elements with keys.
    * A list value not in the list is added to it. Returns the step, or null when nothing changed.

@@ -145,6 +145,10 @@ export class Look {
         this._draw(m, d);
       }
     }
+    // the edges of an Area cut by lines: shown with it, in a colour of their own
+    d.colour = null;
+    d.alpha = 1;
+    for (const m of e.outline ?? []) this._draw(m, d);
   }
 
   _hiddenOnPurpose(e) {

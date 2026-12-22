@@ -335,10 +335,13 @@ export function triangles(outline, holes = []) {
  *               a closed shape drawn }], smallest first
  *   lines       the lines as they were used (met to the outline and each other)
  *   extensions  [[from, to], ...]: the ends carried on
+ * within (an Area's face cut, facecut.js): a closed shape divides the face as its other lines do.
+ * Nothing past the face is a piece, what is left of it around the shape is one, and each piece
+ * has own: the face's own holes in it, which `holes` leaves out ([ring, ...] clockwise).
  */
-export function sketchPieces(face, lines) {
+export function sketchPieces(face, lines, { within = false } = {}) {
   const settled = settle(face, lines);
-  const shapes = settled.lines.filter((l) => l.closed).map((l) => l.points);
+  const shapes = within ? [] : settled.lines.filter((l) => l.closed).map((l) => l.points);
   const inShape = (q) => shapes.some((r) => inRing(q, r));
   const extensions = carryOn(face, settled.outline, settled.lines, inShape);
   const drawn = [...settled.lines.flatMap(segmentsOf), ...extensions];
@@ -456,7 +459,9 @@ export function sketchPieces(face, lines) {
     const holes = (r.holes ?? []).filter((h) => pieceGroups.has(h.group)).map((h) => h.ring.map((q) => [q[0], q[1]]));
     const outline = r.ring.map((q) => [q[0], q[1]]);
     // its area on the face: less every hole, the face's own too
-    return { outline, holes, area: pieceArea(r.ring, (r.holes ?? []).map((h) => h.ring)), shape: r.shape };
+    const piece = { outline, holes, area: pieceArea(r.ring, (r.holes ?? []).map((h) => h.ring)), shape: r.shape };
+    if (within) piece.own = (r.holes ?? []).filter((h) => !pieceGroups.has(h.group)).map((h) => h.ring.map((q) => [q[0], q[1]]));
+    return piece;
   }).filter((x) => x.area > TINY);
   // with shapes drawn, the face outside them is no piece when nothing cut into it (all of it is left)
   const rest = pieces.filter((x) => !x.shape);

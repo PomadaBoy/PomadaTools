@@ -36,11 +36,11 @@ export class LineBatches {
     this.batches = [];         // { object (LineSegments | Points), live }
   }
 
-  /** Adds a file's line and point objects: one batch for its lines, one for its points. */
+  /** Adds a file's line and point objects: one batch for its lines, one for its points; lines on a face (material.userData.onFace) one of their own. */
   build(objects) {
     const lines = objects.filter((o) => o.isLineSegments || (o.isLine && !o.isLineSegments));
-    const points = objects.filter((o) => o.isPoints);
-    if (lines.length) this._fill(lines, false);
+    const points = objects.filter((o) => o.isPoints), onFace = (o) => !!o.material?.userData?.onFace;
+    for (const list of [lines.filter((o) => !onFace(o)), lines.filter(onFace)]) if (list.length) this._fill(list, false);
     if (points.length) this._fill(points, true);
   }
 
@@ -64,6 +64,21 @@ export class LineBatches {
       ? new THREE.PointsMaterial({ size: 5, sizeAttenuation: false, vertexColors: true, transparent: true, alphaTest: 0.01 })
       : new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, alphaTest: 0.01 });
     material.name = points ? 'drawing points' : 'drawing lines';
+    if (!points && objects[0].material?.userData?.onFace) {
+      // in depth nearer than they are, to show over the Area they are the edges of, itself pulled in
+      // front of its face (batches.js ON_FACE; that works on triangles only): as much as a few
+      // pixels of a face so steep are apart in depth. Seen from behind the face they do not show.
+      material.name = 'lines on a face';
+      geometry.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(n * 3), 3));
+      material.onBeforeCompile = (shader) => {
+        shader.vertexShader = shader.vertexShader.replace('#include <fog_vertex>', `#include <fog_vertex>
+          vec3 faceWay = normalize(normalMatrix * normal);
+          vec3 seenAlong = isOrthographic ? vec3(0.0, 0.0, -1.0) : normalize(mvPosition.xyz);
+          float square = -dot(faceWay, seenAlong);
+          if (square <= 0.0) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+          else gl_Position = projectionMatrix * vec4(isOrthographic ? mvPosition.xyz + vec3(0.0, 0.0, 0.05) : mvPosition.xyz * (1.0 - 0.003 / max(square, 0.1)), 1.0);`);
+      };
+    }
     const object = points ? new THREE.Points(geometry, material) : new THREE.LineSegments(geometry, material);
     object.frustumCulled = false;   // its bounds go stale as elements move
     object.name = material.name;
@@ -105,6 +120,13 @@ export class LineBatches {
       for (let i = 0; i < pos.count; i++) put(i);
     }
     out.needsUpdate = true;
+    const ways = s.batch.object.geometry.getAttribute('normal'), own = o.geometry.getAttribute('normal');
+    if (!ways || !own) return;
+    for (let i = 0; i < own.count; i++) {
+      _v.fromBufferAttribute(own, i).transformDirection(o.matrixWorld);
+      ways.setXYZ(s.start + i, _v.x, _v.y, _v.z);
+    }
+    ways.needsUpdate = true;
   }
 
   _paint(s, colour, alpha) {
@@ -135,6 +157,12 @@ export class LineBatches {
     const c = s.batch.object.geometry.getAttribute('color');
     _c.setRGB(c.getX(s.start), c.getY(s.start), c.getZ(s.start));
     return { colour: `#${_c.getHexString()}`, alpha: +c.getW(s.start).toFixed(3) };
+  }
+
+  /** Where an object's first vertex is drawn now, [x, y, z], for tests. */
+  firstOf(o) {
+    const s = this.slots.get(o), p = s?.batch.object.geometry.getAttribute('position');
+    return p ? [p.getX(s.start), p.getY(s.start), p.getZ(s.start)] : null;
   }
 
   /** The object moved (explode, its file moved): its vertices follow. */

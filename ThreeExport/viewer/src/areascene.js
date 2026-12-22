@@ -8,11 +8,13 @@
 // Quantities take it as they take an Element: { key, area: true, id, type, of (its Element), on
 // (that Element, or the Part it is on), face (faces.js), d (areas.js areaData), obj (its group;
 // obj.userData is d), meshes, model, offset (its Element's: they move together), box0, center0
-// (as built), match }. Its Element gets e.areas: its Areas, or null.
+// (as built), match }. Its Element gets e.areas: its Areas, or null. One cut by lines is a piece
+// of its face (facecut.js: face.piece, face.whole) and has outline: [a LineSegments], its edges.
 import * as THREE from 'three';
 import { asBuiltSolid } from './partscene.js';
 import { wholeFace, REACH } from './faces.js';
-import { inFace, to2 } from './sketch.js';
+import { inFace, normalOf, to2, to3, triangles } from './sketch.js';
+import { cutFace, inPiece, pieceAt } from './facecut.js';
 import { areaKey, areaData } from './areas.js';
 
 /** How far in front of its face an Area is drawn (metres). */
@@ -20,6 +22,8 @@ const LIFT = 0.002;
 const SOLIDS = 6;   // Elements' solids kept while the pointer goes over them
 
 const HEAVY = 40000;   // triangles: about 0.15 s to make the solid
+
+const OUTLINE = 0x1b222c;   // the edges of a piece: two beside each other have the same colour
 
 const arr = (v) => [v.x, v.y, v.z];
 const boxOf = (x) => `${arr(x.box0.min)},${arr(x.box0.max)}`;
@@ -32,6 +36,7 @@ export class AreaItems {
     this.root.name = 'areas';
     this._solids = new Map();
     this._found = null;    // the face the pointer was over last
+    this._cuts = new WeakMap();   // a face -> the pieces it is cut into, by the lines (lines -> pieces)
   }
 
   /** Every Area in the scene, in the order they were marked. */
@@ -88,13 +93,45 @@ export class AreaItems {
     return r;
   }
 
-  /** The Area of that type on the face found (faceAt), or null. */
-  on(found, type) {
-    return this.all.find((a) => a.type === type && a.on === found.x && a.face.id === found.face.id) ?? null;
+  /**
+   * What a click at point (Vector3, as built) on the face found (faceAt) marks for that type:
+   * { ...found, mark: the Area of the type there already, or null, face: the whole face, or the
+   * piece there when Areas of the type are cut on it, cut: those lines (areas.js), or null }.
+   */
+  target(found, type, point) {
+    const p = [point.x - found.c.x, point.y - found.c.y, point.z - found.c.z];
+    const here = this.all.filter((a) => a.type === type && a.on === found.x && a.face.id === found.face.id);
+    const at = (face) => to2(face.flat.plane, p);
+    const mark = here.find((a) => !a.face.piece || inPiece(a.face.piece, at(a.face)));
+    if (mark) return { ...found, mark, face: mark.face, cut: mark.cut };
+    for (const a of here.reverse()) {
+      const pieces = this._pieces(found.face, a.cutLines), i = pieceAt(pieces, at(found.face));
+      if (i >= 0) return { ...found, mark: null, face: pieces[i], cut: a.cut };
+    }
+    return { ...found, mark: null, cut: null };
   }
 
-  /** Points of a face's triangles, in front of it by lift, about its solid's middle c: { positions, normals }. */
+  /** The Areas a's lines cut its face into, a among them: those of its type cut by the same lines. */
+  together(a) {
+    return a.face.piece ? this.all.filter((x) => x.type === a.type && x.on === a.on && x.face.id === a.face.id && x.cutKey === a.cutKey) : [a];
+  }
+
+  /** A flat face cut by lines ([{ points: [[x, y, z], ...], closed }], in the solid's frame), kept with the face. */
+  _pieces(face, lines) {
+    let by = this._cuts.get(face);
+    if (!by) this._cuts.set(face, by = new Map());
+    if (!by.has(lines)) by.set(lines, cutFace(face, lines.map((l) => ({ points: l.points.map((q) => to2(face.flat.plane, q)), closed: l.closed }))).pieces);
+    return by.get(lines);
+  }
+
+  /** Points of a face's (or a piece's) triangles, in front of it by lift, about its solid's middle c: { positions, normals }. */
   static sheet({ s, face, side }, lift = LIFT) {
+    if (face.piece) {
+      const { plane } = face.flat, n = normalOf(plane).map((x) => side * x), { all, tris } = triangles(face.piece.outline, face.piece.holes);
+      const at = all.map((q) => to3(plane, q).map((x, i) => x + lift * n[i]));
+      const corners = tris.flatMap(([a, b, c]) => (side > 0 ? [a, b, c] : [c, b, a]));
+      return { positions: Float32Array.from(corners.flatMap((i) => at[i])), normals: Float32Array.from(corners.flatMap(() => n)) };
+    }
     const positions = new Float32Array(face.ids.length * 9), normals = new Float32Array(face.ids.length * 9);
     face.ids.forEach((f, i) => {
       for (let k = 0; k < 3; k++) {
@@ -122,6 +159,14 @@ export class AreaItems {
     // Element by Element, so each solid is made once
     const order = new Map(store.list.map((a, i) => [a, i]));
     const found = new Map();
+    // what Areas cut by the same lines share: the face, the lines in the solid's frame; and which piece is taken
+    const faces = new Map(), cuts = new Map(), taken = new Set();
+    const slot = (a, on, cutKey, face, i) => {
+      const key = `${on.key}\n${a.type}\n${cutKey}\n${face}\n${i}`;
+      if (cutKey && taken.has(key)) return false;
+      taken.add(key);
+      return true;
+    };
     for (const a of [...store.list].sort((x, y) => (x.on < y.on ? -1 : x.on > y.on ? 1 : order.get(x) - order.get(y)))) {
       const e = element(a.on);
       if (!e) continue;
@@ -130,15 +175,34 @@ export class AreaItems {
       if (!on) continue;
       const old = was.get(a.id);
       const sig = `${arr(on.box0.min)},${arr(on.box0.max)}`;
-      if (old && old.on === on && old._meshes === on.meshes && old._sig === sig) { found.set(a, { old, on }); continue; }
+      if (old && old.on === on && old._meshes === on.meshes && old._sig === sig && old.cut === (a.cut ?? null) && (!a.cut || old._p === a.p)) {
+        if (slot(a, on, old.cutKey, old.face.id, old._piece)) found.set(a, { old, on });
+        continue;
+      }
       const { p, n } = toScene(e.model, a.p, a.n);
       let r = this._find(on, p, n, REACH);
+      const by = new THREE.Vector3();
       if (!r) {
         // the Element moved: where the click was on it then
-        const c = toScene(e.model, a.c, a.n).p;
-        r = this._find(on, p.add(on === e ? e.box0.getCenter(new THREE.Vector3()).sub(c) : new THREE.Vector3()), n, REACH);
+        if (on === e) by.copy(e.box0.getCenter(new THREE.Vector3())).sub(toScene(e.model, a.c, a.n).p);
+        r = this._find(on, p.add(by), n, REACH);
       }
-      if (r) found.set(a, { r, on, sig });
+      if (!r) continue;
+      const cutKey = a.cut ? JSON.stringify(a.cut) : '';
+      let piece = -1, lines = null;
+      if (a.cut && r.face.flat) {
+        const same = `${on.key}\n${r.side}\n${r.face.id}`, key = `${same}\n${arr(by)}\n${cutKey}`;
+        if (faces.has(same)) r = faces.get(same); else faces.set(same, r);
+        lines = cuts.get(key);
+        if (!lines) cuts.set(key, lines = a.cut.map((l) => ({ closed: l.closed, points: l.points.map((q) => arr(toScene(e.model, q, a.n).p.add(by).sub(r.c))) })));
+        const pieces = this._pieces(r.face, lines);
+        if (pieces.length > 1) {
+          piece = pieceAt(pieces, to2(r.face.flat.plane, arr(p.clone().sub(r.c))));
+          if (piece < 0) continue;
+          r = { ...r, face: pieces[piece] };
+        }
+      }
+      if (slot(a, on, cutKey, r.face.id, piece)) found.set(a, { r, on, sig, cutKey, piece, lines });
     }
     for (const a of store.list) {
       const e = element(a.on), f = found.get(a);
@@ -153,6 +217,8 @@ export class AreaItems {
         rec._src = this._material(f.r);
         rec._sig = f.sig;
         rec._meshes = f.on.meshes;
+        // the lines it is cut by: as kept, in the solid's frame, and which piece it is
+        Object.assign(rec, { cut: a.cut ?? null, cutKey: f.cutKey, cutLines: f.lines, side: f.r.side, _piece: f.piece, _p: a.p });
       }
       Object.assign(rec, { key, type: a.type, of: e, on: f.on, model: e.model, offset: e.offset, absent: !!type.off });
       rec.d = areaData(a, {
@@ -207,6 +273,18 @@ export class AreaItems {
     group.name = `Area ${rec.key}`;
     group.add(mesh);
     group.parent = this.root;
+    rec.outline = null;
+    if (rec.face.piece) {
+      const n = normalOf(rec.face.flat.plane).map((x) => rec.side * x), ends = rec.face.border.flat();
+      const edges = new THREE.BufferGeometry();
+      edges.setAttribute('position', new THREE.Float32BufferAttribute(ends.flatMap((q) => q.map((x, i) => x + LIFT * n[i])), 3));
+      edges.setAttribute('normal', new THREE.Float32BufferAttribute(ends.flatMap(() => n), 3));
+      const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: OUTLINE }));
+      line.material.userData.onFace = true;   // lines.js
+      line.raycast = () => {};                // clicks take the sheet
+      group.add(line);
+      rec.outline = [line];
+    }
     rec.obj = group;
     rec.meshes = [mesh];
     rec._colour = colour;
@@ -223,7 +301,7 @@ export class AreaItems {
 
   _drop(rec, out) {
     out.meshesOut.push(...rec.meshes);
-    for (const m of rec.meshes) { m.geometry.dispose(); m.material.dispose(); }
+    for (const m of [...rec.meshes, ...(rec.outline ?? [])]) { m.geometry.dispose(); m.material.dispose(); }
     rec.obj.parent = null;
   }
 }

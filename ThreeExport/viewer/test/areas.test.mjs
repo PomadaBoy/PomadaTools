@@ -73,6 +73,31 @@ test('saved and read back; damaged entries left out; only the Files in the page'
   assert.equal(new Areas({ types: 'no', areas: 5 }).types.length, 2);
 });
 
+test('cut into pieces: one goes on as the Area, the others new beside it; cut again; whole again; Undo; saved', () => {
+  const s = new Areas();
+  s.add(click());
+  s.add(click('m1/slab'));
+  const cut = [{ points: [[2, 0, 0], [2, 0, 3]], closed: false }];
+  const r = s.cut(['a1'], [{ from: 'a1', keep: false, p: [1, 0, 1] }, { from: 'a1', keep: true, p: [3, 0, 1] }, { from: null, keep: false, p: [9, 9, 9] }], cut);
+  assert.equal(r.step.text, 'Cut A1 into A1 and A3');
+  assert.deepEqual(s.list.map((a) => [a.id, a.on, a.p]), [['a1', 'm1/wall', [3, 0, 1]], ['a3', 'm1/wall', [1, 0, 1]], ['a2', 'm1/slab', [1, 2, 3]]]);
+  assert.deepEqual(r.added.map((x) => [x.area.id, x.from.id]), [['a3', 'a1']]);
+  assert.deepEqual(s.list.map((a) => a.cut?.length ?? 0), [1, 1, 0]);
+  assert.equal(s.list[0].cut, s.list[1].cut, 'the same lines');
+  const back = new Areas(JSON.parse(JSON.stringify(s.save())));
+  assert.deepEqual(back.save(), s.save());
+  assert.deepEqual(back.get('a3').cut, cut);
+  assert.equal(new Areas({ areas: [{ ...click(), cut: [{ points: [[1, 2]] }, null, { points: [[0, 0, 0]] }] }] }).list[0].cut, undefined, 'damaged lines left out');
+  const again = s.cut(['a1', 'a3'], [{ from: 'a1', keep: true, p: [3, 0, 1] }], null);
+  assert.equal(again.step.text, 'A1 is the whole face again');
+  assert.deepEqual(s.list.map((a) => [a.id, a.cut]), [['a1', undefined], ['a2', undefined]]);
+  s.undo(again.step);
+  assert.deepEqual(s.list.map((a) => a.id), ['a1', 'a3', 'a2']);
+  s.undo(r.step);
+  assert.deepEqual(s.list.map((a) => [a.id, a.p, a.cut]), [['a1', [1, 2, 3], undefined], ['a2', [1, 2, 3], undefined]]);
+  assert.equal(s.cut(['a9'], [{ from: 'a9', keep: true, p: [0, 0, 0] }], cut).step, null);
+});
+
 // ---------- in the scene ----------
 const WALL = [[0, 0], [4, 0], [4, 3], [0, 3]];
 const WINDOW = [[1, 1], [1, 2], [2.5, 2], [2.5, 1]];
@@ -145,9 +170,9 @@ test('a face marked: its numbers, its sheet 2 mm in front, one per type; again a
   near(box.min.x, 10, 1e-5);
   near(a.box0.max.x, 14, 1e-5);
   // where on the face the pointer is does not matter; the other side is another face
-  assert.equal(items.on(items.faceAt(e, V(13.5, 2.9, -4.8), V(0, 0, 1)), 't1'), a);
-  assert.equal(items.on(items.faceAt(e, V(13.5, 2.9, -4.8), V(0, 0, 1)), 't2'), null);
-  assert.equal(items.on(items.faceAt(e, V(10.5, 0.5, -5), V(0, 0, -1)), 't1'), null);
+  assert.equal(items.target(items.faceAt(e, V(13.5, 2.9, -4.8), V(0, 0, 1)), 't1', V(13.5, 2.9, -4.8)).mark, a);
+  assert.equal(items.target(items.faceAt(e, V(13.5, 2.9, -4.8), V(0, 0, 1)), 't2', V(13.5, 2.9, -4.8)).mark, null);
+  assert.equal(items.target(items.faceAt(e, V(10.5, 0.5, -5), V(0, 0, -1)), 't1', V(10.5, 0.5, -5)).mark, null);
   assert.equal(items.faceAt(e, V(20, 0.5, -4.8), V(0, 0, 1)), null);
   // nothing changed: nothing drawn again
   assert.deepEqual(update(items, store, frames, [e]).made, []);
@@ -233,4 +258,67 @@ test('on the Part of a cut Element, and the Zone it is in', async () => {
   await parts.update([], [e]);
   update(items, store, frames, [e]);
   assert.deepEqual([items.all.map((a) => a.id), items.lost.map((a) => a.id)], [['a3'], ['a1', 'a2']]);
+});
+
+test('cut by lines: each Area its piece, clicked, drawn and measured apart; on a longer wall again; pieces come to one: counted once', () => {
+  const info = { revitOffsetMetres: [100, 200, 0] }, frames = new Frames(info), rec = file(info);
+  frames.place(rec);
+  const e = element(rec, 'm1/wall', WALL, [WINDOW], 0.2, [10, 0, -5]);
+  const store = new Areas(), items = new AreaItems(), up = V(0, 0, 1), P = (x, y) => V(x, y, -4.8);
+  mark(items, store, frames, e, P(10.5, 0.5), up);
+  update(items, store, frames, [e]);
+  assert.deepEqual(items.together(items.all[0]), [items.all[0]]);
+  // upright at 1.75 along it: through the middle of the window
+  const own = (x, y) => frames.toOwn(rec, P(x, y), up).p;
+  store.cut(['a1'], [{ from: 'a1', keep: true, p: own(13, 1) }, { from: 'a1', keep: false, p: own(10.2, 1) }], [{ points: [own(11.75, 0), own(11.75, 3)], closed: false }]);
+  update(items, store, frames, [e]);
+  const [a, b] = items.all, num = (x) => ['Net area', 'Openings'].map((k) => +x.d.paramNumbers[k].toFixed(4));
+  assert.deepEqual([num(a), num(b)], [[6, 0.75], [4.5, 0.75]]);
+  assert.deepEqual(items.together(a), [a, b]);
+  near(a.box0.min.x, 11.75, 1e-5);
+  near(b.box0.max.x, 11.75, 1e-5);
+  near(new THREE.Box3().setFromObject(a.obj, true).max.z, -4.8 + 0.002, 1e-5);
+  const tris = a.meshes[0].geometry.getAttribute('position');
+  let drawn = 0;
+  for (let i = 0; i < tris.count; i += 3) {
+    const [p, q, r] = [0, 1, 2].map((k) => V().fromBufferAttribute(tris, i + k));
+    const n = q.sub(p).cross(r.sub(p));
+    assert.ok(n.z > 0, 'its triangles look out of the wall');
+    drawn += n.z / 2;
+  }
+  near(drawn, 6, 1e-4, 'the window left out of what is drawn');
+  assert.equal(a.outline.length, 1);
+  // what a click there does: the piece under it; one taken off is marked again as it was cut
+  const at = (x, y, type = 't1') => items.target(items.faceAt(e, P(x, y), up), type, P(x, y));
+  assert.deepEqual([at(13, 2.9).mark, at(10.1, 2.9).mark, at(10.1, 2.9, 't2').mark], [a, b, null]);
+  assert.equal(at(10.1, 2.9, 't2').face.piece, undefined, 'the other type: the whole face');
+  store.remove(['a2']);
+  update(items, store, frames, [e]);
+  const free = at(10.1, 2.9);
+  assert.equal(free.mark, null);
+  near(free.face.area, 4.5, 1e-6);
+  assert.equal(free.cut, store.get('a1').cut);
+  store.add({ on: 'm1/wall', p: own(10.1, 2.9), n: frames.toOwn(rec, P(10, 1), up).n, c: store.get('a1').c, cut: free.cut });
+  assert.equal(update(items, store, frames, [e]).made.length, 1, 'the other is not made again');
+  assert.deepEqual(items.all.map(num), [[6, 0.75], [4.5, 0.75]]);
+  // the File moved and turned: the same pieces
+  Object.assign(rec, { move: [5, 0, 3], rotate: 90, pivot: [110, 205] });
+  frames.place(rec);
+  rec.root.updateMatrixWorld(true);
+  e.box0.setFromObject(e.obj, true);
+  update(items, store, frames, [e]);
+  assert.deepEqual(items.all.map(num), [[6, 0.75], [4.5, 0.75]]);
+  // a longer wall in a newer version: cut at the same place
+  const rec2 = file(info);
+  frames.place(rec2);
+  const long = element(rec2, 'm1/wall', [[0, 0], [6, 0], [6, 3], [0, 3]], [WINDOW], 0.2, [10, 0, -5]);
+  update(items, store, frames, [long]);
+  assert.deepEqual(items.all.map(num), [[12, 0.75], [4.5, 0.75]]);
+  // a short one the line does not reach: one piece, counted once
+  const short = element(file(info), 'm1/wall', [[0, 0], [1.5, 0], [1.5, 3], [0, 3]], [], 0.2, [10, 0, -5]);
+  frames.place(short.model);
+  store.cut(['a1', 'a3'], [{ from: 'a1', keep: true, p: own2(short, 10.4) }, { from: 'a3', keep: true, p: own2(short, 10.2) }], store.get('a1').cut);
+  update(items, store, frames, [short]);
+  assert.deepEqual([items.all.map(num), items.lost.map((x) => x.id)], [[[4.5, 0]], ['a3']]);
+  function own2(x, at) { return frames.toOwn(x.model, V(at, 1, -4.8), up).p; }
 });

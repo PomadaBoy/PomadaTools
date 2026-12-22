@@ -158,11 +158,15 @@ function ringsOf(pairs, key) {
   return rings;
 }
 
+/** The doors in a wall's face (doorRings), m² together. */
+export const doorsIn = (ring, up) => doorRings(ring, up).reduce((t, r) => t + Math.abs(ringArea(r)), 0);
+
 /**
  * The doors in a wall's face: bites up out of its bottom edge, which goes on in the same line on
- * the other side. ring: the face's outline, anticlockwise; up: the way up on its plane. m².
+ * the other side. ring: the face's outline, anticlockwise; up: the way up on its plane. Each as
+ * its outline, [[x, y], ...].
  */
-export function doorsIn(ring, up) {
+export function doorRings(ring, up) {
   const n = ring.length, at = (i) => ring[((i % n) + n) % n];
   const side = [up[1], -up[0]];   // along the bottom, the face above it
   const h = (q) => q[0] * up[0] + q[1] * up[1], x = (q) => q[0] * side[0] + q[1] * side[1];
@@ -173,7 +177,7 @@ export function doorsIn(ring, up) {
     const from = at(i + 1), pts = [from];
     for (let j = i + 1; j < i + n; j++) {
       if (j > i + 1 && bottom(j) && Math.abs(h(at(j)) - h(from)) <= DOOR_LINE) {
-        if (x(at(j)) > x(from)) bites.push({ from: i, to: j, area: Math.abs(ringArea(pts)) });
+        if (x(at(j)) > x(from)) bites.push({ from: i, to: j, pts: [...pts], area: Math.abs(ringArea(pts)) });
         break;
       }
       const q = at(j + 1);
@@ -183,7 +187,7 @@ export function doorsIn(ring, up) {
   }
   // one inside another (a step in a door's head) is part of it already
   const inside = (a, b) => a !== b && [0, n].some((k) => a.from + k >= b.from && a.to + k <= b.to) && a.to - a.from < b.to - b.from;
-  return bites.filter((a) => a.area > TINY && !bites.some((b) => inside(a, b))).reduce((t, a) => t + a.area, 0);
+  return bites.filter((a) => a.area > TINY && !bites.some((b) => inside(a, b))).map((a) => a.pts);
 }
 
 /** The nearest triangle facing along normal: at point (within CRACK), else the nearest straight in front of or behind it within reach. */
@@ -215,6 +219,7 @@ function seedAt(s, m, point, N, reach) {
  *     curved   whether it is a curved one
  *     flat     a flat one as sketch.js has it (faceOf: plane, tris, edges, area); null for a curved one
  *     normal   the way it faces (a curved one: on the whole)
+ *     gaps     a flat one's openings, each as its outline on flat's plane (anticlockwise)
  *     border   its outline, holes too: [[a, b], ...] in the solid's frame
  *     area     without the openings, m²
  *     openings the holes in it and, on a wall, the doors (bites out of its bottom edge), m²; on a
@@ -251,11 +256,13 @@ export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) 
     const rings = ringsOf(face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]), (q) => `${q[0]},${q[1]}`);
     const wall = Math.abs(dot(out.normal, up)) < 0.1;
     const o = face.plane.origin, top = wall ? to2(face.plane, [o[0] + up[0], o[1] + up[1], o[2] + up[2]]) : null;
+    out.gaps = [];
     for (const r of rings) {
       const a = ringArea(r);
-      if (a < -TINY) openings -= a;
-      else if (a > 0 && wall) openings += doorsIn(r, top);
+      if (a < -TINY) out.gaps.push([...r].reverse());
+      else if (a > 0 && wall) out.gaps.push(...doorRings(r, top).map((d) => (ringArea(d) < 0 ? [...d].reverse() : d)));
     }
+    openings = out.gaps.reduce((t, g) => t + ringArea(g), 0);
   } else {
     // its border: the edges only one of its triangles has, the face on the left of each
     const mine = new Set(ids), edges = edgesOf(s, m), pairs = [];

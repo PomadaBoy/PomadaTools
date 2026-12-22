@@ -274,14 +274,17 @@ Asked for on December 22, 2026: click faces of elements, each becoming an item f
 its own parameters. In three steps, each published on its own:
 
 1. Clicking whole faces. Done.
-2. Cutting an Area: by lines drawn on it, and maybe where other elements meet it (a room's part of
-   a wall that runs past it; tried out, it works) and at Zones.
+2. Cutting an Area by lines drawn on it. Done, for flat faces. Maybe later: where other elements
+   meet it (a room's part of a wall that runs past it; tried out, it works), at Zones, and a curved
+   face by levels.
 3. Drawing a shape on a face, for a piece of it only.
 
 Decided:
 
 - A click always takes the whole face; a curved side is one face. Each face is an Area of its own
   (formwork and paint are counted face by face), not one Area for a room.
+- Every piece of a cut Area becomes an Area; the ones not wanted are taken off. The lines are kept,
+  so a newer version of the file is measured again with the same cut.
 - Openings are taken off and shown; a door is one too, though it only bites into the wall's edge.
 - Areas are counted with the elements in Quantities, with a switch: Elements, Areas or Both.
 - An Area does not repeat its element's own parameter values: numbers would be added up twice.
