@@ -50,7 +50,7 @@ export const valueText = (x) => (x.value == null ? 'cross' : `${x.through ? 'thr
  *   isolated(): whether only what is isolated by hand can show, card(open): this card,
  *   free(): the middle of the view no card covers (x, y: -1 to 1) and its share of it (w, h: to 1),
  *   survey(p): [x, y, z] for a point of the scene, fly(position, target, animate), apply(): the Look drawn again,
- *   unexplode(), invalidate(), changed(): the checks are not in the file yet, step(step): into the Undo history,
+ *   unexplode(): the model put together, returns how far apart it was; explode(that), invalidate(), changed(): the checks are not in the file yet, step(step): into the Undo history,
  *   dropStep(step), saveFile(blob, name), fileBase(), isPhone()
  */
 export function clashPanel(v, saved) {
@@ -63,6 +63,7 @@ export function clashPanel(v, saved) {
   let by = 'categories';
   const on = new Set(['new', 'active']);   // the statuses listed
   const open = new Set(), more = new Map();   // groups open, and how many rows each shows
+  let apart = 0;              // how far the model was exploded before a Clash was looked at
   let anew = true;            // another list: its groups closed, or all open when it is short
   let groups = [];
 
@@ -431,25 +432,37 @@ export function clashPanel(v, saved) {
       done(checks.leaveOut(c.id, a.category, d.category).step);
     } else if (b.matches('.cl-go')) { const x = itemAt(b); if (now?.x === x && now.g === g.key) leave(); else show(x, { focus: true, group: g.key }); } else if (b.dataset.step) step(Number(b.dataset.step)); else if (b.dataset.el) { const e = v.byKey.get(itemAt(b)[b.dataset.el]); if (e) v.select(e); }
   });
+  let entered = false;   // a note ended with Enter
   $('#cl-list').addEventListener('change', (ev) => {
     const t = ev.target, x = itemAt(t);
     if (!x) return;
-    if (t.matches('[data-set]')) done(checks.set(checks.current, [x], { status: t.value }).step);
-    else if (t.matches('[data-note]')) done(checks.set(checks.current, [x], { note: t.value.trim() }).step);
+    if (t.matches('[data-set]')) {
+      const keys = t.matches(':focus-visible');
+      done(checks.set(checks.current, [x], { status: t.value }).step);
+      // chosen with the mouse: the arrow keys go on to the next clash; with the keys: on to the next status
+      $(`#cl-list li[aria-current] ${keys ? '[data-set]' : '.cl-go'}`)?.focus({ preventScroll: true });
+    } else if (t.matches('[data-note]')) {
+      // left by a click on something else: nothing may move under it, or the click is lost
+      done(checks.set(checks.current, [x], { note: t.value.trim() }).step, entered ? undefined : '', false);
+    }
   });
   $('#cl-list').addEventListener('keydown', (ev) => {
-    if (ev.target.closest('input, select')) { if (ev.key === 'Enter') ev.target.blur(); return; }
+    if (ev.target.closest('input, select')) {
+      if (ev.key === 'Enter') { entered = true; ev.target.blur(); entered = false; }
+      return;
+    }
     if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && now) { ev.preventDefault(); step(ev.key === 'ArrowDown' ? 1 : -1); }
   });
 
   // ---------- a change, and Undo ----------
-  function done(s, say = `${s?.text}.`) {
+  /** A change made: a step of Undo, told with `say`. draw: the card drawn again. */
+  function done(s, say = `${s?.text}.`, draw = true) {
     if (!s) return;
     steps.add(s);
     v.step(s);
     v.changed();
     if (say) note(say, { label: 'Undo', run: () => { v.dropStep(s); undo(s); } });
-    render();
+    if (draw) render();
   }
   function undo(s) {
     if (!steps.has(s)) return false;
@@ -492,7 +505,7 @@ export function clashPanel(v, saved) {
     now = { id: c.id, x, g: group };
     if (expand) open.add(group);
     note(a && b ? '' : `${[!a && x.names.a.name, !b && x.names.b.name].filter(Boolean).join(' and ')}: not in the scene.`);
-    v.unexplode();
+    apart = v.unexplode() || apart;
     // the bigger one see-through, so what is in it shows
     const size = (e) => { const s = e.box0.getSize(new THREE.Vector3()); return s.x * s.y * s.z; };
     const through = a && b && size(a) > size(b) ? a : b, focus = new Map();
@@ -536,14 +549,19 @@ export function clashPanel(v, saved) {
     const target = spot.clone().addScaledVector(right, -free.x * side * dist).addScaledVector(above, -free.y * up * dist);
     v.fly(target.clone().addScaledVector(dir, dist), target);
   }
-  /** The Clash no longer looked at: the scene as it was. False when none was. */
+  /** The Clash no longer looked at: the scene as it was, exploded again if it was. False when none was. */
   function leave({ draw = true } = {}) {
     if (!now) return false;
     now = null;
     undraw();
     v.look.setFocus(null);
-    if (draw) { v.apply(); render(); v.invalidate(2); }
+    if (draw) { asItWas(); render(); v.invalidate(2); }
     return true;
+  }
+  function asItWas() {
+    v.apply();
+    if (apart) v.explode(apart);
+    apart = 0;
   }
   /** The label put where its point is drawn now; each frame. */
   function place(w, h) {
@@ -579,7 +597,7 @@ export function clashPanel(v, saved) {
     /** Files came, went or moved: a run under way is of what was, and so is the Clash looked at. */
     refresh() {
       running?.abort.abort();
-      if (leave({ draw: false })) queueMicrotask(() => v.apply());
+      if (leave({ draw: false })) queueMicrotask(asItWas);
       form = null;
       render();
     },
@@ -587,6 +605,8 @@ export function clashPanel(v, saved) {
     redraw() { render(); if (now) label.textContent = labelOf(now.x); },
     /** Where the Clash looked at is, which the view then turns about; null when none is. */
     get at() { return now ? spot : null; },
+    /** Exploded by hand: where a Clash is as built is not where its Elements are now. */
+    exploded() { apart = 0; leave(); },
     leave, place, undo,
     save: (present) => checks.save(present),
     /** What a View keeps of it: the Clash looked at. */
@@ -595,6 +615,7 @@ export function clashPanel(v, saved) {
       save: () => (now ? { clash: { check: now.id, a: now.x.a, b: now.x.b } } : {}),
       set(s) {
         const c = s.clash && checks.get(s.clash.check), x = c?.items.find((y) => y.a === s.clash.a && y.b === s.clash.b);
+        apart = 0;   // (the View says how far it is exploded)
         if (!x) return leave({ draw: false });
         checks.current = c.id;
         return true;

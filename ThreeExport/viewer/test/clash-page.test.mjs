@@ -167,6 +167,36 @@ test('one file in itself: the beam and the twin wall, not the slab on the wall; 
   await page.keyboard.press('ArrowUp');
   await page.keyboard.press('ArrowUp');
   assert.deepEqual((await state(page)).looked, was);
+  // Escape: exploded again, as it was; exploded by hand while one is looked at: that ends it, its lines and label with it
+  await page.keyboard.press('Escape');
+  assert.deepEqual([await page.evaluate(() => window.viewer.state().explode.amount), (await state(page)).looked], [0.8, null]);
+  await page.locator('.cl-go').first().click();
+  await label(page);
+  await page.click('#tb-explode');
+  await page.fill('#explode-amount', '30');
+  const apart = await state(page);
+  assert.deepEqual([apart.looked, apart.label, apart.lines, await page.evaluate(() => window.viewer.state().explode.amount)], [null, null, 0, 0.3]);
+  await page.click('#tb-clashes');
+  // a note typed, then ↓ clicked: the note is kept and the next one is shown, with one click
+  await page.locator('.cl-go').first().click();
+  await page.fill('.cl-more [data-note]', 'ask');
+  const next = await page.locator('.cl-more [data-step="1"]').boundingBox(), first = (await state(page)).looked;
+  await page.mouse.move(next.x + next.width / 2, next.y + next.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(60);
+  await page.mouse.up();
+  const then = await state(page);
+  assert.notDeepEqual(then.looked, first);
+  assert.deepEqual(then.checks[0].items.filter((x) => x.note).map((x) => [x.a, x.note]), [[first.a, 'ask']]);
+  assert.equal(await page.textContent('.cl-nt'), 'ask');
+  // a status chosen: the arrow keys go on from there
+  await page.selectOption('.cl-more [data-set]', 'active');
+  await page.selectOption('.cl-more [data-set]', 'new');
+  await page.keyboard.press('ArrowUp');
+  assert.deepEqual((await state(page)).looked, first);
+  await page.fill('.cl-more [data-note]', '');
+  await page.press('.cl-more [data-note]', 'Enter');
+  assert.match((await state(page)).note, /^Note cleared\. Undo$/);
   // two categories left out, for good
   await page.selectOption('#cl-by', 'categories');
   await page.keyboard.press('Escape');

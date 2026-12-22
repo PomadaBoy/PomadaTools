@@ -1880,13 +1880,19 @@ function stepExplode(now) {
   return true;
 }
 
+/** Explode by hand or put together, `pct` percent, and its slider with it. */
+function setExplode(pct, animate = true) {
+  explode.f = pct / 100;
+  $('#explode-amount').value = String(pct);
+  $('#explode-value').textContent = `${pct}%`;
+  updateExplode(animate);
+}
+
 function setupExplode() {
-  const amount = $('#explode-amount'), value = $('#explode-value');
+  const amount = $('#explode-amount');
   const setAmount = (pct) => {
-    explode.f = pct / 100;
-    amount.value = String(pct);
-    value.textContent = `${pct}%`;
-    updateExplode();
+    if (pct) clash.exploded();
+    setExplode(pct);
   };
   amount.addEventListener('input', () => setAmount(Number(amount.value)));
   $('#explode-reset').addEventListener('click', () => setAmount(0));
@@ -4746,12 +4752,11 @@ const clash = clashPanel({
   fly: flyTo,
   apply: () => applyVisibility(),
   unexplode: () => {
-    if (!(explode.f > 0)) return;
-    explode.f = 0;
-    $('#explode-amount').value = '0';
-    $('#explode-value').textContent = '0%';
-    updateExplode(false);
+    const was = Math.round(explode.f * 100);
+    if (was) setExplode(0, false);
+    return was;
   },
+  explode: (pct) => setExplode(pct),
   invalidate,
   changed: () => { clashesDirty = true; renderViews(); },
   step: (s) => { undoHistory.push(s); },
