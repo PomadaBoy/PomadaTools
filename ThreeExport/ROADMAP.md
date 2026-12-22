@@ -490,6 +490,9 @@ Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so
 
 ## Smaller things noted on the way
 
+- Own parameters: after a value is changed, text typed at once in the next field can be lost when
+  the group is drawn again (on a big model, or by a test now and then). Keep what is typed
+  (`renderOwn`; noted December 22, 2026).
 - Feet and inches in Settings > Units (metric only for now, December 14, 2026).
 
 - Selecting with a dragged rectangle, as in Revit: dragging turns the view now, so it needs a
