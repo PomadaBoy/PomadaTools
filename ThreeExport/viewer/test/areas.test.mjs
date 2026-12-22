@@ -1,0 +1,236 @@
+// Areas in Node: the list, its types, Undo and saving (src/areas.js), what an Area carries, and
+// their faces found again on the Elements (src/areascene.js), moved, changed or gone.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { Areas, areaKey, areaData, AREA_COLOURS } from '../src/areas.js';
+import { AreaItems } from '../src/areascene.js';
+import { Frames } from '../src/frames.js';
+import { Parts } from '../src/partscene.js';
+import { triangles } from '../src/sketch.js';
+
+const near = (a, b, tol = 1e-6, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} is not ${b}`);
+const click = (on = 'm1/wall', more = {}) => ({ on, p: [1, 2, 3], n: [0, 0, 1], c: [0, 0, 0], ...more });
+
+test('marking, types, Undo', () => {
+  const s = new Areas();
+  assert.deepEqual(s.types.map((t) => [t.name, t.colour]), [['Formwork', AREA_COLOURS[0]], ['Paint', AREA_COLOURS[1]]]);
+  assert.equal(s.active, 't1');
+  assert.equal(s.save(), null, 'nothing to keep yet');
+  const a = s.add(click());
+  assert.equal(a.step.text, 'Marked A1, Formwork');
+  assert.equal(areaKey(a.area), 'm1/wall#a1');
+  assert.equal(areaKey({ ...a.area, part: 'z2' }), 'm1/wall~z2#a1');
+  assert.equal(areaKey({ ...a.area, part: '' }), 'm1/wall~#a1', 'the rest of a cut one');
+  assert.equal(s.use('t2'), true);
+  const b = s.add(click());
+  assert.equal(b.area.type, 't2');
+  const t = s.addType();
+  assert.equal(t.type.name, 'Type 3');
+  assert.equal(s.active, t.type.id);
+  assert.match(s.addType('PAINT').error, /called that/);
+  assert.match(s.editType('t1', { name: ' ' }).error, /name/);
+  assert.match(s.editType('t1', { name: 'paint' }).error, /called that/);
+  assert.equal(s.editType('t1', { name: 'Formwork' }).step, null);
+  const re = s.editType('t1', { name: 'Shuttering' });
+  const moved = s.setType(['a1'], 't2');
+  assert.equal(moved.step.text, 'A1 now Paint');
+  const gone = s.removeType('t2');
+  assert.equal(gone.step.text, 'Removed Paint and its 2 areas');
+  assert.deepEqual([s.list.length, s.types.length], [0, 2]);
+  s.show('t1', false);
+  s.undo(gone.step);
+  assert.deepEqual(s.list.map((x) => x.type), ['t2', 't2']);
+  assert.equal(s.type('t1').off, true, 'shown or not is no step: it stays');
+  s.undo(moved.step);
+  assert.deepEqual(s.list.map((x) => x.type), ['t1', 't2']);
+  s.undo(re.step);
+  assert.equal(s.type('t1').name, 'Formwork');
+  s.undo(t.step);
+  assert.equal(s.types.length, 2);
+  assert.ok(s.type(s.active), 'clicks mark a type that is there');
+  s.undo(b.step);
+  assert.deepEqual(s.list.map((x) => x.id), ['a1']);
+  assert.equal(s.add(click()).area.id, 'a3', 'a number is not given twice');
+  assert.equal(s.add({ on: 'nowhere', p: [0, 0, 0], n: [0, 0, 1] }).step, null);
+  assert.equal(s.removeType('t2').step !== null, true);
+  assert.match(s.removeType('t1').error, /has to stay/);
+});
+
+test('saved and read back; damaged entries left out; only the Files in the page', () => {
+  const s = new Areas();
+  s.add(click());
+  s.add(click('m2/slab', { part: 'z1' }));
+  s.show('t2', false);
+  const saved = JSON.parse(JSON.stringify(s.save()));
+  const r = new Areas(saved);
+  assert.deepEqual(r.save(), saved);
+  assert.equal(r.add(click()).area.id, 'a3');
+  assert.deepEqual(new Areas(s.save(new Set(['m1']))).list.map((a) => a.on), ['m1/wall']);
+  const bad = new Areas({ types: [{ id: 't4', name: 'Tiles', colour: 'red' }, { id: 't4', name: 'Again' }, null], areas: [{ on: 'm1/x', p: [1, 2], n: [0, 0, 1] }, { ...click(), type: 't9', id: 'a7' }, { ...click(), id: 'a7' }] });
+  assert.deepEqual(bad.types.map((t) => [t.name, t.colour]), [['Tiles', AREA_COLOURS[0]]]);
+  assert.deepEqual(bad.list.map((a) => [a.id, a.type]), [['a7', 't4'], ['a8', 't4']]);
+  assert.equal(new Areas({ types: 'no', areas: 5 }).types.length, 2);
+});
+
+// ---------- in the scene ----------
+const WALL = [[0, 0], [4, 0], [4, 3], [0, 3]];
+const WINDOW = [[1, 1], [1, 2], [2.5, 2], [2.5, 1]];
+
+/** An Element as the page keeps it: outline in x–y (y up), pulled out along z; its node at `at`, under its File. */
+function element(rec, key, outline, holes, depth, at = [0, 0, 0]) {
+  const { all, tris } = triangles(outline, holes), pos = [];
+  for (const [a, b, c] of tris) pos.push(...all[a], depth, ...all[b], depth, ...all[c], depth, ...all[a], 0, ...all[c], 0, ...all[b], 0);
+  for (const r of [outline, ...holes]) r.forEach((a, i) => {
+    const b = r[(i + 1) % r.length];
+    pos.push(...a, 0, ...b, 0, ...b, depth, ...a, 0, ...b, depth, ...a, depth);
+  });
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.computeVertexNormals();
+  const obj = new THREE.Group();
+  obj.position.set(...at);
+  const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'Concrete' }));
+  obj.add(mesh);
+  rec.root.add(obj);
+  rec.root.updateMatrixWorld(true);
+  const e = { key, d: { id: 843064, category: 'Walls', type: 'Basic 200', level: 'L1', file: rec.name }, obj, orig: obj.position.clone(), meshes: [mesh], offset: new THREE.Vector3(), model: rec };
+  e.box0 = new THREE.Box3().setFromObject(obj, true);
+  e.center0 = e.box0.getCenter(new THREE.Vector3());
+  return e;
+}
+const file = (info = {}) => ({ key: 'm1', name: 'House', info, move: [0, 0, 0], rotate: 0, pivot: null, root: new THREE.Group() });
+const V = (...a) => new THREE.Vector3(...a);
+
+/** The page's way: the face at a point of e marked, stored in the File's own coordinates. */
+function mark(items, store, frames, e, p, n) {
+  const f = items.faceAt(e, p, n);
+  const c = e.box0.getCenter(V());
+  const host = e.part ? e.of : e;
+  return store.add({ on: host.key, part: e.part ? e.zone ?? '' : null, ...frames.toOwn(e.model, p, n), c: frames.toOwn(e.model, host.box0.getCenter(V()), n).p, face: f, _: c });
+}
+const update = (items, store, frames, elements) => items.update(store, {
+  element: (k) => elements.find((e) => e.key === k), toScene: (m, p, n) => frames.fromOwn(m, p, n), zoneName: (id) => `Zone ${id}`,
+});
+
+test('own coordinates and back, in a File moved and turned', () => {
+  const info = { revitOffsetMetres: [5000, -300, 12] }, frames = new Frames(info), rec = file(info);
+  Object.assign(rec, { move: [3, 4, 5], rotate: 30, pivot: [5000, -300] });
+  frames.place(rec);
+  const p = V(1.5, 2.5, -3.5), n = V(1, 2, 3).normalize();
+  const own = frames.toOwn(rec, p, n), back = frames.fromOwn(rec, own.p, own.n);
+  near(back.p.distanceTo(p), 0, 1e-8);
+  near(back.n.distanceTo(n), 0, 1e-12);
+  assert.ok(own.p[0] > 4900, 'in the File’s own numbers');
+});
+
+test('a face marked: its numbers, its sheet 2 mm in front, one per type; again after the File moved', () => {
+  const info = { revitOffsetMetres: [100, 200, 0] }, frames = new Frames(info), rec = file(info);
+  frames.place(rec);
+  const e = element(rec, 'm1/wall', WALL, [WINDOW], 0.2, [10, 0, -5]);
+  const store = new Areas(), items = new AreaItems();
+  mark(items, store, frames, e, V(10.5, 0.5, -4.8), V(0, 0, 1));
+  const r = update(items, store, frames, [e]);
+  assert.equal(r.made.length, 1);
+  const a = items.all[0];
+  assert.deepEqual(e.areas, [a]);
+  assert.equal(a.key, 'm1/wall#a1');
+  assert.deepEqual(a.d.params, {
+    'Net area': '10.50 m²', Openings: '1.50 m²', 'Gross area': '12.00 m²', Perimeter: '19.000 m', Facing: 'Side', 'Host ID': '843064', 'Host category': 'Walls', 'Host type': 'Basic 200',
+  });
+  near(a.d.paramNumbers['Net area'], 10.5, 1e-5);
+  assert.deepEqual([a.d.id, a.d.category, a.d.type, a.d.level, a.d.file, a.d.materials], ['A1', 'Areas', 'Formwork', 'L1', 'House', ['Concrete']]);
+  const box = new THREE.Box3().setFromObject(a.obj, true);
+  near(box.min.z, -4.8 + 0.002, 1e-5);
+  near(box.min.x, 10, 1e-5);
+  near(a.box0.max.x, 14, 1e-5);
+  // where on the face the pointer is does not matter; the other side is another face
+  assert.equal(items.on(items.faceAt(e, V(13.5, 2.9, -4.8), V(0, 0, 1)), 't1'), a);
+  assert.equal(items.on(items.faceAt(e, V(13.5, 2.9, -4.8), V(0, 0, 1)), 't2'), null);
+  assert.equal(items.on(items.faceAt(e, V(10.5, 0.5, -5), V(0, 0, -1)), 't1'), null);
+  assert.equal(items.faceAt(e, V(20, 0.5, -4.8), V(0, 0, 1)), null);
+  // nothing changed: nothing drawn again
+  assert.deepEqual(update(items, store, frames, [e]).made, []);
+  // exploded: it follows, and is measured as built
+  e.offset.set(0, 0, 7);
+  items.place(a);
+  near(new THREE.Box3().setFromObject(a.obj, true).min.z, 2.2 + 0.002, 1e-5);
+  e.offset.set(0, 0, 0);
+  // the File moved and turned
+  Object.assign(rec, { move: [50, 0, 3], rotate: 90, pivot: [110, 205] });
+  frames.place(rec);
+  rec.root.updateMatrixWorld(true);
+  e.box0.setFromObject(e.obj, true);
+  const m = update(items, store, frames, [e]);
+  assert.equal(m.made[0], a, 'the same Area');
+  near(a.d.paramNumbers['Net area'], 10.5, 1e-5);
+  assert.ok(e.box0.clone().expandByScalar(0.01).containsBox(a.box0));
+  // another colour: drawn again, nothing measured; not shown: absent
+  store.editType('t1', { colour: '#112233' });
+  store.show('t1', false);
+  assert.equal(update(items, store, frames, [e]).made[0].meshes[0].material.color.getHexString(), '112233');
+  assert.equal(a.absent, true);
+});
+
+test('a big element is not worked out for a pointer passing over, until it was clicked', () => {
+  const rec = file(), small = element(rec, 'm1/wall', WALL, [WINDOW], 0.2), items = new AreaItems();
+  new Frames({}).place(rec);
+  assert.equal(items.isHeavy(small), false);
+  const big = element(rec, 'm1/big', WALL, [], 0.2, [10, 0, 0]);
+  const g = big.meshes[0].geometry.toNonIndexed().getAttribute('position').array, many = new Float32Array(g.length * 4000);
+  for (let i = 0; i < 4000; i++) many.set(g, i * g.length);
+  big.meshes[0].geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(many, 3));
+  big.meshes[0].geometry.computeVertexNormals();
+  assert.equal(items.isHeavy(big), true);
+  items._solid(big);
+  assert.equal(items.isHeavy(big), false, 'its solid is kept');
+});
+
+test('a newer version: the wall thicker, moved, or gone; Undo', () => {
+  const frames = new Frames({}), rec = file();
+  frames.place(rec);
+  const e = element(rec, 'm1/wall', WALL, [], 0.2);
+  const store = new Areas(), items = new AreaItems();
+  mark(items, store, frames, e, V(0.5, 0.5, 0.2), V(0, 0, 1));
+  update(items, store, frames, [e]);
+  const thick = element(file(), 'm1/wall', [[0, 0], [5, 0], [5, 3], [0, 3]], [], 0.3);
+  frames.place(thick.model);
+  let r = update(items, store, frames, [thick]);
+  near(items.all[0].d.paramNumbers['Net area'], 15, 1e-5);
+  assert.equal(items.all[0].on, thick);
+  assert.deepEqual([r.made.length, r.gone.length], [1, 0]);
+  const far = element(file(), 'm1/wall', WALL, [], 0.2, [30, 0, 12]);
+  frames.place(far.model);
+  update(items, store, frames, [far]);
+  near(items.all[0].box0.min.x, 30, 1e-5);
+  near(items.all[0].box0.min.z, 12.202, 1e-5);
+  // the wall is gone: the Area is kept, said to be lost, and comes back with it
+  r = update(items, store, frames, []);
+  assert.deepEqual([r.gone.length, items.size, items.lost.map((a) => a.id)], [1, 0, ['a1']]);
+  update(items, store, frames, [e]);
+  assert.deepEqual([items.size, items.lost.length], [1, 0]);
+  // its File taken out: not lost
+  items.update(store, { element: () => undefined, toScene: null, fileHere: () => false });
+  assert.deepEqual([items.size, items.lost.length], [0, 0]);
+});
+
+test('on the Part of a cut Element, and the Zone it is in', async () => {
+  const frames = new Frames({}), rec = file();
+  frames.place(rec);
+  const e = element(rec, 'm1/wall', WALL, [], 0.2);
+  const zones = [{ id: 'z1', name: 'North', kind: 'heights', from: 0, to: 1, only: null }];
+  const parts = new Parts();
+  await parts.update(zones, [e]);
+  const low = parts.all.find((p) => p.zone === 'z1'), high = parts.all.find((p) => p.zone === null);
+  const store = new Areas(), items = new AreaItems();
+  mark(items, store, frames, low, V(0.5, 0.5, 0.2), V(0, 0, 1));
+  mark(items, store, frames, high, V(0.5, 2, 0.2), V(0, 0, 1));
+  mark(items, store, frames, e, V(0.5, 2, 0.2), V(0, 0, 1));
+  update(items, store, frames, [e]);
+  assert.deepEqual(items.all.map((a) => [a.key, a.d.zone ?? '', +a.d.paramNumbers['Net area'].toFixed(4)]),
+    [['m1/wall~z1#a1', 'North', 4], ['m1/wall~#a2', '', 8], ['m1/wall#a3', '', 12]]);
+  // the zone taken away: the Areas of its Parts have no Part
+  await parts.update([], [e]);
+  update(items, store, frames, [e]);
+  assert.deepEqual([items.all.map((a) => a.id), items.lost.map((a) => a.id)], [['a3'], ['a1', 'a2']]);
+});

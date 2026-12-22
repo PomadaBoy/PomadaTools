@@ -11,6 +11,7 @@
 //   <script id="pb-models" type="application/json">{ version, scene, models: [{ key, name, move, visible }] }</script>
 //   <script id="pb-params" type="application/json">{ version, defs, values }</script>   Own parameters (ownparams.js)
 //   <script id="pb-zones" type="application/json">{ version, show, zones }</script>     Zones (zones.js)
+//   <script id="pb-areas" type="application/json">{ version, active, types, areas }</script>   Areas (areas.js)
 //   <script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64" data-key="m1">…</script>
 //   <script data-model type="application/octet-stream" data-encoding="gzip-base64" data-key="m2">…</script>
 //
@@ -34,16 +35,17 @@ export const modelsTag = (meta) => `<script id="pb-models" type="application/jso
 /** The Own parameters' block, as an element's HTML. */
 export const paramsTag = (data) => `<script id="pb-params" type="application/json">${jsonForScript(data)}</script>`;
 export const zonesTag = (data) => `<script id="pb-zones" type="application/json">${jsonForScript(data)}</script>`;
+export const areasTag = (data) => `<script id="pb-areas" type="application/json">${jsonForScript(data)}</script>`;
 
 /**
  * The page's source with the saved views and the models put back where the first model was.
  * source: the page without them (MARK where the models were); models: the gzipped .glb as
- * base64 (one model), or [{ base64, key }] in scene order. opts: { mark, meta, params, zones } (meta:
- * the files' block; params: the Own parameters' block, zones: the Zones' block, or null), or the mark alone. Returns Blob parts, so the models' text is not copied into
+ * base64 (one model), or [{ base64, key }] in scene order. opts: { mark, meta, params, zones, areas }
+ * (meta: the files' block; params: the Own parameters' block, zones: the Zones' block, areas: the Areas', or null), or the mark alone. Returns Blob parts, so the models' text is not copied into
  * one more big string.
  */
 export function pageParts(source, data, models, opts = {}) {
-  const { mark = MARK, meta = null, params = null, zones = null } = typeof opts === 'string' ? { mark: opts } : opts;
+  const { mark = MARK, meta = null, params = null, zones = null, areas = null } = typeof opts === 'string' ? { mark: opts } : opts;
   const at = source.indexOf(mark);
   if (at < 0) throw new Error('the page has no place for the model');
   const list = typeof models === 'string' ? [{ base64: models }] : models;
@@ -51,6 +53,7 @@ export function pageParts(source, data, models, opts = {}) {
   if (meta) parts.push(modelsTag(meta));
   if (params) parts.push(paramsTag(params));
   if (zones) parts.push(zonesTag(zones));
+  if (areas) parts.push(areasTag(areas));
   list.forEach((m, i) => {
     const key = m.key ? ` data-key="${String(m.key).replace(/[^\w-]/g, '')}"` : '';
     parts.push(`<script${i === 0 ? ' id="model-glb"' : ' data-model'} type="application/octet-stream" data-encoding="gzip-base64"${key}>`,
@@ -82,6 +85,9 @@ export const savedParams = takeBlock('pb-params');
 
 /** The Zones saved in this file, or null. */
 export const savedZones = takeBlock('pb-zones');
+
+/** The Areas saved in this file, or null. */
+export const savedAreas = takeBlock('pb-areas');
 
 /** The page's model elements, in scene order: the first is #model-glb. */
 export const modelTags = () => (typeof document === 'undefined' ? []

@@ -673,6 +673,31 @@
     #zones input.field, #z-list .z-name { font-size: 16px; }
   }
 
+  /* Areas */
+  #areas { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
+  #areas .f-body { display: grid; gap: 8px; overflow-y: auto; min-height: 0; }
+  #a-mark[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  #a-types { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12.5px; }
+  #a-types li { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto; gap: 2px 4px; align-items: center; padding: 4px 2px; border-bottom: 1px solid var(--line); }
+  #a-types li[aria-current="true"] { background: var(--accent-soft); border-radius: 6px; }
+  #a-types .a-use { margin: 0 2px 0 4px; accent-color: var(--accent); }
+  #a-types .a-col { width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; cursor: pointer; }
+  #a-types .a-col::-webkit-color-swatch-wrapper { padding: 0; }
+  #a-types .a-col::-webkit-color-swatch { border: 0; border-radius: 4px; }
+  #a-types .a-name {
+    min-width: 0; padding: 2px 5px; border: 1px solid transparent; border-radius: 6px; background: transparent;
+    color: var(--ink); font: 600 12.5px var(--font, inherit);
+  }
+  #a-types .a-name:hover, #a-types .a-name:focus { border-color: var(--line); background: var(--card-solid); }
+  #a-types .a-sum { font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #a-types .a-sum:disabled { color: var(--muted); text-decoration: none; cursor: default; }
+  #a-types button.icon { font-size: 15px; width: 26px; height: 26px; }
+  #a-types button.icon svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  #a-types button[aria-pressed="false"] { color: var(--muted); }
+  #panel .a-props { margin: 8px 0; align-items: center; justify-content: space-between; }
+  #panel .a-props label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+  @media (max-width: 640px) { #a-types .a-name { font-size: 16px; } }
+
   /* Measure */
   #measure { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
   #m-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
@@ -743,8 +768,8 @@
   .q-grip:focus-visible { outline: none; }
   .q-head { flex-wrap: wrap; row-gap: 6px; }
   #q-count { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-  #q-scope { flex: none; }
-  #q-scope button { flex: none; padding: 4px 10px; }
+  #q-scope, #q-of { flex: none; }
+  #q-scope button, #q-of button { flex: none; padding: 4px 10px; }
   .q-check { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; white-space: nowrap; cursor: pointer; }
   .q-check input { accent-color: var(--accent); margin: 0; }
   .q-gap { margin-right: auto; }
@@ -957,6 +982,7 @@
     <button id="tb-cuts" class="tool" type="button" aria-expanded="false" aria-controls="cuts" data-icon="cut" title="Cuts: the section box and the cut planes; move, flip, turn or remove them"><span class="tl">Cuts</span><span id="tb-cuts-n" class="badge" hidden></span></button>
     <button id="tb-measure" class="tool" type="button" aria-expanded="false" aria-controls="measure" data-icon="measure" title="Measure distances and positions"><span class="tl">Measure</span></button>
     <button id="tb-zones" class="tool" type="button" aria-expanded="false" aria-controls="zones" data-icon="zones" title="Zones: divide elements into parts, like Revit's Parts, for quantities by zone"><span class="tl">Zones</span><span id="tb-zones-n" class="badge" hidden></span></button>
+    <button id="tb-areas" class="tool" type="button" aria-expanded="false" aria-controls="areas" data-icon="areas" title="Areas: click faces of elements to measure them for formwork, paint, tiles; each counts in Quantities and has its own parameters"><span class="tl">Areas</span><span id="tb-areas-n" class="badge" hidden></span></button>
     <button id="tb-views" class="tool" type="button" aria-expanded="false" aria-controls="views" data-icon="bookmark" title="Views: save the view, filter, colours and cuts, and save the file with them"><span class="tl">Views</span><span id="tb-views-n" class="badge" hidden></span></button>
   </div>
   <section id="files" class="card" aria-label="Files" hidden>
@@ -1022,6 +1048,23 @@
         <button id="z-qto" class="link" type="button" title="The Quantities table grouped by zone, with these totals (and its Excel export)">Quantities by zone</button>
       </div>
       <ol id="z-list" aria-label="Zones: the first wins where they overlap" hidden></ol>
+    </div>
+  </section>
+  <section id="areas" class="card" aria-label="Areas" hidden>
+    <header class="f-head">
+      <h2>Areas</h2>
+      <span style="margin-right: auto"></span>
+      <button id="a-close" class="icon" type="button" title="Close" aria-label="Close areas">×</button>
+    </header>
+    <div class="f-body">
+      <div class="ctl-row">
+        <button id="a-mark" class="ghost" type="button" aria-pressed="false" data-icon="areas" title="Clicks on the model mark whole faces; off: they select"><span>Click faces</span></button>
+        <button id="a-new" class="ghost" type="button" title="Another type of area: tiles, insulation…">+ Type</button>
+      </div>
+      <p id="a-note" class="note" role="status"></p>
+      <ul id="a-types" aria-label="Types of area: the one picked is what clicks mark"></ul>
+      <p id="a-lost" class="note" hidden></p>
+      <div class="ctl-row"><button id="a-qto" class="link" type="button" title="The Quantities table of the areas alone, a row for each type (and its Excel export)" hidden>Quantities of the areas</button></div>
     </div>
   </section>
   <section id="views" class="card" aria-label="Views" hidden>
@@ -1138,6 +1181,11 @@
   <header class="f-head q-head">
     <h2>Quantities</h2>
     <span id="q-count"></span>
+    <div id="q-of" class="seg" role="group" aria-label="Count elements, areas or both" hidden>
+      <button type="button" data-of="elements" aria-pressed="false" title="Only the elements">Elements</button>
+      <button type="button" data-of="areas" aria-pressed="false" title="Only the areas marked on faces">Areas</button>
+      <button type="button" data-of="both" aria-pressed="true" title="Elements and areas in one table">Both</button>
+    </div>
     <div id="q-scope" class="seg" role="group" aria-label="Which elements to count">
       <button type="button" data-scope="visible" aria-pressed="true" title="The elements shown in the model: filter, hide and isolate apply">Shown</button>
       <button type="button" data-scope="all" aria-pressed="false" title="Every element in the file">All</button>

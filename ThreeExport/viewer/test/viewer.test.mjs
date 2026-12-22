@@ -2768,10 +2768,10 @@ test('phone layout has no horizontal scroll', async () => {
 
 test('toolbar buttons have icons; phones show the icons only, on one row', async () => {
   const { page, errors } = await open();
-  const tools = page.locator('.tool');   // the rail's eight and the top bar's three
+  const tools = page.locator('.tool');   // the rail's nine and the top bar's three
   const n = await tools.count();
-  assert.equal(n, 11);
-  assert.equal(await page.locator('#tools .tool').count(), 8);
+  assert.equal(n, 12);
+  assert.equal(await page.locator('#tools .tool').count(), 9);
   assert.equal(await page.locator('#head .tool').count(), 3);
   for (let i = 0; i < n; i++) assert.equal(await tools.nth(i).locator('svg').count(), 1, `tool ${i} has an icon`);
   assert.ok(await page.isVisible('#tb-filter .tl'), 'wide screens: labels shown');
@@ -2785,7 +2785,7 @@ test('toolbar buttons have icons; phones show the icons only, on one row', async
   const label = await phone.locator('#tb-filter .tl').boundingBox();
   assert.ok(label.width <= 1, 'phones: the label is only for screen readers');
   // the names stay
-  for (const name of ['Files', 'Explode', 'Filter', 'Colour', 'Cuts', 'Measure', 'Zones', 'Quantities', 'Views', 'Save']) {
+  for (const name of ['Files', 'Explode', 'Filter', 'Colour', 'Cuts', 'Measure', 'Zones', 'Areas', 'Quantities', 'Views', 'Save']) {
     assert.equal(await phone.getByRole('button', { name, exact: true }).count(), 1, `button named ${name}`);
   }
   // still one row with a count on Views and the colour dot

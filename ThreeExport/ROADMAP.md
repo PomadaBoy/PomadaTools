@@ -268,6 +268,25 @@ As first written:
   coloured on its own, and has its own quantity parameters. A switch chooses Show Parts, Show
   Original or Show Both, and Show Parts is the default.
 
+## Areas on faces (formwork, paint): being built
+
+Asked for on December 22, 2026: click faces of elements, each becoming an item for Quantities with
+its own parameters. In three steps, each published on its own:
+
+1. Clicking whole faces. Done.
+2. Cutting an Area: by lines drawn on it, and maybe where other elements meet it (a room's part of
+   a wall that runs past it; tried out, it works) and at Zones.
+3. Drawing a shape on a face, for a piece of it only.
+
+Decided:
+
+- A click always takes the whole face; a curved side is one face. Each face is an Area of its own
+  (formwork and paint are counted face by face), not one Area for a room.
+- Openings are taken off and shown; a door is one too, though it only bites into the wall's edge.
+- Areas are counted with the elements in Quantities, with a switch: Elements, Areas or Both.
+- An Area does not repeat its element's own parameter values: numbers would be added up twice.
+  By pour, group by Zone.
+
 ## 4. Converter .exe, only if needed
 
 The browser opened a 600 MB IFC (40,000 elements) in about 16 s with 1.4 GB of memory, so a

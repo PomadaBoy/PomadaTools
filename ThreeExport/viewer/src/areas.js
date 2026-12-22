@@ -1,0 +1,209 @@
+// Areas (CONTEXT.md: Area, Area type): faces of Elements marked with a click, each an item of its
+// own for formwork, paint, tiles: with its area, its own parameters, a row in Quantities. This is
+// the list, its types and what each change is called; finding the faces is faces.js, the Areas in
+// the scene areascene.js.
+//
+// What is kept is the click, not the number, so an Area is measured again when a newer Version
+// of its File comes in:
+//   { id: 'a1', type: 't1', on: Element key, part: null, or the id of the Zone whose Part was
+//     clicked ('' for the rest, in no Zone), p, n: the point clicked and the way the face faces
+//     there, c: the middle of the Element's box then; all in the File's own coordinates (metres,
+//     Z up: frames.js), so moving the File takes its Areas along }
+// A type: { id: 't1', name, colour: '#rrggbb', off: true when its Areas are not shown }.
+// Pure: testable in Node.
+import { fileOfKey } from './keys.js';
+import { partKey } from './zones.js';
+
+/** Colours for types, in the order they are given: none is the Selection's blue or the wall grey. */
+export const AREA_COLOURS = ['#eda100', '#1baf7a', '#e87ba4', '#4a3aa7', '#eb6834', '#008300', '#e34948', '#0f9bb3'];
+const STARTERS = ['Formwork', 'Paint'];
+/** The category of every Area, as Filter, Colour by and Quantities read it. */
+export const AREA_CATEGORY = 'Areas';
+/** An Area's own numbers, as Quantities and Filter name them. Not "Area": that is Revit's, on the Elements. */
+export const AREA_NUMBERS = ['Net area', 'Openings', 'Gross area', 'Perimeter'];
+
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
+const finite = (x) => typeof x === 'number' && Number.isFinite(x);
+const point = (p) => (Array.isArray(p) && p.length === 3 && p.every(finite) ? [...p] : null);
+const number = (id) => { const m = /^[at](\d+)$/.exec(String(id ?? '')); return m ? Number(m[1]) : 0; };
+const colour = (c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null);
+
+function cleanArea(a) {
+  const p = point(a?.p), n = point(a?.n);
+  if (!p || !n || typeof a.on !== 'string' || !fileOfKey(a.on)) return null;
+  return { id: number(a.id) && String(a.id)[0] === 'a' ? a.id : null, type: String(a.type ?? ''), on: a.on, part: typeof a.part === 'string' ? a.part : null, p, n, c: point(a.c) ?? p };
+}
+
+/** An Area's key: its Element's (or Part's) with its id, so own values and Views follow it as they follow an Element. */
+export const areaKey = (a) => `${a.part == null ? a.on : partKey(a.on, a.part)}#${a.id}`;
+/** How an Area is named: "A12". */
+export const areaName = (a) => a.id.toUpperCase();
+
+export class Areas {
+  constructor(saved = null) {
+    this.list = [];
+    this.types = [];
+    this._next = 1;
+    this._nextType = 1;
+    for (const t of Array.isArray(saved?.types) ? saved.types : []) {
+      const name = String(t?.name ?? '').trim().slice(0, 60);
+      if (!name || !number(t.id) || this.type(t.id) || this.types.some((x) => fold(x.name) === fold(name))) continue;
+      this.types.push({ id: t.id, name, colour: colour(t.colour) ?? this._colour(), ...(t.off ? { off: true } : {}) });
+      this._nextType = Math.max(this._nextType, number(t.id) + 1);
+    }
+    if (!this.types.length) for (const name of STARTERS) this._newType(name);
+    const list = (Array.isArray(saved?.areas) ? saved.areas : []).map(cleanArea).filter(Boolean);
+    this._next = Math.max(0, ...list.map((a) => number(a.id))) + 1;
+    for (const a of list) {
+      if (!a.id || this.get(a.id)) a.id = `a${this._next++}`;
+      if (!this.type(a.type)) a.type = this.types[0].id;
+      this.list.push(a);
+    }
+    this.active = this.type(saved?.active)?.id ?? this.types[0].id;   // the type clicks mark
+  }
+
+  get(id) { return this.list.find((a) => a.id === id) ?? null; }
+  type(id) { return this.types.find((t) => t.id === id) ?? null; }
+
+  _colour() {
+    const used = this.types.map((t) => t.colour);
+    return AREA_COLOURS.find((c) => !used.includes(c)) ?? AREA_COLOURS[this.types.length % AREA_COLOURS.length];
+  }
+  _newType(name) {
+    const t = { id: `t${this._nextType++}`, name, colour: this._colour() };
+    this.types.push(t);
+    return t;
+  }
+
+  /** Runs change(), and gives the step that takes it back: the lists as they were (their records are replaced, never changed). */
+  _step(text, change) {
+    const before = { list: this.list, types: this.types, active: this.active };
+    this.list = [...before.list];
+    this.types = [...before.types];
+    change();
+    return { step: { kind: 'areas', before, text } };
+  }
+
+  /** Marks a face: { on, part, p, n, c }, of the type clicks mark now (or spec.type). */
+  add(spec) {
+    const a = cleanArea({ ...spec, id: null, type: spec.type ?? this.active });
+    if (!a || !this.type(a.type)) return { step: null, area: null };
+    a.id = `a${this._next++}`;
+    return { ...this._step(`Marked ${areaName(a)}, ${this.type(a.type).name}`, () => this.list.push(a)), area: a };
+  }
+
+  remove(ids) {
+    const gone = this.list.filter((a) => ids.includes(a.id));
+    if (!gone.length) return { step: null };
+    const what = gone.length === 1 ? `${areaName(gone[0])}, ${this.type(gone[0].type).name}` : plural(gone.length, 'area');
+    return this._step(`Removed ${what}`, () => { this.list = this.list.filter((a) => !gone.includes(a)); });
+  }
+
+  /** Areas given another type. */
+  setType(ids, typeId) {
+    const t = this.type(typeId), of = this.list.filter((a) => ids.includes(a.id) && a.type !== typeId);
+    if (!t || !of.length) return { step: null };
+    return this._step(`${of.length === 1 ? areaName(of[0]) : plural(of.length, 'area')} now ${t.name}`, () => {
+      this.list = this.list.map((a) => (of.includes(a) ? { ...a, type: typeId } : a));
+    });
+  }
+
+  /** A new type, the one clicks mark from now on; without a name: "Type 3". */
+  addType(name = '') {
+    let wanted = String(name).trim().slice(0, 60);
+    if (wanted && this.types.some((t) => fold(t.name) === fold(wanted))) return { error: 'Another type is called that' };
+    for (let n = this.types.length + 1; !wanted; n++) if (!this.types.some((t) => fold(t.name) === `type ${n}`)) wanted = `Type ${n}`;
+    let made = null;
+    const r = this._step(`Added the type ${wanted}`, () => { made = this._newType(wanted); this.active = made.id; });
+    return { ...r, type: made };
+  }
+
+  /** A type's name or colour. */
+  editType(id, { name, colour: c }) {
+    const t = this.type(id);
+    if (!t) return { error: 'No such type' };
+    const next = { ...t };
+    if (name !== undefined) {
+      next.name = String(name).trim().slice(0, 60);
+      if (!next.name) return { error: 'Give it a name' };
+      if (this.types.some((x) => x !== t && fold(x.name) === fold(next.name))) return { error: 'Another type is called that' };
+    }
+    if (c !== undefined) next.colour = colour(c) ?? t.colour;
+    if (next.name === t.name && next.colour === t.colour) return { step: null };
+    const text = next.name !== t.name ? `Renamed ${t.name} to ${next.name}` : `Another colour for ${t.name}`;
+    return this._step(text, () => { this.types = this.types.map((x) => (x === t ? next : x)); });
+  }
+
+  /** Removes a type and its Areas; the last one stays. */
+  removeType(id) {
+    const t = this.type(id);
+    if (!t) return { step: null };
+    if (this.types.length === 1) return { error: 'One type has to stay' };
+    const n = this.list.filter((a) => a.type === id).length;
+    return this._step(`Removed ${t.name}${n ? ` and its ${plural(n, 'area')}` : ''}`, () => {
+      this.types = this.types.filter((x) => x !== t);
+      this.list = this.list.filter((a) => a.type !== id);
+      if (this.active === id) this.active = this.types[0].id;
+    });
+  }
+
+  /** Which type clicks mark. Not a step. */
+  use(id) {
+    if (!this.type(id) || this.active === id) return false;
+    this.active = id;
+    return true;
+  }
+
+  /** Shows a type's Areas, or not. Not a step. */
+  show(id, on) {
+    const t = this.type(id);
+    if (!t || !t.off === on) return false;
+    this.types = this.types.map((x) => (x !== t ? x : { id: t.id, name: t.name, colour: t.colour, ...(on ? {} : { off: true }) }));
+    return true;
+  }
+
+  /** Takes the last step back (steps are taken back in order); types shown or not stay so. */
+  undo(step) {
+    if (step?.kind !== 'areas') return;
+    const off = new Set(this.types.filter((t) => t.off).map((t) => t.id));
+    this.list = step.before.list;
+    this.types = step.before.types.map(({ off: _, ...t }) => (off.has(t.id) ? { ...t, off: true } : t));
+    this.active = this.type(this.active) ? this.active : step.before.active;
+  }
+
+  /** For Save file: { version, active, types, areas }, the Areas on the Files in `present` (their keys); null when there is nothing to keep. */
+  save(present = null) {
+    const areas = this.list.filter((a) => !present || present.has(fileOfKey(a.on)));
+    const plain = this.types.length === STARTERS.length && this.types.every((t, i) => t.name === STARTERS[i] && t.colour === AREA_COLOURS[i]);
+    if (!areas.length && plain) return null;
+    return { version: 1, active: this.active, types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
+  }
+}
+
+const m2 = (v) => `${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)} m²`;
+
+/**
+ * What an Area carries for the details panel, Filter, Colour by and Quantities, as an Element's
+ * data. a: the Area; type: its type; face: faces.js wholeFace; host: its Element's data; key: its
+ * own; zone: the Zone it is in, by name; material: the name of the face's material.
+ */
+export function areaData(a, { type, face, host, key, zone = '', material = null }) {
+  const perimeter = face.border.reduce((n, [p, q]) => n + Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), 0);
+  const gross = face.area + face.openings;
+  const own = {
+    'Net area': [m2(face.area), face.area], Openings: [m2(face.openings), face.openings], 'Gross area': [m2(gross), gross],
+    Perimeter: [`${perimeter.toFixed(3)} m`, perimeter],
+  };
+  const params = {}, paramNumbers = {};
+  for (const [k, [text, v]] of Object.entries(own)) { params[k] = text; paramNumbers[k] = v; }
+  params.Facing = face.facing;
+  params['Host ID'] = String(host.id ?? '');
+  if (host.category) params['Host category'] = host.category;
+  const hostType = host.type || host.name || host.family;
+  if (hostType) params['Host type'] = hostType;
+  return {
+    id: areaName(a), uniqueId: key, category: AREA_CATEGORY, type: type.name, level: host.level, file: host.file,
+    materials: material ? [material] : [], params, paramNumbers, ...(zone ? { zone } : {}),
+  };
+}

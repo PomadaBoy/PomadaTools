@@ -57,10 +57,10 @@ export class Look {
     this.parts = [];
   }
 
-  /** The Parts in the scene (partscene.js), each with a Look of its own. Call refresh() afterwards. */
+  /** The Parts (partscene.js) and Areas (areascene.js) in the scene, each with a Look of its own. Call refresh() afterwards. */
   setParts(list) { this.parts = list; }
 
-  /** The Elements, then the Parts. */
+  /** The Elements, then the Parts and Areas. */
   *_all() {
     yield* this.elements;
     yield* this.parts;
@@ -110,6 +110,15 @@ export class Look {
     this._onDraw();
   }
 
+  /** Decides and draws these again, and nothing else: Areas just marked or drawn anew. */
+  refreshThese(list) {
+    for (const e of list) {
+      this._looks.set(e, this._decide(e));
+      this._drawElement(e);
+    }
+    this._onDraw();
+  }
+
   /** The Look order: Hidden, then Left out, then no value for the colour. */
   _decide(e) {
     if (this._hiddenOnPurpose(e)) return 'hidden';
@@ -139,8 +148,16 @@ export class Look {
   }
 
   _hiddenOnPurpose(e) {
+    return !!e.model?.hidden || !!e.absent || this._hiddenItself(e) || (!!e.area && this._hostHidden(e.on));
+  }
+  _hiddenItself(e) {
     const f = this._filter;
-    return !!e.model?.hidden || !!e.absent || this._hidden.has(e) || (f.active && f.mode === 'hide' && e.match);
+    return this._hidden.has(e) || (f.active && f.mode === 'hide' && !!e.match);
+  }
+  /** What an Area is on is hidden on purpose: that Element or Part; the one not in the scene, by its Parts (all of them) or its Element. */
+  _hostHidden(on) {
+    if (!on.absent) return this._hiddenItself(on);
+    return on.part ? this._hiddenItself(on.of) : !!on.parts?.length && on.parts.every((p) => this._hiddenItself(p));
   }
 
   _leftOut(e) {
@@ -148,8 +165,11 @@ export class Look {
     return (f.active && f.mode === 'isolate' && !e.match) || this._isolatedAway(e) || this._off.has(e);
   }
 
-  /** Isolate on, and e not isolated: neither it nor (a Part) its Element, which isolates its Parts with it. */
-  _isolatedAway(e) { return this._isolated != null && !this._isolated.has(e) && !(e.part && this._isolated.has(e.of)); }
+  /** Isolate on, and e not isolated: neither it nor (a Part, an Area) its Element or the Part it is on, which isolate it with them. */
+  _isolatedAway(e) {
+    const only = this._isolated;
+    return only != null && !only.has(e) && !((e.part || e.area) && (only.has(e.of) || only.has(e.on)));
+  }
 
   /** Hidden by hand: by Hide, isolated away, or in an unticked colour legend row. */
   handHidden(e) { return this._hidden.has(e) || this._off.has(e) || this._isolatedAway(e); }
@@ -265,6 +285,21 @@ export class Look {
     }
     if (wasIsolated && !this._isolated.size) this._isolated = null;
     this._undo.length = 0;
+  }
+
+  /**
+   * Areas taken away: forgotten here and in the steps to undo, which stay (remove drops them).
+   * When only they were isolated, Isolate ends.
+   */
+  forget(gone) {
+    const drop = (x) => {
+      const only = x.isolated?.size > 0;
+      for (const e of gone) { x.hidden.delete(e); x.off.delete(e); x.isolated?.delete(e); }
+      return only && !x.isolated.size ? null : x.isolated;
+    };
+    this._isolated = drop({ hidden: this._hidden, off: this._off, isolated: this._isolated });
+    for (const u of this._undo) u.isolated = drop(u);
+    for (const e of gone) { this._looks.delete(e); this._highlighted.delete(e); }
   }
 
   /**

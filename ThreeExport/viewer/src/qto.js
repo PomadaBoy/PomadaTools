@@ -181,7 +181,8 @@ export const countColumn = () => ({ name: COUNT, count: true });
 
 /**
  * A Quantities spec as a page, a View or this browser saved it, checked: { groupBy, columns,
- * itemize, sort }, and count: false when the Count column was taken away. A spec saved before
+ * itemize, sort }, count: false when the Count column was taken away, and of: 'elements' or
+ * 'areas' when only those are counted (CONTEXT.md, Area). A spec saved before
  * Count could move has no Count column: it gets one first, where it was shown, and a sort on a
  * column stays on that column. null when it is no spec.
  */
@@ -191,6 +192,7 @@ export function qtoSpec(raw) {
   const columns = raw.columns.filter((c) => c && c.name && (!c.count || (!has && (has = true)))).map((c) => (c.count ? countColumn() : { ...c }));
   const sort = raw.sort && typeof raw.sort.by === 'string' ? { ...raw.sort } : null;
   const out = { groupBy: raw.groupBy.map(String), columns, itemize: !!raw.itemize, sort };
+  if (raw.of === 'elements' || raw.of === 'areas') out.of = raw.of;
   if (!has) {
     if (raw.count === false) out.count = false;
     else {

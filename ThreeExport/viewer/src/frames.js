@@ -199,6 +199,24 @@ export class Frames {
     return rec.placedBy === 'survey' ? this.surveyOf(r) : r;
   }
 
+  /**
+   * A point and a direction (Vector3s) in Scene coordinates, in a File's own: what stays the same
+   * when the File is moved, and in a newer Version of it. { p, n } as [x, y, z].
+   */
+  toOwn(rec, p, n) {
+    const back = rec.root.matrix.clone().invert();
+    const d = n.clone().transformDirection(back);
+    return { p: toRevit(p.clone().applyMatrix4(back), rec.info.revitOffsetMetres ?? [0, 0, 0]), n: [d.x, -d.z, d.y] };
+  }
+  /** Back: { p, n } ([x, y, z]) in a File's own coordinates, as Vector3s in Scene ones. */
+  fromOwn(rec, p, n) {
+    const o = rec.info.revitOffsetMetres ?? [0, 0, 0];
+    return {
+      p: new Vector3(p[0] - o[0], p[2] - o[2], -(p[1] - o[1])).applyMatrix4(rec.root.matrix),
+      n: new Vector3(n[0], n[2], -n[1]).transformDirection(rec.root.matrix),
+    };
+  }
+
   // ---------- Drawn and As built ----------
 
   /** Where a point as built on Element e (none: a free point) is drawn now. */

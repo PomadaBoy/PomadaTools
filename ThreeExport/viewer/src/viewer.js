@@ -25,7 +25,7 @@ import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
 import { LineBatches, pickThreshold } from './lines.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
-import { savedViews, savedModels, savedParams, savedZones, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
+import { savedViews, savedModels, savedParams, savedZones, savedAreas, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
@@ -33,6 +33,8 @@ import { paramsBook, readParamsBook, planParams, previewValues, applyParams } fr
 import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME_TOTAL, zoneCells, solidMeets } from './zones.js';
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid } from './partscene.js';
+import { Areas, areaKey, areaName } from './areas.js';
+import { AreaItems } from './areascene.js';
 import {
   faceOf, planeFace, sketchPlane, inFace, chainsOf, reachesFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
@@ -370,6 +372,7 @@ function sceneChanged() {
   gridSpec = { size: cells * step, cells, y: box.min.y - 0.01 };
   applyTheme();
   if (started && zones.list.length) recut();
+  else if (started) updateAreas({ data: false });   // what the callers do after
 }
 
 async function init() {
@@ -390,7 +393,7 @@ async function init() {
   if (zones.list.length) {
     statusText.textContent = 'Cutting the elements into parts…';
     await recut({ status: (t) => { statusText.textContent = t; } });
-  }
+  } else if (areas.list.length) updateAreas({ now: true });
   setupViews();
   statusEl.hidden = true;
   started = true;
@@ -616,6 +619,7 @@ function unitsChanged() {
   if (headerArgs) fillHeader(...headerArgs);
   renderCuts();
   renderZones();
+  renderAreas();
   renderFiles();
   measure?.relabel();
   renderMeasures();
@@ -724,9 +728,7 @@ function flyTo(toPos, toTgt, animate = true) {
 
 /** Highlighted (look.js): the Selection and the elements of the take-off row clicked last. */
 function highlight() {
-  const list = [...marked].map((i) => elements[i]);
-  list.push(...selection.all);
-  look.setHighlighted(list);
+  look.setHighlighted([...marked, ...selection.all]);
 }
 
 // ---------- picking ----------
@@ -822,9 +824,10 @@ function vertexOf(hit) {
  * The first hit along the raycaster's ray on what can be seen: the raycaster also hits
  * hidden, ghosted and cut-away geometry, so skip those. min: ignore hits closer than this.
  * other: only another element than this one, and only its faces (what stands in a laser's way).
+ * onAreas: the Areas too, which lie just in front of the faces (what measures and draws wants the faces).
  */
-function firstHit(min = 0, other = null) {
-  for (const hit of raycaster.intersectObject(model, true)) {
+function firstHit(min = 0, other = null, onAreas = false) {
+  for (const hit of raycaster.intersectObjects(onAreas ? [areaItems.root, model] : [model], true)) {
     if (hit.distance < min) continue;
     if (other && !hit.face) continue;
     if (!hit.face && (hit.object.isLine || hit.object.isPoints) && !nearLine(hit)) continue;
@@ -846,7 +849,7 @@ function firstHit(min = 0, other = null) {
 
 function elementAt(ev) {
   rayFrom(ev);
-  const hit = firstHit();
+  const hit = firstHit(0, null, true);
   return hit && { obj: hit.obj, point: hit.point, normal: hit.normal };
 }
 
@@ -1415,6 +1418,7 @@ window.addEventListener('keydown', (ev) => {
     else clickModes.escape();
   }
   if (k === 'f' && model) fit(selection.size ? selectionBox() : model);
+  if (k === 'Delete' && selectedAreas().length) { ev.preventDefault(); removeAreas(selectedAreas()); }
 });
 
 // ---------- inspect panel ----------
@@ -1485,7 +1489,7 @@ function setFolds(params, label = '', d = null) {
 }
 
 /** What the inspect panel calls an element: an IFC one by its name, a Revit one by its type. */
-const elementName = (e) => ((/^ifc$/i.test(e.model.source) ? e.d.name || e.d.type : e.d.type || e.d.family) || 'Element') +
+const elementName = (e) => (e.area ? `${e.d.type} · ${U.area(e.face.area)}` : (/^ifc$/i.test(e.model.source) ? e.d.name || e.d.type : e.d.type || e.d.family) || 'Element') +
   (e.part ? ` · ${e.d.zone || NO_ZONE}` : '');
 
 /** Several selected: their names (one: its properties below; ×: out of the Selection), their total volume, Copy IDs. */
@@ -1493,15 +1497,17 @@ function selectionList() {
   const list = selection.all;
   const measured = list.filter((e) => e.d.volume_m3);
   const total = measured.reduce((t, e) => t + e.d.volume_m3, 0);
-  const vol = measured.length
+  const faces = list.filter((e) => e.area);
+  const vol = (measured.length
     ? ` · ${U.volume(total)}${measured.length < list.length ? ` (${measured.length} of them have a volume)` : ''}`
-    : '';
+    : '') + (faces.length ? ` · ${U.area(faces.reduce((t, e) => t + e.face.area, 0))} net area` : '');
   return '<section class="msel" aria-label="Selected elements">' +
-    `<div class="msel-head"><strong>${list.length} elements selected</strong><span class="vol">${vol}</span>` +
-    `<button id="copy-ids" class="ghost" type="button" title="Their IDs, for Revit's Select by ID">${ICONS.copy}<span>Copy IDs</span></button></div>` +
+    `<div class="msel-head"><strong>${list.length} ${faces.length === list.length ? 'areas' : faces.length ? 'elements and areas' : 'elements'} selected</strong><span class="vol">${vol}</span>` +
+    `<button id="copy-ids" class="ghost" type="button" title="Their IDs, for Revit's Select by ID${faces.length ? ' (an area: its element)' : ''}">${ICONS.copy}<span>Copy IDs</span></button></div>` +
+    (faces.length ? areaTypeRow(faces) : '') +
     `<ul class="msel-list">${list.map((e) => {
       const name = esc(elementName(e));
-      return `<li data-id="${esc(e.d.id)}" data-i="${e.i}"${e === selection.current ? ' aria-current="true"' : ''}>` +
+      return `<li data-id="${esc(e.d.id)}" data-k="${esc(e.key)}"${e === selection.current ? ' aria-current="true"' : ''}>` +
         `<button type="button" class="msel-pick" title="Show its properties"><span class="cat">${esc(e.d.category)}</span><span class="nm">${name}</span><code>${esc(e.d.id)}</code></button>` +
         `<button type="button" class="icon msel-drop" title="Take it out of the selection" aria-label="Take ${name} out of the selection">×</button></li>`;
     }).join('')}</ul></section>`;
@@ -1510,9 +1516,61 @@ function selectionList() {
 const VOLUME_SOURCES = { computed: ' (computed)', shared: ' (shared)', 'shared by area': ' (shared by area)' };
 const volumeText = (d) => (d.volume_m3 ? `${U.volume(d.volume_m3)}${VOLUME_SOURCES[d.volumeSource] ?? ''}` : null);
 
+/** An Area's type to pick, for the Areas given (several: one for them all), and Remove. */
+function areaTypeRow(list) {
+  const ids = new Set(list.map((a) => a.type));
+  return `<div class="ctl-row a-props"><label>Type <select id="a-type" class="field" aria-label="${list.length > 1 ? 'Type of the areas selected' : 'Type of this area'}">` +
+    (ids.size > 1 ? '<option value="" selected>(several)</option>' : '') +
+    areas.types.map((t) => `<option value="${t.id}"${ids.size === 1 && ids.has(t.id) ? ' selected' : ''}>${esc(t.name)}</option>`).join('') + '</select></label>' +
+    `<button type="button" class="ghost" data-area-act="remove" title="Take ${list.length > 1 ? 'them' : 'it'} off (Delete)">Remove${list.length > 1 ? ` ${list.length} areas` : ''}</button></div>`;
+}
+
+/** An Area in the details panel: its numbers, its type, its own parameters, and the element it is on. */
+function showAreaPanel(item) {
+  const d = item.d, f = item.face, host = item.on.d;
+  const rows = [
+    ['Net area', 'Net area', U.area(f.area), d.params['Net area']], ['Openings', 'Openings', U.area(f.openings), d.params.Openings],
+    ['Gross area', 'Gross area', U.area(f.area + f.openings), d.params['Gross area']],
+    ['Perimeter', 'Perimeter', U.len(d.paramNumbers.Perimeter), d.params.Perimeter], ['Facing', 'Facing', f.facing],
+    ['Level', 'Level', d.level], ['Zone', 'Zone', d.zone], ['Material', 'Material', d.materials[0]], ['File', 'File', models.length > 1 ? d.file : null],
+  ].filter(([, , v]) => v != null && v !== '');
+  const hostRows = [['Category', 'Host category', d.params['Host category']], ['Type', 'Host type', d.params['Host type']], ['ID', 'Host ID', d.params['Host ID']]].filter(([, , v]) => v);
+  ownBeforePanel();
+  panelZone = null;
+  panel.innerHTML = `
+    <header class="p-head">
+      <div class="p-grip" aria-hidden="true"></div>
+      <span class="chip">Area</span>
+      ${PROPS_FOLD}<button class="icon p-close" id="close" type="button" title="Close (Esc)" aria-label="Close">×</button>
+    </header>
+    <div class="p-body">
+    ${selection.size > 1 ? selectionList() : ''}
+    <h2>${esc(elementName(item))}</h2>
+    <div class="idrow">
+      <span>Area</span><code>${esc(d.id)}</code>
+      <button id="zoom" class="ghost" type="button">${ICONS.zoom}<span>Zoom to</span></button>
+    </div>
+    ${SHEET_ACTIONS}
+    ${selection.size > 1 ? '' : areaTypeRow([item])}
+    ${ownGroup()}
+    <table class="key">${rows.map((r) => propRow(...r)).join('')}</table>
+    <h3>On the ${item.on.part ? 'part' : 'element'}</h3>
+    <table class="key">${hostRows.map((r) => propRow(...r)).join('')}</table>
+    <div class="ctl-row"><button type="button" class="ghost" data-area-act="host"${look.of(item.on) === 'shown' ? '' : ' disabled'}>Select ${esc(host.type || host.name || host.category || 'it')}</button></div>
+    </div>`;
+  panel.hidden = false;
+  ownShownKeys = selection.all.map((e) => e.key);
+  sheetOpened();
+  $('#close').onclick = () => select(null);
+  $('#zoom').onclick = () => fit(item.obj);
+  const copyIds = $('#copy-ids');
+  if (copyIds) copyIds.onclick = () => copyRevitIds(copyIds, copyIds.querySelector('span'), selection.all, 'Copy IDs');
+}
+
 function showPanel(obj) {
   const d = obj.userData;
   const item = byObject.get(obj);
+  if (item?.area) { showAreaPanel(item); return; }
   const ifc = /^ifc$/i.test(item?.model.source ?? '');
   // a Part's Zone (none: the rest of a cut Element), or the Zone an Element lies wholly in
   const zoneRow = item?.part ? ['Zone', 'Zone', d.zone || '(none: the rest of the element)']
@@ -1645,12 +1703,12 @@ panel.addEventListener('click', async (ev) => {
   const row = ev.target.closest('.msel-list li');
   if (row) {
     const b = ev.target.closest('button');
-    const e = elements[Number(row.dataset.i)];
-    if (!b || !(b.classList.contains('msel-drop') ? selection.drop(e) : selection.focus(e))) return;
+    const e = byKey.get(row.dataset.k);
+    if (!b || !e || !(b.classList.contains('msel-drop') ? selection.drop(e) : selection.focus(e))) return;
     const keys = b === document.activeElement;
     selectionChanged();
     // the keyboard stays in the list: on this row, or on the first when it went
-    if (keys) (panel.querySelector(`.msel-list li[data-i="${e.i}"] .msel-pick`) ?? panel.querySelector('.msel-pick') ?? $('#close'))?.focus();
+    if (keys) (panel.querySelector(`.msel-list li[data-k="${CSS.escape(e.key)}"] .msel-pick`) ?? panel.querySelector('.msel-pick') ?? $('#close'))?.focus();
     return;
   }
   const item = ev.target.closest('[data-f]');
@@ -1726,7 +1784,7 @@ panel.addEventListener('click', (ev) => {
  * how it went for a moment, then text again.
  */
 async function copyRevitIds(btn, label, list, text) {
-  list = [...new Set(list.map((e) => (e.part ? e.of : e)))];   // a Part: its Element's ID, once
+  list = [...new Set(list.map((e) => e.of ?? e))];   // a Part, an Area: its Element's ID, once
   const ids = list.filter((e) => !e.d.link && !/^ifc$/i.test(e.model.source)).map((e) => e.d.id);
   const skipped = list.length - ids.length;
   const ok = ids.length > 0 && await copyText(ids.join(','));
@@ -1760,13 +1818,15 @@ function place(e) {
   for (const m of e.meshes) batches.move(m);
   if (e.lines) for (const m of e.lines) lineBatches.move(m);
   if (e.parts) for (const p of e.parts) for (const m of p.meshes) batches.move(m);   // they hang under its node
+  if (e.areas) for (const a of e.areas) { areaItems.place(a); for (const m of a.meshes) batches.move(m); }
   moved = true;
 }
 
 /** Moves every element towards its explode target (animated unless reduced motion). */
 function updateExplode(animate = true) {
   // an Element shown as its Parts moves too: they hang under its node
-  const shown = (e) => look.of(e) !== 'hidden' || !!e.parts?.some((p) => look.of(p) !== 'hidden');
+  const seen = (x) => look.of(x) !== 'hidden';
+  const shown = (e) => seen(e) || !!e.parts?.some(seen) || !!e.areas?.some(seen);
   const items = elements.map((e) => ({ center: [e.center0.x, e.center0.y, e.center0.z], category: e.d.category, shown: shown(e) }));
   const targets = explodeOffsets(items, explode.mode, explode.f, modelRadius);
   elements.forEach((e, i) => { e.from.copy(e.offset); e.to.fromArray(targets[i]); });
@@ -1920,6 +1980,7 @@ function undoLast() {
     const h = undoHistory.pop();
     if (h === LOOK_STEP) { if (look.undo()) { applyVisibility(); return; } continue; }
     if (zoneSteps.has(h)) { undoZone(h); return; }
+    if (areaSteps.has(h)) { undoArea(h); return; }
     undoOwn(h);
     return;
   }
@@ -2309,17 +2370,21 @@ $('#oi-input').addEventListener('change', (ev) => {
 });
 
 // ---------- own parameters to another model: an Excel file (ownfile.js) ----------
-/** The Elements and Parts in the scene, for the Values sheet. */
-const sceneNow = () => [...elements, ...parts.byKey.values()].map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }));
-/** What a table of values can name: Elements (by key and IDs), Parts and Zones by key only (their IDs are their Element's). */
+/** The Elements, Parts and Areas in the scene, for the Values sheet. */
+const sceneNow = () => [...elements, ...parts.byKey.values(), ...areaItems.all].map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }));
+/** What a table of values can name: Elements (by key and IDs), Parts, Areas and Zones by key only (a Part's IDs are its Element's). */
 const sceneIndexNow = () => sceneIndex([...elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId })),
-  ...[...parts.byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))].map((key) => ({ key }))]);
+  ...[...parts.byKey.keys(), ...areaItems.byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))].map((key) => ({ key }))]);
 /** The Zones for the Zones sheet, and a Zone's key by its name (any case) when a file names it. */
 const zonesNow = () => zones.list.map((z) => ({ key: zoneKey(z.id), name: z.name }));
 const zoneKeyOf = (name) => { const z = zones.list.find((x) => foldName(x.name) === foldName(name)); return z ? zoneKey(z.id) : null; };
-/** How many Elements, Parts and Zones in the scene have an own value. */
+/** How many Elements, Parts, Areas and Zones in the scene have an own value. */
 const valuedNow = () => ownParams.count(null, [...sceneNow().map((e) => e.key), ...zones.list.map((z) => zoneKey(z.id))]);
-const valuedWord = (n) => (zones.list.length ? plural(n, 'element, part or zone', 'elements, parts and zones') : plural(n, 'element'));
+const valuedWord = (n) => {
+  const more = [...(zones.list.length ? ['part', 'zone'] : []), ...(areaItems.size ? ['area'] : [])], last = more.pop();
+  if (!last) return plural(n, 'element');
+  return plural(n, `${['element', ...more].join(', ')} or ${last}`, `${['elements', ...more.map((w) => `${w}s`)].join(', ')} and ${last}s`);
+};
 
 function exportValuesBox() {
   const n = valuedNow();
@@ -2514,7 +2579,7 @@ $('#oi-close').addEventListener('click', () => { importCard.hidden = true; impor
  */
 function ownChanged(keys = null, defsChanged = false) {
   ownDirty = true;
-  for (const e of keys ? keys.map((k) => byKey.get(k)).filter(Boolean) : elements) e.text = searchText(e.d);
+  for (const e of keys ? keys.map((k) => byKey.get(k)).filter(Boolean) : [...elements, ...areaItems.all]) e.text = searchText(e.d);
   if (layered.size || parts.byKey.size) layerOwn();   // a Zone's or an Element's value reaches its Parts
   if (defsChanged) { refreshFilterData(); if (!setForm.hidden) renderSetForm(); }
   if (filterActive(filter)) applyFilter();
@@ -2578,9 +2643,9 @@ function renderVisibility() {
   const handMade = v.hidden + v.off > 0 || v.isolated != null;
   const active = filterActive(filter);
   $('#vis').hidden = !handMade && !active && !colour.scheme && !cuts.count;
-  const matching = active ? elements.filter((e) => e.match).length : 0;
+  const filtered = active ? [...elements, ...areaItems.all] : [];
   $('#vis-text').textContent = [
-    active && `Filter: ${matching} of ${elements.length}`,
+    active && `Filter: ${filtered.filter((e) => e.match).length} of ${filtered.length}`,
     colour.scheme && `Colour: ${resolveName(colour.field.trim())}`,
     v.isolated != null && `Isolated: ${n(v.isolated)}`,
     h && `Hidden: ${n(h)}`,
@@ -2598,16 +2663,16 @@ function renderVisibility() {
 const SCOPES = [
   { id: 'element', label: 'This element', like: (x, e) => x === e },
   { id: 'type', label: 'Same type', like: (x, e) => x.d.category === e.d.category && x.d.family === e.d.family && x.d.type === e.d.type },
-  { id: 'family', label: 'Same family', like: (x, e) => x.d.category === e.d.category && x.d.family === e.d.family },
+  { id: 'family', label: 'Same family', like: (x, e) => x.d.category === e.d.category && x.d.family === e.d.family, when: (e) => !e.area },
   { id: 'category', label: 'Same category', like: (x, e) => x.d.category === e.d.category },
   { id: 'level', label: 'Same level', like: (x, e) => !!e.d.level && x.d.level === e.d.level, when: (e) => !!e.d.level },
   { id: 'file', label: 'Same file', like: (x, e) => x.model === e.model, when: () => models.length > 1 },
 ];
-/** The elements like any of list: the elements themselves, or what shares a type, family, category, level or file with one of them. */
+/** The elements (and Areas) like any of list: the elements themselves, or what shares a type, family, category, level or file with one of them. */
 function alike(list, scope) {
   if (scope === 'element') return [...list];
   const { like } = SCOPES.find((s) => s.id === scope);
-  return elements.filter((x) => list.some((e) => like(x, e)));
+  return [...elements, ...areaItems.all].filter((x) => list.some((e) => like(x, e)));
 }
 const CUT_OPTIONS = [
   { id: 'plane', label: 'Add cut', title: 'A section plane on the clicked face; drag the arrow to move it' },
@@ -2725,7 +2790,7 @@ function openContextMenu(x, y) {
   const scoped = (action) => SCOPES.filter((s) => !s.when || list.some(s.when)).map((s) =>
     `<button type="button" role="menuitem" data-act="${action}" data-scope="${s.id}"><span>${esc(s.id === 'element' && list.length > 1 ? 'These elements' : s.label)}</span>` +
     `<span class="n">${alike(list, s.id).length}</span></button>`).join('');
-  const hidden = elements.some((e) => look.handHidden(e));
+  const hidden = elements.some((e) => look.handHidden(e)) || areaItems.all.some((a) => look.handHidden(a));
   pickMenu.innerHTML = (list.length
     ? '<button type="button" role="menuitem" data-act="zoom" data-scope="zoom"><span>Zoom to</span></button>' +
       `<p class="pk-h">Hide</p>${scoped('hide')}<p class="pk-h">Isolate</p>${scoped('isolate')}<p class="pk-h">Cut</p>` +
@@ -2809,8 +2874,8 @@ function renderList() {
   const shownItems = listOrder.filter((e) => e.match && inScene(e));
   // a Part by its key, named by its Zone: "Type · Zone 1"
   const items = shownItems.slice(0, LIST_LIMIT).map((e) =>
-    `<li><button type="button" ${e.part ? `data-k="${esc(e.key)}"` : `data-i="${e.i}"`}${selection.has(e) ? ' aria-current="true"' : ''}${look.handHidden(e) ? ' class="off"' : ''}>` +
-    `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(e.d.type || e.d.family || '')}${e.part ? ` · ${esc(e.d.zone || NO_ZONE)}` : ''}</span>` +
+    `<li><button type="button" ${e.part || e.area ? `data-k="${esc(e.key)}"` : `data-i="${e.i}"`}${selection.has(e) ? ' aria-current="true"' : ''}${look.handHidden(e) ? ' class="off"' : ''}>` +
+    `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(e.d.type || e.d.family || '')}${e.part ? ` · ${esc(e.d.zone || NO_ZONE)}` : e.area ? ` · ${esc(U.area(e.face.area))}` : ''}</span>` +
     `<code>${esc(e.d.id)}</code></button></li>`);
   if (shownItems.length > LIST_LIMIT) {
     items.push(`<li class="more">…and ${shownItems.length - LIST_LIMIT} more. Narrow the filter to list them.</li>`);
@@ -2819,8 +2884,8 @@ function renderList() {
   list.innerHTML = items.join('');
 }
 
-/** The element or Part a button of the results list stands for. */
-const listItem = (b) => (b.dataset.k ? parts.byKey.get(b.dataset.k) : elements[Number(b.dataset.i)]);
+/** The element, Part or Area a button of the results list stands for. */
+const listItem = (b) => (b.dataset.k ? byKey.get(b.dataset.k) : elements[Number(b.dataset.i)]);
 function markListSelection() {
   for (const b of document.querySelectorAll('#f-list button[data-i], #f-list button[data-k]')) {
     if (selection.has(listItem(b))) b.setAttribute('aria-current', 'true');
@@ -2899,7 +2964,7 @@ function refreshFilterData() {
   if (models.length < 2) names.delete('File');
   if (!zones.list.length) names.delete('Zone');
   if (!elements.some((e) => e.d.volumeSource)) names.delete('Volume source');
-  for (const e of elements) {
+  for (const e of [...elements, ...areaItems.all]) {
     for (const k of Object.keys(e.d.params ?? {})) names.add(k);
     for (const k of Object.keys(e.d.typeParams ?? {})) names.add(k);
   }
@@ -2981,6 +3046,7 @@ function setupFilter() {
 const PANEL_HOOKS = {
   files: (open) => { if (open) markTreeSelection(); },
   measure: (open) => (open ? clickModes.start(measureMode) : clickModes.end(measureMode)),
+  areas: (open) => (open ? clickModes.start(areaMode) : clickModes.end(areaMode)),
   qto: (open) => qtoOpened(open),
 };
 function setPanel(button, section, open) {
@@ -3883,6 +3949,9 @@ function loadQto() {
   } catch { return false; }
 }
 
+/** What Quantities count, of what is there: the elements, the Areas, or both (spec.of; the choice shows only with Areas). */
+const qtoOf = () => (areaItems.size ? qto.spec.of ?? 'both' : 'both');
+const qtoCounted = () => { const of = qtoOf(); return of === 'both' ? countedItems() : countedItems().filter((e) => !!e.area === (of === 'areas')); };
 const inQto = (e) => qto.scope === 'all' || look.of(e) === 'shown';
 const rowKey = (r) => `${r.kind}|${JSON.stringify(r.keys)}`;
 function renderQtoSoon() { if (!qtoEl.hidden) renderQto(); }
@@ -3894,12 +3963,12 @@ function qtoCell(v, h) {
 
 function renderQto() {
   if (qtoEl.hidden) return;
-  const counted = countedItems();
+  const counted = qtoCounted(), word = piecesWord(qtoOf());
   qto.items = counted.filter(inQto);
   const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName, convert: U.columnIn });
   qto.table = t;
   const n = qto.items.length;
-  $('#q-count').textContent = n === counted.length ? `${n} ${piecesWord()}` : `${n} of ${counted.length} ${piecesWord()}`;
+  $('#q-count').textContent = n === counted.length ? `${n} ${word}` : `${n} of ${counted.length} ${word}`;
   renderQtoChips(t);
   const { by, dir } = qto.spec.sort ?? {};
   const countAt = qto.spec.columns.findIndex((c) => c.count);
@@ -3953,6 +4022,8 @@ function renderQtoChips(t) {
   $('#q-count-add').hidden = qto.spec.columns.some((c) => c.count);
   $('#q-itemize').checked = !!qto.spec.itemize;
   for (const b of document.querySelectorAll('#q-scope button')) b.setAttribute('aria-pressed', String(b.dataset.scope === qto.scope));
+  $('#q-of').hidden = !areaItems.size;
+  for (const b of document.querySelectorAll('#q-of button')) b.setAttribute('aria-pressed', String(b.dataset.of === qtoOf()));
 }
 
 /** A row clicked: one element is selected; a group is highlighted and zoomed to. Again: off. */
@@ -3969,7 +4040,7 @@ function showQtoRow(r) {
   if (qto.markedKey === key) { clearMarks(); return; }
   select(null);
   clearMarks();
-  for (const e of list) marked.add(e.i);
+  for (const e of list) marked.add(e);
   qto.markedKey = key;
   highlight();
   markQtoRows();
@@ -3997,7 +4068,7 @@ function markQtoRows() {
 function addToQto(field) {
   const name = resolveName(field);
   const def = ownParams.def(name);
-  const numeric = def ? def.kind === 'number' : describeColumn(elements.map((e) => e.d), name).numeric;
+  const numeric = def ? def.kind === 'number' : describeColumn([...elements, ...areaItems.all].map((e) => e.d), name).numeric;
   const same = (n) => resolveName(n).toLocaleLowerCase() === name.toLocaleLowerCase();
   let changed = false;
   if (numeric) {
@@ -4021,7 +4092,7 @@ function setQtoHeight(h) {
 
 /** Lines above the table in the Excel file: what was counted, from which model. */
 function qtoMeta() {
-  const n = qto.items.length, of = countedItems().length, what = piecesWord();
+  const n = qto.items.length, of = qtoCounted().length, what = piecesWord(qtoOf());
   const which = qto.scope === 'all' ? `All ${n} ${what} in the file`
     : n === of ? `All ${n} ${what}` : `${n} of ${of}: the ${what} shown in the viewer (filter, hide and isolate applied)`;
   const meta = [
@@ -4431,6 +4502,7 @@ function renderViews() {
   else if (views.dirty) note.textContent = 'These views are not in the file yet: Save file writes a copy of this page with them.';
   else if (ownDirty) note.textContent = 'The own parameters\' values are not in the file yet: Save file writes a copy of this page with them.';
   else if (zonesDirty) note.textContent = 'The zones are not in the file yet: Save file writes a copy of this page with them.';
+  else if (areasDirty) note.textContent = 'The areas are not in the file yet: Save file writes a copy of this page with them.';
   else if (views.savedAt) note.textContent = `Saved at ${views.savedAt}. The file opens as you left it, with these views.`;
   else note.textContent = 'Save file writes a copy of this page that opens as you leave it now: the same view, filter, colours, cuts and measurements, with the views listed here.';
   $('#v-file').disabled = views.saving;
@@ -4479,8 +4551,8 @@ async function saveWithViews() {
     for (const r of models) list.push({ key: r.key, base64: await base64Of(await r.packed) });
     const meta = modelsMeta();
     // own parameters: the values of the elements in the scene
-    const params = ownParams.save(new Set([...byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))]));
-    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save() : null }), { type: 'text/html' });
+    const params = ownParams.save(new Set([...byKey.keys(), ...zones.list.map((z) => zoneKey(z.id)), ...areas.list.map(areaKey)]));
+    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save() : null, areas: areas.save(present) }), { type: 'text/html' });
     if (handle) {
       const w = await handle.createWritable();
       await w.write(blob);
@@ -4491,6 +4563,7 @@ async function saveWithViews() {
     views.dirty = false;
     ownDirty = false;
     zonesDirty = false;
+    areasDirty = false;
     views.savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   } catch (err) {
     console.error(err);
@@ -4536,7 +4609,7 @@ function setupViews() {
   $('#v-close').addEventListener('click', () => togglePanel($('#tb-views'), $('#views'), false));
   // the views live in the page until the file is saved
   window.addEventListener('beforeunload', (ev) => {
-    if (!views.dirty && !ownDirty && !zonesDirty) return;
+    if (!views.dirty && !ownDirty && !zonesDirty && !areasDirty) return;
     ev.preventDefault();
     ev.returnValue = '';
   });
@@ -4555,6 +4628,11 @@ function setupViews() {
 // Zones changed) and drawn. Save file keeps the Zones, and the page cuts again when it opens.
 const zones = new Zones(savedZones);
 const parts = new Parts();
+const areas = new Areas(savedAreas);     // Areas (areas.js), and those in the scene: below setupZones
+const areaItems = new AreaItems();
+const areaSteps = new WeakSet();
+let areasDirty = false;                  // Areas changed since the page was opened or saved
+let cutting = false;                     // the Elements are being cut into Parts now (recut)
 let zonesDirty = false;              // Zones changed since the page was opened or saved
 let recutting = Promise.resolve();   // the cutting under way
 let zoneForm = null;                 // the form under the + buttons: { kind: 'heights' | 'split' | 'sketch', ... }
@@ -4586,14 +4664,23 @@ function syncParts() {
  * Whether an element or Part is in the scene (Parts visibility): Show Parts, the Elements not
  * cut and the Parts; Show Original, the Elements; Show Both, all of them.
  */
-const inScene = (e) => (e.part ? zones.show !== 'original' : !(e.parts && zones.show === 'parts'));
-/** Every Element and Part. */
-const allItems = () => (parts.byKey.size ? [...elements, ...parts.byKey.values()] : elements);
+const inScene = (e) => (e.area ? !e.absent : e.part ? zones.show !== 'original' : !(e.parts && zones.show === 'parts'));
+/** Every Element, Part and Area. */
+const allItems = () => (parts.byKey.size || areaItems.size ? [...elements, ...parts.byKey.values(), ...areaItems.all] : elements);
 /** What is in the scene: what the Filter counts and lists. */
-const sceneItems = () => (parts.byKey.size ? allItems().filter(inScene) : elements);
-/** What Quantities and Colour by count: each piece once (Show Both: the Parts, not the Elements they cut). */
-const countedItems = () => (parts.byKey.size && zones.show !== 'original' ? [...elements.filter((e) => !e.parts), ...parts.byKey.values()] : elements);
-const piecesWord = () => (parts.byKey.size && zones.show !== 'original' ? 'elements and parts' : 'elements');
+const sceneItems = () => (parts.byKey.size || areaItems.size ? allItems().filter(inScene) : elements);
+/** What Quantities and Colour by count: each piece once (Show Both: the Parts, not the Elements they cut), and the Areas. */
+const countedItems = () => {
+  const list = parts.byKey.size && zones.show !== 'original' ? [...elements.filter((e) => !e.parts), ...parts.byKey.values()] : elements;
+  return areaItems.size ? [...list, ...areaItems.all] : list;
+};
+/** What those are called; of: 'elements' or 'areas' when only they are meant. */
+const piecesWord = (of = 'both') => {
+  if (of === 'areas') return 'areas';
+  const words = parts.byKey.size && zones.show !== 'original' ? ['elements', 'parts'] : ['elements'];
+  if (areaItems.size && of === 'both') words.push('areas');
+  return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0];
+};
 
 // ---------- own values on Parts and Zones (CONTEXT.md, Own parameter) ----------
 // A Zone's values are kept by zoneKey(id). What a Part shows: its own, else its Zone's, else its
@@ -4661,6 +4748,7 @@ function closeZonePanel() {
  */
 function recut({ status = null } = {}) {
   recutting = recutting.then(async () => {
+    cutting = true;
     const busy = $('#z-busy');
     const say = status ?? ((t) => { busy.hidden = false; busy.textContent = t; });
     const r = await parts.update(zones.list, elements, {
@@ -4676,7 +4764,9 @@ function recut({ status = null } = {}) {
     for (const p of r.made) { byObject.set(p.obj, p); byKey.set(p.key, p); }
     if (r.meshesOut.length) batches.remove(r.meshesOut);
     if (r.meshesIn.length) batches.build(r.meshesIn);
-    look.setParts(parts.all);
+    cutting = false;
+    placeAreas();   // on the Parts as they are cut now
+    look.setParts([...parts.all, ...areaItems.all]);
     // Filter, Colour by and Quantities read the Parts and the Zones' names (partscene.js)
     layerOwn();
     for (const e of elements) if (!layered.has(e)) e.text = searchText(e.d);
@@ -4686,11 +4776,13 @@ function recut({ status = null } = {}) {
     renderQtoSoon();
     busy.hidden = true;
     renderZones();
+    renderAreas();
     applyVisibility();
     if (selection.current) showPanel(selection.current.obj);   // a renamed Zone, a Part's new share
     invalidate(2);
   }).catch((err) => {
     console.error(err);
+    cutting = false;
     $('#z-busy').hidden = true;
     zoneNote(`Could not cut the elements: ${err?.message ?? err}`, null, true);
   });
@@ -4745,8 +4837,8 @@ const sceneY = (h) => { const a = heightShown(0), b = heightShown(1); return (h 
 /** A height as shown, in the length unit, for a field and the list: "12.500" (no digit grouping). */
 const heightText = (y) => U.inUnit('length', heightShown(y)).toFixed(U.units.length.decimals);
 
-/** The Element keys of the Selection (a Part: its Element's). */
-const selectedKeys = () => [...new Set(selection.all.map((x) => (x.part ? x.of.key : x.key)))];
+/** The Element keys of the Selection (a Part, an Area: its Element's). */
+const selectedKeys = () => [...new Set(selection.all.map((x) => (x.of ?? x).key))];
 
 /** Shown (not Hidden, not a Ghost): the Element, or one of its Parts. */
 const elementShown = (e) => look.of(e) === 'shown' || !!e.parts?.some((p) => look.of(p) === 'shown');
@@ -4826,7 +4918,7 @@ function renderTotalsPick(names) {
 function quantitiesByZone() {
   const { names } = totalsNow();
   const cols = names.filter((n) => totalsPicked.includes(n)).map((n) => ({ name: n === VOLUME_TOTAL ? 'Volume (m³)' : n, agg: 'sum' }));
-  qto.spec = { groupBy: ['Zone'], columns: [countColumn(), ...cols], itemize: false, sort: null };
+  qto.spec = { groupBy: ['Zone'], columns: [countColumn(), ...cols], itemize: false, sort: null, of: 'elements' };
   saveQto();
   if (qtoEl.hidden) togglePanel($('#tb-qto'), qtoEl, true);
   renderQto();
@@ -7396,6 +7488,303 @@ function setupFiles() {
   renderFiles();
 }
 
+// ---------- Areas (areas.js, faces.js, areascene.js; CONTEXT.md: Area, Area type) ----------
+// Faces of elements marked with a click, for formwork, paint and the like. Each is an item of its
+// own: selected, hidden, coloured, filtered, counted in Quantities, with its own parameters. The
+// card on the rail holds the types; while it marks (areaMode), a click takes a whole face.
+const areaNote = (text, button = null, error = false) => noteIn($('#a-note'), text, button, error);
+const AREA_NOTES = {
+  on: 'Click a face: the whole face becomes an area of the type picked below. Click it again to take it off. Esc stops.',
+  off: 'Click an area to see it. Click faces marks more.',
+};
+
+/** The Areas made again from the list, in the batches and the indexes; what is drawn and counted follows after. */
+function placeAreas() {
+  for (const a of areaItems.all) { byObject.delete(a.obj); byKey.delete(a.key); }
+  const drawn = areaItems.all.flatMap((a) => a.meshes);
+  const here = new Set(models.map((r) => r.key));
+  const r = areaItems.update(areas, {
+    element: (k) => { const e = byKey.get(k); return e && !e.of ? e : undefined; },
+    toScene: (m, p, n) => frames.fromOwn(m, p, n),
+    zoneName: (id) => zones.get(id)?.name ?? '',
+    fileHere: (k) => here.has(fileOfKey(k)),
+  });
+  const active = filterActive(filter);
+  for (const a of areaItems.all) {
+    byObject.set(a.obj, a);
+    byKey.set(a.key, a);
+    a.d.own = ownParams.row(a.key);
+    a.text = searchText(a.d);
+    a.match = !active || matches(a, filter, resolveName);
+  }
+  // all of them in one batch again, not one more for each click
+  if (r.made.length || r.gone.length) {
+    if (drawn.length) batches.remove(drawn);
+    const now = areaItems.all.flatMap((a) => a.meshes);
+    if (now.length) batches.build(now);
+  }
+  if (r.gone.length) {
+    const gone = new Set(r.gone);
+    look.forget(r.gone);
+    for (const a of r.gone) marked.delete(a);
+    if (selection.keep((x) => !gone.has(x))) selectionChanged();
+  }
+  return r;
+}
+
+/**
+ * After the list changed, or what it lies on: the Areas drawn at once; what reads them (Filter,
+ * Colour by, Quantities, the lists) a moment later, so clicking face after face stays quick on a
+ * big model. now: at once too; data: false: the caller does it. While the Parts are being cut,
+ * the end of that does all of it (recut).
+ */
+function updateAreas({ now = false, data = true } = {}) {
+  if (cutting || (!areas.list.length && !areaItems.size)) { renderAreas(); return; }
+  placeAreas();
+  look.setParts([...parts.all, ...areaItems.all]);
+  look.refreshThese(areaItems.all);
+  renderAreas();
+  if (selection.current?.area) showPanel(selection.current.obj);   // its type, its numbers
+  if (now) areaDataNow(); else if (data) areaDataSoon();
+  invalidate(2);
+}
+function areaDataNow() {
+  refreshFilterData();
+  resolveOwnClashes();   // an own parameter called as one of the Areas' numbers
+  countMatches();
+  if (colourField()) { colourElements(); renderLegend(); }
+  applyVisibility();
+}
+const areaDataSoon = debounce(areaDataNow, 250);
+
+/** After a change: into the Undo history, a note with Undo. */
+function areaDone(r, more = '') {
+  if (r.error) { areaNote(`${r.error}.`, null, true); return false; }
+  const step = r.step;
+  if (!step) return false;
+  areaSteps.add(step);
+  undoHistory.push(step);
+  areasDirty = true;
+  renderViews();
+  updateAreas();
+  areaNote(`${step.text}${typeof more === 'function' ? more() : more}.`, { label: 'Undo', run: () => {
+    const at = undoHistory.indexOf(step);
+    if (at >= 0) undoHistory.splice(at, 1);
+    undoArea(step);
+  } });
+  return true;
+}
+function undoArea(step) {
+  areas.undo(step);
+  areasDirty = true;
+  renderViews();
+  updateAreas();
+  areaNote(`Undone: ${step.text}.`);
+}
+
+const selectedAreas = () => selection.all.filter((e) => e.area);
+const removeAreas = (list) => areaDone(areas.remove(list.map((a) => a.id)));
+
+/** The whole face under the pointer (AreaItems.faceAt, with where it was clicked), or null. passing: 'heavy' on an element too big to work out for a pointer passing over. */
+function areaFaceAt(ev, passing = false) {
+  rayFrom(ev);
+  const hit = firstHit();
+  if (!hit?.face) return null;
+  if (passing && areaItems.isHeavy(hit.e)) return 'heavy';
+  const at = frames.raysAsBuilt ? hit.point : frames.built(hit.e, hit.point);
+  const found = areaItems.faceAt(hit.e, at, hit.normal);
+  return found && { found, at, normal: hit.normal };
+}
+
+/** A click while marking: the face an Area of the type picked, or, one already, no longer. */
+let areaClicked = null;
+function areaClick(ev) {
+  // the second click of a double click would take off what the first one marked
+  const again = areaClicked && performance.now() - areaClicked.t < 400 && Math.hypot(ev.clientX - areaClicked.x, ev.clientY - areaClicked.y) < 6;
+  areaClicked = { t: performance.now(), x: ev.clientX, y: ev.clientY };
+  if (again) return;
+  const f = areaFaceAt(ev);
+  if (!f) { areaNote('No face there: click a face of an element.', null, true); return; }
+  const { x, face } = f.found;
+  const there = areaItems.on(f.found, areas.active);
+  if (there) areaDone(areas.remove([there.id]));
+  else {
+    areas.show(areas.active, true);
+    const host = x.of ?? x;
+    const r = areas.add({
+      on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, f.at, f.normal),
+      c: frames.toOwn(x.model, host.box0.getCenter(new THREE.Vector3()), f.normal).p,
+    });
+    areaDone(r, `: ${U.area(face.area)}${face.openings > 0 ? `, openings of ${U.area(face.openings)} left out` : ''}`);
+  }
+  if (ev.pointerType === 'mouse') showAreaFace(f.found, ev);
+}
+
+/** The face the pointer is over while marking: tinted and outlined in the type's colour (red: a click takes it off), its area by the pointer. null: none. */
+let areaOver = null;   // { found, mark: its Area of the type picked, or null, type, group }
+let areaTip = null;
+function showAreaFace(found, ev = null, heavy = false) {
+  const mark = found && areaItems.on(found, areas.active);
+  if (areaOver && (areaOver.found !== found || areaOver.mark !== mark || areaOver.type !== areas.type(areas.active))) {
+    overlay.remove(areaOver.group);
+    areaOver.group.traverse((m) => { m.geometry?.dispose(); m.material?.dispose(); });
+    areaOver = null;
+    invalidate();
+  }
+  if (!areaTip) {
+    areaTip = document.createElement('div');
+    areaTip.className = 'mlabel live';
+    areaTip.id = 'area-tip';
+    $('#marks').appendChild(areaTip);
+  }
+  areaTip.hidden = !found && !heavy;
+  if (areaTip.hidden) return;
+  if (ev) areaTip.style.transform = `translate(${Math.round(marksX(ev) + 16)}px, ${Math.round(marksY(ev) + 18)}px)`;
+  if (heavy) {
+    areaTip.style.removeProperty('--mc');
+    areaTip.textContent = 'A big element: click to mark the face';
+    return;
+  }
+  const type = areas.type(areas.active), color = mark ? '#e34948' : type.colour;
+  if (!areaOver) {
+    const group = new THREE.Group();
+    group.name = 'face to mark';
+    const { positions } = AreaItems.sheet(found, 0.003);
+    const fill = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(positions, 3)),
+      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -12 }));
+    const edge = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(found.face.border.flat(2), 3)),
+      new THREE.LineBasicMaterial({ color, depthTest: false, transparent: true }));
+    edge.renderOrder = 11;
+    group.add(fill, edge);
+    group.position.copy(found.c).add(found.x.offset);
+    overlay.add(group);
+    areaOver = { found, mark, type, group };
+    invalidate();
+  }
+  areaTip.style.setProperty('--mc', color);
+  areaTip.textContent = `${U.area(found.face.area)}${found.face.openings > 0 ? ` · openings ${U.area(found.face.openings)}` : ''}\n` +
+    (mark ? `${type.name}: click to take it off` : type.name);
+}
+/** The pointer passing over while marking. */
+function areaHover(ev, onHandle) {
+  const f = onHandle ? null : areaFaceAt(ev, true);
+  if (f === 'heavy') showAreaFace(null, ev, true); else showAreaFace(f?.found ?? null, ev);
+}
+
+/** The Areas Click mode: its card is open and Click faces is on. */
+const areaMode = {
+  name: 'areas',
+  start() {
+    select(null);
+    viewport.classList.add('measuring');
+    areaNote(AREA_NOTES.on);
+    renderAreas();
+  },
+  end() {
+    viewport.classList.remove('measuring');
+    showAreaFace(null);
+    areaNote(AREA_NOTES.off);
+    renderAreas();
+  },
+  click: (ev) => areaClick(ev),
+  dblclick() {},   // two faces clicked fast: no zoom
+  hover: areaHover,
+  leave: () => showAreaFace(null),
+  escape: () => clickModes.end(areaMode),
+};
+
+function renderAreas() {
+  const on = clickModes.is(areaMode);
+  const badge = $('#tb-areas-n');
+  badge.hidden = !areas.list.length;
+  badge.textContent = String(areas.list.length);
+  const b = $('#a-mark');
+  b.setAttribute('aria-pressed', String(on));
+  b.lastChild.textContent = on ? 'Clicking faces' : 'Click faces';
+  const sums = new Map(areas.types.map((t) => [t.id, { n: 0, net: 0 }]));
+  for (const a of areaItems.all) { const x = sums.get(a.type); if (x) { x.n++; x.net += a.face.area; } }
+  const list = $('#a-types'), busy = document.activeElement?.closest?.('#a-types li')?.dataset.id, what = document.activeElement?.className;
+  list.innerHTML = areas.types.map((t) => {
+    const { n, net } = sums.get(t.id), name = esc(t.name);
+    return `<li data-id="${t.id}"${t.id === areas.active ? ' aria-current="true"' : ''}>` +
+      `<input type="radio" class="a-use" name="a-use" aria-label="Clicks mark ${name}" title="Clicks mark this type"${t.id === areas.active ? ' checked' : ''}>` +
+      `<input type="color" class="a-col" value="${t.colour}" aria-label="Colour of ${name}" title="Its colour in the model">` +
+      `<input class="a-name" value="${name}" aria-label="Name of ${name}" maxlength="60" autocomplete="off">` +
+      `<button type="button" class="link a-sum" data-aa="select" title="Select them"${n ? '' : ' disabled'}>${n ? `${n} · ${esc(U.area(net))}` : 'none yet'}</button>` +
+      `<button type="button" class="icon" data-aa="show" aria-pressed="${!t.off}" title="${t.off ? 'Not shown: show them' : 'Shown: do not show them'}" aria-label="Show ${name}">${t.off ? ICONS.hide : ICONS.eye}</button>` +
+      `<button type="button" class="icon" data-aa="remove" title="Remove this type and its areas" aria-label="Remove ${name}"${areas.types.length > 1 ? '' : ' disabled'}>×</button></li>`;
+  }).join('');
+  if (busy) list.querySelector(`li[data-id="${busy}"] .${CSS.escape(what.split(' ').at(-1) || 'a-name')}`)?.focus();
+  $('#a-qto').hidden = !areaItems.size;
+  const lost = $('#a-lost'), k = areaItems.lost.length;
+  lost.hidden = !k;
+  if (k) {
+    noteIn(lost, `${k === 1 ? `${areaName(areaItems.lost[0])} is` : `${k} areas are`} not counted: ${k === 1 ? 'its face is' : 'their faces are'} no longer there (the element or its zones changed).`,
+      { label: k === 1 ? 'Remove it' : 'Remove them', run: () => areaDone(areas.remove(areaItems.lost.map((a) => a.id))) });
+  }
+}
+
+/** Quantities of the Areas alone, a row for each type. */
+function quantitiesOfAreas() {
+  qto.spec = { groupBy: ['Type'], columns: [countColumn(), ...['Net area', 'Openings', 'Gross area'].map((name) => ({ name, agg: 'sum' }))], itemize: false, sort: null, of: 'areas' };
+  saveQto();
+  if (qtoEl.hidden) togglePanel($('#tb-qto'), qtoEl, true);
+  renderQto();
+}
+
+function setupAreas() {
+  $('#a-close').addEventListener('click', () => togglePanel($('#tb-areas'), $('#areas'), false));
+  $('#a-mark').addEventListener('click', () => { if (!clickModes.end(areaMode)) clickModes.start(areaMode); });
+  $('#a-new').addEventListener('click', () => {
+    const r = areas.addType();
+    if (areaDone(r)) { const f = $(`#a-types li[data-id="${r.type.id}"] .a-name`); f?.focus(); f?.select(); }
+  });
+  $('#a-qto').addEventListener('click', quantitiesOfAreas);
+  const list = $('#a-types'), idOf = (el) => el.closest('li[data-id]')?.dataset.id;
+  list.addEventListener('change', (ev) => {
+    const t = ev.target, id = idOf(t);
+    if (t.matches('.a-use')) {
+      if (areas.use(id)) areasDirty = true;
+      if (!clickModes.is(areaMode)) clickModes.start(areaMode); else renderAreas();
+    } else if (t.matches('.a-col')) areaDone(areas.editType(id, { colour: t.value }));
+    else if (t.matches('.a-name') && !areaDone(areas.editType(id, { name: t.value }))) t.value = areas.type(id).name;
+  });
+  list.addEventListener('keydown', (ev) => {
+    if (!ev.target.matches('.a-name')) return;
+    if (ev.key === 'Enter') ev.target.blur();
+    else if (ev.key === 'Escape') { ev.target.value = areas.type(idOf(ev.target)).name; ev.target.blur(); }
+  });
+  list.addEventListener('click', (ev) => {
+    const b = ev.target.closest('button[data-aa]'), id = b && idOf(b);
+    if (!id) return;
+    if (b.dataset.aa === 'remove') areaDone(areas.removeType(id));
+    else if (b.dataset.aa === 'show') { areas.show(id, !!areas.type(id).off); areasDirty = true; updateAreas(); }
+    else {
+      clickModes.end(areaMode);
+      if (areas.show(id, true)) updateAreas({ now: true });
+      const shown = areaItems.all.filter((a) => a.type === id && look.of(a) === 'shown');
+      if (selection.set(shown)) selectionChanged();
+    }
+  });
+  for (const b of document.querySelectorAll('#q-of button')) {
+    b.addEventListener('click', () => {
+      if (b.dataset.of === 'both') delete qto.spec.of; else qto.spec.of = b.dataset.of;
+      saveQto();
+      renderQto();
+    });
+  }
+  // in the details panel: its type, Remove, its element
+  panel.addEventListener('change', (ev) => {
+    if (ev.target.id === 'a-type' && ev.target.value) areaDone(areas.setType(selectedAreas().map((a) => a.id), ev.target.value));
+  });
+  panel.addEventListener('click', (ev) => {
+    const act = ev.target.closest('[data-area-act]')?.dataset.areaAct;
+    if (act === 'remove') removeAreas(selectedAreas());
+    else if (act === 'host' && selection.current?.area) select(selection.current.on.obj);
+  });
+  renderAreas();
+}
+
 function setupTools() {
   setupFiles();
   setupExplode();
@@ -7406,6 +7795,7 @@ function setupTools() {
   setupMeasure();
   setupQto();
   setupZones();
+  setupAreas();
   for (const b of document.querySelectorAll('.tool[aria-controls]')) {   // the rail's and the top bar's (Quantities)
     const section = document.getElementById(b.getAttribute('aria-controls'));
     b.addEventListener('click', () => togglePanel(b, section));
@@ -7536,6 +7926,14 @@ window.viewer = {
     return { x: r.left + ((v.x + 1) / 2) * r.width, y: r.top + ((1 - v.y) / 2) * r.height };
   },
   recut: () => recutting,
+  /** The Areas in the scene, those whose face is gone, and what is kept (areas.js save()). */
+  areas: () => areaItems.all.map((a) => ({
+    key: a.key, id: a.d.id, of: a.of.key, on: a.on.key, type: a.d.type, zone: a.d.zone ?? null, look: look.of(a), selected: selection.has(a),
+    net: a.face.area, openings: a.face.openings, facing: a.face.facing, curved: a.face.curved, params: a.d.params, own: { ...(a.d.own ?? {}) },
+    box: (() => { const b = drawnBox(a); return [b.min.toArray(), b.max.toArray()]; })(), drawn: a.meshes.map((m) => batches.drawnOf(m)),
+  })),
+  areasLost: () => areaItems.lost.map((a) => a.id),
+  areasKept: () => areas.save(),
   /** The Parts in the scene: key, Element key, Zone (id, name), volume, share, Look, meshes. */
   parts: () => parts.all.map((p) => ({
     key: p.key, of: p.of.key, zone: p.zone, name: p.d.zone, volume: p.d.volume_m3, share: p.d.share,

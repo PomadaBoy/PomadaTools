@@ -44,12 +44,20 @@ Lines drawn on one flat face of an Element, as Revit's Divide Parts draws them: 
 The piece of an Element inside one Zone, or what is left of a cut Element outside every Zone (a Part with no Zone). Like a Revit Part, it has its own Look and its own values; isolating its Element isolates it too. A value set on the Part wins; without one it shows its Zone's value, then its Element's. Its share of the Element's volume is measured exactly. The Element's numbers that add up (volume, area, mass, a length along it) are shared by that share and marked so; its other values (a thickness, a height, the texts) are the Element's. An Element whose shape is not closed is shared by surface area.
 _Avoid_: piece, fragment
 
+**Area**:
+A whole face of an Element (or of a Part) marked to be measured, for formwork, paint and the like. It is an item of its own beside the Elements: it has its own Look, its own values of Own parameters, and numbers (net area, openings, gross area, perimeter). It is Hidden, isolated and moved with what it lies on, but does not take over its Element's parameter values. A curved side is one face. Openings are the holes in the face and, on a wall, its doors; the net area leaves them out. One face can have an Area of each Area type. When its face is no longer there (the Element changed, its Zone was removed) the Area is kept but not counted, until the face is back or it is removed.
+_Avoid_: surface, region, painted face
+
+**Area type**:
+What Areas are for: Formwork, Paint, or any other the user adds. It gives its Areas their name and colour, and switches them on and off together.
+_Avoid_: area category, layer, paint
+
 **Parts visibility**:
 The switch that shows the Parts, the original Elements, or both, as in Revit.
 _Avoid_: part mode
 
 **Own parameter**:
-A parameter added in the viewer, not in any File: text, a number with an optional unit, yes/no, one of a list of values, or a date (a day, or only a month and year). Every Element of every File has it, empty until a value is set. Its name differs from every parameter the Files carry. Values belong to Elements, Parts and Zones, not to Views: every View shows the same values. An Element wholly inside a Zone shows the Zone's value when it has none of its own. Save file keeps them by Element key, so they follow an Element into a newer Version.
+A parameter added in the viewer, not in any File: text, a number with an optional unit, yes/no, one of a list of values, or a date (a day, or only a month and year). Every Element of every File has it, empty until a value is set. Its name differs from every parameter the Files carry. Values belong to Elements, Parts, Areas and Zones, not to Views: every View shows the same values. An Element wholly inside a Zone shows the Zone's value when it has none of its own. Save file keeps them by Element key, so they follow an Element into a newer Version.
 _Avoid_: custom parameter, user parameter, added parameter
 
 ### Where things are
@@ -107,7 +115,7 @@ When several things decide an Element's Look, the first one in this list wins: H
 ### Clicking on the model
 
 **Click mode**:
-What a click on the model does: Select (the default), Measure, or Pick points (to place a File). One at a time: starting one ends the other, Escape goes to the one that is on, and Select comes back when it ends. Dragging a cut arrow works in every Click mode, and so do Align to a face and Fit to an element from its prompt (the next click is theirs, Escape leaves them).
+What a click on the model does: Select (the default), Measure, Click faces (marks Areas), or Pick points (to place a File). One at a time: starting one ends the other, Escape goes to the one that is on, and Select comes back when it ends. Dragging a cut arrow works in every Click mode, and so do Align to a face and Fit to an element from its prompt (the next click is theirs, Escape leaves them).
 _Avoid_: tool (the toolbar's Filter, Colour… are tools that do not change what a click does), input mode
 
 **Selection**:

@@ -20,6 +20,8 @@ export const GHOST_COLOUR = 0xc3c8cf;
 const GHOST_OPACITY = 0.1;
 /** How see-through the Highlighted are (the Selection): what is behind them shows. */
 export const HIGHLIGHT_OPACITY = 0.45;
+/** What lies on a face (an Area) is pulled forward in depth: 2 mm apart is nothing to the depth buffer from afar. */
+const ON_FACE = { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -8 };
 const _color = new THREE.Color();
 const _rgba = new THREE.Vector4();
 const _sphere = new THREE.Sphere();
@@ -63,6 +65,7 @@ export class Batches {
     this.seeMaterial.name = 'batch see-through';
     this.seeBoth = this.seeMaterial.clone();
     this.seeBoth.side = THREE.DoubleSide;
+    this.onFace = new Map();       // the three above for Areas: drawn over the face they lie on
     this.meshes = [];
     this.batches = [];
     this.skipping = false;
@@ -71,8 +74,9 @@ export class Batches {
   }
 
   /**
-   * Puts every mesh into a batch, grouped by how see-through its material is. Called again for
-   * each file added to the scene: its meshes get batches of their own.
+   * Puts every mesh into a batch, grouped by how see-through its material is; those that lie on
+   * a face of another (Areas: a material with polygonOffset) apart, drawn over it. Called again
+   * for each file added to the scene: its meshes get batches of their own.
    */
   build(meshes) {
     for (const m of meshes) this.meshes.push(m);
@@ -80,7 +84,7 @@ export class Batches {
     for (const m of meshes) {
       const mat = m.material;
       const opacity = mat.transparent ? mat.opacity : 1;
-      const key = opacity < 1 ? opacity.toFixed(3) : 'opaque';
+      const key = `${opacity < 1 ? opacity.toFixed(3) : 'opaque'}${mat.polygonOffset ? ' on a face' : ''}`;
       if (!groups.has(key)) groups.set(key, { opacity, template: mat, meshes: [] });
       groups.get(key).meshes.push(m);
     }
@@ -90,6 +94,7 @@ export class Batches {
         side: g.template.side, transparent: g.opacity < 1, opacity: g.opacity, depthWrite: g.opacity >= 1,
       });
       material.name = g.opacity < 1 ? `batch ${g.opacity}` : 'batch';
+      if (g.template.polygonOffset) Object.assign(material, ON_FACE);
       for (const batch of this._fill(g.meshes, material, (m, slot) => {
         slot.batch.setColorAt(slot.id, m.material.color);
         this.slots.set(m, { ...slot, visible: true, ghost: false, small: false, alpha: 1 });
@@ -147,6 +152,18 @@ export class Batches {
     s.batch.setVisibleAt(s.id, s.visible && !s.ghost && !s.highlighted && !s.small && !(s.alpha < 1));
   }
 
+  /** A pass's material for a batch drawn with `own` in the scene: pulled forward too when that is. */
+  _passFor(material, own) {
+    if (!own.polygonOffset) return material;
+    let m = this.onFace.get(material);
+    if (!m) {
+      m = Object.assign(material.clone(), ON_FACE);
+      m.onBeforeCompile = material.onBeforeCompile;   // clone() leaves it out
+      this.onFace.set(material, m);
+    }
+    return m;
+  }
+
   /** Drawn in the see-through pass: a colour with a Transparency, not a Ghost, not Highlighted. */
   static _seeThrough(s) { return s.visible && !s.ghost && !s.highlighted && !s.small && s.alpha < 1; }
 
@@ -169,7 +186,7 @@ export class Batches {
     const was = this.batches.map((b) => [b, b.material, b.visible, b.sortObjects]);
     for (const [b, material] of was) {
       b.visible = see.has(b);
-      b.material = material.side === THREE.DoubleSide ? this.seeBoth : this.seeMaterial;
+      b.material = this._passFor(material.side === THREE.DoubleSide ? this.seeBoth : this.seeMaterial, material);
       b.sortObjects = true;
     }
     for (const s of this.slots.values()) if (see.has(s.batch)) s.batch.setVisibleAt(s.id, Batches._seeThrough(s));
@@ -189,7 +206,7 @@ export class Batches {
     for (const s of this.slots.values()) if (Batches._ghostly(s)) ghostly.add(s.batch);
     if (!ghostly.size) return false;
     const was = this.batches.map((b) => [b, b.material, b.visible]);
-    for (const b of this.batches) { b.visible = ghostly.has(b); b.material = this.ghostMaterial; }
+    for (const [b, material] of was) { b.visible = ghostly.has(b); b.material = this._passFor(this.ghostMaterial, material); }
     for (const s of this.slots.values()) if (ghostly.has(s.batch)) s.batch.setVisibleAt(s.id, Batches._ghostly(s));
     renderer.render(this.scene, camera);
     for (const s of this.slots.values()) if (ghostly.has(s.batch)) this._apply(s);
@@ -209,7 +226,7 @@ export class Batches {
     const was = this.batches.map((b) => [b, b.material, b.visible]);
     for (const [b, material] of was) {
       b.visible = lit.has(b);
-      b.material = material.side === THREE.DoubleSide ? this.highlightBoth : this.highlightMaterial;
+      b.material = this._passFor(material.side === THREE.DoubleSide ? this.highlightBoth : this.highlightMaterial, material);
     }
     for (const s of this.slots.values()) if (lit.has(s.batch)) s.batch.setVisibleAt(s.id, Batches._lit(s));
     renderer.render(this.scene, camera);
