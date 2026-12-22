@@ -35,7 +35,7 @@ import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline
 import { Parts, asBuiltSolid } from './partscene.js';
 import { Areas, areaKey, areaName, limitText, measured } from './areas.js';
 import { AreaItems } from './areascene.js';
-import { cutFace, matchPieces, pieceAt } from './facecut.js';
+import { cutFace, matchPieces, matchShapes, pieceAt } from './facecut.js';
 import {
   faceOf, planeFace, sketchPlane, inFace, chainsOf, reachesFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
@@ -1557,7 +1557,7 @@ function areaTypeRow(list) {
     (ids.size > 1 ? '<option value="" selected>(several)</option>' : '') +
     areas.types.map((t) => `<option value="${t.id}"${ids.size === 1 && ids.has(t.id) ? ' selected' : ''}>${esc(t.name)}</option>`).join('') + '</select></label>' +
     (list.length === 1 ? `<button type="button" class="ghost" data-area-act="cut" ${list[0].face.curved ? 'disabled title="A curved face: lines cut flat faces only"'
-      : 'title="Draw lines on it: each piece becomes an area of its own"'}>${list[0].lined ? 'Edit the lines' : 'Cut with lines'}</button>` : '') +
+      : 'title="Draw lines on it: each piece becomes an area of its own"'}>${list[0].shape ? 'Edit the shape' : list[0].lined ? 'Edit the lines' : 'Cut with lines'}</button>` : '') +
     `<button type="button" class="ghost" data-area-act="remove" title="Take ${list.length > 1 ? 'them' : 'it'} off (Delete)">Remove${list.length > 1 ? ` ${list.length} areas` : ''}</button></div>` + areaByRow(list);
 }
 
@@ -5370,7 +5370,10 @@ function chooseAxis(key) {
 // joined, result.joined how many), slivers: how many of the pieces drawn are slivers };
 // area: cutting an Area instead of making Zones ({ whole: its whole face (faces.js), c: the middle
 // of the solid that is about, was: the Areas on it, [{ id, piece }], cut: whether they were cut
-// before }; an empty one until the Area is clicked): the form is in the Areas card then;
+// before }; an empty one until the Area is clicked): the form is in the Areas card then. Drawing
+// shapes (Draw a shape), draw: true until the face is clicked, then shape: true and old: the pieces
+// the lines there made (facecut.js matchShapes; none on a face with no Area of the type yet, which
+// has spec: what an Area there keeps, areas.js);
 // e and face are null until a face is clicked. Drawing in the open (a click on no Element) e
 // stays null and face is sketch.js planeFace, on the level of the grid.
 let sketchDraw = null;          // the drawing in the overlay
@@ -5394,8 +5397,10 @@ const skOff = (f) => f.e?.offset ?? NO_OFFSET;
 function sketchSize(f) {
   return f.face.free ? Math.max(camera.position.distanceTo(controls.target) / 4, 0.01) : Math.sqrt(Math.max(f.face.area, 0.0001));
 }
-/** Whether Finish makes zones: two pieces or more, or a closed shape's (an Area: two or more, or one whole again). */
-const sketchOk = (f) => { const p = f.result?.pieces ?? []; return p.length > 1 || (f.area ? !!f.area.cut : p.some((x) => x.shape)); };
+/** Whether a piece of an Area's face is marked at Finish: of an Area there, or a shape new on it. */
+const willMark = (x) => x.from != null || !!x.fresh;
+/** Whether Finish makes zones: two pieces or more, or a closed shape's (an Area: two or more, or one whole again; shapes: one). */
+const sketchOk = (f) => { const p = f.result?.pieces ?? []; return f.area?.shape ? p.some(willMark) : p.length > 1 || (f.area ? !!f.area.cut : p.some((x) => x.shape)); };
 /** A sketch just begun: no face yet, no lines. */
 const newSketch = () => ({ kind: 'sketch', e: null, face: null, axes: null, lines: [], at: [], result: null, tool: 'line', rectX: null, offsetText: '', snapGrid: false, step: null, ref: null, aim: null, sel: null, dim: null, history: null });
 
@@ -5756,8 +5761,11 @@ function sketchPoint(ev, skip = -1) {
   let best = null, bestD = SKETCH_POINT;
   for (const q of [...f.at, ...f.lines.flatMap((l, li) => (li === skip ? [] : l.points))]) { const d = px(q); if (d <= bestD) { bestD = d; best = q; } }
   if (best) return { q: best, snapped: true, close: f.tool === 'line' && f.at.length >= 3 && best === f.at[0], on: null };
+  if (f.area) for (const e of f.face.edges) { const q = [e[0], e[1]], d = px(q); if (d <= bestD) { bestD = d; best = q; } }
+  if (best) return { q: best, snapped: true, on: null };
   const s = surfaceAt(ev);
-  if (s?.snapped) return { q: to2(pl, s.anchor.local.toArray()), snapped: true, on: null };
+  const corner = s?.snapped ? to2(pl, s.anchor.local.toArray()) : null;
+  if (corner && (!f.area || px(corner) <= 2 * SKETCH_POINT)) return { q: corner, snapped: true, on: null };
   const q = planeHit(ev);
   if (!q) return null;
   let on = null, onto = null;
@@ -6028,6 +6036,7 @@ function drawSketch() {
   const add = (o, order) => { o.renderOrder = order; group.add(o); };
   const slivers = [];   // their outlines, red over the lines: seen however thin they are
   f.result.pieces.forEach((piece, i) => {
+    if (f.area?.shape && !piece.inside && !willMark(piece)) return;   // the face around the shapes
     const { all, tris } = triangles(piece.outline, piece.holes);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat().flatMap((k) => P(all[k])), 3));
@@ -6035,7 +6044,7 @@ function drawSketch() {
     if (sliver) slivers.push(...[piece.outline, ...piece.holes].flatMap((ring) => sketchPairs(ring, true)));
     add(new THREE.Mesh(g, sketchMat('fill', sliver
       ? { color: SLIVER_FILL, transparent: true, opacity: 0.7, depthTest: false, side: THREE.DoubleSide }
-      : f.area && piece.from == null ? { color: 0x868e96, transparent: true, opacity: 0.35, depthTest: false, side: THREE.DoubleSide }   // not marked, stays so
+      : f.area && !willMark(piece) ? { color: 0x868e96, transparent: true, opacity: 0.35, depthTest: false, side: THREE.DoubleSide }   // not marked, stays so
       : { color: SKETCH_FILLS[i % SKETCH_FILLS.length], transparent: true, opacity: 0.25, depthTest: false, side: THREE.DoubleSide })), 9);
   });
   const lines = (pairs, material) => {
@@ -6096,7 +6105,7 @@ function sliverRow(f) {
 function renderSketchForm(form) {
   const f = zoneForm;
   if (f.area && !f.face) {
-    form.innerHTML = '<p class="note">Click the area to cut. Esc cancels.</p>' +
+    form.innerHTML = `<p class="note">${f.area.draw ? 'Click the flat face to draw on: each shape you draw becomes an area of the type picked, and the rest of the face stays unmarked. Esc cancels.' : 'Click the area to cut. Esc cancels.'}</p>` +
       '<div class="ctl-row"><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
     return;
   }
@@ -6197,9 +6206,9 @@ function sketchChanged(record = true) {
   if (f.sel && !(l && f.sel.k < sketchPairs(l.points, l.closed).length)) f.sel = null;
   const lines = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])];
   if (f.area) {
-    const r = cutFace(f.area.whole, lines), of = matchPieces(f.area.was, r.pieces);
+    const r = cutFace(f.area.whole, lines), of = f.area.shape ? matchShapes(f.area.old, r.pieces) : matchPieces(f.area.was, r.pieces);
     f.slivers = 0;
-    f.result = { ...r, joined: 0, pieces: r.pieces.map((x, i) => ({ ...x.piece, area: measured(x, f.area.type).net, at: x.at, ...of[i] })) };
+    f.result = { ...r, joined: 0, pieces: r.pieces.map((x, i) => ({ ...x.piece, area: measured(x, f.area.type).net, at: x.at, inside: x.inside, ...of[i] })) };
   } else {
     const r = sketchPieces(f.face, lines);
     f.slivers = r.pieces.filter((x) => isSliver(x)).length;
@@ -6443,6 +6452,8 @@ const sketchMode = {
   end() {
     viewport.classList.remove('picking', 'on-handle');
     measure?.preview(null);
+    clearTimeout(areaRest);
+    showAreaFace(null);
     showAreaTip(null);
     if (zoneForm?.kind === 'sketch') {
       if (zoneForm.area) areaNote(AREA_NOTES.off);
@@ -6457,7 +6468,7 @@ const sketchMode = {
   click(ev) {
     const f = zoneForm;
     if (f?.kind !== 'sketch') return;
-    if (!f.face && f.area) { pickAreaToCut(ev); return; }
+    if (!f.face && f.area) { if (f.area.draw) pickFaceToDraw(ev); else pickAreaToCut(ev); return; }
     if (!f.face) { pickSketchFace(ev); return; }
     if (f.tool === 'edge') { pickEdge(edgeAt(ev)); return; }
     if (f.tool === 'dwg') { pickDrawingLine(drawingLineAt(ev)); return; }
@@ -6480,7 +6491,8 @@ const sketchMode = {
   hover(ev, onHandle) {
     const f = zoneForm;
     if (f?.kind !== 'sketch') return;
-    if (!f.face && f.area) {
+    if (!f.face && f.area?.draw) areaHover(ev, onHandle);
+    else if (!f.face && f.area) {
       const a = onHandle ? null : byObject.get(elementAt(ev)?.obj);
       showAreaTip(a?.area ? `${elementName(a)}\n${a.face.curved ? 'curved: lines cut flat faces only' : 'click to cut it'}` : '', ev, a?.area ? areas.type(a.type).colour : null);
     } else if (!f.face || onHandle) {
@@ -6512,7 +6524,7 @@ const sketchMode = {
     }
     invalidate();
   },
-  leave() { drawSketchAim(null); showAreaTip(null); },
+  leave() { drawSketchAim(null); clearTimeout(areaRest); showAreaFace(null); showAreaTip(null); },
   key(ev) {
     const f = zoneForm;
     if (!f?.face) return false;
@@ -7688,16 +7700,19 @@ function areaFaceAt(ev, passing = false, moving = false) {
 const openingsText = (m, type) => [m.openings > 0 ? `openings of ${U.area(m.openings)} deducted` : '',
   m.kept > 0 ? `${U.area(m.kept)} of openings under ${limitText(type)} not deducted` : ''].filter(Boolean).join(', ');
 
+/** What an Area on x (an Element or a Part) keeps of the point it is found by, facing normal (Vector3s, as built): areas.js. */
+function areaSpec(x, at, normal) {
+  const host = x.of ?? x;
+  return { on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, at, normal), c: frames.toOwn(x.model, host.box0.getCenter(new THREE.Vector3()), normal).p };
+}
+
 /** The face found by areaFaceAt, or the part of it there, an Area of the type picked. t: AreaItems.target; instead: Areas (ids) it takes the place of. */
 function markArea(f, t, instead = []) {
-  const { x, face } = t, host = x.of ?? x, type = areas.type(areas.active);
+  const { x, face } = t, type = areas.type(areas.active);
   areas.show(type.id, true);
   // a part is kept by a point well inside it: what stands against the face may move a little
   const at = t.by && !t.cut && face.at ? new THREE.Vector3(...to3(face.flat.plane, face.at)).add(f.found.c) : f.at;
-  const r = areas.add({
-    on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, at, f.normal),
-    c: frames.toOwn(x.model, host.box0.getCenter(new THREE.Vector3()), f.normal).p, cut: t.cut, by: t.by,
-  }, instead);
+  const r = areas.add({ ...areaSpec(x, at, f.normal), cut: t.cut, shape: !!t.like?.shape, by: t.by }, instead);
   const m = measured(face, type), openings = openingsText(m, type);
   const more = t.by && t.other ? ` (full face ${U.area(measured(t.other, type).net)})` : areas.by && face.curved ? ' (a curved face is marked in full)' : '';
   areaDone(r, `: ${U.area(m.net)}${more}${openings ? `, ${openings}` : ''}`);
@@ -7761,7 +7776,8 @@ function showAreaFace(found, ev = null, heavy = false) {
     invalidate();
   }
   if (!found) { showAreaTip(heavy ? 'A big element: click to mark the face' : '', ev); return; }
-  const type = areas.type(areas.active), color = mark ? '#e34948' : type.colour;
+  const drawing = !!zoneForm?.area?.draw;   // the click takes it to draw on (Draw a shape), and nothing off
+  const type = areas.type(areas.active), color = mark && !drawing ? '#e34948' : type.colour;
   if (!areaOver) {
     const group = new THREE.Group();
     group.name = 'face to mark';
@@ -7781,7 +7797,8 @@ function showAreaFace(found, ev = null, heavy = false) {
   // both choices before the click, where they differ
   const other = found.other && `${found.by ? 'full face' : 'cut by elements'}: ${U.area(measured(found.other, type).net)}`;
   showAreaTip(`${U.area(m.net)}\n${other ? `${other}\n` : ''}${openings ? `${openings}\n` : ''}` +
-    (mark ? `${type.name}: click to take it off` : type.name), ev, color);
+    (drawing ? (found.face.flat ? `${type.name}: click to draw on ${mark ? areaName(mark) : 'it'}` : 'curved: shapes go on flat faces only')
+      : mark ? `${type.name}: click to take it off` : type.name), ev, color);
 }
 /** The pointer passing over while marking: at once what is quick to work out, the rest when it has rested a moment. */
 const AREA_REST = 120;   // ms
@@ -7792,7 +7809,7 @@ function areaHover(ev, onHandle, rested = false) {
   if (f === 'heavy') { showAreaFace(null, ev, true); return; }
   const t = f && f !== 'wait' ? areaItems.target(f.found, areas.active, f.at, areas, !rested) : null;
   showAreaFace(t, ev);
-  if (f && (!t || t.later) && !rested) areaRest = setTimeout(() => { if (clickModes.is(areaMode) && !down) areaHover(ev, false, true); }, AREA_REST);
+  if (f && (!t || t.later) && !rested) areaRest = setTimeout(() => { if ((clickModes.is(areaMode) || zoneForm?.area?.draw) && !down) areaHover(ev, false, true); }, AREA_REST);
 }
 
 // ---------- an Area cut by lines ----------
@@ -7801,13 +7818,54 @@ function areaHover(ev, onHandle, rested = false) {
  * it is cut by already; without one, the next click picks it. Finish: each piece an Area.
  */
 function cutArea(a = null) {
+  sketchInAreas({ area: {} });
+  if (a) drawOnArea(a); else renderZoneForm();
+  areaNote('');
+}
+
+/** The sketch's tools in the Areas card, for what the next click picks. */
+function sketchInAreas(more) {
   if ($('#areas').hidden) togglePanel($('#tb-areas'), $('#areas'), true);
   clickModes.end(sketchMode);
   select(null);
-  zoneForm = { ...newSketch(), area: {} };
+  zoneForm = { ...newSketch(), ...more };
   clickModes.start(sketchMode);
-  if (a) drawOnArea(a); else renderZoneForm();
+}
+
+/** Draw a shape: the same tools on a face with no Area yet; Finish: what is inside each closed shape is an Area of the type picked. */
+function drawShape() {
+  sketchInAreas({ tool: 'rect', area: { draw: true } });
+  renderZoneForm();
   areaNote('');
+}
+
+/** The click that picks the face to draw a shape on. On one with an Area of the type there already: the drawing there, with its lines. */
+function pickFaceToDraw(ev) {
+  const f = areaFaceAt(ev);
+  if (!f) { areaNote('No face there: click a flat face of an element.', null, true); return; }
+  if (!f.found.face.flat) { areaNote('That face is curved: shapes go on flat faces only.', null, true); return; }
+  const t = areaItems.target(f.found, areas.active, f.at, areas), there = t.mark ?? t.like;
+  if (!there && !t.face) {
+    areaNote(`${coverName(t.covered)} covers the face there.`, { label: 'Draw on the full face', run: () => { if (zoneForm?.area?.draw) drawOnFace(f, { ...t, face: t.whole, by: null }); } }, true);
+    return;
+  }
+  clearTimeout(areaRest);
+  showAreaFace(null);
+  areaNote(there && !there.shape ? `${areaName(there)}, ${areas.type(there.type).name}, is there already: what you draw cuts it.` : '');
+  if (there) drawOnArea(there, 'rect'); else drawOnFace(f, t);
+}
+
+/** A flat face about its solid's middle c, as the sketch takes one: about nothing, as built. */
+const sketchFace = (flat, c) => ({ ...flat, plane: { ...flat.plane, origin: flat.plane.origin.map((x, i) => x + c.getComponent(i)) } });
+
+/** The sketch on a face with no Area of the type (areaFaceAt, AreaItems.target), or the part of it Elements leave. */
+function drawOnFace({ found: { x, c }, at, normal }, t) {
+  const face = sketchFace(t.face.flat, c);
+  Object.assign(zoneForm, {
+    e: x.of ?? x, face, axes: faceAxes(face), lines: [],
+    area: { whole: t.face, c, was: [], old: [], shape: true, cut: false, model: x.model, type: areas.type(areas.active), spec: { ...areaSpec(x, at, normal), by: t.by } },
+  });
+  sketchChanged();
 }
 
 /** The click that picks the Area to cut. */
@@ -7820,15 +7878,16 @@ function pickAreaToCut(ev) {
   drawOnArea(a);
 }
 
-/** The sketch on an Area's whole face, or the part of it Elements leave, with the lines that cut it now. */
-function drawOnArea(a) {
-  const whole = a.base, c = a._c, flat = whole.flat;
-  const face = { ...flat, plane: { ...flat.plane, origin: flat.plane.origin.map((x, i) => x + c.getComponent(i)) } };
-  const was = areaItems.together(a).map((x) => ({ id: x.id, piece: x.lined ? x.face.piece : null }));
-  const lines = (a.lined ? a.cutLines : []).map((l) => ({ points: l.points.map((q) => to2(flat.plane, q)), closed: l.closed }));
+/** The sketch on an Area's whole face, or the part of it Elements leave, with the lines that cut it now. tool: to begin with (else Modify when there are lines). */
+function drawOnArea(a, tool = null) {
+  const whole = a.base, c = a._c, flat = whole.flat, face = sketchFace(flat, c);
+  const there = areaItems.together(a), was = there.map((x) => ({ id: x.id, piece: x.lined ? x.face.piece : null }));
+  // shapes: which of the pieces the lines made are marked
+  const old = a.shape && areaItems.piecesOf(a).map((x) => ({ ...x, id: there.find((y) => !y.lined || y.face === x)?.id ?? null }));
+  const lines = (a.lined || a.shape ? a.cutLines : []).map((l) => ({ points: l.points.map((q) => to2(flat.plane, q)), closed: l.closed }));
   Object.assign(zoneForm, {
-    e: a.of, face, axes: faceAxes(face), lines, tool: lines.length ? 'modify' : 'line',
-    area: { whole, c, was, cut: a.lined, model: a.model, type: areas.type(a.type) },
+    e: a.of, face, axes: faceAxes(face), lines, tool: tool ?? (lines.length ? 'modify' : 'line'),
+    area: { whole, c, was, cut: a.lined, model: a.model, type: areas.type(a.type), ...(old ? { shape: true, old } : {}) },
   });
   sketchChanged();
 }
@@ -7864,28 +7923,37 @@ function setAreaBy(list, by) {
 
 /** What Finish makes of an Area's face: how many pieces and how big, the biggest first. */
 function areaCutText(f) {
-  const mine = f.result.pieces.filter((x) => x.from != null).map((x) => x.area).sort((x, y) => y - x), off = f.result.pieces.length - mine.length;
-  if (f.result.pieces.length < 2) return f.area.cut ? 'No line across it: Finish makes it one whole area again.' : 'Draw a line across the area, or a closed shape on it.';
+  const mine = f.result.pieces.filter(willMark).map((x) => x.area).sort((x, y) => y - x);
+  const off = f.result.pieces.filter((x) => !willMark(x) && (!f.area.shape || x.inside)).length;
+  if (f.area.shape && !mine.length) return 'Draw a closed shape: a rectangle, or lines back to their first point.';
+  if (!f.area.shape && f.result.pieces.length < 2) return f.area.cut ? 'No line across it: Finish makes it one whole area again.' : 'Draw a line across the area, or a closed shape on it.';
   const some = mine.slice(0, 5).map((x) => U.area(x)), more = mine.length - some.length;
   const last = more ? `${more} smaller` : some.pop();
-  return `${plural(mine.length, 'piece')}: ${some.length ? `${some.join(', ')} and ${last}` : last}. Each becomes an area of its own.${off ? ` Grey: not marked, ${off === 1 ? 'it stays' : 'they stay'} so.` : ''}`;
+  return `${plural(mine.length, f.area.shape ? 'shape' : 'piece')}: ${some.length ? `${some.join(', ')} and ${last}` : last}. ${mine.length > 1 || !f.area.shape ? 'Each becomes an area of its own.' : 'It becomes an area.'}${off ? ` Grey: not marked, ${off === 1 ? 'it stays' : 'they stay'} so.` : ''}`;
 }
 
 /** Finish: the Areas on the face are its pieces now; the ones new take the type and own values of the one they were part of. */
 function finishAreaCut() {
   const f = zoneForm;
-  if (!sketchOk(f)) { areaNote('Draw a line across the area first.', null, true); return; }
-  const { c, was, model: rec } = f.area, pl = f.face.plane, n = new THREE.Vector3(...normalOf(pl));
+  if (!sketchOk(f)) { areaNote(f.area.shape ? 'Draw a closed shape first.' : 'Draw a line across the area first.', null, true); return; }
+  const { was, model: rec, shape, spec, type } = f.area, pl = f.face.plane, n = new THREE.Vector3(...normalOf(pl));
   // to a thousandth of a millimetre: enough, and short in the file
   const own = (q) => frames.toOwn(rec, new THREE.Vector3(...to3(pl, q)), n).p.map((x) => Math.round(x * 1e6) / 1e6);
   const drawn = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])];
-  const cut = f.result.pieces.length > 1 ? drawn.map((l) => ({ points: l.points.map(own), closed: !!l.closed })) : null;
-  const pieces = f.result.pieces.filter((x) => x.from != null).map((x) => ({ from: x.from, keep: x.keep, p: own(x.at) }));
+  const cut = shape || f.result.pieces.length > 1 ? drawn.map((l) => ({ points: l.points.map(own), closed: !!l.closed })) : null;
+  const made = f.result.pieces.filter(willMark);
+  if (spec) {   // the first shapes on that face
+    areas.show(type.id, true);
+    clickModes.end(sketchMode);
+    areaDone(areas.draw(made.map((x) => ({ ...spec, p: own(x.at), cut, shape: true, type: type.id }))), `: ${made.map((x) => U.area(x.area)).join(', ')}`);
+    return;
+  }
+  const pieces = made.map((x) => ({ from: x.from, keep: x.keep, p: own(x.at), ...(x.fresh ? { like: was[0].id } : {}) }));
   const r = areas.cut(was.map((x) => x.id), pieces, cut);
   clickModes.end(sketchMode);
   if (!r.step) { areaNote(pieces.length ? 'That area is not in the list any more.' : 'Nothing of it would be left marked: it stays as it was.', null, true); return; }
-  for (const x of r.added) ownParams.copy(areaKey(x.from), areaKey(x.area));
-  areaDone(r, cut ? '. Click a piece to see it; Delete takes it off' : '');
+  for (const x of r.added) if (x.from) ownParams.copy(areaKey(x.from), areaKey(x.area));
+  areaDone(r, cut && !shape ? '. Click a piece to see it; Delete takes it off' : '');
 }
 
 /** The Areas Click mode: its card is open and Click faces is on. */
@@ -7997,6 +8065,7 @@ function setupAreas() {
     const one = selectedAreas();
     cutArea(one.length === 1 && !one[0].face.curved ? one[0] : null);
   });
+  $('#a-draw').addEventListener('click', drawShape);
   $('#a-new').addEventListener('click', () => {
     const r = areas.addType();
     if (areaDone(r)) { const f = $(`#a-types li[data-id="${r.type.id}"] .a-name`); f?.focus(); f?.select(); }
@@ -8232,7 +8301,7 @@ window.viewer = {
   /** The Areas in the scene, those whose face is gone, and what is kept (areas.js save()). */
   areas: () => areaItems.all.map((a) => ({
     key: a.key, id: a.d.id, of: a.of.key, on: a.on.key, type: a.d.type, zone: a.d.zone ?? null, look: look.of(a), selected: selection.has(a),
-    net: a.m.net, openings: a.m.openings, kept: a.m.kept, facing: a.face.facing, curved: a.face.curved, piece: !!a.face.piece, by: a.by ?? null, lined: a.lined,
+    net: a.m.net, openings: a.m.openings, kept: a.m.kept, facing: a.face.facing, curved: a.face.curved, piece: !!a.face.piece, by: a.by ?? null, lined: a.lined, shape: a.shape,
     outline: (a.outline ?? []).map((m) => ({ ...lineBatches.drawnOf(m), first: lineBatches.firstOf(m) })), at: drawnSpot(a), params: a.d.params, own: { ...(a.d.own ?? {}) },
     box: (() => { const b = drawnBox(a); return [b.min.toArray(), b.max.toArray()]; })(), drawn: a.meshes.map((m) => batches.drawnOf(m)),
   })),
@@ -8274,7 +8343,7 @@ window.viewer = {
     tip: sketchTip && !sketchTip.hidden ? sketchTip.textContent : null,
     sel: zoneForm.sel, dim: zoneForm.dim?.text ?? null, steps: zoneForm.history ? [zoneForm.history.at, zoneForm.history.states.length] : null,
     grid: sketchGrid?.group.children.reduce((n, m) => n + m.geometry.getAttribute('position').count / 2, 0) ?? 0,
-    area: !!zoneForm.area, unmarked: zoneForm.area ? zoneForm.result?.pieces.filter((x) => x.from == null).length ?? 0 : 0,
+    area: !!zoneForm.area, unmarked: zoneForm.area ? zoneForm.result?.pieces.filter((x) => !willMark(x)).length ?? 0 : 0, shape: !!zoneForm.area?.shape,
     pieces: zoneForm.result?.pieces.map((x) => x.area) ?? [], extensions: zoneForm.result?.extensions ?? [],
     free: !!zoneForm.face?.free, shapes: zoneForm.result?.pieces.map((x) => !!x.shape) ?? [],
     picked: zoneForm.tool === 'dwg' && zoneForm.aim ? { layer: zoneForm.aim.layer, chains: zoneForm.aim.chains.map((c) => [c.points.length, c.closed]) } : null,

@@ -10,7 +10,8 @@
 //     there, c: the middle of the Element's box then; all in the File's own coordinates (metres,
 //     Z up: frames.js), so moving the File takes its Areas along; cut: only when the face was cut
 //     by lines, those lines ([{ points: [[x, y, z], ...], closed }], File's coordinates too): the
-//     Area is the piece of the face that p is in (facecut.js); by: 'elements' only when what
+//     Area is the piece of the face that p is in (facecut.js); shape: true when those lines are
+//     shapes drawn on the face, of which only what is inside one was marked; by: 'elements' only when what
 //     stands against the face cuts it (covered.js): the Area is then the part of it p is in,
 //     lines cutting that part }
 // A type: { id: 't1', name, colour: '#rrggbb', off: true when its Areas are not shown, min: only
@@ -53,7 +54,7 @@ function cleanArea(a) {
   const cut = cleanCut(a.cut);
   return {
     id: number(a.id) && String(a.id)[0] === 'a' ? a.id : null, type: String(a.type ?? ''), on: a.on, part: typeof a.part === 'string' ? a.part : null,
-    p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}), ...(a.by === 'elements' ? { by: 'elements' } : {}),
+    p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}), ...(cut && a.shape === true ? { shape: true } : {}), ...(a.by === 'elements' ? { by: 'elements' } : {}),
   };
 }
 /** "A1", "A1 and A4", "A1, A4 and A5"; many: how many. */
@@ -126,6 +127,14 @@ export class Areas {
     }), area: a };
   }
 
+  /** Shapes drawn on a face, each an Area of its own, in one step: specs as add's, with cut and shape. Returns { step, areas }. */
+  draw(specs) {
+    const made = specs.map((x) => cleanArea({ ...x, id: null, type: x.type ?? this.active })).filter((a) => a && this.type(a.type));
+    if (!made.length) return { step: null, areas: [] };
+    for (const a of made) a.id = `a${this._next++}`;
+    return { ...this._step(`Drew ${namesOf(made)}, ${this.type(made[0].type).name}`, () => { this.list = [...this.list, ...made]; }), areas: made };
+  }
+
   remove(ids) {
     const gone = this.list.filter((a) => ids.includes(a.id));
     if (!gone.length) return { step: null };
@@ -136,22 +145,24 @@ export class Areas {
   /**
    * The Areas on one face (ids) become the pieces lines cut it into, or one whole again: pieces
    * [{ from: the id of the Area it was of, keep: it goes on as that one, p }], cut: the lines
-   * (null: whole). An Area that goes on as none of them is gone. Returns { step, added:
-   * [{ area, from: the Area it is of }] }.
+   * (null: whole). An Area that goes on as none of them is gone. With from null and like, an id:
+   * a shape new on the face, an Area like that one. Returns { step, added: [{ area, from: the
+   * Area it is of, or null }] }.
    */
   cut(ids, pieces, cut) {
     const of = this.list.filter((a) => ids.includes(a.id));
     const lines = cleanCut(cut), added = [], after = new Map(of.map((a) => [a.id, []]));
-    const take = (a, id, p) => { const { cut: _, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(lines ? { cut: lines } : {}) }; };
-    const mine = pieces.filter((x) => after.has(x.from));
+    const take = (a, id, p) => { const { cut: _, shape, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
+    const mine = pieces.filter((x) => after.has(x.from ?? x.like));
     if (!of.length || !mine.length) return { step: null, added };
     for (const x of [...mine].sort((a, b) => !!b.keep - !!a.keep)) {   // the one going on first, then those new beside it
-      const a = this.get(x.from), made = take(a, x.keep ? a.id : `a${this._next++}`, x.p);
+      const a = this.get(x.from ?? x.like), made = take(a, x.keep ? a.id : `a${this._next++}`, x.p);
       after.get(a.id).push(made);
-      if (!x.keep) added.push({ area: made, from: a });
+      if (!x.keep) added.push({ area: made, from: x.from == null ? null : a });
     }
     const now = [...after.values()].flat();
-    const text = !lines ? `${namesOf(now)} is the whole face again` : of.some((a) => a.cut) ? `Cut ${namesOf(of)} again: now ${namesOf(now)}` : `Cut ${namesOf(of)} into ${namesOf(now)}`;
+    const text = !lines ? `${namesOf(now)} is the whole face again`
+      : of.some((a) => a.shape) ? `Drew ${namesOf(of)} again${namesOf(now) === namesOf(of) ? '' : `: now ${namesOf(now)}`}` : of.some((a) => a.cut) ? `Cut ${namesOf(of)} again: now ${namesOf(now)}` : `Cut ${namesOf(of)} into ${namesOf(now)}`;
     return { ...this._step(text, () => { this.list = this.list.flatMap((a) => after.get(a.id) ?? [a]); }), added };
   }
 

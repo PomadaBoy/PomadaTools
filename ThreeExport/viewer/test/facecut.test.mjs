@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { triangles, to3, sketchPlane, ringArea } from '../src/sketch.js';
-import { cutFace, matchPieces, pieceAt, inPiece } from '../src/facecut.js';
+import { cutFace, matchPieces, matchShapes, pieceAt, inPiece } from '../src/facecut.js';
 
 const near = (a, b, tol = 1e-6, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} is not ${b}`);
 const line = (...points) => ({ points, closed: false });
@@ -94,4 +94,44 @@ test('cut anew: a piece most of which was an Area goes on as it, the rest of it 
   const three = cut(line([2, 0], [2, 3]), line([2, 1], [6, 1]));
   const got = matchPieces([{ id: 'a1', piece: right.piece }, { id: 'a2', piece: left.piece }], three);
   assert.deepEqual(three.map((x, i) => [+x.area.toFixed(3), got[i].from, got[i].keep]), [[4, 'a1', false], [6, 'a2', true], [8, 'a1', true]]);
+});
+
+test('shapes drawn: what is inside is marked and nothing else; drawn anew each goes on as its Area', () => {
+  const w = face(rect(0, 0, 12, 3)), cut = (...lines) => cutFace(w, lines).pieces;
+  const one = shape(...rect(1, 1, 3, 2)), two = shape(...rect(5, 0.5, 7, 2.5));
+  const says = (was, now) => matchShapes(was, now).map((x) => x.from ?? (x.fresh ? 'new' : '-'));
+  /** The pieces with the ids of their Areas, as the page has them for the next drawing. */
+  const marked = (pieces, ids) => pieces.map((x, i) => ({ ...x, id: ids[i] }));
+  const first = cut(one, two);   // 2 and 4 m², and 30 around them
+  assert.deepEqual(first.map((x) => [+x.area.toFixed(6), x.inside]), [[2, true], [4, true], [30, false]]);
+  assert.deepEqual(says([], first), ['new', 'new', '-']);
+  assert.deepEqual(says([], cut(line([2, 0], [2, 3]))), ['-', '-'], 'a line closes nothing');
+  assert.deepEqual(says([], cut(one, line([2, 0], [2, 3]))), ['new', 'new', '-', '-'], 'and divides a shape');
+  assert.deepEqual(says([], cut(shape(...rect(-1, -1, 13, 4)))), ['new'], 'past the face all round: all of it');
+  const was = marked(first, ['a1', 'a2', null]);
+  assert.deepEqual(says(was, first), ['a1', 'a2', '-']);
+  // bigger, smaller, moved away: the same Areas; one more is new; one gone is gone
+  assert.deepEqual(says(was, cut(shape(...rect(0.5, 0, 3.5, 3)), shape(...rect(5, 0.5, 5.5, 1)))), ['a2', '-', 'a1', '-']);
+  const moved = matchShapes(was, cut(shape(...rect(9, 1, 11, 2)), two));
+  assert.deepEqual(moved.map((x) => [x.from, x.keep, x.fresh]), [['a1', true, false], ['a2', true, false], [null, false, false]]);
+  assert.deepEqual(says(was, cut(one, two, shape(...rect(9, 1, 9.5, 2)))), ['new', 'a1', 'a2', '-']);
+  assert.deepEqual(says(was, cut(two)), ['a2', '-']);
+  // divided by a line: the bigger part goes on, the other is part of it
+  const parted = matchShapes(was, cut(one, two, line([1.5, 1], [1.5, 2])));
+  assert.deepEqual(parted.slice(0, 2).map((x) => [x.from, x.keep]), [['a1', false], ['a1', true]]);
+  // one taken off stays off; the face around, marked too, stays marked however much of it a shape takes
+  assert.deepEqual(says(marked(first, [null, 'a2', null]), cut(shape(...rect(1, 1, 3.5, 2)), two)), ['-', 'a2', '-']);
+  assert.deepEqual(says(marked(first, ['a1', 'a2', 'a3']), cut(one, shape(...rect(4, 0, 11, 3)))), ['a1', 'a3', 'a3', 'a2']);
+  assert.deepEqual(says(marked(first, [null, 'a2', null]), cut(shape(...rect(0.5, 0.25, 4.5, 2.75)), two)), ['a2', '-', '-'], 'made much bigger too');
+  // two drawn new for one that is gone: the nearer goes on as it
+  assert.deepEqual(says(was, cut(two, shape(...rect(3.5, 1, 4.5, 2)), shape(...rect(9, 1, 10.5, 2)))), ['a1', 'new', 'a2', '-']);
+  assert.deepEqual(says(was, cut(two, shape(...rect(3.5, 1, 5, 2)), shape(...rect(9, 1, 10, 2)))), ['new', 'a1', 'a2', '-']);
+  // the face around two shapes across it, a part of it marked: less than half of what is around the next
+  const across = marked(cut(shape(...rect(5, 0, 5.5, 3)), shape(...rect(8.5, 0, 9, 3))), [null, null, null, null, 'a1']);
+  assert.deepEqual(across.map((x) => +x.area.toFixed(6)), [1.5, 1.5, 9, 9, 15]);
+  assert.deepEqual(says(across, cut(shape(...rect(6, 1, 7, 2)))), ['a1', '-']);
+  // a big shape made small: the face it leaves is not marked
+  const big = marked(cut(shape(...rect(0, 0, 10, 3))), [null, 'a1']);
+  assert.deepEqual(big.map((x) => x.inside), [false, true]);
+  assert.deepEqual(says(big, cut(shape(...rect(0, 0, 3, 3)))), ['a1', '-']);
 });

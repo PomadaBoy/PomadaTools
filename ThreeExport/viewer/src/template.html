@@ -676,7 +676,8 @@
   /* Areas */
   #areas { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
   #areas .f-body { display: grid; gap: 8px; overflow-y: auto; min-height: 0; }
-  #areas.sketching :is(.a-add, #a-types, #a-lost, #a-qto) { display: none; }
+  #areas.sketching :is(.a-add, #a-types, #a-lost, #a-new, #a-qto) { display: none; }
+  #areas .a-add { flex-wrap: wrap; }
   #a-mark[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
   #areas .a-how { flex-wrap: wrap; font-size: 12px; }
   #a-near-row { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
@@ -1067,8 +1068,8 @@
     <div class="f-body">
       <div class="ctl-row a-add">
         <button id="a-mark" class="ghost" type="button" aria-pressed="false" data-icon="areas" title="Clicks on the model mark whole faces; off: they select"><span>Click faces</span></button>
+        <button id="a-draw" class="ghost" type="button" title="Draw a closed shape on a flat face: only what is inside it becomes an area">Draw a shape</button>
         <button id="a-cut" class="ghost" type="button" title="Draw lines on an area: each piece becomes an area of its own" disabled>Cut with lines</button>
-        <button id="a-new" class="ghost" type="button" title="Another type of area: tiles, insulation…">+ Type</button>
       </div>
       <div class="ctl-row a-add a-how">
         <div class="seg" id="a-by" role="group" aria-label="What a click marks">
@@ -1081,7 +1082,7 @@
       <p id="a-changed" class="note" role="status" hidden></p>
       <ul id="a-types" aria-label="Types of area: the one picked is what clicks mark"></ul>
       <p id="a-lost" class="note" hidden></p>
-      <div class="ctl-row"><button id="a-qto" class="link" type="button" title="The Quantities table of the areas alone, a row for each type (and its Excel export)" hidden>Quantities of the areas</button></div>
+      <div class="ctl-row"><button id="a-new" class="link" type="button" title="Another type of area: tiles, insulation…">+ Type</button><button id="a-qto" class="link" type="button" title="The Quantities table of the areas alone, a row for each type (and its Excel export)" hidden>Quantities of the areas</button></div>
     </div>
   </section>
   <section id="views" class="card" aria-label="Views" hidden>

@@ -167,6 +167,26 @@ const update = (items, store, frames, elements) => items.update(store, {
   element: (k) => elements.find((e) => e.key === k), toScene: (m, p, n) => frames.fromOwn(m, p, n), zoneName: (id) => `Zone ${id}`,
 });
 
+test('shapes drawn on a face: each an Area, in one step; drawn again with one more; saved', () => {
+  const s = new Areas(), square = (x) => ({ points: [[x, 0, 0], [x + 1, 0, 0], [x + 1, 1, 0], [x, 1, 0]], closed: true });
+  s.add(click());
+  const cut = [square(0), square(3)], r = s.draw([click('m1/wall', { p: [0.5, 0.5, 0], cut, shape: true }), click('m1/wall', { p: [3.5, 0.5, 0], cut, shape: true, by: 'elements' })]);
+  assert.equal(r.step.text, 'Drew A2 and A3, Formwork');
+  assert.deepEqual(r.areas.map((a) => [a.id, a.type, a.shape, a.by ?? null, a.cut.length]), [['a2', 't1', true, null, 2], ['a3', 't1', true, 'elements', 2]]);
+  assert.equal(s.draw([]).step, null);
+  // again: a2 goes on, a3's shape is gone, one is new; its own values are not a2's
+  const again = s.cut(['a2', 'a3'], [{ from: 'a2', keep: true, p: [0.4, 0.5, 0] }, { from: null, like: 'a2', p: [7.5, 0.5, 0] }], [square(0), square(7)]);
+  assert.equal(again.step.text, 'Drew A2 and A3 again: now A2 and A4');
+  assert.deepEqual(again.added.map((x) => [x.area.id, x.from]), [['a4', null]]);
+  assert.deepEqual(s.list.map((a) => [a.id, !!a.shape, a.p[0]]), [['a1', false, 1], ['a2', true, 0.4], ['a4', true, 7.5]]);
+  assert.deepEqual(new Areas(JSON.parse(JSON.stringify(s.save()))).list, s.list);
+  s.undo(again.step);
+  assert.deepEqual(s.list.map((a) => a.id), ['a1', 'a2', 'a3']);
+  s.undo(r.step);
+  assert.deepEqual(s.list.map((a) => a.id), ['a1']);
+  assert.equal(new Areas({ areas: [{ ...click(), id: 'a1', type: 't1', shape: true }] }).list[0].shape, undefined, 'no shape without its lines');
+});
+
 test('own coordinates and back, in a File moved and turned', () => {
   const info = { revitOffsetMetres: [5000, -300, 12] }, frames = new Frames(info), rec = file(info);
   Object.assign(rec, { move: [3, 4, 5], rotate: 30, pivot: [5000, -300] });

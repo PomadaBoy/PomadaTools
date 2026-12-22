@@ -225,6 +225,121 @@ test('an area marked already: cut by elements and back in its details, several a
   await page.close();
 });
 
+test('Draw a shape: only what is inside it is marked, less the window in it; more of them, moved, on a part; Undo; Quantities; Save file', async () => {
+  const { page, click, errors } = await open();
+  const tip = () => page.textContent('#area-tip'), says = () => page.textContent('#z-sketch-n'), hover = (...p) => page.evaluate((q) => window.viewer.project(q), p).then(([x, y]) => page.mouse.move(x, y));
+  /** A rectangle from a corner of the face, its size typed, the way to a point. */
+  const rect = async (from, size, way) => { await click(...from); await hover(...way); await page.keyboard.type(size); await page.keyboard.press('Enter'); };
+  await page.click('#tb-areas');
+  await page.click('#a-draw');
+  assert.match(await page.textContent('#z-form'), /^Click the flat face to draw on/);
+  await hover(0.5, 0.5, 0);
+  await page.waitForFunction(() => /Formwork: click to draw on it$/.test(document.querySelector('#area-tip')?.textContent ?? ''));
+  assert.match(await tip(), /^31\.80 m²/);
+  await click(0.5, 0.5, 0);
+  assert.ok(await page.isHidden('#area-tip'));
+  assert.equal(await says(), 'Draw a closed shape: a rectangle, or lines back to their first point.');
+  assert.ok(await page.isDisabled('#z-form [data-za="finish"]'));
+  // Esc leaves it as it was
+  await page.keyboard.press('Escape');
+  assert.deepEqual(await areas(page), []);
+  assert.ok(await page.isVisible('#a-draw'));
+  // 3 x 2.5 m with the window of 1.2 in it, and 2 x 1 m from the other end
+  await page.click('#a-draw');
+  await click(0.5, 0.5, 0);
+  await rect([0, 0, 0], '3x2.5', [1.5, 1.5, 0]);
+  await rect([12, 0, 0], '2x0.5', [11, 0.4, 0]);
+  assert.equal(await says(), '2 shapes: 6.30 m² and 1.00 m². Each becomes an area of its own.');
+  await page.click('#z-form [data-za="finish"]');
+  assert.equal(await note(page), 'Drew A1 and A2, Formwork: 1.00 m², 6.30 m². Undo');
+  assert.deepEqual(await numbers(page), [['A1', 1, 0, 0], ['A2', 6.3, 1.2, 0]]);
+  assert.deepEqual((await areas(page)).map((a) => [a.shape, a.piece, a.outline.length]), [[true, true, 1], [true, true, 1]]);
+  // the limit for openings counts there too
+  await limit(page, 't1', '1.5');
+  assert.deepEqual((await numbers(page))[1], ['A2', 7.5, 0, 1.2]);
+  await page.keyboard.press('Control+z');
+  // on the same face again: both are there; a third, and the first made bigger with its line dragged by typing
+  await page.click('#a-draw');
+  await click(4, 1, 0);
+  let s = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual([s.shape, s.lines.length, s.unmarked, s.tool], [true, 2, 1, 'rect']);
+  await rect([12, 3, 0], '1x1', [11.5, 2.5, 0]);
+  assert.equal(await says(), '3 shapes: 6.30 m², 1.00 m² and 1.00 m². Each becomes an area of its own.');
+  await page.click('#z-form [data-za="finish"]');
+  assert.match(await note(page), /^Drew A1 and A2 again: now A1, A3 and A2\. Undo$|^Drew A1 and A2 again: now .*A3.*\. Undo$/);
+  assert.deepEqual((await numbers(page)).map((x) => x[1]).sort(), [1, 1, 6.3]);
+  // in its details: Edit the shape; the face around it taken by a click, as the lines leave it
+  await page.keyboard.press('Escape');
+  await click(0.5, 0.3, 0);
+  assert.equal(await page.textContent('#panel h2'), 'Formwork · 6.30 m²');
+  assert.equal(await page.textContent('#panel [data-area-act="cut"]'), 'Edit the shape');
+  await page.click('#panel [data-area-act="cut"]');
+  s = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual([s.tool, s.lines.length], ['modify', 3]);
+  await page.keyboard.press('Escape');
+  await page.click('#a-mark');
+  await click(4, 1, 0);
+  assert.match(await note(page), /^Marked A4, Formwork: 23\.50 m²/);
+  await page.keyboard.press('Control+z');
+  // a type with none there: a face of its own; on the part the partition leaves
+  await page.click('#a-types li[data-id="t2"] .a-use');
+  await page.click('#a-by [data-by="elements"]');
+  await page.click('#a-draw');
+  await click(4, 1, 0);
+  // the beam's end, 4 m in front of the wall, is under the pointer there: no corner to go to
+  await hover(5, 0, 0);
+  const { aim, plane: { origin: o } } = await page.evaluate(() => window.viewer.sketch());
+  assert.ok(Math.hypot(aim.q[0] + o[0] - 5, aim.q[1] + o[1]) < 0.1, JSON.stringify(aim));
+  await rect([0, 0, 0], '3x1.5', [1.5, 0.5, 0]);
+  assert.equal(await says(), '1 shape: 3.90 m². It becomes an area.', '4.5 less what of the window is in it');
+  await page.click('#z-form [data-za="finish"]');
+  assert.deepEqual((await areas(page)).filter((a) => a.type === 'Paint').map((a) => [a.id, round(a.net), a.by, a.shape]), [['A5', 3.9, 'elements', true]]);
+  await page.click('#a-qto');
+  await page.waitForFunction(() => window.viewer.qto().rows.length > 1);
+  assert.deepEqual((await page.evaluate(() => window.viewer.qto())).rows.filter((r) => /Formwork|Paint/.test(r.cells[0])).map((r) => [r.cells[0], r.n, round(r.cells[2])]), [['Formwork', 3, 8.3], ['Paint', 1, 3.9]]);
+  await page.click('#q-close');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), file = path.join(out, 'shapes-saved.html');
+  await dl.saveAs(file);
+  const was = await areas(page);
+  assert.deepEqual(errors(), []);
+  await page.close();
+  const copy = await open({ file });
+  assert.deepEqual((await areas(copy.page)).map((a) => [a.key, round(a.net), a.shape, a.type]), was.map((a) => [a.key, round(a.net), a.shape, a.type]));
+  assert.deepEqual(copy.errors(), []);
+  await copy.page.close();
+});
+
+test('Draw a shape on a face marked already cuts it; a curved or covered face, and nothing there, say so', async () => {
+  const { page, click, errors } = await open();
+  await page.click('#tb-areas');
+  await click(0.5, 0.5, 0);
+  await page.click('#a-draw');
+  await click(0.5, 0.5, 0);
+  assert.equal(await note(page), 'A1, Formwork, is there already: what you draw cuts it.');
+  assert.equal((await page.evaluate(() => window.viewer.sketch())).shape, false);
+  await page.keyboard.press('Escape');
+  await page.click('#a-draw');
+  await page.mouse.click(1100, 700);
+  assert.equal(await note(page), 'No face there: click a flat face of an element.');
+  await page.click('#z-form [data-za="cancel"]');
+  await click(0.5, 0.5, 0);   // it selects again
+  assert.equal(await page.textContent('#panel h2'), 'Formwork · 31.80 m²');
+  await page.keyboard.press('Delete');
+  // behind the partition, hidden, the wall is covered
+  await click(5.1, 1.5, 4);
+  await page.keyboard.press('h');
+  await page.keyboard.press('h');
+  await page.click('#a-by [data-by="elements"]');
+  await page.click('#a-draw');
+  await click(5.1, 2.5, 0);
+  assert.match(await note(page), /covers the face there\. Draw on the full face$/);
+  await page.click('#a-note button');
+  const s = await page.evaluate(() => window.viewer.sketch());
+  assert.deepEqual([s.shape, s.lines.length], [true, 0]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('a file added, taken out or replaced: cut again, and the card and the note in Files say which areas changed', async () => {
   const { page, click, errors } = await open(), changed = () => page.evaluate(() => window.viewer.areasChanged().map((x) => [x[0], ...x.slice(1).map((v) => +v.toFixed(2))]));
   await page.click('#tb-areas');

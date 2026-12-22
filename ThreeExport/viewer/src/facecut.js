@@ -9,6 +9,9 @@ import { inRing, sides } from './regions.js';
 /** Whether q ([x, y]) is in a piece ({ outline, holes }). */
 export const inPiece = (piece, q) => inRing(q, piece.outline) && !piece.holes.some((h) => inRing(q, h));
 
+/** Whether q is inside a closed shape among the lines. */
+export const inShape = (lines, q) => lines.some((l) => l.closed && inRing(q, l.points));
+
 /** Which of the pieces (cutFace) q is in, or, on a line between two, nearest to within `near` (m); -1 for none. */
 export function pieceAt(pieces, q, near = 0.005) {
   const at = pieces.findIndex((x) => inPiece(x.piece, q));
@@ -98,6 +101,7 @@ export function middle(face, x) {
  *   piece  { outline, holes } on the plane, the openings inside it among the holes
  *   at     a point in it, [x, y]
  *   whole  the face it is of
+ *   inside whether it is in a closed shape drawn
  * One piece: the lines cut nothing.
  */
 export function cutFace(face, lines) {
@@ -105,9 +109,9 @@ export function cutFace(face, lines) {
   const carried = [...r.lines, ...r.extensions.map((points) => ({ points, closed: false }))];
   const opens = openingsOf(face, r.pieces, carried), plane = face.flat.plane;
   const pieces = r.pieces.map((x, i) => {
-    const holes = [...x.holes, ...x.own];
+    const holes = [...x.holes, ...x.own], at = middle(face, x);
     return {
-      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i], whole: face, at: middle(face, x), piece: { outline: x.outline, holes },
+      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i], whole: face, at, inside: inShape(r.lines, at), piece: { outline: x.outline, holes },
       border: [x.outline, ...holes].flatMap(sides).map(([a, b]) => [to3(plane, a), to3(plane, b)]),
     };
   });
@@ -122,25 +126,59 @@ export function cutFace(face, lines) {
  * one that is most of it.
  */
 export function matchPieces(was, now) {
-  const box = ({ outline }) => {
-    const xs = outline.map((q) => q[0]), ys = outline.map((q) => q[1]);
-    return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
-  };
-  const boxes = was.map((w) => w.piece && box(w.piece));
+  const over = overlaps(was);
   const out = now.map((x) => {
-    const [x0, y0, x1, y1] = box(x.piece);
     let from = null, most = 0, sum = 0;
-    was.forEach((w, i) => {
-      const b = boxes[i];
-      const o = !b ? x.area : b[0] >= x1 || b[2] <= x0 || b[1] >= y1 || b[3] <= y0 ? 0 : pieceOverlap(x.piece, w.piece);
+    over(x).forEach((o, i) => {
       sum += o;
-      if (o > most) { most = o; from = w.id; }
+      if (o > most) { most = o; from = was[i].id; }
     });
     return sum > x.area / 2 ? { from, most, keep: false } : { from: null, most: 0, keep: false };
   });
-  for (const w of was) {
-    const mine = out.filter((x) => x.from === w.id);
-    if (mine.length) mine.reduce((a, b) => (b.most > a.most ? b : a)).keep = true;
-  }
+  keepMost(out);
   return out.map(({ from, keep }) => ({ from, keep }));
+}
+
+/** How much of each piece in was ([{ piece }], null: the whole face) a new one has: over(x) -> [m², ...]. */
+function overlaps(was) {
+  const boxes = was.map((w) => w.piece && boxOf(w.piece.outline));
+  return (x) => { const b = boxOf(x.piece.outline); return was.map((w, i) => (!boxes[i] ? x.area : apart(boxes[i], b, 0) ? 0 : pieceOverlap(x.piece, w.piece))); };
+}
+
+/** Of the new pieces of one Area ({ from, most, keep }) the one that is most of it goes on as that Area. */
+function keepMost(out) {
+  const best = new Map();
+  for (const x of out) if (x.from != null && !(best.get(x.from)?.most >= x.most)) best.set(x.from, x);
+  for (const x of best.values()) x.keep = true;
+}
+
+/**
+ * The same for shapes drawn on a face: what is inside a closed shape is marked, the rest of the
+ * face only where it was. was: the pieces the old lines made, [{ piece, area, at, inside, id: its
+ * Area's, or null when it was not marked }], none for a face with nothing drawn on it yet; now:
+ * cutFace's pieces. For each new piece { from, keep } as above, and fresh: a shape new on the face,
+ * an Area to be. A shape moved somewhere else, or made another size, goes on as its Area.
+ */
+export function matchShapes(was, now) {
+  const over = overlaps(was);
+  const out = now.map((x) => {
+    // inside: what it was most of, marked or not; the rest of the face: the Area most of it was
+    let w = null, most = 0, sum = 0;
+    over(x).forEach((o, i) => {
+      if (was[i].inside !== x.inside || (!x.inside && was[i].id == null)) return;
+      sum += o;
+      if (o > most) { most = o; w = was[i]; }
+    });
+    if (x.inside && !(most > Math.min(x.area, w?.area ?? 0) / 2)) return { from: null, most: 0, keep: false, fresh: true };
+    return { from: x.inside || sum > x.area / 2 ? w?.id ?? null : null, most, keep: false, fresh: false };
+  });
+  keepMost(out);
+  // a shape moved away from where it was: the nearest of those drawn new
+  const far = (i, w) => Math.hypot(now[i].at[0] - w.at[0], now[i].at[1] - w.at[1]);
+  for (const w of was) {
+    if (w.id == null || out.some((x) => x.from === w.id)) continue;
+    const free = out.flatMap((x, i) => (x.fresh ? [i] : []));
+    if (free.length) Object.assign(out[free.reduce((a, b) => (far(b, w) < far(a, w) ? b : a))], { from: w.id, keep: true, fresh: false });
+  }
+  return out.map(({ from, keep, fresh }) => ({ from, keep, fresh }));
 }

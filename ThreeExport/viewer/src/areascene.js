@@ -281,7 +281,8 @@ export class AreaItems {
   /**
    * What a click at point (Vector3, as built) on the face found (faceAt) marks for that type:
    * { ...found, mark: the Area of the type there already, or null, face: the whole face, or the
-   * piece there, cut: the lines (areas.js) Areas of the type there are cut by, or null, by:
+   * piece there, cut: the lines (areas.js) Areas of the type there are cut by, or null (then like:
+   * one of those Areas), by:
    * 'elements' when it is the part Elements leave there, whole: the whole face, other: what the
    * other choice (all of it, or that part) would mark, or null when it is the same }. by and
    * near: the choice for a face with no Area of the type yet, and areas.js near. On a spot that is covered face
@@ -293,13 +294,13 @@ export class AreaItems {
     const p = [point.x - found.c.x, point.y - found.c.y, point.z - found.c.z], whole = found.face;
     const here = this.all.filter((a) => a.type === type && a.on === found.x && a.face.id === whole.id);
     // each face has a plane of its own, about the point it was found by
-    const at = (face) => to2(face.flat.plane, p), out = { ...found, whole, mark: null, cut: null, by: null, other: null };
+    const at = (face) => to2(face.flat.plane, p), out = { ...found, whole, mark: null, cut: null, like: null, by: null, other: null };
     const mark = here.find((a) => !a.face.piece || inPiece(a.face.piece, at(a.face)));
     if (mark) return { ...out, mark, face: mark.face, cut: mark.cut, by: mark.by };
     for (const a of [...here].reverse()) {
       if (!a.lined || (a.by && !(a.base.piece ? inPiece(a.base.piece, at(a.base)) : true))) continue;
       const base = a.by ? a.base : whole, pieces = this._pieces(base, a.cutLines), i = pieceAt(pieces, at(base));
-      if (i >= 0) return { ...out, face: pieces[i], cut: a.cut, by: a.by };
+      if (i >= 0) return { ...out, face: pieces[i], cut: a.cut, like: a, by: a.by };
     }
     if (!whole.flat) return out;
     // a face with parts marked goes on in parts
@@ -312,6 +313,9 @@ export class AreaItems {
     if (!part) return { ...out, by, face: null, covered: covers[coverAt(at(whole))] ?? null, other: whole };
     return { ...out, by, face: part, other: part !== whole ? whole : null };
   }
+
+  /** The pieces a's lines cut its face (or its part of it) into, marked or not. */
+  piecesOf(a) { return a.cutLines ? this._pieces(a.base, a.cutLines) : []; }
 
   /** The Areas a's lines cut its face (or its part of it) into, a among them: those of its type cut by the same lines. */
   together(a) {
@@ -454,7 +458,7 @@ export class AreaItems {
         rec._sig = f.sig;
         rec._meshes = f.on.meshes;
         // the lines it is cut by: as kept, in the solid's frame, and which piece it is
-        Object.assign(rec, { cut: a.cut ?? null, cutKey: f.cutKey, cutLines: f.lines, side: f.r.side, _piece: f.piece, _p: a.p, _s: f.r.s });
+        Object.assign(rec, { cut: a.cut ?? null, shape: !!a.shape, cutKey: f.cutKey, cutLines: f.lines, side: f.r.side, _piece: f.piece, _p: a.p, _s: f.r.s });
         // the face its lines are drawn on, whether they cut it, and by what else it is cut
         Object.assign(rec, { whole: f.whole, base: f.base, lined: f.piece >= 0, by: a.by && f.whole.flat ? a.by : null, _by: f.by, _at: f.p });
       }
