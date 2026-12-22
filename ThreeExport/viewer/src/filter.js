@@ -93,12 +93,12 @@ export function parseNumber(v) {
 const isPlainNumber = (s) => /^\s*[-+−]?(?:(?!0\d)\d+(?:[.,]\d+)?|[.,]\d+)\s*$/.test(ungrouped(String(s).trim()));
 /**
  * What follows the number a value is: its unit ("8.53 m³" -> "m³", "12 bags" -> "bags"), '' for
- * none; null when it is no number, or a code or a size that starts like one ("012", "12A", "12/3",
+ * none; null when it is no number, or a code or a size that starts like one ("12A", "12/3",
  * "300x600", "5.1.3").
  */
 function unitAfter(text) {
   const m = /^[-+]?(\d[\d.,]*|[.,]\d+)(\s*)(.*)$/s.exec(ungrouped(String(text).trim().replace(/−/g, '-')));
-  if (!m || /^0\d/.test(m[1]) || !/^(?:\d*[.,]?\d+|\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*(?:[.,]\d+)?)$/.test(m[1])) return null;
+  if (!m || !/^(?:\d*[.,]?\d+|\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*(?:[.,]\d+)?)$/.test(m[1])) return null;
   return !m[3] || isUnit(m[3]) || (m[2] && /^\p{L}{2,}[\p{L}.²³/ ]*$/u.test(m[3])) ? m[3] : null;
 }
 /** A value's number; exact: the number the file has beside its text, which tells "1,234 m²" (1234) from "1,234 m²" (1.234). */

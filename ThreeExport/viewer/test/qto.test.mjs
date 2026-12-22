@@ -341,4 +341,7 @@ test('one row per element: two of the same ID, in two files, are two; CSV rounds
   assert.deepEqual(t.rows.filter((r) => r.kind === 'item').map((r) => [r.uid, r.cells.at(-1)]).sort(), [['x1', 0.0042], ['x2', 3]]);
   const lines = toCsv(t, 'en').split('\r\n');
   assert.ok(lines.some((l) => l.endsWith(',0.0042')) && !lines.some((l) => l.endsWith(',0.00')), lines.join('\n'));
+  // a file's text says two decimals, its number has more
+  const bolt = { id: 1, params: { Volume: '0.00 m³' }, paramNumbers: { Volume: 0.0042 } }, slab = { id: 2, params: { Volume: '2.50 m³' }, paramNumbers: { Volume: 2.5 } };
+  assert.deepEqual(toCsv(buildQto([bolt, slab], { groupBy: [], columns: [{ name: 'Volume' }], itemize: true }), 'en').split('\r\n').slice(1, 4).map((l) => l.split(',').at(-1)), ['0.0042', '2.50', '2.5042']);
 });

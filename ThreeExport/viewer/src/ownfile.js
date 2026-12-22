@@ -3,7 +3,7 @@
 // list's, separated by ";" or one per line) and Format (a date's): it can be written or changed
 // by hand too. With values, the sheet "Values" has the Elements in the scene that have one, by
 // Element key, Unique ID and Element ID, the way the value import reads a table (ownimport.js);
-// a Part is there by its key (zones.js partKey). The sheet "Zones" has the Zones' values, by name.
+// a Part and an Area are there by their keys. The sheet "Zones" has the Zones' values, by name.
 // Taken into a model through a preview (planParams): which are new, which are there already
 // (a list gains the values it lacks), which cannot come (another kind there); all of it, the
 // values too, one Undo step.

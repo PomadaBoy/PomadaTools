@@ -415,6 +415,11 @@ test('Undo of an older change: what was given since stays; a parameter renamed s
   own.set(['a'], 'Status (own)', null);
   assert.deepEqual([own.undo(again), own.get('a', 'Status (own)')], [[], null]);
   assert.deepEqual([own.undo(one), own.get('b', 'Status (own)')], [['Status (own)'], 'Poured']);
+  // a value added to the list with it stays there while something else has it
+  const added = own.set(['a'], 'Status (own)', 'Cured');
+  own.set(['c'], 'Status (own)', 'Cured');
+  own.undo(added);
+  assert.deepEqual([own.get('a', 'Status (own)'), own.get('c', 'Status (own)'), own.def('Status (own)').list.includes('Cured')], [null, 'Cured', true]);
   // a unit changed, then the name: Undo of the unit leaves the name
   own.define({ name: 'Pour', kind: 'number', unit: 'm³' });
   const unit = own.update('Pour', { unit: 'm3' }).step, name = own.rename('Pour', 'Cast').step;

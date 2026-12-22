@@ -670,10 +670,11 @@ A page saved with **Save file** has its views in front of the model, in
 `<script id="rte-views" type="application/json">`: `{ version: 2, savedAt, start, views: [{ name,
 state }] }`, where `start` is the state the page opens with. A state holds the camera
 (position and target, viewer metres), explode, the filter (search, rules, unticked checkboxes,
-mode), the cube, the grid, colour by (parameter, kind, picked colours as value -> #rrggbb, transparencies as value -> percent), hidden / legend-unticked / isolated elements, the cuts (planes, the box in its own frame and its turn),
-measurements (points as `{ k, p }`: element + point as built), the selected elements (one Element
+mode), the cube, the grid, colour by (parameter, kind, picked colours as value -> #rrggbb, transparencies as value -> percent), hidden / legend-unticked / isolated elements, the cuts (planes, the box in its own frame and its turn; `snug` on a plane put onto a face, and the list of the box's sides that were: they cut 1 mm past it),
+measurements (points as `{ k, p }`: element + point as built; a laser's `beams` and `info`, with `n` the face's direction and `stale` when a file moved since, so it is taken again when shown), the selected elements (one Element
 key, or a list of them when several are selected, the one picked last at the end) and the
-Quantities table. The model in a saved page is the same .glb, packed again.
+Quantities table (`spec`: `groupBy`, `columns`, `itemize`, `sort`, `count: false` without the Count column, `of` when
+only `elements` or only `areas` are counted). The model in a saved page is the same .glb, packed again.
 
 Own parameters are saved next to the views, in `<script id="pb-params" type="application/json">`:
 `{ version: 1, defs: [{ name, kind, unit?, list?, format? }], values: { "<Element key>": { "<name>": value } } }`,
@@ -759,8 +760,9 @@ parameter (Kind as Text, Number, Yes / No, List of values or Date; a list's valu
 `;`, or one per line when a value has a `;`; a date's format as `dd.mm.yyyy` and so on). It can be
 written by hand too: the columns in any order, kinds and formats in words or examples. With values,
 the sheet **Values** has `Element key | Unique ID | Element ID | <parameter> ...` (a number's header
-with its unit, `Pour (m³)`), one row per element in the scene with a value: numbers as numbers,
-dates in their format, yes/no as Yes or No. A workbook with a sheet that has Name and Kind columns
+with its unit, `Pour (m³)`), one row per element, part or area in the scene with a value: numbers as
+numbers, dates in their format, yes/no as Yes or No; and the sheet **Zones** has `Zone | <parameter> ...`,
+the zones by name, when any has a value. A workbook with a sheet that has Name and Kind columns
 is taken as own parameters; any other as a table of values.
 
 Elements are named by their **Element key** (`viewer/src/keys.js`): the file's entry in the page
