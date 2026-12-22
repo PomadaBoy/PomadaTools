@@ -46,7 +46,8 @@ export function edgePoints(edge, sag) {
   const finish = (read = true) => { out.push(...end); return { pts: out, read }; };
   if (!curve || curve.kind === 'unknown') return finish(false);
   if (curve.kind === 'straight') return finish();
-  let at, ta = s * edge.t0, tb = s * edge.t1;
+  // its range on the curve; none in ACIS before 5: worked out from its ends
+  let [ta, tb] = edge.t0 == null || edge.t1 == null ? rangeOf(edge) : [s * edge.t0, s * edge.t1];
   if (!(Number.isFinite(ta) && Number.isFinite(tb))) return finish(false);
   if (curve.kind === 'ellipse') {
     const M = curve.major, n = unit(curve.normal), m = cross(n, M).map((x) => x * curve.ratio);
@@ -64,7 +65,7 @@ export function edgePoints(edge, sag) {
   const cs = curve.reversed ? -1 : 1;
   const [k0, k1] = curveRange(bs);
   const clamp = (t) => Math.min(k1, Math.max(k0, t));
-  at = (t) => curvePoint(bs, clamp(cs * t), [0, 0, 0]);
+  const at = (t) => curvePoint(bs, clamp(cs * t), [0, 0, 0]);
   const cuts = [ta, tb];
   for (const k of new Set(bs.knots)) {
     const t = cs * k;
@@ -93,15 +94,56 @@ export function edgePoints(edge, sag) {
 }
 
 /**
+ * Where an edge starts and ends on its ellipse or B-spline, [ta, tb], from its end points: on
+ * from the first to the second the way the edge runs, all the way round when they are one point.
+ */
+function rangeOf({ curve, start, end, reversed }) {
+  const back = !!reversed;
+  if (curve.kind === 'ellipse') {
+    const M = curve.major, m = cross(unit(curve.normal), M).map((x) => x * curve.ratio);
+    const angle = (p) => { const d = sub(p, curve.center); return Math.atan2(dot(d, m) / dot(m, m), dot(d, M) / dot(M, M)); };
+    const ta = angle(start);
+    let tb = angle(end);
+    if (!back && tb < ta + 1e-9) tb += TAU;
+    if (back && tb > ta - 1e-9) tb -= TAU;
+    return [ta, tb];
+  }
+  const cs = curve.reversed ? -1 : 1;
+  const [k0, k1] = curveRange(curve.bs);
+  const lo = Math.min(cs * k0, cs * k1), hi = Math.max(cs * k0, cs * k1);
+  // the nearest of a row of points, then nearer between its neighbours
+  const near = (p) => {
+    const n = 32 * Math.max(4, curve.bs.n), off = (t) => dist(curvePoint(curve.bs, cs * t, [0, 0, 0]), p);
+    let best = lo, bd = Infinity;
+    for (let i = 0; i <= n; i++) { const t = lo + ((hi - lo) * i) / n, d = off(t); if (d < bd) { bd = d; best = t; } }
+    let a = Math.max(lo, best - (hi - lo) / n), b = Math.min(hi, best + (hi - lo) / n);
+    for (let k = 0; k < 60; k++) { const x = a + (b - a) / 3, y = b - (b - a) / 3; if (off(x) <= off(y)) b = y; else a = x; }
+    return off((a + b) / 2) < bd ? (a + b) / 2 : best;
+  };
+  let ta = near(start), tb = near(end);
+  // a closed curve's start is its end too
+  const tiny = 1e-6 * (hi - lo);
+  if (!back && tb <= ta + tiny) { if (hi - ta < tiny) ta = lo; else tb = hi; }
+  if (back && tb >= ta - tiny) { if (ta - lo < tiny) ta = hi; else tb = lo; }
+  return [ta, tb];
+}
+
+/** An edge that is one point: a cone's tip, kept as an edge with no curve. */
+const isTip = (edge) => !edge.curve && dist(edge.start, edge.end) === 0;
+
+/**
  * A surface's own parameters: uv(p) → [u, v] (or null at a pole, where u has no value), at(u, v)
  * → point, the period of u and of v (0: not periodic), the v of its poles, and flat for a plane.
+ * out: 1 when the surface's normal, as ACIS has it, is that of (u, v) (∂u × ∂v), -1 when it is
+ * the other one (a cone or a ball turned inside out). whole: the ranges of u and v of a surface
+ * closed in itself, [u0, u1, v0, v1].
  */
 export function surfaceMap(s) {
   switch (s.kind) {
     case 'plane': {
       const o = s.root, n = unit(s.normal), X = anyPerp(n), Y = cross(n, X);
       return {
-        flat: true, periodU: 0, periodV: 0, poles: [],
+        flat: true, periodU: 0, periodV: 0, poles: [], out: 1,
         uv: (p) => { const d = sub(p, o); return [dot(d, X), dot(d, Y)]; },
         at: (u, v) => [o[0] + u * X[0] + v * Y[0], o[1] + u * X[1] + v * Y[1], o[2] + u * X[2] + v * Y[2]],
       };
@@ -114,7 +156,7 @@ export function surfaceMap(s) {
       let k = Math.abs(s.sin) > 1e-12 ? s.sin / (s.cos * a) : 0;
       const scale = (h) => 1 + h * k;
       const map = {
-        flat: false, periodU: TAU, periodV: 0, poles: k ? [-1 / k] : [],
+        flat: false, periodU: TAU, periodV: 0, poles: k ? [-1 / k] : [], out: s.cos < 0 ? -1 : 1,
         // which way it narrows, from the face's own edge points (they lie on it)
         fit: (pts) => {
           if (!k) return;
@@ -123,9 +165,14 @@ export function surfaceMap(s) {
             const d = sub([pts[i], pts[i + 1], pts[i + 2]], C), h = dot(d, A), r = Math.hypot(dot(d, X) / a, dot(d, Y) / b);
             e1 += (r - (1 + h * k)) ** 2; e2 += (r - (1 - h * k)) ** 2;
           }
-          if (e2 < e1) map.alt();
+          if (e2 < e1) map.turn();
         },
-        alt: () => { k = -k; map.poles = [-1 / k]; },
+        turn: () => { k = -k; map.poles = [-1 / k]; },
+        // the tip on that side of v; edges all on its base circle leave open which way it narrows
+        poleOn: (side, v) => {
+          if (k && Math.sign(map.poles[0] - v) !== side && Math.abs(v * k) < 1e-6) map.turn();
+          return map.poles[0];
+        },
         uv: (p) => {
           const d = sub(p, C), h = dot(d, A), x = dot(d, X) / a, y = dot(d, Y) / b;
           if (Math.hypot(x, y) < 1e-9) return [null, h];
@@ -143,9 +190,10 @@ export function surfaceMap(s) {
       if (!(R > 0)) return null;
       const X0 = sub(s.origin, Z.map((z) => z * dot(s.origin, Z)));
       const X = len(X0) > 1e-9 ? unit(X0) : anyPerp(Z), Y = cross(Z, X);
-      const map = {
-        flat: false, periodU: TAU, periodV: 0, poles: [Math.PI / 2, -Math.PI / 2],
-        alt: () => { map.poles.reverse(); },
+      return {
+        flat: false, periodU: TAU, periodV: 0, poles: [Math.PI / 2, -Math.PI / 2], out: s.radius < 0 ? -1 : 1,
+        whole: [-Math.PI, Math.PI, -Math.PI / 2, Math.PI / 2],
+        poleOn: (side) => (side * Math.PI) / 2,
         uv: (p) => {
           const d = sub(p, C), z = dot(d, Z) / R, lat = Math.asin(Math.max(-1, Math.min(1, z)));
           const x = dot(d, X), y = dot(d, Y);
@@ -157,7 +205,6 @@ export function surfaceMap(s) {
           return [C[0] + x * X[0] + y * Y[0] + z * Z[0], C[1] + x * X[1] + y * Y[1] + z * Z[1], C[2] + x * X[2] + y * Y[2] + z * Z[2]];
         },
       };
-      return map;
     }
     case 'torus': {
       const C = s.center, A = unit(s.normal), R = s.R, r = Math.abs(s.r);
@@ -165,7 +212,8 @@ export function surfaceMap(s) {
       const X0 = sub(s.origin, A.map((z) => z * dot(s.origin, A)));
       const X = len(X0) > 1e-9 ? unit(X0) : anyPerp(A), Y = cross(A, X);
       return {
-        flat: false, periodU: TAU, periodV: TAU, poles: [],
+        flat: false, periodU: TAU, periodV: TAU, poles: [], out: s.r < 0 ? -1 : 1,
+        whole: R > r ? [-Math.PI, Math.PI, -Math.PI, Math.PI] : null, // (else it runs through itself)
         uv: (p) => {
           const d = sub(p, C), x = dot(d, X), y = dot(d, Y);
           const u = Math.atan2(y, x), rr = Math.hypot(x, y) - R, z = dot(d, A);
@@ -190,7 +238,7 @@ export function surfaceMap(s) {
       const far = 0.01 * dist(lo, hi);
       let last = null;
       return {
-        flat: false, periodU: 0, periodV: 0, poles: [],
+        flat: false, periodU: 0, periodV: 0, poles: [], out: s.reversed ? -1 : 1,
         uv: (p) => {
           let r = last && nearestUV(sf, p, last[0], last[1]);
           if (!r || !(r[2] <= far)) { const g = nearestUV(sf, p); if (!r || !(r[2] <= g[2])) r = g; }
@@ -208,12 +256,12 @@ export function surfaceMap(s) {
 }
 
 /** The (u, v) of a loop's points: periodic parameters kept continuous, poles marked null. */
-function loopUV(map, pts, seed) {
+function loopUV(map, pts) {
   const n = pts.length / 3, uv = [];
   let pu = null, pv = null;
   for (let i = 0; i < n; i++) {
     const p = [pts[i * 3], pts[i * 3 + 1], pts[i * 3 + 2]];
-    let [u, v] = map.uv(p, seed);
+    let [u, v] = map.uv(p);
     if (map.periodV && pv != null) v += map.periodV * Math.round((pv - v) / map.periodV);
     if (u != null && map.periodU && pu != null) u += map.periodU * Math.round((pu - u) / map.periodU);
     if (u != null) pu = u;
@@ -266,9 +314,11 @@ const centre = (uv, d) => uv.reduce((s, q) => s + q[d], 0) / uv.length;
  * The polygons of a face in (u, v): rings of { uv, p (its point) }, the outer one first. Loops
  * that go round a periodic parameter become one ring: two going round in opposite senses are
  * joined by a seam (a band: a cylinder's side), one alone is closed at a pole (a cone's tip, a
- * sphere's cap).
+ * sphere's cap): the one on its left, seen from outside. A face with no loops is its whole
+ * surface (a ball, a ring). facing: 1 when the solid's outside is where ∂u × ∂v points, else -1.
  */
-function faceRings(map, loops, sag) {
+function faceRings(map, loops, sag, facing) {
+  if (!loops.length) return map.whole ? [wholeRing(map, sag, facing)] : null;
   const plain = [], round = [];
   for (const l of loops) {
     let uv = loopUV(map, l.pts);
@@ -296,7 +346,7 @@ function faceRings(map, loops, sag) {
     const d = round[0].w[0] ? 0 : 1, period = d === 0 ? map.periodU : map.periodV;
     if (round.some((r) => r.w[1 - d] || Math.abs(r.w[d]) !== 1)) return null;
     if (round.length === 2 && round[0].w[d] === -round[1].w[d]) outer = band(map, round[0].ring, round[1].ring, d, period, round[0].w[d], sag);
-    else if (round.length === 1 && d === 0 && map.poles.length) { outer = cap(map, round[0], sag); outer.cap = true; }
+    else if (round.length === 1 && d === 0 && map.poles.length) outer = cap(map, round[0], sag, facing);
     else return null;
     if (!outer) return null;
     holes.push(...plain);
@@ -365,12 +415,12 @@ function seamSteps(map, from, to, sag) {
 }
 
 /**
- * A loop round parameter u closed at a pole: map.poles[0] (meshAcis tries the other one, by
- * map.alt(), when the face would hold no volume against its loop).
+ * A loop round parameter u closed at a pole: the one on its left where the outside is up. A dome
+ * and a hollow have the same loop: only the way the face faces tells one from the other.
  */
-function cap(map, { ring, w }, sag) {
-  const pole = map.poles[0];
+function cap(map, { ring, w }, sag, facing) {
   const u0 = ring[0].uv[0], uEnd = u0 + TAU * w[0], v0 = ring[0].uv[1];
+  const pole = map.poleOn(w[0] * facing, v0);
   const P = map.at(u0, pole);
   // the seam from the loop's start to the pole, sampled once for both of its copies
   const steps = seamSteps(map, [u0, v0], [u0, pole], sag);
@@ -384,19 +434,26 @@ function cap(map, { ring, w }, sag) {
   return out;
 }
 
-/** Six times the volume between a face's triangles and a lid over its loop (flat xyz each). */
-function capVolume6(tri, loop) {
-  const o = [loop[0], loop[1], loop[2]];
-  const n = loop.length / 3;
-  let c = [0, 0, 0];
-  for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) c[k] += loop[i * 3 + k] / n;
-  const lid = [];
-  // the lid runs the loop the other way round, closing the face into a solid
-  for (let i = 0; i < n; i++) {
-    const j = (i + 1) % n;
-    lid.push(...c, loop[j * 3], loop[j * 3 + 1], loop[j * 3 + 2], loop[i * 3], loop[i * 3 + 1], loop[i * 3 + 2]);
-  }
-  return volume6(tri, o) + volume6(lid, o);
+/**
+ * The ring of a whole surface closed in itself: the rectangle of its u and v, cut open along its
+ * seams, whose points are made once and serve both sides (at a ball's poles a side is one point).
+ */
+function wholeRing(map, sag, facing) {
+  const [u0, u1, v0, v1] = map.whole;
+  const along = (from, to) => {
+    const n = seamSteps(map, from, to, sag), out = [];
+    for (let k = 0; k < n; k++) { const q = [from[0] + ((to[0] - from[0]) * k) / n, from[1] + ((to[1] - from[1]) * k) / n]; out.push({ q, p: map.at(q[0], q[1]) }); }
+    return out;
+  };
+  const poles = map.poles.length > 0;
+  const south = { q: [u0, v0], p: map.at(u0, v0) }, north = poles ? { q: [u0, v1], p: map.at(u0, v1) } : south;
+  const round = poles ? [] : along([u0, v0], [u1, v0]).slice(1), up = along([u0, v0], [u0, v1]).slice(1);
+  const at = (s, u, v) => ({ uv: [u ?? s.q[0], v ?? s.q[1]], p: s.p });
+  const ring = [
+    at(south, u0, v0), ...round.map((s) => at(s, null, v0)), at(south, u1, v0), ...up.map((s) => at(s, u1, null)),
+    at(north, u1, v1), ...round.map((s) => at(s, null, v1)).reverse(), at(north, u0, v1), ...up.map((s) => at(s, u0, null)).reverse(),
+  ];
+  return facing > 0 ? ring : ring.reverse();
 }
 
 /**
@@ -928,9 +985,10 @@ export function meshAcis(body, { sag = 0.001 } = {}) {
       skip(s?.kind === 'spline' && !s.bs ? '3D solid face, spline of another kind' : '3D solid face, not drawn');
       continue;
     }
-    const loops = face.loops.map((loop) => {
+    const loops = face.loops.filter((loop) => !loop.every(({ edge }) => isTip(edge))).map((loop) => {
       const pts = [];
       for (const { edge, reversed } of loop) {
+        if (isTip(edge)) continue; // the next edge starts there
         let e = edgeCache.get(edge);
         if (!e) edgeCache.set(edge, (e = edgePoints(edge, sag)));
         const p = e.pts, n = p.length / 3;
@@ -943,23 +1001,16 @@ export function meshAcis(body, { sag = 0.001 } = {}) {
     let out = null;
     try {
       map.fit?.(loops.flatMap((l) => l.pts));
-      const attempt = () => {
-        const rings = loops.length ? faceRings(map, loops, sag) : null;
-        const t = rings ? triangulate(map, rings, sag) : null;
-        return t && { ...t, cap: !!rings[0].cap };
-      };
-      let r = attempt();
-      // closed at a pole: on the side where the face holds a volume against its loop
-      if (r?.cap && capVolume6(r.tri, loops[0].pts) < 0 && map.alt) { map.alt(); r = attempt(); }
-      out = r?.tri ?? null;
-      if (out) bulge6 += r.bulge6;
+      const rings = faceRings(map, loops, sag, map.out * (face.reversed ? -1 : 1));
+      const r = rings && triangulate(map, rings, sag);
+      if (r) { out = r.tri; bulge6 += r.bulge6; }
     } catch { out = null; }
     if (!out) { all = false; skip('3D solid face, not drawn'); continue; }
     for (const v of out) tri.push(v);
-    for (const loop of face.loops) for (const { edge } of loop) used.set(edge, (used.get(edge) ?? 0) + 1);
+    for (const loop of face.loops) for (const { edge } of loop) if (!isTip(edge)) used.set(edge, (used.get(edge) ?? 0) + 1);
     if (face.double) all = false;
   }
-  let closed = all && used.size > 0;
+  let closed = all && tri.length > 0;
   if (closed) for (const n of used.values()) if (n !== 2) { closed = false; break; }
   return { tri, closed, skipped, bulge6 };
 }

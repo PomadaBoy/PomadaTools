@@ -89,13 +89,15 @@ function sabRecords(bytes) {
 
 /**
  * The text form's records. The header is three lines (version and counts; product, ACIS version
- * and date; units and tolerances), then records ending in "#", maybe numbered ("-12 face …").
+ * and date; units and tolerances; before ACIS 2 only the first), then records ending in "#",
+ * maybe numbered ("-12 face …").
  */
 function satRecords(text) {
   let i = 0;
   const n = text.length;
-  // skip the three header lines
-  for (let lines = 0; lines < 3 && i < n; i++) if (text[i] === '\n') lines++;
+  // skip the header's lines
+  const header = parseInt(text, 10) < 200 ? 1 : 3;
+  for (let lines = 0; lines < header && i < n; i++) if (text[i] === '\n') lines++;
   const records = [], subtypes = [];
   let toks = null, stack = [], type = '';
   const isSpace = (c) => c === ' ' || c === '\n' || c === '\r' || c === '\t';
@@ -141,9 +143,8 @@ function satRecords(text) {
   return { records, subtypes };
 }
 
-// The text form's words for logicals: the binary form writes them as true / false.
+// The text form's words for a true logical (any other is false): the binary form writes true / false.
 const TRUE_WORDS = new Set(['reversed', 'reversed_v', 'reverse_v', 'reversed_u', 'double', 'out', 'T', 'true']);
-const FALSE_WORDS = new Set(['forward', 'forward_v', 'forward_u', 'single', 'in', 'F', 'false']);
 
 /** Reads a record's tokens in order. */
 class Cursor {
@@ -179,14 +180,7 @@ class Cursor {
     return null;
   }
   optionalNum() { if (this.peek()?.k === 'n') this.i++; }
-  /** The attribute, id and history pointer every record starts with (the latter two from ACIS 7). */
-  common() {
-    this.ptr();
-    if (this.peek()?.k === 'n') { this.i++; if (this.peek()?.k === 'p') this.i++; }
-    return this;
-  }
   sub() { const t = this.peek(); if (t?.k === '{') { this.i++; return t.v; } return null; }
-  string() { const t = this.next(); return t?.k === 's' || t?.k === 'w' ? t.v : ''; }
 }
 
 /** The kind of a record: "face", "plane-surface" → its last part and its first, e.g. tcoedge → coedge. */
@@ -195,7 +189,7 @@ const firstOf = (type) => type.slice(0, type.indexOf('-') < 0 ? type.length : ty
 
 /**
  * A B-spline from a subtype's tokens, starting at its "nubs" / "nurbs" word: { degree, knots,
- * ctrl ([x, y, z, (w)] flat), rational, closure } for a curve; with surface true, { du, dv, knotsU,
+ * ctrl ([x, y, z, (w)] flat), rational } for a curve; with surface true, { du, dv, knotsU,
  * knotsV, nu, nv, ctrl, rational }, control points with u running fastest. ACIS writes knots as
  * values with multiplicities, the end ones degree times: the full vector gets one more at each end.
  */
@@ -203,7 +197,6 @@ function readBs(c, surface) {
   const head = c.next();
   if (head?.k !== 'w' || (head.v !== 'nubs' && head.v !== 'nurbs')) return null;
   const rational = head.v === 'nurbs';
-  const closureOf = (t) => (t?.k === 'w' ? ({ open: 0, closed: 1, periodic: 2 })[t.v] ?? 0 : Number(t?.v ?? 0));
   const knotsOf = (count, degree) => {
     const vals = [], mults = [];
     for (let k = 0; k < count; k++) { vals.push(c.num()); mults.push(c.num()); }
@@ -227,21 +220,20 @@ function readBs(c, surface) {
   };
   if (!surface) {
     const degree = c.num();
-    const closure = closureOf(c.next());
+    c.next(); // open, closed or periodic
     const count = c.num();
     const knots = knotsOf(count, degree);
     const n = knots.length - degree - 1;
     if (!(n > degree) || n > 1e6) return null;
-    return { degree, knots, ctrl: readCtrl(n), n, rational, closure };
+    return { degree, knots, ctrl: readCtrl(n), n, rational };
   }
   const du = c.num(), dv = c.num();
-  const closureU = closureOf(c.next()), closureV = closureOf(c.next());
-  c.next(); c.next(); // singularities
+  for (let k = 0; k < 4; k++) c.next(); // open, closed or periodic, and singularities, each way
   const cu = c.num(), cv = c.num();
   const knotsU = knotsOf(cu, du), knotsV = knotsOf(cv, dv);
   const nu = knotsU.length - du - 1, nv = knotsV.length - dv - 1;
   if (!(nu > du && nv > dv) || nu * nv > 1e7) return null;
-  return { du, dv, knotsU, knotsV, nu, nv, ctrl: readCtrl(nu * nv), rational, closureU, closureV };
+  return { du, dv, knotsU, knotsV, nu, nv, ctrl: readCtrl(nu * nv), rational };
 }
 
 /** The tokens of a subtype, following { ref n } to the one it reuses. */
@@ -254,13 +246,31 @@ function resolve(sub, subtypes) {
 }
 
 /**
+ * How many fields the records start with: an attribute pointer, and from ACIS 7 on an id and a
+ * history pointer. Told by the body's record, which has three pointers of its own after them (its
+ * lumps, wires and transform): a point's x would pass for an id.
+ */
+function leadOf(records) {
+  const toks = records.find((r) => baseOf(r.type) === 'body')?.toks;
+  if (!toks) return 3;
+  if (toks[1]?.k !== 'n') return 1;
+  return [2, 3, 4, 5].every((k) => toks[k]?.k === 'p') ? 3 : 2;
+}
+
+/**
  * Reads the ACIS data (Uint8Array, either form; or the text as a string). Returns { faces,
- * transform }: faces [{ surface, double, loops: [[{ edge, reversed }]] }], edges shared by the
- * coedges of the faces on either side; transform: the body's 4×4 matrix (row-major) or null.
+ * transform }: faces [{ surface, reversed, double, loops: [[{ edge, reversed }]] }], reversed when
+ * the solid's outside is on the other side than the surface's normal (a hole's or a pocket's
+ * side), edges shared by the coedges of the faces on either side; transform: the body's 4×4
+ * matrix (row-major) or null. An edge's t0 and t1 are null in ACIS before 5, its curve null at a
+ * tip.
  */
 export function readAcis(data) {
   const { records, subtypes } = typeof data === 'string' ? satRecords(data)
     : isBinaryAcis(data) ? sabRecords(data) : satRecords(dec.decode(data));
+  const lead = leadOf(records);
+  /** A record's own fields, after those every record starts with. */
+  const fields = (r) => { const c = new Cursor(r.toks); c.i = lead; return c; };
   const cache = new Map();
   const memo = (i, make) => {
     if (cache.has(i)) return cache.get(i);
@@ -268,18 +278,18 @@ export function readAcis(data) {
     cache.set(i, v);
     return v;
   };
-  const point = (i) => memo(i, (r) => (baseOf(r.type) === 'point' ? new Cursor(r.toks).common().vec() : null));
-  const curve = (i) => memo(i, (r) => readCurve(r, subtypes));
-  const surface = (i) => memo(i, (r) => readSurface(r, subtypes));
+  const point = (i) => memo(i, (r) => (baseOf(r.type) === 'point' ? fields(r).vec() : null));
+  const curve = (i) => memo(i, (r) => readCurve(r, fields(r), subtypes));
+  const surface = (i) => memo(i, (r) => readSurface(r, fields(r), subtypes));
 
   const vertex = (i) => memo(i, (r) => {
-    const c = new Cursor(r.toks).common();
+    const c = fields(r);
     c.ptr(); // an edge
     c.optionalNum();
     return point(c.ptr());
   });
   const edge = (i) => memo(i, (r) => {
-    const c = new Cursor(r.toks).common();
+    const c = fields(r);
     const v1 = c.ptr();
     const t0 = c.peek()?.k === 'n' ? c.num() : null;
     const v2 = c.ptr();
@@ -287,12 +297,12 @@ export function readAcis(data) {
     c.ptr(); // a coedge
     const cu = c.ptr();
     const reversed = c.logical();
-    return { id: i, start: vertex(v1), end: vertex(v2), t0, t1, reversed, curve: curve(cu) };
+    return { start: vertex(v1), end: vertex(v2), t0, t1, reversed, curve: curve(cu) };
   });
   const coedge = (i) => {
     const r = records[i];
     if (!r || baseOf(r.type) !== 'coedge') return null;
-    const c = new Cursor(r.toks).common();
+    const c = fields(r);
     const next = c.ptr(); c.ptr(); c.ptr(); // previous, partner
     const ed = c.ptr();
     const reversed = c.logical();
@@ -315,14 +325,14 @@ export function readAcis(data) {
   records.forEach((r, i) => {
     const base = baseOf(r.type);
     if (base === 'body' && !transform) {
-      const c = new Cursor(r.toks).common();
+      const c = fields(r);
       c.ptr(); c.ptr();
       const tr = c.ptr();
-      if (tr >= 0 && records[tr] && baseOf(records[tr].type) === 'transform') transform = readTransform(records[tr]);
+      if (tr >= 0 && records[tr] && baseOf(records[tr].type) === 'transform') transform = readTransform(fields(records[tr]));
       return;
     }
     if (base !== 'face') return;
-    const c = new Cursor(r.toks).common();
+    const c = fields(r);
     c.ptr(); // the next face
     let lp = c.ptr();
     c.ptr(); c.ptr(); // shell, subshell
@@ -333,20 +343,19 @@ export function readAcis(data) {
     for (let guard = 0; lp >= 0 && guard < 10000; guard++) {
       const lr = records[lp];
       if (!lr || baseOf(lr.type) !== 'loop') break;
-      const lc = new Cursor(lr.toks).common();
+      const lc = fields(lr);
       const next = lc.ptr();
       const loop = loopOf(lc.ptr());
       if (loop) loops.push(loop);
       lp = next;
     }
-    faces.push({ id: i, surface: surface(surf), reversed, double, loops });
+    faces.push({ surface: surface(surf), reversed, double, loops });
   });
   return { faces, transform };
 }
 
 /** A transform record: a 3×3 matrix (rows), a translation, a scale; as a row-major 4×4 (geom.js). */
-function readTransform(r) {
-  const c = new Cursor(r.toks).common();
+function readTransform(c) {
   const nums = [];
   while (nums.length < 13 && c.peek()) {
     const t = c.next();
@@ -366,18 +375,17 @@ function readTransform(r) {
   ];
 }
 
-/** A curve: straight { root, dir }, ellipse { center, normal, major, ratio }, or a B-spline one. */
-function readCurve(r, subtypes) {
+/** A curve: straight { root, dir }, ellipse { center, normal, major, ratio }, or a B-spline one. c: its fields. */
+function readCurve(r, c, subtypes) {
   const kind = firstOf(r.type);
   if (baseOf(r.type) !== 'curve') return null;
-  const c = new Cursor(r.toks).common();
   switch (kind) {
     case 'straight': return { kind, root: c.vec(), dir: c.vec() };
     case 'ellipse': return { kind, center: c.vec(), normal: c.vec(), major: c.vec(), ratio: c.num() };
     case 'intcurve': {
       const reversed = c.logical();
       const sub = resolve(c.sub(), subtypes);
-      return bsCurve(sub, reversed, subtypes) ?? { kind: 'unknown', name: subName(sub) };
+      return bsCurve(sub, reversed) ?? { kind: 'unknown', name: subName(sub) };
     }
     default: return { kind: 'unknown', name: kind };
   }
@@ -399,11 +407,10 @@ function bsCurve(sub, reversed) {
 // Spline surfaces drawn: those kept as their B-spline (an "exact" one).
 const EXACT_SPLINES = new Set(['exact_spl_sur', 'exactsur']);
 
-/** A surface: plane, cone (cylinders too), sphere, torus, or spline (its B-spline when exact). */
-function readSurface(r, subtypes) {
+/** A surface: plane, cone (cylinders too), sphere, torus, or spline (its B-spline when exact). c: its fields. */
+function readSurface(r, c, subtypes) {
   if (baseOf(r.type) !== 'surface') return null;
   const kind = firstOf(r.type);
-  const c = new Cursor(r.toks).common();
   switch (kind) {
     case 'plane': return { kind, root: c.vec(), normal: c.vec() };
     case 'cone': {

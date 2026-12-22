@@ -4,7 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readAcis, isBinaryAcis } from '../src/dwg/acis.js';
 import { meshAcis, volume6, edgePoints } from '../src/dwg/acismesh.js';
-import { boxSat, cylinderSat, coneSat, hemisphereSat, holedBlockSat, halfTorusSat, splineTopSat, toSab } from './acis-sample.mjs';
+import {
+  boxSat, cylinderSat, coneSat, halfConeSat, hemisphereSat, holedBlockSat, halfTorusSat, splineTopSat, ballBlockSat, pitBlockSat, ballSat,
+  ringSat, hollowBlockSat, olderSat, toSab,
+} from './acis-sample.mjs';
 
 const enc = (s) => new TextEncoder().encode(s);
 
@@ -37,7 +40,16 @@ const SOLIDS = [
   ['cone, its tip up', coneSat(1, 2, -1), (Math.PI * 2) / 3, 3e-3],
   ['cone, the sine the other way', coneSat(1, 2, 1), (Math.PI * 2) / 3, 3e-3],
   ['hemisphere', hemisphereSat(1), (Math.PI * 2) / 3, 3e-3],
+  ['cone, its tip a loop of its own', coneSat(1, 2, -1, true), (Math.PI * 2) / 3, 3e-3],
+  ['half cone, its tip an edge of no length', halfConeSat(1, 2), Math.PI / 3, 3e-3],
   ['block with a round hole', holedBlockSat(2, 1, 1), 16 - Math.PI, 3e-3],
+  ['block with half a ball on it', ballBlockSat(2, 2, 1, false), 32 + (Math.PI * 2) / 3, 3e-3],
+  ['block with half a ball sunk into it', ballBlockSat(2, 2, 1, true), 32 - (Math.PI * 2) / 3, 3e-3],
+  ['block with a conical pit', pitBlockSat(2, 2, 1, 1.5, 1), 32 - Math.PI / 2, 3e-3],
+  ['block with a conical pit, the sine the other way', pitBlockSat(2, 2, 1, 1.5, -1), 32 - Math.PI / 2, 3e-3],
+  ['whole ball', ballSat(1), (Math.PI * 4) / 3, 3e-3],
+  ['whole ring', ringSat(3, 1), Math.PI ** 2 * 6, 3e-3],
+  ['block with a ball left empty inside', hollowBlockSat(2, 4, 1), 64 - (Math.PI * 4) / 3, 3e-3],
   ['half torus', halfTorusSat(3, 1), Math.PI ** 2 * 3, 3e-3],
   ['block with a spline top (bicubic)', splineTopSat(4, 3, CUBIC), 12 * mean(CUBIC), 1e-3],
   ['block with a spline top (bilinear, twisted)', splineTopSat(4, 3, [[1, 2], [3, 0.5]]), 12 * mean([[1, 2], [3, 0.5]]), 1e-3],
@@ -59,6 +71,19 @@ for (const [name, sat, volume, tol] of SOLIDS) {
     }
   });
 }
+
+test('3D solid: the text of ACIS before 7 (no ids, no ranges on the edges) reads the same', () => {
+  for (const [name, sat, volume] of SOLIDS) {
+    const older = olderSat(sat);
+    assert.match(older, /^400 /);
+    assert.doesNotMatch(older, /^\S+ \$-1 -1 \$-1 /m);
+    const { tri, closed, skipped, bulge6 } = meshAcis(readAcis(enc(older)), { sag: 0.001 });
+    assert.deepEqual(skipped, {}, name);
+    assert.equal(closed, true, name);
+    const v = (volume6(tri) + bulge6) / 6;
+    assert.ok(Math.abs(v - volume) <= volume * 1e-4, `${name}: ${v} for ${volume}`);
+  }
+});
 
 test('3D solid: the binary form is told from the text form', () => {
   assert.equal(isBinaryAcis(toSab(boxSat())), true);

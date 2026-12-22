@@ -9,7 +9,7 @@ const v3 = (p) => p.map(n).join(' ');
 /**
  * SAT text of a solid. faces: [{ surface: [type, ...fields], reversed?, loops: [[[edgeName,
  * reversed], …]] }]; edges: { name: { from, to, t0, t1, curve: [type, ...fields] } }, from and to
- * points [x, y, z]. Fields are written as given (strings), points with v3().
+ * points [x, y, z] (no curve: a tip, both ends the same point). Fields are written as given (strings), points with v3().
  */
 export function satSolid({ faces, edges }) {
   const recs = [];
@@ -41,7 +41,7 @@ export function satSolid({ faces, edges }) {
     const id = edgeIds[name];
     const first = coedges.find((c) => c.edge === name);
     const v1 = vertex(e.from, id), v2 = vertex(e.to, id);
-    const cu = add(`${e.curve[0]} $-1 -1 $-1 ${e.curve.slice(1).join(' ')} #`);
+    const cu = e.curve ? add(`${e.curve[0]} $-1 -1 $-1 ${e.curve.slice(1).join(' ')} #`) : -1;
     recs[id] = `edge $-1 -1 $-1 $${v1} ${n(e.t0)} $${v2} ${n(e.t1)} $${first.id} $${cu} forward @7 unknown #`;
   }
   for (const { vi, pi, edge } of vertexOf.values()) recs[vi] = `vertex $-1 -1 $-1 $${edge} $${pi} #`;
@@ -63,6 +63,20 @@ export function satSolid({ faces, edges }) {
   recs[lump] = `lump $-1 -1 $-1 $-1 $${shell} $${body} #`;
   recs[shell] = `shell $-1 -1 $-1 $-1 $-1 $${faceIds[0]} $-1 $${lump} #`;
   return `700 0 1 0\n@11 PB test SAT @8 ACIS 7.0 @24 Tue Dec 15 12:00:00 2026\n1 9.9999999999999995e-07 1e-10\n${recs.join('\n')}\nEnd-of-ACIS-data\n`;
+}
+
+/**
+ * The SAT text as ACIS before version 7 wrote it (AutoCAD 2000 and older): no id and history
+ * pointer after a record's attribute pointer, and no range on an edge's curve.
+ */
+export function olderSat(text) {
+  const lines = text.split('\n');
+  return lines.map((l, i) => {
+    if (i === 0) return l.replace(/^700/, '400');
+    if (i < 3) return l;
+    return l.replace(/^(\S+) \$-1 -1 \$-1 /, '$1 $-1 ')
+      .replace(/^edge \$-1 (\$\d+) \S+ (\$\d+) \S+ (.*) @7 unknown #$/, 'edge $-1 $1 $2 $3 #');
+  }).join('\n');
 }
 
 /** The SAT text in the binary form: the same tokens, tagged (as AutoCAD 2013 on stores them). */
@@ -154,14 +168,33 @@ export function cylinderSat(r = 1, h = 2) {
   });
 }
 
-/** A cone of base radius r on the origin, its tip at height h: πr²h / 3. narrowing: the sine's sign. */
-export function coneSat(r = 1, h = 2, narrowing = -1) {
+/**
+ * A cone of base radius r on the origin, its tip at height h: πr²h / 3. narrowing: the sine's
+ * sign. tip: its tip a loop of its own, an edge with no curve (as AutoCAD writes one).
+ */
+export function coneSat(r = 1, h = 2, narrowing = -1, tip = false) {
   const len = Math.hypot(r, h);
   return satSolid({
-    edges: { base: circle([0, 0, 0], [0, 0, 1], [r, 0, 0]) },
+    edges: { base: circle([0, 0, 0], [0, 0, 1], [r, 0, 0]), ...(tip ? { tip: { from: [0, 0, h], to: [0, 0, h], t0: 0, t1: 0 } } : {}) },
     faces: [
       { surface: plane([0, 0, 0], [0, 0, -1]), loops: [[['base', true]]] },
-      { surface: ['cone-surface', '0 0 0', '0 0 1', v3([r, 0, 0]), '1 I I', n((narrowing * r) / len), n(h / len), '1 forward I I I I'], loops: [[['base', false]]] },
+      { surface: ['cone-surface', '0 0 0', '0 0 1', v3([r, 0, 0]), '1 I I', n((narrowing * r) / len), n(h / len), '1 forward I I I I'], loops: [[['base', false]], ...(tip ? [[['tip', false]]] : [])] },
+    ],
+  });
+}
+
+/** Half a cone (y ≥ 0), its tip an edge with no curve between its two straight sides: πr²h / 6. */
+export function halfConeSat(r = 1, h = 2) {
+  const A = [r, 0, 0], B = [-r, 0, 0], T = [0, 0, h], l = Math.hypot(r, h);
+  return satSolid({
+    edges: {
+      arc: { ...circle([0, 0, 0], [0, 0, 1], A), to: B, t1: Math.PI }, chord: line(B, A), up: line(A, T), down: line(T, B),
+      tip: { from: T, to: T, t0: 0, t1: 0 },
+    },
+    faces: [
+      { surface: plane([0, 0, 0], [0, 0, -1]), loops: [[['arc', true], ['chord', true]]] },
+      { surface: plane([0, 0, 0], [0, -1, 0]), loops: [[['chord', false], ['up', false], ['down', false]]] },
+      { surface: ['cone-surface', '0 0 0', '0 0 1', v3(A), '1 I I', n(-r / l), n(h / l), '1 forward I I I I'], loops: [[['arc', false], ['down', true], ['tip', false], ['up', true]]] },
     ],
   });
 }
@@ -177,25 +210,75 @@ export function hemisphereSat(r = 1) {
   });
 }
 
-/** A block 2a × 2a × h with a round hole of radius r through it, along z: (4a² − πr²) h. */
-export function holedBlockSat(a = 2, r = 1, h = 1) {
+/**
+ * A block 2a × 2a × h standing on z = 0 round the z axis: its faces, with the edges they use put
+ * into edges. holes: loops cut into its bottom and its top.
+ */
+function blockFaces(edges, a, h, holes = {}) {
   const V = [[-a, -a, 0], [a, -a, 0], [a, a, 0], [-a, a, 0], [-a, -a, h], [a, -a, h], [a, a, h], [-a, a, h]];
-  const edges = { bottom: circle([0, 0, 0], [0, 0, 1], [r, 0, 0]), top: circle([0, 0, h], [0, 0, 1], [r, 0, 0]) };
   const quad = (q) => q.map((x, i) => {
     const y = q[(i + 1) % 4], name = `${Math.min(x, y)}-${Math.max(x, y)}`;
     if (!edges[name]) edges[name] = line(V[Math.min(x, y)], V[Math.max(x, y)]);
     return [name, x > y];
   });
   const side = (q, nrm) => ({ surface: plane(V[q[0]], nrm), loops: [quad(q)] });
+  return [
+    { surface: plane([0, 0, 0], [0, 0, -1]), loops: [quad([0, 3, 2, 1]), ...(holes.bottom ?? [])] },
+    { surface: plane([0, 0, h], [0, 0, 1]), loops: [quad([4, 5, 6, 7]), ...(holes.top ?? [])] },
+    side([0, 1, 5, 4], [0, -1, 0]), side([1, 2, 6, 5], [1, 0, 0]), side([2, 3, 7, 6], [0, 1, 0]), side([3, 0, 4, 7], [-1, 0, 0]),
+  ];
+}
+
+/** A block 2a × 2a × h with a round hole of radius r through it, along z: (4a² − πr²) h. */
+export function holedBlockSat(a = 2, r = 1, h = 1) {
+  const edges = { bottom: circle([0, 0, 0], [0, 0, 1], [r, 0, 0]), top: circle([0, 0, h], [0, 0, 1], [r, 0, 0]) };
   return satSolid({
     edges,
     faces: [
-      { surface: plane([0, 0, 0], [0, 0, -1]), loops: [quad([0, 3, 2, 1]), [['bottom', false]]] },
-      { surface: plane([0, 0, h], [0, 0, 1]), loops: [quad([4, 5, 6, 7]), [['top', true]]] },
-      side([0, 1, 5, 4], [0, -1, 0]), side([1, 2, 6, 5], [1, 0, 0]), side([2, 3, 7, 6], [0, 1, 0]), side([3, 0, 4, 7], [-1, 0, 0]),
+      ...blockFaces(edges, a, h, { bottom: [[['bottom', false]]], top: [[['top', true]]] }),
       { surface: cylinder([0, 0, 0], [0, 0, 1], [r, 0, 0]), reversed: true, loops: [[['bottom', true]], [['top', false]]] },
     ],
   });
+}
+
+/**
+ * A block 2a × 2a × h with half a ball of radius r on its top or, its face the other way round
+ * (reversed), sunk into it: the rim runs the same way in both. 4a²h ± 2πr³ / 3.
+ */
+export function ballBlockSat(a = 2, h = 2, r = 1, sunk = true) {
+  const edges = { rim: circle([0, 0, h], [0, 0, 1], [r, 0, 0]) };
+  return satSolid({
+    edges,
+    faces: [
+      ...blockFaces(edges, a, h, { top: [[['rim', true]]] }),
+      { surface: ['sphere-surface', v3([0, 0, h]), n(r), '1 0 0', '0 0 1', 'forward_v I I I I'], reversed: sunk, loops: [[['rim', false]]] },
+    ],
+  });
+}
+
+/** A block 2a × 2a × h with a conical pit of radius r and depth d in its top: 4a²h − πr²d / 3. widening: the sine's sign. */
+export function pitBlockSat(a = 2, h = 2, r = 1, d = 1.5, widening = 1) {
+  const edges = { rim: circle([0, 0, h], [0, 0, 1], [r, 0, 0]) }, l = Math.hypot(r, d);
+  return satSolid({
+    edges,
+    faces: [
+      ...blockFaces(edges, a, h, { top: [[['rim', true]]] }),
+      { surface: ['cone-surface', v3([0, 0, h]), '0 0 1', v3([r, 0, 0]), '1 I I', n((widening * r) / l), n(d / l), '1 forward I I I I'], reversed: true, loops: [[['rim', false]]] },
+    ],
+  });
+}
+
+const ball = (c, r) => ['sphere-surface', v3(c), n(r), '1 0 0', '0 0 1', 'forward_v I I I I'];
+/** A whole ball of radius r: one face with no loops. 4πr³ / 3. */
+export const ballSat = (r = 1) => satSolid({ edges: {}, faces: [{ surface: ball([1, 2, 3], r), loops: [] }] });
+
+/** A whole ring, a tube of radius r round a circle of radius R: one face with no loops. 2π²Rr². */
+export const ringSat = (R = 3, r = 1) => satSolid({ edges: {}, faces: [{ surface: ['torus-surface', '0 0 0', '0 0 1', n(R), n(r), '1 0 0', 'forward_v I I I I'], loops: [] }] });
+
+/** A block 2a × 2a × h with a ball of radius r left empty inside it: 4a²h − 4πr³ / 3. */
+export function hollowBlockSat(a = 2, h = 4, r = 1) {
+  const edges = {};
+  return satSolid({ edges, faces: [...blockFaces(edges, a, h), { surface: ball([0, 0, h / 2], r), reversed: true, loops: [] }] });
 }
 
 /** Half a torus (y ≥ 0) about the z axis: tube radius r round a circle of radius R: π²Rr². */
