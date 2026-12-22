@@ -21,6 +21,7 @@ import * as THREE from 'three';
 import { asBuiltSolid, numbers } from './partscene.js';
 import { wholeFace, curvedFace, lotsOf, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
 import { inFace, inRing, normalOf, pieceOverlap, to2, to3, triangles } from './sketch.js';
+import { woundOut } from './split.js';
 import { cutFace, inPiece, pieceAt, boxOf as boxOf2 } from './facecut.js';
 import { coverOf, coverOfFaces, coveredArea, coversFaces, cutByCovers, reachOf, FRONT } from './covered.js';
 import { addUp, openingsAt, ringShares, splitFlat } from './zonecut.js';
@@ -45,6 +46,12 @@ const OUTLINE = 0x1b222c;   // the edges of a piece: two beside each other have 
 
 const arr = (v) => [v.x, v.y, v.z];
 const _p = new THREE.Vector3();
+const _wound = new WeakMap();
+/** split.js woundOut of a mesh's geometry, asked once. */
+const isWoundOut = (g, positions, index) => {
+  if (!_wound.has(g)) _wound.set(g, woundOut(positions, g.getAttribute('normal') ? numbers(g.getAttribute('normal')) : null, index ?? null));
+  return _wound.get(g);
+};
 /** The Element an Element, or a Part, is of. */
 const hostOf = (x) => x.of ?? x;
 /** From one plane, about a, to another, about b. */
@@ -81,11 +88,11 @@ const _ray = new THREE.Ray();
 /** An Element's triangles straight in front of and behind a point q of a face, by its meshes' spatial indexes: covered.js column. */
 function columnAt(local, q) {
   const out = { over: 0, under: 0, above: Infinity, below: -Infinity, leaves: false, enters: false };
-  for (const { tree, back, dir, size } of local) for (const s of [1, -1]) {
+  for (const { tree, back, dir, size, out: way } of local) for (const s of [1, -1]) {
     _ray.origin.set(q[0], q[1], FRONT).applyMatrix4(back);
     _ray.direction.copy(dir).multiplyScalar(s);
     for (const h of tree.raycast(_ray, THREE.DoubleSide)) {
-      const t = h.distance * size, away = h.face.normal.dot(dir) > 0;   // it looks away from the face
+      const t = h.distance * size, away = (h.face.normal.dot(dir) > 0) === way;   // it looks away from the face
       if (s > 0) { out.over++; if (FRONT + t < out.above) { out.above = FRONT + t; out.leaves = away; } } else { out.under++; if (FRONT - t > out.below) { out.below = FRONT - t; out.enters = !away; } }
     }
   }
@@ -327,7 +334,7 @@ export class AreaItems {
         const row = (d, s = 1) => [0, 1, 2].map((k) => s * (d[0] * M[4 * k] + d[1] * M[4 * k + 1] + d[2] * M[4 * k + 2])).concat(s * (d[0] * o[0] + d[1] * o[1] + d[2] * o[2]));
         const U = row(plane.u), V = row(plane.v), N = row(n, side);
         const pos = numbers(m.geometry.getAttribute('position')), index = m.geometry.index?.array, count = index ? index.length : pos.length / 3;
-        const flip = (m.matrixWorld.determinant() < 0) !== (side < 0);   // mirrored, or the face seen from its back
+        const wound = isWoundOut(m.geometry, pos, index), flip = ((m.matrixWorld.determinant() < 0) === wound) !== (side < 0);   // mirrored, or the face seen from its back
         const X = (R, i) => R[0] * pos[i] + R[1] * pos[i + 1] + R[2] * pos[i + 2] + R[3];
         const take = (k) => {
           const i = 3 * (index ? index[k] : k), j = 3 * (index ? index[k + 1] : k + 1), l = 3 * (index ? index[k + 2] : k + 2);
@@ -345,7 +352,7 @@ export class AreaItems {
           intersectsBounds: (bounds) => b.copy(bounds).applyMatrix4(toFace).intersectsBox(slab),
           intersectsTriangle: (_, i) => { take(3 * i); return false; },
         });
-        local.push({ tree, back, dir: new THREE.Vector3(0, 0, 1).transformDirection(back), size: 1 / new THREE.Vector3(0, 0, 1).applyMatrix4(back).sub(new THREE.Vector3().applyMatrix4(back)).length() });
+        local.push({ tree, back, out: wound, dir: new THREE.Vector3(0, 0, 1).transformDirection(back), size: 1 / new THREE.Vector3(0, 0, 1).applyMatrix4(back).sub(new THREE.Vector3().applyMatrix4(back)).length() });
         from = tris.length;
       }
       const cover = tris.length ? coverOf(Float64Array.from(tris), near, { column: local.length ? (q) => columnAt(local, q) : null, from, box: this._extent(e, plane, c) }) : null;

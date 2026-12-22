@@ -68,7 +68,8 @@ export function solidOf(meshes) {
     // normals: by the inverse transpose of the matrix, so a stretched mesh keeps them square
     const N = M ? normalMatrix(M) : null;
     // a mirrored instance (Revit's stand as they are) turns its triangles inside out: turn them back
-    const flip = M ? M[0] * (M[5] * M[10] - M[9] * M[6]) - M[4] * (M[1] * M[10] - M[9] * M[2]) + M[8] * (M[1] * M[6] - M[5] * M[2]) < 0 : false;
+    const mirrored = M ? M[0] * (M[5] * M[10] - M[9] * M[6]) - M[4] * (M[1] * M[10] - M[9] * M[2]) + M[8] * (M[1] * M[6] - M[5] * M[2]) < 0 : false;
+    const flip = mirrored === woundOut(pos, nor, m.index ?? null);
     const index = m.index ?? Uint32Array.from({ length: count }, (_, i) => i);
     for (let k = 0; k + 2 < index.length; k += 3) {
       const corners = flip ? [index[k], index[k + 2], index[k + 1]] : [index[k], index[k + 1], index[k + 2]];
@@ -87,13 +88,32 @@ export function solidOf(meshes) {
   return { p: Float64Array.from(p), t: Uint32Array.from(t), n: Float32Array.from(n), cut: new Uint8Array(t.length / 3), src: Uint16Array.from(src) };
 }
 
+/**
+ * Whether a mesh's triangles go round the way its normals look: all but an IFC shape used mirrored
+ * first (web-ifc has it wound for that, and gives the same one to the instances that are not).
+ * Told by some of its triangles; without normals: they do.
+ */
+export function woundOut(positions, normals, index) {
+  if (!normals) return true;
+  const count = Math.floor((index ? index.length : positions.length / 3) / 3), step = Math.max(1, Math.floor(count / 200));
+  let sum = 0;
+  for (let f = 0; f < count; f += step) {
+    const [a, b, c] = [0, 1, 2].map((k) => 3 * (index ? index[3 * f + k] : 3 * f + k));
+    const ux = positions[b] - positions[a], uy = positions[b + 1] - positions[a + 1], uz = positions[b + 2] - positions[a + 2];
+    const vx = positions[c] - positions[a], vy = positions[c + 1] - positions[a + 1], vz = positions[c + 2] - positions[a + 2];
+    sum += (uy * vz - uz * vy) * normals[a] + (uz * vx - ux * vz) * normals[a + 1] + (ux * vy - uy * vx) * normals[a + 2];
+  }
+  return sum >= 0;
+}
+
 function normalMatrix(M) {
-  // the inverse transpose of the 3×3 part, row-major as [r0, r1, r2]
+  // the inverse transpose of the 3×3 part, row-major as [r0, r1, r2]: its cofactors, turned round when it mirrors
   const a = M[0], b = M[4], c = M[8], d = M[1], e = M[5], f = M[9], g = M[2], h = M[6], i = M[10];
   const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
   const D = -(b * i - c * h), E = a * i - c * g, F = -(a * h - b * g);
   const G = b * f - c * e, H = -(a * f - c * d), I = a * e - b * d;
-  return [A, B, C, D, E, F, G, H, I];
+  const way = a * A + b * B + c * C < 0 ? -1 : 1;
+  return [A, B, C, D, E, F, G, H, I].map((x) => way * x);
 }
 const turn = (N, x, y, z) => (N ? [N[0] * x + N[1] * y + N[2] * z, N[3] * x + N[4] * y + N[5] * z, N[6] * x + N[7] * y + N[8] * z] : [x, y, z]);
 function unit(v) {

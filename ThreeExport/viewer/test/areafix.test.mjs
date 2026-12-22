@@ -317,6 +317,22 @@ test('lines across a part with a covered spot: the spot never becomes a piece', 
   assert.deepEqual([pieces.length, round(pieces.reduce((t, x) => t + x.area, 0))], [2, o.now()[0][1]]);
 });
 
+test('a shape used both plain and mirrored, wound for either: its flat faces are flat, its doors found, and it cuts what it stands against', async () => {
+  // as web-ifc hands them out: one geometry, wound for the copy it met first
+  const inside = (s) => ({ ...s, indices: Uint32Array.from(s.indices, (_, i) => s.indices[i - (i % 3) + [0, 2, 1][i % 3]]) });
+  const door = [[0, 0], [3, 0], [3, 2.1], [3.9, 2.1], [3.9, 0], [10, 0], [10, 3], [0, 3]], front = 30 - 0.9 * 2.1;
+  for (const way of [(s) => s, inside]) for (const x of [1, -1]) {
+    const at = new THREE.Matrix4().makeScale(x, 1, 1), told = `${way === inside ? 'wound for the mirrored one' : 'wound as it is'}, ${x < 0 ? 'mirrored' : 'plain'}`;
+    const o = await scene([{ ...wall([], door), solid: way(prism(door, [], -0.3, 0)), at }, { ...PARTITION, solid: way(PARTITION.solid), at }]);
+    o.click('Wall', V(x, 1, 0));
+    assert.deepEqual([o.items.all[0].face.curved, o.sizes()], [false, [front, 1.89, 0, 0, 0, 30].map(round)], told);
+    o.store.use('t2');
+    o.store.cutBy('elements');
+    o.click('Wall', V(9 * x, 1, 0));
+    assert.deepEqual(o.now().at(-1), ['a2', 11.4], told);
+  }
+});
+
 test('Undo of a type removed picks it again, unless another was picked since', () => {
   const s = new Areas(), gone = s.removeType('t1');
   assert.equal(s.active, 't2');

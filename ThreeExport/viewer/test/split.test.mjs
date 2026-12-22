@@ -170,6 +170,20 @@ test('a mirrored instance (as Revit exports stand): its triangles turned back, s
   assert.equal(out, 6, 'the face at x = 3 faces -x');
 });
 
+test('a mesh wound the other way than its normals look (an IFC shape first met mirrored): the solid faces out, plain and mirrored', () => {
+  const { positions, normals, index } = renderable(one(box([0, 0, 0], [2, 1, 1]))), other = Uint32Array.from({ length: positions.length / 3 }, (_, i) => (index ?? Array.from({ length: positions.length / 3 }, (_x, k) => k))[i - (i % 3) + [0, 2, 1][i % 3]]);
+  const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1], plain = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+  for (const ids of [index ?? null, other]) for (const matrix of [plain, mirrored]) {
+    const s = solidOf([{ positions, normals, index: ids, matrix }]);
+    near(volume(s), 2);
+    for (let f = 0; f < s.t.length / 3; f++) {
+      const [a, b, c] = [0, 1, 2].map((k) => [0, 1, 2].map((i) => s.p[3 * s.t[3 * f + k] + i])), u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]);
+      const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      assert.ok(n[0] * s.n[9 * f] + n[1] * s.n[9 * f + 1] + n[2] * s.n[9 * f + 2] > 0.9 * Math.hypot(...n), 'its normals look the same way');
+    }
+  }
+});
+
 test('each triangle remembers the mesh it came from (a layered wall keeps its colours); the cut face joins the biggest', () => {
   const b = box([0, 0, 0], [1, 1, 1]);
   // the same box as two meshes: four sides in one, top and bottom in the other
