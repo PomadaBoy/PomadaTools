@@ -823,3 +823,17 @@ test('how much of one piece lies in another: rectangles crossing, either way rou
   near(pieceOverlap(L, { outline: square(-1, -1, 11, 1) }), 10, 1e-9);
   assert.equal(pieceOverlap({ outline: square(0, 0, 1, 1) }, { outline: square(2, 2, 3, 3) }), 0, 'apart');
 });
+
+test('a face whose triangles meet along a part of an edge only is one; one that only touches it is another', () => {
+  // rectangles in the plane z = 0, two triangles each, that share no corner
+  const quads = [[0, 0, 4, 1], [1, 1, 2, 2], [0.5, 2, 1.5, 3], [6, 0, 7, 1]], pos = [];
+  for (const [x0, y0, x1, y1] of quads) pos.push(x0, y0, 0, x1, y0, 0, x1, y1, 0, x0, y0, 0, x1, y1, 0, x0, y1, 0);
+  pos.push(3, 1, 0, 3.5, 2, 0, 2.5, 2, 0);   // stands on the first with its tip
+  const s = solidOf([{ positions: new Float32Array(pos) }]);
+  const f = faceOf(s, [3.5, 0.5, 0], [0, 0, 1]);
+  near(f.area, 6);
+  near(f.edges.reduce((t, e) => t + Math.hypot(e[2] - e[0], e[3] - e[1]), 0), 10 + 2 + 3);   // along the outside, once
+  near(faceOf(s, [1, 2.5, 0], [0, 0, 1]).area, 6);
+  near(faceOf(s, [6.5, 0.5, 0], [0, 0, 1]).area, 1);
+  near(faceOf(s, [3, 1.8, 0], [0, 0, 1]).area, 0.5);
+});

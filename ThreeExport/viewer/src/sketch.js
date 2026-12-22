@@ -72,6 +72,40 @@ function toTriangle(q, a, b, c) {
   return at(a, ab, vb * k, ac, vc * k);
 }
 
+/** Of directed edges ("a,b" -> how many), those with none going the other way: [[a, b], ...]. */
+function unpaired(count) {
+  const out = [];
+  for (const [k, c] of count) {
+    const [a, b] = k.split(',').map(Number);
+    for (let i = count.get(`${b},${a}`) ?? 0; i < c; i++) out.push([a, b]);
+  }
+  return out;
+}
+
+/** The edges only one of the triangles ([a, b, c]: corners in reps) has, cut where others' corners lie along them: [[a, b, a corner of its triangle], ...]. */
+function openEdges(tris, reps) {
+  const count = new Map();
+  for (const [a, b, c] of tris) for (const k of [`${a},${b}`, `${b},${c}`, `${c},${a}`]) count.set(k, (count.get(k) ?? 0) + 1);
+  const first = unpaired(count), out = [];
+  const ends = [...new Set(first.flat())].sort((a, b) => reps[a][0] - reps[b][0]);   // from left to right
+  for (const [a, b] of first) {
+    const A = reps[a], B = reps[b], ex = B[0] - A[0], ey = B[1] - A[1], L2 = ex * ex + ey * ey;
+    const x0 = Math.min(A[0], B[0]) - CRACK, x1 = Math.max(A[0], B[0]) + CRACK, y0 = Math.min(A[1], B[1]) - CRACK, y1 = Math.max(A[1], B[1]) + CRACK, along = [];
+    let lo = 0, hi = ends.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (reps[ends[m]][0] < x0) lo = m + 1; else hi = m; }
+    for (; lo < ends.length && reps[ends[lo]][0] <= x1; lo++) {
+      const k = ends[lo], q = reps[k];
+      if (k === a || k === b || q[1] < y0 || q[1] > y1) continue;
+      const f = (ex * (q[0] - A[0]) + ey * (q[1] - A[1])) / L2;
+      if (f > 0 && f < 1 && Math.abs(cross2(ex, ey, q[0] - A[0], q[1] - A[1])) / Math.sqrt(L2) <= CRACK) along.push([f, k]);
+    }
+    along.sort((x, y) => x[0] - y[0]);
+    let prev = a;
+    for (const [, k] of [...along, [1, b]]) { out.push([prev, k, a]); prev = k; }
+  }
+  return out;
+}
+
 /**
  * The face of solid s (split.js) clicked at point, whose triangle faces along normal (roughly:
  * the clicked triangle's own normal is used). null when no triangle there faces that way.
@@ -132,45 +166,21 @@ export function faceOf(s, point, normal) {
     tris.push([a, b, c, f]);
   }
   if (seedCluster < 0) return null;
-  // joined to the clicked one
+  // joined to the clicked one: at a corner, or along a part of an edge
   const up = reps.map((_, i) => i);
   const find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
   for (const [a, b, c] of tris) { up[find(b)] = find(a); up[find(c)] = find(a); }
+  if (tris.some(([a]) => find(a) !== find(seedCluster))) {
+    const bits = openEdges(tris, reps), there = new Set(bits.map(([a, b]) => `${a},${b}`));
+    for (const [a, b, of] of bits) if (there.has(`${b},${a}`)) { up[find(a)] = find(of); up[find(b)] = find(of); }
+  }
   const root = find(seedCluster);
   const mine = tris.filter(([a]) => find(a) === root);
 
-  // the outline: edges with none going the other way, once cut where others' corners lie along them
+  // the outline: edges with none going the other way
   const count = new Map();
-  const tally = (a, b, by = 1) => { const k = `${a},${b}`; count.set(k, (count.get(k) ?? 0) + by); };
-  for (const [a, b, c] of mine) { tally(a, b); tally(b, c); tally(c, a); }
-  const open = (m) => {
-    const out = [];
-    for (const [k, c] of m) {
-      const [a, b] = k.split(',').map(Number);
-      for (let i = m.get(`${b},${a}`) ?? 0; i < c; i++) out.push([a, b]);
-    }
-    return out;
-  };
-  const first = open(count);
-  const ends = [...new Set(first.flat())];
-  const cut = new Map();
-  for (const [a, b] of first) {
-    const A = reps[a], B = reps[b], ex = B[0] - A[0], ey = B[1] - A[1], L2 = ex * ex + ey * ey;
-    const along = [];
-    for (const k of ends) {
-      if (k === a || k === b) continue;
-      const q = reps[k];
-      if (q[0] < Math.min(A[0], B[0]) - CRACK || q[0] > Math.max(A[0], B[0]) + CRACK || q[1] < Math.min(A[1], B[1]) - CRACK || q[1] > Math.max(A[1], B[1]) + CRACK) continue;
-      const f = (ex * (q[0] - A[0]) + ey * (q[1] - A[1])) / L2;
-      if (f <= 0 || f >= 1) continue;
-      if (Math.abs(cross2(ex, ey, q[0] - A[0], q[1] - A[1])) / Math.sqrt(L2) <= CRACK) along.push([f, k]);
-    }
-    along.sort((x, y) => x[0] - y[0]);
-    let prev = a;
-    for (const [, k] of along) { cut.set(`${prev},${k}`, (cut.get(`${prev},${k}`) ?? 0) + 1); prev = k; }
-    cut.set(`${prev},${b}`, (cut.get(`${prev},${b}`) ?? 0) + 1);
-  }
-  const edges = open(cut).map(([a, b]) => [...reps[a], ...reps[b]]);
+  for (const [a, b] of openEdges(mine, reps)) count.set(`${a},${b}`, (count.get(`${a},${b}`) ?? 0) + 1);
+  const edges = unpaired(count).map(([a, b]) => [...reps[a], ...reps[b]]);
   const flat = mine.map(([a, b, c]) => [...reps[a], ...reps[b], ...reps[c]]);
   const area = flat.reduce((x, q) => x + cross2(q[2] - q[0], q[3] - q[1], q[4] - q[0], q[5] - q[1]) / 2, 0);
   return { plane, tris: flat, ids: mine.map((x) => x[3]), edges, area };
