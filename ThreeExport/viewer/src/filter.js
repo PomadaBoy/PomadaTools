@@ -192,6 +192,15 @@ export function emptyFilter() {
   return { search: '', excluded: Object.fromEntries(FACETS.map((f) => [f.key, new Set()])), rules: [], combine: 'and' };
 }
 
+/** A filter as a View saves it (viewstate.js), read into f: whatever is missing or damaged is as in an empty one. Returns f. */
+export function readFilter(saved, f = emptyFilter()) {
+  f.search = String(saved.search ?? '');
+  f.combine = saved.combine === 'or' ? 'or' : 'and';
+  f.rules = Array.isArray(saved.rules) ? saved.rules.map((r) => ({ name: String(r.name ?? ''), op: String(r.op ?? 'eq'), value: String(r.value ?? '') })) : [];
+  for (const { key } of FACETS) f.excluded[key] = new Set((Array.isArray(saved.excluded?.[key]) ? saved.excluded[key] : []).map(String));
+  return f;
+}
+
 export function filterActive(state) {
   return !!(state.search.trim() || FACETS.some((f) => state.excluded[f.key]?.size) || state.rules.some(ruleComplete));
 }

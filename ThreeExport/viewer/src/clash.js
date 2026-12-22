@@ -25,7 +25,7 @@ export const KINDS = ['overlap', 'distance', 'height'];
 /** 10 mm drawn is 10 mm, give or take the numbers' rounding (metres). */
 const ROUNDING = 1e-5;
 /** The lines where two surfaces cross that are looked at, at most, and how many still are once a Clash is sure. */
-const MOST = 40, MORE = 16;
+const LOOKED = 40, SURE = 16;
 /** The lines found, at most: enough to take those looked at from all over. */
 const LINES = 6000;
 /** Pieces of an Element that may be inside the other and are looked at, at most. */
@@ -122,13 +122,13 @@ export function overlap(a, b, limit) {
   if (!a.solid && !b.solid) return sheets(lines, limit);
   const best = { value: 0, at: null, spots: [] };   // spots: the deepest points found, one or two from each line looked at
   const step = strideOf(n);
-  for (let o = 0, left = Math.min(n, MOST); left > 0; left--, o = (o + step) % n) {
+  for (let o = 0, left = Math.min(n, LOOKED); left > 0; left--, o = (o + step) % n) {
     const i = tri[2 * o], j = tri[2 * o + 1], p = 6 * o;
     const x = (at[p] + at[p + 3]) / 2, y = (at[p + 1] + at[p + 4]) / 2, z = (at[p + 2] + at[p + 5]) / 2;
     if (a.solid && b.solid) between(a, i, b, j, x, y, z, best);
     else if (a.solid) along(b, j, a, i, x, y, z, best);
     else along(a, i, b, j, x, y, z, best);
-    if (best.value >= limit) left = Math.min(left, MORE);
+    if (best.value >= limit) left = Math.min(left, SURE);
   }
   // a piece that crosses nothing is all in the other, or all out of it
   if (best.value < limit && b.solid) within(a, b, lines, 0, limit, best);

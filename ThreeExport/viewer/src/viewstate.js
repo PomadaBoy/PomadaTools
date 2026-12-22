@@ -27,6 +27,7 @@
 // Ghosts would hide what the View is of.
 
 import * as THREE from 'three';
+import { readFilter } from './filter.js';
 import { fileOfKey } from './keys.js';
 import { qtoSpec } from './qto.js';
 
@@ -187,13 +188,7 @@ export function viewFeatures(v) {
       set(s) {
         if (!s.filter) return false;
         const x = s.filter;
-        f.search = String(x.search ?? '');
-        f.combine = x.combine === 'or' ? 'or' : 'and';
-        f.rules = Array.isArray(x.rules) ? x.rules.map((r) => ({ name: String(r.name ?? ''), op: String(r.op ?? 'eq'), value: String(r.value ?? '') })) : [];
-        for (const facet of v.facets) {
-          const values = x.excluded?.[facet.key];
-          f.excluded[facet.key] = new Set((Array.isArray(values) ? values : []).map(String));
-        }
+        readFilter(x, f);
         v.resultMode.set(x.mode === 'hide' ? 'hide' : 'isolate');
         if (x.mode === 'ghost') v.look.setGhostCube(true);   // views from before the Ghost cube
         return true;

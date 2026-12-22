@@ -6,11 +6,13 @@ import * as THREE from 'three';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { trianglesOf } from './areascene.js';
 import { makeBody } from './body.js';
 import { crossLines } from './clash.js';
-import { Clashes, checkName, grouped, hasBody, KIND_LABELS, LIMITS, mixed, MOST, newSide, onSide, seen, STATUSES, STATUS_LABELS } from './clashes.js';
+import { Clashes, checkName, grouped, hasBody, KIND, mixed, MOST, newAsk, newSide, onSide, seen, STATUSES, STATUS_LABELS } from './clashes.js';
 import { runCheck, workersFor } from './clashrun.js';
-import { emptyFilter, FACETS, filterActive, matches } from './filter.js';
+import { filterActive, matches, readFilter } from './filter.js';
+import { fileOfKey } from './keys.js';
 import { numbers } from './partscene.js';
 import * as U from './units.js';
 import { xlsx } from './xlsx.js';
@@ -24,12 +26,6 @@ const THROUGH = 0.45;
 const ROWS = 100;
 /** A list no longer than this has all its groups open. */
 const SHORT = 30;
-const ASKS = { overlap: 'Overlap deeper than', distance: 'Nearer to each other than', height: 'Free height less than' };
-const KIND_NOTES = {
-  overlap: 'How far one goes into the other. What only touches is no clash; what goes right through something thinner always is.',
-  distance: 'The shortest way between them. What touches is 0; what overlaps is below 0.',
-  height: 'Straight up from one to the other, where they are over each other: a bridge over a road or the terrain.',
-};
 const GROUPS = { categories: 'Categories', types: 'Types', element: 'Element', a: 'Element of A', b: 'Element of B', level: 'Level', status: 'Status' };
 
 /** A small length as a clash is read: "20 mm" where the unit is metres, else as the unit has it. */
@@ -99,6 +95,7 @@ export function clashPanel(v, saved) {
   const note = (text, button = null, error = false) => v.noteIn($('#cl-note'), text, button, error);
 
   // ---------- the card ----------
+  for (const [k, colour] of Object.entries(CLASH_COLOURS)) root.style.setProperty(`--cl-${k}`, colour);
   root.innerHTML = `
     <header class="f-head">
       <h2>Clashes</h2>
@@ -142,11 +139,7 @@ export function clashPanel(v, saved) {
     return out.join('');
   }
   const passes = (s) => {
-    const f = emptyFilter();
-    f.search = String(s.search ?? '');
-    f.combine = s.combine === 'or' ? 'or' : 'and';
-    f.rules = Array.isArray(s.rules) ? s.rules : [];
-    for (const x of FACETS) f.excluded[x.key] = new Set(s.excluded?.[x.key] ?? []);
+    const f = readFilter(s);
     if (s.files) f.excluded.file = new Set(v.models.filter((r) => s.files.includes(r.key)).map((r) => r.name));
     return (e) => !filterActive(f) || matches(e, f, v.resolveName) !== (s.mode === 'hide');
   };
@@ -172,10 +165,10 @@ export function clashPanel(v, saved) {
     const at = el.querySelector('.cl-ticks')?.scrollTop ?? 0;
     const ghost = checkName({ ...form, name: '' }, files());
     el.innerHTML = `${sideHtml('a')}${sideHtml('b')}
-      <div class="ctl-row cl-ask"><select id="cl-kind" class="field" aria-label="What is a clash">${Object.entries(ASKS).map(([k, t]) => `<option value="${k}"${k === form.kind ? ' selected' : ''}>${t}</option>`).join('')}</select>
+      <div class="ctl-row cl-ask"><select id="cl-kind" class="field" aria-label="What is a clash">${Object.entries(KIND).map(([k, { ask: t }]) => `<option value="${k}"${k === form.kind ? ' selected' : ''}>${t}</option>`).join('')}</select>
         <input id="cl-limit" class="field" autocomplete="off" aria-label="Limit" value="${esc(form.typed ?? clashLength(form.limit))}"></div>
-      <p class="note">${KIND_NOTES[form.kind]}</p>
-      <label class="cl-usual" title="Reinforcement and what is not reinforcement; insulation and the pipe or duct it is on; a Revit Part and the element it was made from, when the view exported shows both"><input type="checkbox" id="cl-usual"${form.usual ? ' checked' : ''}> Leave out what belongs in each other: bars in concrete, insulation on pipes, Revit Parts in their element</label>
+      <p class="note">${KIND[form.kind].note}</p>
+      <label class="cl-usual" title="Reinforcement and anything but reinforcement, as bars are always in concrete; insulation and the pipe or duct it is on; a Revit Part and the element it was made from, when the view exported shows both"><input type="checkbox" id="cl-usual"${form.usual ? ' checked' : ''}> Leave out what belongs in each other: bars (checked against bars only), insulation on pipes, Revit Parts in their element</label>
       ${form.skip?.length ? `<div class="cl-skips"><span class="note">Left out:</span>${form.skip.map(([a, b], i) => `<button type="button" class="ghost" data-skip="${i}" title="Check these again">${esc(a)} × ${esc(b)} ×</button>`).join('')}</div>` : ''}
       <input id="cl-name" class="field" autocomplete="off" aria-label="Name of the check" placeholder="${esc(ghost)}" value="${esc(form.name)}">
       <div class="ctl-row"><button id="cl-go" class="primary" type="submit">Check</button>${checks.list.length ? '<button id="cl-cancel" class="ghost" type="button">Cancel</button>' : ''}</div>`;
@@ -185,7 +178,7 @@ export function clashPanel(v, saved) {
   /** What a new check starts as: the first File against the second, or the one there is in itself. */
   function blank() {
     const [first, second] = v.models;
-    return { id: null, name: '', a: newSide({ file: first?.key ?? null }), b: newSide({ file: (second ?? first)?.key ?? null }), kind: 'overlap', limit: LIMITS.overlap, usual: true, skip: [] };
+    return newAsk({ id: null, a: newSide({ file: first?.key ?? null }), b: newSide({ file: (second ?? first)?.key ?? null }) });
   }
   /** The form open: for a new check, or one there is. */
   function ask(c = null) {
@@ -234,7 +227,7 @@ export function clashPanel(v, saved) {
       const boxes = [...t.closest('.cl-ticks').querySelectorAll('[data-cat]')], ticked = boxes.filter((b) => b.checked).map((b) => b.dataset.cat);
       form[k].categories = ticked.length === boxes.length ? null : ticked;
       form.open = k;
-    } else if (t.id === 'cl-kind') { form.kind = t.value; form.limit = LIMITS[t.value]; form.typed = null; } else if (t.id === 'cl-usual') { form.usual = t.checked; return; } else if (t.id === 'cl-name') { form.name = t.value.trim(); return; } else if (t.id === 'cl-limit') { readLimit(); return; } else return;
+    } else if (t.id === 'cl-kind') { form.kind = t.value; form.limit = KIND[t.value].limit; form.typed = null; } else if (t.id === 'cl-usual') { form.usual = t.checked; return; } else if (t.id === 'cl-name') { form.name = t.value.trim(); return; } else if (t.id === 'cl-limit') { readLimit(); return; } else return;
     const id = t.id, cat = t.dataset.cat;
     renderForm();
     (cat !== undefined ? [...root.querySelectorAll(`[data-side="${k}"] [data-cat]`)].find((b) => b.dataset.cat === cat) : id ? $(`#${id}`) : $(`[data-side="${k}"] [data-src]`))?.focus({ preventScroll: true });
@@ -255,13 +248,9 @@ export function clashPanel(v, saved) {
     form.name = $('#cl-name').value.trim();
     if (!readLimit()) { note('Type a length such as 10 mm, or 4.5 m.', null, true); $('#cl-limit').focus(); return; }
     for (const k of ['a', 'b']) if (!members(form[k]).length) { note(`Nothing is on side ${k.toUpperCase()}.`, null, true); return; }
-    const { id, open: _, typed, skip, ...spec } = form;
+    const { id, open: _, typed, ...spec } = form;
     let c = id && checks.get(id);
-    if (c) {
-      const was = c.skip, r = checks.edit(id, spec), changed = JSON.stringify(was) !== JSON.stringify(skip);
-      if (changed) c.skip = skip;
-      if (r.step || changed) done({ text: 'Check changed', undo: () => { r.step?.undo(); if (changed) c.skip = was; } }, '');
-    } else {
+    if (c) done(checks.edit(id, spec).step, ''); else {
       const r = checks.add(spec);
       c = r.check;
       done(r.step, '');
@@ -282,7 +271,6 @@ export function clashPanel(v, saved) {
       return { positions, index: m.geometry.index?.array ?? null, matrix: new THREE.Matrix4().multiplyMatrices(back, m.matrixWorld).elements };
     });
   }
-  const sizeOf = (e) => e.meshes.reduce((n, m) => n + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
   async function run(c) {
     if (running) return;
     leave();
@@ -308,7 +296,7 @@ export function clashPanel(v, saved) {
       let hits = 0;
       r = await runCheck({
         boxes: list.map((e) => [...e.box0.min.toArray(), ...e.box0.max.toArray()]), sideA, sideB, kind: c.kind, limit: c.limit,
-        meshes: (n) => meshesOf(list[n]), triangles: (n) => sizeOf(list[n]), skip: (a, b) => skips(list[a], list[b]),
+        meshes: (n) => meshesOf(list[n]), triangles: (n) => trianglesOf(list[n]), skip: (a, b) => skips(list[a], list[b]),
         workers: workersFor(navigator.hardwareConcurrency, v.isPhone()), signal: abort.signal,
         progress: (n, of, found) => {
           hits = found ?? hits;
@@ -354,7 +342,7 @@ export function clashPanel(v, saved) {
     badge.textContent = left > 999 ? '999+' : String(left);
     if (!c || form || busy) { groups = []; $('#cl-list').innerHTML = ''; return; }
     $('#cl-run').textContent = c.run ? 'Run again' : 'Run';
-    $('#cl-edit').title = `${ASKS[c.kind]} ${clashLength(c.limit)}`;
+    $('#cl-edit').title = `${KIND[c.kind].ask} ${clashLength(c.limit)}`;
     const old = outOfDate(c);
     $('#cl-old').hidden = !old;
     $('#cl-old').textContent = old;
@@ -492,10 +480,8 @@ export function clashPanel(v, saved) {
   /** What the label at a Clash says. */
   function labelOf(x) {
     if (x.value == null) return 'They cross';
-    const { kind } = checks.shown;
     if (x.through) return `Right through, ${clashLength(x.value)}`;
-    if (kind === 'overlap' || x.value < 0) return `${clashLength(Math.abs(x.value))} deep`;
-    return `${clashLength(x.value)} ${kind === 'height' ? 'high' : 'apart'}`;
+    return `${clashLength(Math.abs(x.value))} ${KIND[x.value < 0 ? 'overlap' : checks.shown.kind].is}`;
   }
 
   /** Shows a Clash of the check listed in the model. fly: the camera goes there; group: the one of the list it is looked at in, opened with `open`. */
@@ -577,11 +563,11 @@ export function clashPanel(v, saved) {
     const c = checks.shown, head = (t, right = false) => ({ v: t, style: 'head', ...(right ? { align: 'right' } : {}) });
     const mm = U.unitOf('length') === 'm', unit = mm ? 'mm' : U.unitOf('length'), places = mm ? 0 : U.units.length.decimals;
     const name = checkName(c, files()), fileOf = files(), e = (k) => v.byKey.get(k), list = [...new Set(groups.flatMap((g) => g.items))];
-    const cells = (k, n) => { const x = e(k); return [n.category, n.name, x?.d.id == null ? '' : String(x.d.id), x?.d.level ?? '', fileOf.get(k.slice(0, k.indexOf('/'))) ?? '']; };
+    const cells = (k, n) => { const x = e(k); return [n.category, n.name, x?.d.id == null ? '' : String(x.d.id), x?.d.level ?? '', fileOf.get(fileOfKey(k)) ?? '']; };
     const rows = [
       [{ v: `Clashes – ${name}`, style: 'title' }],
-      [{ v: `${ASKS[c.kind]} ${clashLength(c.limit)} · ${plural(list.length, 'clash', 'clashes')} · run ${c.run ? new Date(c.run.at).toLocaleString() : ''}`, style: 'muted' }], [],
-      ['No.', 'Status', 'A: category', 'A: name', 'A: ID', 'A: level', 'A: file', 'B: category', 'B: name', 'B: ID', 'B: level', 'B: file'].map((t) => head(t)).concat([`${KIND_LABELS[c.kind]} (${unit})`, 'X (m)', 'Y (m)', 'Z (m)'].map((t) => head(t, true)), ['Right through', 'Note', 'Found first'].map((t) => head(t))),
+      [{ v: `${KIND[c.kind].ask} ${clashLength(c.limit)} · ${plural(list.length, 'clash', 'clashes')} · run ${c.run ? new Date(c.run.at).toLocaleString() : ''}`, style: 'muted' }], [],
+      ['No.', 'Status', 'A: category', 'A: name', 'A: ID', 'A: level', 'A: file', 'B: category', 'B: name', 'B: ID', 'B: level', 'B: file'].map((t) => head(t)).concat([`${KIND[c.kind].label} (${unit})`, 'X (m)', 'Y (m)', 'Z (m)'].map((t) => head(t, true)), ['Right through', 'Note', 'Found first'].map((t) => head(t))),
       ...list.map((x, i) => [{ v: i + 1, places: 0 }, STATUS_LABELS[x.status], ...cells(x.a, x.names.a), ...cells(x.b, x.names.b),
         x.value == null ? '' : { v: Math.round((mm ? x.value * 1000 : U.inUnit('length', x.value)) * 1e4) / 1e4, places }, ...v.survey(x.at).map((q) => ({ v: Math.round(q * 1e4) / 1e4, places: 3 })), x.through ? 'yes' : '', x.note, x.since.slice(0, 10)]),
     ];
@@ -613,7 +599,7 @@ export function clashPanel(v, saved) {
     /** Exploded by hand: where a Clash is as built is not where its Elements are now. */
     exploded() { apart = 0; leave(); },
     leave, place, undo,
-    save: (present) => checks.save(present),
+    save: () => checks.save(),
     /** The Clash looked at, as a View keeps it (viewstate.js): { check, a, b }, or null. */
     looked: {
       get: () => now && { check: now.id, a: now.x.a, b: now.x.b },

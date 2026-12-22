@@ -40,7 +40,7 @@ const DETAIL = 8000;   // triangles of those Elements together
 const CUTS = 6;        // ways a face is cut kept with it: of each type, up to what stands against it, or only to other Areas
 const SPOTS = 8;       // points of a face kept to find it again by
 /** How many triangles an Element is drawn with. */
-const trianglesOf = (x) => x.meshes.reduce((t, m) => t + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
+export const trianglesOf = (x) => x.meshes.reduce((t, m) => t + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
 
 const LEAST = 1e-3;   // m²: two Areas that share less share nothing
 const OUTLINE = 0x1b222c;   // the edges of a piece: two beside each other have the same colour

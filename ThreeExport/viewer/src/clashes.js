@@ -4,8 +4,9 @@
 //
 // A check: { id, name ('' : made from its sides), a, b: its Sides, kind, limit (metres), usual,
 //   skip: [[category, category], ...], run: null or { at (ISO time), files, asked }, items }
-//   usual  leaves out what always is in each other: bars in concrete, insulation on its pipe, a
-//          Revit Part in the Element it was made from (an export of a view that shows both)
+//   usual  leaves out what always is in each other: bars (always in concrete: they are checked
+//          against bars only), insulation on its pipe, a Revit Part in the Element it was made
+//          from (an export of a view that shows both)
 //   run    files: what each File in the scene was then (seen()), so a run that is out of date is
 //          said; names: what those it looks at were called, for one no longer there;
 //          asked: what was asked then, so a check changed since is known
@@ -30,20 +31,38 @@ import { fileOfKey } from './keys.js';
 export const VERSION = 1;
 export const STATUSES = ['new', 'active', 'accepted', 'resolved'];
 export const STATUS_LABELS = { new: 'New', active: 'Active', accepted: 'Accepted', resolved: 'Resolved' };
-export const KIND_LABELS = { overlap: 'Overlap', distance: 'Distance', height: 'Free height' };
-/** The limit a new check starts with, metres. */
-export const LIMITS = { overlap: 0.01, distance: 0.05, height: 4.5 };
+/**
+ * What a check can ask (clash.js KINDS measures it): label, ask and note: in words, on the card;
+ * limit: what a new check starts with, metres; is: said after the length; most: the worst is the
+ * longest, not the shortest.
+ */
+export const KIND = {
+  overlap: {
+    label: 'Overlap', ask: 'Overlap deeper than', limit: 0.01, is: 'deep', most: true,
+    note: 'How far one goes into the other. What only touches is no clash; what goes right through something thinner always is.',
+  },
+  distance: {
+    label: 'Distance', ask: 'Nearer to each other than', limit: 0.05, is: 'apart',
+    note: 'The shortest way between them. What touches is 0; what overlaps is below 0.',
+  },
+  height: {
+    label: 'Free height', ask: 'Free height less than', limit: 4.5, is: 'high',
+    note: 'Straight up from one to the other, where they are over each other: a bridge over a road or the terrain.',
+  },
+};
 /** The most Clashes a check keeps: more is a check to be asked differently. */
 export const MOST = 20000;
 
 export const newSide = (more = {}) => ({ file: null, link: undefined, categories: null, keys: null, filter: null, ...more });
+/** What a check asks before anything is chosen. */
+export const newAsk = (more = {}) => ({ name: '', a: newSide(), b: newSide(), kind: 'overlap', limit: KIND.overlap.limit, usual: true, skip: [], ...more });
 
 // ---------- what is in no check, and what is left out in one ----------
 /** Categories that are no bodies: spaces, openings, grids. Never on a Side, unless selected. */
 const NO_BODY = /^(ifc(space|spatialzone|zone|opening|virtual|grid|annotation|alignment).*|rooms|spaces|areas|grids|levels|lines|mass|zones)$/i;
 export const hasBody = (category) => !NO_BODY.test(String(category ?? '').trim());
 const BAR = /(rebar|reinforc|reinforcing|tendon)/i, INSULATION = /(insulation|lining)/i, PIPE = /(pipe|duct|flowsegment|flowfitting|distribution)/i;
-/** Whether two categories are in each other as they should be: bars in concrete, insulation on a pipe. */
+/** Whether two categories are in each other as they should be: a bar and anything but a bar, insulation and a pipe. */
 export function usual(a, b) {
   const x = String(a ?? ''), y = String(b ?? '');
   if (BAR.test(x) !== BAR.test(y)) return true;
@@ -121,9 +140,9 @@ export class Clashes {
   get(id) { return this.list.find((c) => c.id === id); }
   get shown() { return this.get(this.current) ?? null; }
 
-  /** A new check, with these: { name, a, b, kind, limit, usual }. */
+  /** A new check, with these: { name, a, b, kind, limit, usual, skip }. */
   add(spec) {
-    const c = { id: `c${this._next++}`, name: '', a: newSide(), b: newSide(), kind: 'overlap', limit: LIMITS.overlap, usual: true, skip: [], run: null, items: [], ...clean(spec) };
+    const c = { id: `c${this._next++}`, ...newAsk(clean(spec)), run: null, items: [] };
     this.list.push(c);
     const before = this.current;
     this.current = c.id;
@@ -189,12 +208,6 @@ export class Clashes {
       c.items = [...c.items, ...items.filter((x) => pairOf(x.names.a.category, x.names.b.category) === pair && !have.has(pairKey(x)))].sort(worse(c.kind));
     };
     return { n, step: { text: `${a} × ${b} left out, ${n} clash${n === 1 ? '' : 'es'}`, undo } };
-  }
-  /** Two categories back in: the next run looks at them again. */
-  takeIn(id, k) {
-    const c = this.get(id), skip = c.skip;
-    c.skip = skip.filter((_, i) => i !== k);
-    return { step: { text: `${skip[k].join(' × ')} checked again at the next run`, undo: () => { c.skip = skip; } } };
   }
 
   /**
@@ -295,7 +308,7 @@ export class Clashes {
 
 /** The worst first: the deepest, the nearest, the lowest; the resolved last. */
 const worse = (kind) => (x, y) => (x.status === 'resolved') - (y.status === 'resolved')
-  || (kind === 'overlap' ? (y.value ?? Infinity) - (x.value ?? Infinity) || 0 : x.value - y.value);
+  || (KIND[kind].most ? (y.value ?? Infinity) - (x.value ?? Infinity) || 0 : x.value - y.value);
 
 /** Whether an Element of a check can be A in one Clash and B in the next: its Sides are the same, or have Elements in common. */
 export function mixed(c) {
@@ -337,6 +350,7 @@ function clean(spec) {
   if (KINDS.includes(spec.kind)) out.kind = spec.kind;
   if (Number.isFinite(spec.limit) && spec.limit > 0) out.limit = spec.limit;
   if (spec.usual !== undefined) out.usual = !!spec.usual;
+  if (Array.isArray(spec.skip)) out.skip = spec.skip.filter((p) => Array.isArray(p) && p.length === 2).map((p) => p.map(String));
   return out;
 }
 const texts = (v) => (Array.isArray(v) ? v.map(String) : null);
@@ -349,8 +363,7 @@ const point = (p) => Array.isArray(p) && p.length === 3 && p.every(Number.isFini
 function readCheck(c) {
   if (!c || typeof c.id !== 'string') return null;
   const check = {
-    id: c.id, name: '', a: newSide(), b: newSide(), kind: 'overlap', limit: LIMITS.overlap, usual: true, ...clean(c),
-    skip: Array.isArray(c.skip) ? c.skip.filter((p) => Array.isArray(p) && p.length === 2).map((p) => p.map(String)) : [],
+    id: c.id, ...newAsk(clean(c)),
     run: c.run && typeof c.run === 'object' && c.run.files ? { at: String(c.run.at ?? ''), files: { ...c.run.files }, names: { ...c.run.names }, asked: String(c.run.asked ?? '') } : null,
     items: [],
   };

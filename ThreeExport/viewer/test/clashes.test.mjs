@@ -126,7 +126,7 @@ test('two categories left out: now and in later runs; back in; bars in concrete 
   step.undo();
   assert.deepEqual([check.items.length, check.skip.length], [3, 0]);
   c.leaveOut(id, 'Floors', 'Walls');
-  c.takeIn(id, 0);
+  c.edit(id, { skip: [] });
   assert.deepEqual([check.skip, c.changed(check)], [[], true]);
   c.edit(id, { usual: false });
   assert.equal(skips('Structural Rebar', 'Walls'), false);
