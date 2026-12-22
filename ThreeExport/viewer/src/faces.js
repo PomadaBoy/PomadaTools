@@ -19,10 +19,10 @@ const STRIP_WIDTHS = 3;
 const STRIPS = 4;
 /** A face that moved up to this far along its normal (metres) in a newer Version is still found. */
 export const REACH = 0.5;
-/** The bottom edge on both sides of a door is on one line within this (metres). */
-const DOOR_LINE = 0.005;
-/** A hole or a door smaller than this (m²) is none. */
-const TINY = 1e-4;
+/** The edge on both sides of a door, or of a spot that something covers in it (covered.js), is on one line within this (metres). */
+export const IN_LINE = 0.005;
+/** A hole or a door smaller than this (m²) is none; nor is what is left of a face, or a spot covered in it (covered.js), or what of it is in a Zone (zonecut.js). */
+export const TINY = 1e-4;
 
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
@@ -175,12 +175,12 @@ export function doorRings(ring, up, lap = 0) {
     if (!bottom(i)) continue;
     const from = at(i + 1), pts = [from];
     for (let j = i + 1; j < i + n; j++) {
-      if (j > i + 1 && bottom(j) && Math.abs(h(at(j)) - h(from)) <= DOOR_LINE) {
+      if (j > i + 1 && bottom(j) && Math.abs(h(at(j)) - h(from)) <= IN_LINE) {
         if (x(at(j)) > x(from)) bites.push({ from: i, to: j, pts: [...pts], area: Math.abs(ringArea(pts)) });
         break;
       }
       const q = at(j + 1);
-      if (h(q) < h(from) - DOOR_LINE) break;   // under the line: the face goes down there, no door
+      if (h(q) < h(from) - IN_LINE) break;   // under the line: the face goes down there, no door
       pts.push(q);
     }
   }

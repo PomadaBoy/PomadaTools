@@ -19,7 +19,7 @@
 // e.model.hidden), colour by parameter (each mesh's colour, and which Elements have no value for
 // it), and what is Highlighted. The Look draws the result through its draw adapter (batches.js).
 //
-// Parts (CONTEXT.md, Part) have a Look of their own, as in Revit: setParts() gives them, and the
+// Parts (CONTEXT.md, Part) have a Look of their own, as in Revit: setPartsAndAreas() gives them, and the
 // Look takes each one as it takes an Element. Parts visibility decides which of a cut Element
 // and its Parts are in the scene at all: the one that is not has `absent` set, and is Hidden.
 
@@ -59,16 +59,16 @@ export class Look {
     this.onStep = null;            // called for each step to undo (the viewer's one Undo history)
     this._looks = new Map();       // Element -> 'hidden' | 'ghost' | 'shown', from the last refresh()
     this._drawn = { visible: true, ghost: false, colour: null, alpha: 1, highlighted: false };
-    this.parts = [];
+    this.partsAndAreas = [];
   }
 
   /** The Parts (partscene.js) and Areas (areascene.js) in the scene, each with a Look of its own. Call refresh() afterwards. */
-  setParts(list) { this.parts = list; }
+  setPartsAndAreas(list) { this.partsAndAreas = list; }
 
   /** The Elements, then the Parts and Areas. */
   *_all() {
     yield* this.elements;
-    yield* this.parts;
+    yield* this.partsAndAreas;
   }
 
   // ---------- what the rest of the viewer decides ----------

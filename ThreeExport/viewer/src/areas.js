@@ -17,7 +17,7 @@
 //     lines cutting that part; split: true when the Zones divide it (zonecut.js): it is then an
 //     item for each Zone it is in, on that Part of its Element (never with part); not: the Zones
 //     (ids, '' for none) whose piece of it was taken off }
-// A type: { id: 't1', name, colour: '#rrggbb', transparency: only when it is see-through, percent
+// A type: { id: 't1', name, colour: '#rrggbb', transparency: only when it has some, percent
 // (colour.js cleanTransparency), off: true when its Areas are not shown, min: only
 // when openings smaller than that (m²) are not deducted from its Areas }.
 // Pure: testable in Node.
@@ -33,10 +33,12 @@ const STARTERS = ['Formwork', 'Paint'];
 export const NEAR = 0.01, NEAR_MOST = 5;
 /** The category of every Area, as Filter, Colour by and Quantities read it. */
 export const AREA_CATEGORY = 'Areas';
-/** An Area's own numbers, as Quantities and Filter name them. Not "Area": that is Revit's, on the Elements. */
-export const AREA_NUMBERS = ['Net area', 'Openings', 'Openings not deducted', 'Covered by elements', 'Covered not deducted', 'Gross area', 'Perimeter'];
+/** An Area's own numbers (measured's, and the perimeter), as Quantities and Filter name them, in order. Not "Area": that is Revit's, on the Elements. */
+export const AREA_NUMBERS = { net: 'Net area', openings: 'Openings', kept: 'Openings not deducted', covered: 'Covered by elements', coveredKept: 'Covered not deducted', gross: 'Gross area', perimeter: 'Perimeter' };
+/** Those an Area has: what its type does not deduct only with a limit, what Elements cover only cut by them. */
+const hasNumber = (a, type) => ({ net: true, openings: true, kept: !!type.min, covered: !!a.by, coveredKept: !!a.by && !!type.min, gross: true });
 
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 const point = (p) => (Array.isArray(p) && p.length === 3 && p.every(finite) ? [...p] : null);
@@ -230,7 +232,7 @@ export class Areas {
     const of = this.list.filter((a) => ids.includes(a.id) && (a.by ?? null) !== by && !drop.includes(a.id));
     const gone = this.list.filter((a) => drop.includes(a.id));
     if (!of.length) return { step: null };
-    const text = `${namesOf(of)} ${by ? 'cut by elements' : of.some((a) => a.cut) ? 'not cut by elements any more' : of.length === 1 ? 'is the full face' : 'are the full faces'}${gone.length ? `; ${namesOf(gone)}, ${gone.length === 1 ? 'a part' : 'parts'} of ${of.length === 1 ? 'it' : 'them'}, removed` : ''}`;
+    const text = `${namesOf(of)} ${by ? 'cut by elements' : of.some((a) => a.cut) ? 'not cut by elements any more' : of.length === 1 ? 'is the full face' : 'are the full faces'}${gone.length ? `; ${namesOf(gone)}, ${gone.length === 1 ? 'a piece' : 'pieces'} of ${of.length === 1 ? 'it' : 'them'}, removed` : ''}`;
     return this._step(text, () => {
       this.list = this.list.filter((a) => !gone.includes(a)).map((a) => {
         if (!of.includes(a)) return a;
@@ -388,14 +390,10 @@ const m2 = (v) => `${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)} m²`;
  */
 export function areaData(a, { type, face, host, key, zone = '', piece = false, material = null }) {
   const perimeter = face.border.reduce((n, [p, q]) => n + Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), 0);
-  const m = measured(face, type);
-  const own = {
-    'Net area': [m2(m.net), m.net], Openings: [m2(m.openings), m.openings], ...(type.min ? { 'Openings not deducted': [m2(m.kept), m.kept] } : {}),
-    ...(a.by ? { 'Covered by elements': [m2(m.covered), m.covered] } : {}), ...(a.by && type.min ? { 'Covered not deducted': [m2(m.coveredKept), m.coveredKept] } : {}), 'Gross area': [m2(m.gross), m.gross],
-    Perimeter: [`${perimeter.toFixed(3)} m`, perimeter],
-  };
-  const params = {}, paramNumbers = {};
-  for (const [k, [text, v]] of Object.entries(own)) { params[k] = text; paramNumbers[k] = v; }
+  const m = measured(face, type), params = {}, paramNumbers = {};
+  for (const [k, has] of Object.entries(hasNumber(a, type))) if (has) { params[AREA_NUMBERS[k]] = m2(m[k]); paramNumbers[AREA_NUMBERS[k]] = m[k]; }
+  params[AREA_NUMBERS.perimeter] = `${perimeter.toFixed(3)} m`;
+  paramNumbers[AREA_NUMBERS.perimeter] = perimeter;
   params.Facing = face.facing;
   params['Host ID'] = String(host.id ?? '');
   if (host.category) params['Host category'] = host.category;

@@ -22,10 +22,11 @@ import { asBuiltSolid, numbers } from './partscene.js';
 import { wholeFace, curvedFace, lotsOf, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
 import { inFace, inRing, normalOf, pieceOverlap, to2, to3, triangles } from './sketch.js';
 import { woundOut } from './split.js';
-import { cutFace, inPiece, pieceAt, boxOf as boxOf2 } from './facecut.js';
+import { cutFace, inPiece, pieceAt, boxOf } from './facecut.js';
+import { OuterEdges } from './regions.js';
 import { coverOf, coverOfFaces, coveredArea, coversFaces, cutByCovers, reachOf, FRONT } from './covered.js';
 import { addUp, openingsAt, ringShares, splitFlat } from './zonecut.js';
-import { areaKey, pieceKey, areaData, areaName, measured, NEAR } from './areas.js';
+import { areaKey, pieceKey, areaData, measured, NEAR } from './areas.js';
 
 /** How far in front of its face an Area is drawn (metres). */
 const LIFT = 0.002;
@@ -46,6 +47,19 @@ const OUTLINE = 0x1b222c;   // the edges of a piece: two beside each other have 
 
 const arr = (v) => [v.x, v.y, v.z];
 const _p = new THREE.Vector3();
+/**
+ * A mesh laid on a plane about c, straight from its own numbers: { pos, index, count, u, v, n: at
+ * the i-th number of pos, how far along the plane's u and v, and in front of it (side -1: seen from
+ * the plane's back), rows: those as rows of a matrix }. offset: how far it is drawn from where it is built.
+ */
+function onPlane(m, offset, c, plane, side = 1) {
+  const M = m.matrixWorld.elements, o = [0, 1, 2].map((i) => M[12 + i] - offset.getComponent(i) - c.getComponent(i) - plane.origin[i]);
+  const row = (d) => [0, 1, 2].map((k) => d[0] * M[4 * k] + d[1] * M[4 * k + 1] + d[2] * M[4 * k + 2]).concat(d[0] * o[0] + d[1] * o[1] + d[2] * o[2]);
+  const rows = [row(plane.u), row(plane.v), row(normalOf(plane).map((x) => side * x))], pos = numbers(m.geometry.getAttribute('position')), index = m.geometry.index?.array;
+  const [u, v, n] = rows.map((R) => (i) => R[0] * pos[i] + R[1] * pos[i + 1] + R[2] * pos[i + 2] + R[3]);
+  return { pos, index, count: index ? index.length : pos.length / 3, u, v, n, rows };
+}
+
 const _wound = new WeakMap();
 /** split.js woundOut of a mesh's geometry, asked once. */
 const isWoundOut = (g, positions, index) => {
@@ -56,7 +70,8 @@ const isWoundOut = (g, positions, index) => {
 const hostOf = (x) => x.of ?? x;
 /** From one plane, about a, to another, about b. */
 const between = (from, a, to, b) => { const d = [0, 1, 2].map((i) => a.getComponent(i) - b.getComponent(i)); return (q) => to2(to, to3(from, q).map((v, i) => v + d[i])); };
-const boxOf = (x) => `${arr(x.box0.min)},${arr(x.box0.max)}`;
+/** Where an Element or a Part stands, in a word: to tell when that changed. */
+const placeOf = (x) => `${arr(x.box0.min)},${arr(x.box0.max)}`;
 
 /** Whether q (about the solid's middle), seen from where n points (null: from anywhere), is on the face r found on solid s. */
 function isOn(s, { face, side }, q, n) {
@@ -99,6 +114,9 @@ function columnAt(local, q) {
   return out;
 }
 
+/** A flat face about the middle c, as the sketch takes one: about nothing, as built. */
+export const aboutNothing = (flat, c) => ({ ...flat, plane: { ...flat.plane, origin: flat.plane.origin.map((x, i) => x + c.getComponent(i)) } });
+
 export class AreaItems {
   constructor() {
     this.byKey = new Map();
@@ -132,7 +150,7 @@ export class AreaItems {
 
   /** The solid of an Element or Part as built, kept for the next question about it, with the faces found on it. */
   _solid(x) {
-    const r = this._kept(x) ?? { at: boxOf(x), meshes: x.meshes, faces: [], ...asBuiltSolid(x) };
+    const r = this._kept(x) ?? { at: placeOf(x), meshes: x.meshes, faces: [], ...asBuiltSolid(x) };
     this._solids.delete(x);
     this._solids.set(x, r);
     let n = 0;
@@ -147,7 +165,7 @@ export class AreaItems {
 
   _kept(x) {
     const r = this._solids.get(x);
-    return r && r.at === boxOf(x) && r.meshes === x.meshes ? r : null;
+    return r && r.at === placeOf(x) && r.meshes === x.meshes ? r : null;
   }
 
   /** Whether the first question about x takes long (its solid not made yet, and big): not one to ask for a pointer passing over; moving: nor one still on its way. */
@@ -234,28 +252,21 @@ export class AreaItems {
 
   /** The edges and the triangles a Part has in a plane (about c), facing as it does: zonecut.js splitFlat's part. */
   _lying(part, plane, c) {
-    const n = normalOf(plane), tris = [], open = new Map(), key = (x, y) => `${Math.round(x * 1e5)},${Math.round(y * 1e5)}`;
+    const tris = [], edges = new OuterEdges();
     for (const m of part.meshes) {
-      const M = m.matrixWorld.elements, o = [0, 1, 2].map((i) => M[12 + i] - part.offset.getComponent(i) - c.getComponent(i) - plane.origin[i]);
-      const row = (d) => [0, 1, 2].map((k) => d[0] * M[4 * k] + d[1] * M[4 * k + 1] + d[2] * M[4 * k + 2]).concat(d[0] * o[0] + d[1] * o[1] + d[2] * o[2]);
-      const U = row(plane.u), V = row(plane.v), N = row(n), pos = numbers(m.geometry.getAttribute('position')), index = m.geometry.index?.array, count = index ? index.length : pos.length / 3;
-      const X = (R, i) => R[0] * pos[i] + R[1] * pos[i + 1] + R[2] * pos[i + 2] + R[3];
+      const { index, count, u, v, n } = onPlane(m, part.offset, c, plane);
       for (let k = 0; k + 2 < count; k += 3) {
         const at = [0, 1, 2].map((j) => 3 * (index ? index[k + j] : k + j));
-        if (at.some((i) => Math.abs(X(N, i)) > 1.01 * FRONT)) continue;   // as even as a flat face is (sketch.js faceOf)
-        const [a, b, d] = at.map((i) => [X(U, i), X(V, i)]);
+        if (at.some((i) => Math.abs(n(i)) > 1.01 * FRONT)) continue;   // as even as a flat face is (sketch.js faceOf)
+        const [a, b, d] = at.map((i) => [u(i), v(i)]);
         if (!((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]) > 1e-12)) continue;   // none, or its back
         tris.push([a, b, d]);
-        for (const [p, q] of [[a, b], [b, d], [d, a]]) {
-          const i = key(...p), j = key(...q);
-          if (i === j) continue;
-          if (open.has(`${j}|${i}`)) open.delete(`${j}|${i}`); else open.set(`${i}|${j}`, [p, q]);
-        }
+        edges.add([a, b, d]);
       }
     }
-    const boxes = tris.map(boxOf2), side = (p, a, b) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    const boxes = tris.map(boxOf), side = (p, a, b) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
     return {
-      id: part.zone ?? '', lines: [...open.values()],
+      id: part.zone ?? '', lines: edges.list,
       has: (q) => tris.some(([a, b, d], i) => { const x = boxes[i]; return q[0] >= x[0] && q[0] <= x[2] && q[1] >= x[1] && q[1] <= x[3] && side(q, a, b) >= 0 && side(q, b, d) >= 0 && side(q, d, a) >= 0; }),
     };
   }
@@ -320,7 +331,7 @@ export class AreaItems {
   _against({ x, c, face, side }, near) {
     const key = `${near}|${this.around.now()}`, kept = this._covers.get(face);
     if (kept?.key === key) return kept.covers;
-    const { plane } = face.flat, n = normalOf(plane), far = reachOf(near), out = [];
+    const { plane } = face.flat, far = reachOf(near), out = [];
     // the face's own extent on its plane: what stands beside it covers nothing
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const [a, b] of face.flat.edges) { x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); }
@@ -329,24 +340,19 @@ export class AreaItems {
       let from = 0;
       // the big ones first, with the page's spatial index: only what is near the face, the rest asked for where it is needed
       for (const m of [...e.meshes].sort((a, b) => !!b.geometry.boundsTree - !!a.geometry.boundsTree)) {
-        // on the face's plane, and how far in front of it, straight from the mesh's own numbers
-        const M = m.matrixWorld.elements, o = [0, 1, 2].map((i) => M[12 + i] - e.offset.getComponent(i) - c.getComponent(i) - plane.origin[i]);
-        const row = (d, s = 1) => [0, 1, 2].map((k) => s * (d[0] * M[4 * k] + d[1] * M[4 * k + 1] + d[2] * M[4 * k + 2])).concat(s * (d[0] * o[0] + d[1] * o[1] + d[2] * o[2]));
-        const U = row(plane.u), V = row(plane.v), N = row(n, side);
-        const pos = numbers(m.geometry.getAttribute('position')), index = m.geometry.index?.array, count = index ? index.length : pos.length / 3;
+        const { pos, index, count, u, v, n, rows } = onPlane(m, e.offset, c, plane, side);
         const wound = isWoundOut(m.geometry, pos, index), flip = ((m.matrixWorld.determinant() < 0) === wound) !== (side < 0);   // mirrored, or the face seen from its back
-        const X = (R, i) => R[0] * pos[i] + R[1] * pos[i + 1] + R[2] * pos[i + 2] + R[3];
         const take = (k) => {
           const i = 3 * (index ? index[k] : k), j = 3 * (index ? index[k + 1] : k + 1), l = 3 * (index ? index[k + 2] : k + 2);
-          const a = X(U, i), b = X(U, j), d = X(U, l);
+          const a = u(i), b = u(j), d = u(l);
           if ((a < x0 && b < x0 && d < x0) || (a > x1 && b > x1 && d > x1)) return;
-          const a2 = X(V, i), b2 = X(V, j), d2 = X(V, l);
+          const a2 = v(i), b2 = v(j), d2 = v(l);
           if ((a2 < y0 && b2 < y0 && d2 < y0) || (a2 > y1 && b2 > y1 && d2 > y1)) return;
-          if (flip) tris.push(a, a2, X(N, i), d, d2, X(N, l), b, b2, X(N, j)); else tris.push(a, a2, X(N, i), b, b2, X(N, j), d, d2, X(N, l));
+          if (flip) tris.push(a, a2, n(i), d, d2, n(l), b, b2, n(j)); else tris.push(a, a2, n(i), b, b2, n(j), d, d2, n(l));
         };
         const tree = m.geometry.boundsTree;
         if (!tree) { for (let k = 0; k + 2 < count; k += 3) take(k); continue; }
-        const toFace = new THREE.Matrix4().set(...U, ...V, ...N, 0, 0, 0, 1), back = toFace.clone().invert();
+        const toFace = new THREE.Matrix4().set(...rows.flat(), 0, 0, 0, 1), back = toFace.clone().invert();
         const slab = new THREE.Box3(new THREE.Vector3(x0, y0, -FRONT), new THREE.Vector3(x1, y1, far)), b = new THREE.Box3();
         tree.shapecast({
           intersectsBounds: (bounds) => b.copy(bounds).applyMatrix4(toFace).intersectsBox(slab),
@@ -458,6 +464,36 @@ export class AreaItems {
     return this.marks.filter((x) => x !== m && x.type === m.type && x.on === m.on && x.whole.id === m.whole.id && (!mine || inPiece(mine.piece, at(x))));
   }
 
+  /**
+   * What to draw on for an Area whose lines (or shapes) are drawn, or drawn anew: { face: a flat
+   * one as sketch.js has it, about nothing: its whole face, or the part of it Elements leave,
+   * whole: that with its openings, c: the middle it is about, lines: those there now on its plane,
+   * was: the Areas they make of it, [{ id, piece }], old: for shapes, every piece they make, with
+   * the id of the Area that has it, or null (facecut.js matchPieces, matchShapes) }.
+   */
+  toDraw(a) {
+    const whole = a.base, c = a._c, there = this.together(a), { plane } = whole.flat;
+    const lines = (a.lined || a.shape ? a.cutLines : []).map((l) => ({ points: l.points.map((q) => to2(plane, q)), closed: l.closed }));
+    const old = a.shape ? this.piecesOf(a).map((x) => ({ ...x, id: there.find((y) => !y.lined || y.face === x)?.id ?? null })) : null;
+    return { face: aboutNothing(whole.flat, c), whole, c, lines, was: there.map((x) => ({ id: x.id, piece: x.lined ? x.face.piece : null })), old };
+  }
+
+  /**
+   * Marks to be the part of their face that Elements leave: { ids: of those that can be, at:
+   * { id: the point such a one is found by from then on, in its File's own coordinates }, none:
+   * the marks covered all over }. toOwn: update's.
+   */
+  byElements(marks, near, toOwn) {
+    const ids = [], at = {}, none = [];
+    for (const m of marks.filter((x) => !x.by && x.whole.flat)) {
+      const part = this.cutOf(m, near), { plane } = m.whole.flat;
+      if (!part) { none.push(m); continue; }
+      if (part.piece) at[m.id] = toOwn(m.model, new THREE.Vector3(...to3(plane, part.at)).add(m._c).sub(m._moved), new THREE.Vector3(...normalOf(plane))).p;
+      ids.push(m.id);
+    }
+    return { ids, at, none };
+  }
+
   /** Whether a mark has the point (Vector3, as built); n: the way the face there faces, null: any. */
   _holds(m, point, n = null) {
     return isOn(m._s, m, [point.x - m._c.x, point.y - m._c.y, point.z - m._c.z], n);
@@ -470,7 +506,7 @@ export class AreaItems {
    * File's own coordinates, where its own point is kept.
    */
   _remember(m, toOwn) {
-    const { face, _s: s, _c: c } = m, own = (q, n) => toOwn(m.of.model, new THREE.Vector3(...q).add(c).sub(m._by), new THREE.Vector3(...n));
+    const { face, _s: s, _c: c } = m, own = (q, n) => toOwn(m.of.model, new THREE.Vector3(...q).add(c).sub(m._moved), new THREE.Vector3(...n));
     const mesh = face.piece && (face.piece.mesh ??= triangles(face.piece.outline, face.piece.holes)), plane = face.flat?.plane, count = mesh ? mesh.tris.length : face.ids.length;
     const corner = (i, k) => { if (mesh) return to3(plane, mesh.all[mesh.tris[i][k]]); const v = 3 * s.t[3 * face.ids[i] + k]; return [s.p[v], s.p[v + 1], s.p[v + 2]]; };
     /** A triangle's middle, and square to it, as long as twice its area. */
@@ -488,7 +524,7 @@ export class AreaItems {
   }
 
   /**
-   * Where an Area's face is now: { r: _find's, by: how far its Element moved since, p: the point it
+   * Where an Area's face is now: { r: _find's, moved: how far its Element did since, p: the point it
    * is kept by, spot: null, or another point it was found by, { p, n } } (Vector3s; n as kept);
    * null when it is no longer there.
    */
@@ -499,7 +535,7 @@ export class AreaItems {
     const first = toScene(model, a.p, a.n).p;
     for (const spot of [null, ...(this._were.get(a.id)?.spots ?? [])]) for (const by of moved.lengthSq() > 0 ? [still, moved] : [still]) {
       const { p, n } = toScene(model, (spot ?? a).p, (spot ?? a).n), r = this._find(on, p.add(by), n, REACH);
-      if (r) return { r, by, p: first.add(by), spot: spot && { p, n: spot.n } };
+      if (r) return { r, moved: by, p: first.add(by), spot: spot && { p, n: spot.n } };
     }
     return null;
   }
@@ -633,17 +669,17 @@ export class AreaItems {
     const found = new Map();
     // what Areas cut by the same lines share: the face, the lines in the solid's frame; and which piece is taken
     const faces = new Map(), cuts = new Map(), taken = new Set();
-    const at = new Map();        // where each is: { r, by, p, spot: _where's (p on the solid), on, sig, old: its mark, when nothing about it changed }
+    const at = new Map();        // where each is: { r, moved, p, spot: _where's (p on the solid), on, sig, old: its mark, when nothing about it changed }
     const settled = new Map();   // Areas (id) found by another point: that one, on the solid
     /** A mark made anew: base: the face its lines cut, to: lined's. */
-    const mark = (a, { r, on, sig, by, p }, cutKey, base, to) => ({
+    const mark = (a, { r, on, sig, moved, p }, cutKey, base, to) => ({
       id: a.id, of: hostOf(on), on, side: r.side, face: to.face, whole: r.face, base, lined: to.piece >= 0, cut: a.cut ?? null, shape: !!a.shape, cutKey, cutLines: to.lines, by: a.by && r.face.flat ? a.by : null,
-      _c: r.c, _s: r.s, _sig: sig, _meshes: on.meshes, _piece: to.piece, _p: a.p, _by: by, _at: p,
+      _c: r.c, _s: r.s, _sig: sig, _meshes: on.meshes, _piece: to.piece, _p: a.p, _moved: moved, _at: p,
     });
     /** One of the pieces of its face for an Area (_pick); others: whether two Areas may be in one of them. */
     const pick = (a, t, pieces, plane, others) => {
       const on = (q) => to2(plane, q), i = this._pick(pieces, on(t.p), () => {
-        const were = this._were.get(a.id), ring = (r) => r.map((q) => on(arr(toScene(hostOf(t.on).model, q, a.n).p.add(t.by).sub(t.r.c))));
+        const were = this._were.get(a.id), ring = (r) => r.map((q) => on(arr(toScene(hostOf(t.on).model, q, a.n).p.add(t.moved).sub(t.r.c))));
         return were && (were.rings && { outline: ring(were.rings[0]), holes: were.rings.slice(1).map(ring) });
       }, (k) => others || ![...at].some(([b, u]) => b !== a && b.type === a.type && u.on === t.on && u.r.face.id === t.r.face.id && (b.by ?? null) === (a.by ?? null) && pieceAt(pieces, on(u.p)) === k));
       if (i >= 0 && pieceAt(pieces, on(t.p)) < 0) { t.p = to3(plane, pieces[i].at); settled.set(a.id, t); }
@@ -651,9 +687,9 @@ export class AreaItems {
     };
     /** The piece of base a's lines leave it in: { piece: which, face, lines }; piece -1: they cut nothing; null: none is it. */
     const lined = (a, t, base, key) => {
-      const which = `${key}\n${arr(t.by)}\n${JSON.stringify(a.cut)}`;
+      const which = `${key}\n${arr(t.moved)}\n${JSON.stringify(a.cut)}`;
       let lines = cuts.get(which);
-      if (!lines) cuts.set(which, lines = a.cut.map((l) => ({ closed: l.closed, points: l.points.map((q) => arr(toScene(hostOf(t.on).model, q, a.n).p.add(t.by).sub(t.r.c))) })));
+      if (!lines) cuts.set(which, lines = a.cut.map((l) => ({ closed: l.closed, points: l.points.map((q) => arr(toScene(hostOf(t.on).model, q, a.n).p.add(t.moved).sub(t.r.c))) })));
       const pieces = this._pieces(base, lines);
       if (pieces.length < 2) return { piece: -1, face: base, lines };
       const piece = pick(a, t, pieces, base.flat.plane, false);
@@ -666,10 +702,10 @@ export class AreaItems {
       const on = a.part == null ? e : e.parts ? e.parts.find((p) => (p.zone ?? '') === a.part) : a.part && e.zone === a.part ? e : null;
       if (!on) continue;
       const old = was.get(a.id);
-      const sig = `${arr(on.box0.min)},${arr(on.box0.max)}`;
+      const sig = placeOf(on);
       const same = old && old.on === on && old._meshes === on.meshes && old._sig === sig && old.cut === (a.cut ?? null) && (!(a.cut || a.by || old.by) || old._p === a.p);
       if (same) {   // only what stands against it may have changed, or whether that cuts it
-        at.set(a, { r: { x: on, c: old._c, s: old._s, face: old.whole, side: old.side }, on, sig, by: old._by, p: old._at, spot: null, old });
+        at.set(a, { r: { x: on, c: old._c, s: old._s, face: old.whole, side: old.side }, on, sig, moved: old._moved, p: old._at, spot: null, old });
         continue;
       }
       const t = this._where(a, on, toScene);
@@ -678,7 +714,7 @@ export class AreaItems {
       const key = `${on.key}\n${t.r.side}\n${t.r.face.id}`;
       if (!faces.has(key)) faces.set(key, this._known(t.r, on, sig) ?? t.r);
       const r = faces.get(key);
-      at.set(a, { r, on, sig, by: t.by, p: arr(t.p.clone().sub(r.c)), spot: t.spot, old: null });
+      at.set(a, { r, on, sig, moved: t.moved, p: arr(t.p.clone().sub(r.c)), spot: t.spot, old: null });
     }
     // then, in the order they were marked, what of its face each has: what an Area before has of the same plane stays its
     const cutBy = (a, r) => (a.by && r.face.flat ? a.by : null), onIt = (a, t) => `${t.on.key}\n${a.type}\n${t.r.side}\n${t.r.face.id}`;
@@ -780,8 +816,8 @@ export class AreaItems {
   }
 
   /** The point an Area is found by now, to be kept: as it would be if its Element had not moved, as its lines are. */
-  _ownPoint({ r, on, by, p, spot }, toOwn) {
-    const n = r.face.flat ? normalOf(r.face.flat.plane).map((v) => r.side * v) : [0, 0, 1], own = toOwn(hostOf(on).model, new THREE.Vector3(...p).add(r.c).sub(by), new THREE.Vector3(...n));
+  _ownPoint({ r, on, moved, p, spot }, toOwn) {
+    const n = r.face.flat ? normalOf(r.face.flat.plane).map((v) => r.side * v) : [0, 0, 1], own = toOwn(hostOf(on).model, new THREE.Vector3(...p).add(r.c).sub(moved), new THREE.Vector3(...n));
     return r.face.flat ? own : { p: own.p, n: spot.n };
   }
 

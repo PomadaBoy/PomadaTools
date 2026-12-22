@@ -14,6 +14,34 @@ const cross2 = (ax, ay, bx, by) => ax * by - ay * bx;
 /** A ring's sides: [[a, b], ...]. */
 export const sides = (ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]]);
 
+/** A ring cut where at(point) goes through 0 (a number that grows evenly along a side): [what is below, what is above], a point right on it in both. */
+export function parted(ring, at) {
+  const below = [], above = [], h = ring.map(at);
+  ring.forEach((p, i) => {
+    const j = (i + 1) % ring.length;
+    if (h[i] <= 0) below.push(p);
+    if (h[i] >= 0) above.push(p);
+    if ((h[i] < 0 && h[j] > 0) || (h[i] > 0 && h[j] < 0)) { const f = h[i] / (h[i] - h[j]), m = p.map((x, k) => x + f * (ring[j][k] - x)); below.push(m); above.push(m); }
+  });
+  return [below, above];
+}
+
+/** The outer edges of polygons side by side, all going round the same way: a side that two of them share, there and back, goes. */
+export class OuterEdges {
+  constructor() { this._open = new Map(); }
+  /** A polygon's sides: [[x, y], ...], more numbers in a point left out. */
+  add(ring) {
+    const key = (q) => `${Math.round(q[0] * 1e5)},${Math.round(q[1] * 1e5)}`;
+    for (const [p, q] of sides(ring)) {
+      const a = key(p), b = key(q);
+      if (a === b) continue;
+      if (this._open.has(`${b}|${a}`)) this._open.delete(`${b}|${a}`); else this._open.set(`${a}|${b}`, [[p[0], p[1]], [q[0], q[1]]]);
+    }
+  }
+  /** [[a, b], ...]. */
+  get list() { return [...this._open.values()]; }
+}
+
 const CELL = 8 * SAME;
 /** A number for a cell; two may have the same: what is in it is measured anyway. */
 const cellOf = (i, j) => (Math.imul(i, 73856093) ^ Math.imul(j, 19349663));

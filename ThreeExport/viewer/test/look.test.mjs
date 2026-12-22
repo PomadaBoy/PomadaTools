@@ -322,7 +322,7 @@ test('an Element added after the last refresh is shown until the next one', () =
 test('Parts have a Look of their own; Parts visibility leaves out the cut Element or its Parts', () => {
   const { els, look, drawn } = scene(2);
   const parts = [0, 1].map((k) => ({ key: `p${k}`, part: true, of: els[0], model: els[0].model, match: true, meshes: [{ name: `p${k}` }] }));
-  look.setParts(parts);
+  look.setPartsAndAreas(parts);
   // Show Parts: the cut Element is not in the scene, its Parts are
   els[0].absent = true;
   look.refresh();
@@ -382,7 +382,7 @@ test('a Clash looked at: the Parts of a cut Element have its colour, Areas are o
   const { els, look, drawn } = scene(3);
   const part = { part: true, of: els[0], model: els[0].model, meshes: [{ name: 'p' }] }, area = { area: true, of: els[0], on: els[0], model: els[0].model, meshes: [{ name: 'a' }] };
   els[0].absent = true;   // Show Parts
-  look.setParts([part, area]);
+  look.setPartsAndAreas([part, area]);
   look.setFocus(new Map([[els[0], { colour: '#ff0000', alpha: 1 }], [els[1], { colour: '#00ff00', alpha: 1 }]]));
   look.refresh();
   assert.deepEqual([look.of(els[0]), look.of(part), look.of(area), look.of(els[2])], ['hidden', 'shown', 'hidden', 'ghost']);

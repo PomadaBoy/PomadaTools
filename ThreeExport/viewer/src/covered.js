@@ -8,8 +8,8 @@
 // Pure: testable in Node.
 import { inFace, inRing, nearestOn, ringArea, to3, triangles } from './sketch.js';
 import { CRACK } from './split.js';
-import { kindOf } from './faces.js';
-import { Regions, sides } from './regions.js';
+import { IN_LINE, kindOf, TINY } from './faces.js';
+import { OuterEdges, Regions, parted, sides } from './regions.js';
 import { edgesOf, isOnFace, middle } from './facecut.js';
 
 /** What is in front of a face starts here (metres): what lies nearer to its plane is in it. */
@@ -20,12 +20,8 @@ const LOOKS = Math.SQRT1_2;
 const EVEN = 1e-4;
 /** How far in front of a face what is within near of it may begin. */
 export const reachOf = (near) => Math.max(near, FRONT) + EVEN;
-/** What is left of a face, or a spot covered in it, smaller than this (m²) is none. */
-const TINY = 1e-4;
 /** A slit left between two covers, or a cover and an edge (a partition not quite up to its slab), is closed up to near, and to this at most (metres). */
 const SLIT = 0.02;
-/** The edge on both sides of a spot is on one line within this (metres). */
-const IN_LINE = 0.005;
 
 // ---------- categories ----------
 // Revit's, IFC's and, in a drawing, layers' (A-DOOR, P-PIPE): what stands in an opening or is fixed on a face, and what has no body of its own
@@ -74,8 +70,7 @@ export class Cells {
  * of one bigger than the face only those near it are there.)
  */
 export function coverOf(tris, near, { column = null, from = 0, box = null } = {}) {
-  const far = reachOf(near), lines = [], open = new Map(), list = [];
-  const key = (q) => `${Math.round(q[0] * 1e5)},${Math.round(q[1] * 1e5)}`;
+  const far = reachOf(near), lines = [], fronts = new OuterEdges(), list = [];
   for (let i = 0; i < tris.length; i += 9) {
     const [ax, ay, at, bx, by, bt, cx, cy, ct] = tris.subarray(i, i + 9);
     const T = [[ax, ay, at], [bx, by, bt], [cx, cy, ct]], size = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
@@ -91,24 +86,11 @@ export function coverOf(tris, near, { column = null, from = 0, box = null } = {}
     const looks = faces && -size > LOOKS * Math.hypot(size, (by - ay) * (ct - at) - (bt - at) * (cy - ay), (bt - at) * (cx - ax) - (bx - ax) * (ct - at));
     list.push({ T, size, faces, looks, told: i < from, x0: Math.min(ax, bx, cx), x1: Math.max(ax, bx, cx), y0: Math.min(ay, by, cy), y1: Math.max(ay, by, cy) });
     if (!looks || Math.max(at, bt, ct) < -FRONT || Math.min(at, bt, ct) > far) continue;
-    // its part between the face and near, as laid on the face; sides two of them share go
-    let ring = T;
-    for (const [lim, s] of [[-FRONT, 1], [far, -1]]) {
-      const next = [];
-      ring.forEach((p, k) => {
-        const q = ring[(k + 1) % ring.length], dp = s * (p[2] - lim), dq = s * (q[2] - lim);
-        if (dp >= 0) next.push(p);
-        if ((dp > 0 && dq < 0) || (dp < 0 && dq > 0)) next.push(p.map((x, m) => x + (dp / (dp - dq)) * (q[m] - x)));
-      });
-      ring = next;
-    }
-    if (ring.length >= 3) for (const [p, q] of sides(ring)) {
-      const a = key(p), b = key(q);
-      if (a === b) continue;
-      if (open.has(`${b}|${a}`)) open.delete(`${b}|${a}`); else open.set(`${a}|${b}`, [[p[0], p[1]], [q[0], q[1]]]);
-    }
+    // its part between the face and near, as laid on the face
+    const [, front] = parted(T, (p) => p[2] + FRONT), [ring] = parted(front, (p) => p[2] - far);
+    if (ring.length >= 3) fronts.add(ring);
   }
-  lines.push(...open.values());
+  lines.push(...fronts.list);
   if (!lines.length) return null;
   return {
     lines,

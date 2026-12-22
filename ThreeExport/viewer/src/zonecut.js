@@ -9,28 +9,15 @@
 // Pure: testable in Node.
 import { inRing, ringArea, to3, triangles } from './sketch.js';
 import { CRACK, SLIVER } from './split.js';
-import { kindOf } from './faces.js';
-import { Regions, sides } from './regions.js';
+import { kindOf, TINY } from './faces.js';
+import { Regions, parted, sides } from './regions.js';
 import { boxOf, edgesOf, inPiece, isOnFace, sharedEdge } from './facecut.js';
 import { Cells, snapped } from './covered.js';
 
-/** What of a face is in a Zone, or of an opening, smaller than this (m²) goes with what is beside it. */
-const TINY = 1e-4;
 /** A side of a Zone is along a face's plane when it turns less than this from it (radians): a roof's slope is more. */
 const LEVEL = 1e-3;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-
-/** A polygon clipped to where a·x + b·y <= e. */
-function clipped(ring, a, b, e) {
-  const out = [];
-  ring.forEach((p, i) => {
-    const q = ring[(i + 1) % ring.length], dp = a * p[0] + b * p[1] - e, dq = a * q[0] + b * q[1] - e;
-    if (dp <= 0) out.push(p);
-    if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0)) { const f = dp / (dp - dq); out.push([p[0] + f * (q[0] - p[0]), p[1] + f * (q[1] - p[1])]); }
-  });
-  return out;
-}
 
 /** [x0, y0, x1, y1] a metre around points. */
 const boxAround = (pts) => { const [x0, y0, x1, y1] = boxOf(pts); return [x0 - 1, y0 - 1, x1 + 1, y1 + 1]; };
@@ -42,7 +29,7 @@ function onPlane(cells, plane, [x0, y0, x1, y1]) {
     let ring = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
     for (const { n, d } of cell) {
       const a = dot(n, plane.u), b = dot(n, plane.v), e = d - dot(n, plane.origin);
-      if (Math.hypot(a, b) > LEVEL) ring = clipped(ring, a, b, e);
+      if (Math.hypot(a, b) > LEVEL) [ring] = parted(ring, (p) => a * p[0] + b * p[1] - e);
       else if (a * (x0 + x1) / 2 + b * (y0 + y1) / 2 > e + SLIVER) ring = [];
       if (ring.length < 3) break;
     }
@@ -159,17 +146,6 @@ export function openingsAt(face, q) {
 }
 
 // ---------- in space ----------
-/** A ring ([[x, y, z], ...]) on both sides of a plane: [what is below it, what is above]. */
-function parted(ring, { n, d }, past) {
-  const below = [], above = [], h = ring.map((p) => dot(n, p) - d - past);
-  ring.forEach((p, i) => {
-    const j = (i + 1) % ring.length, q = ring[j];
-    if (h[i] <= 0) below.push(p);
-    if (h[i] >= 0) above.push(p);
-    if ((h[i] < 0 && h[j] > 0) || (h[i] > 0 && h[j] < 0)) { const f = h[i] / (h[i] - h[j]), m = p.map((x, k) => x + f * (q[k] - x)); below.push(m); above.push(m); }
-  });
-  return [below, above];
-}
 /** A ring's area as a vector, square to it. */
 function vectorOf(ring) {
   const v = [0, 0, 0], o = ring[0];
@@ -193,7 +169,7 @@ export function ringShares(ring, zones) {
       for (const r of rest) {
         let inside = r;
         for (const pl of cell) {
-          const [below, above] = parted(inside, pl, Math.hypot(...cross(pl.n, way)) > LEVEL ? 0 : SLIVER);
+          const past = Math.hypot(...cross(pl.n, way)) > LEVEL ? 0 : SLIVER, [below, above] = parted(inside, (p) => dot(pl.n, p) - pl.d - past);
           if (Math.abs(area(above)) > 1e-9) next.push(above);
           inside = below;
           if (!(Math.abs(area(inside)) > 1e-9)) { inside = null; break; }

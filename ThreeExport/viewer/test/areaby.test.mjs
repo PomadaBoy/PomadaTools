@@ -81,7 +81,7 @@ test('the store: which a click marks, how near, one or all of a face; steps, Und
   assert.equal(cut.step.text, 'A3 cut by elements');
   assert.deepEqual(s.get('a3').p, [9, 9, 9]);
   const whole = s.setBy(['a1', 'a2'], null, { drop: ['a2', 'a3'] });
-  assert.equal(whole.step.text, 'A1 is the full face; A2 and A3, parts of it, removed');
+  assert.equal(whole.step.text, 'A1 is the full face; A2 and A3, pieces of it, removed');
   assert.deepEqual(s.list.map((a) => [a.id, a.by]), [['a1', undefined]]);
   s.undo(whole.step);
   assert.deepEqual(s.list.map((a) => a.id), ['a1', 'a2', 'a3']);
