@@ -300,6 +300,8 @@ The rules:
   when some were left out, when it was made; kept by Element key). An Element wholly inside a Zone is not
   cut but counts for it; what is outside every Zone is one Part with no Zone; where Zones
   overlap, the one higher in the list wins.
+- Each separate bit of a cut Element is in the Zone it lies in. A sketch's own face edges do not cut
+  the Element drawn on, but do cut every other one (a review, December 22, 2026).
 - A Part: Zone, its share of the Element's volume measured exactly; the Element's numbers that
   add up (volume, area, mass, a length along it) shared by that share and marked "shared"; its
   other values (thickness, heights, texts) the Element's. A Part's Volume is the Element's own

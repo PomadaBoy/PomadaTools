@@ -13,7 +13,8 @@
 // e.parts: its Parts, or null when it is not cut; e.zone: the id of the Zone it lies wholly in,
 // or null, and e.d.zone that Zone's name (what Filter, Colour by and Quantities read).
 import * as THREE from 'three';
-import { solidOf, divide, volume, area, renderGroups } from './split.js';
+import { solidOf, divide, renderGroups } from './split.js';
+import { faceOf, normalOf, offFace } from './sketch.js';
 import { zoneCells, zoneWalls, zonesFor, partData, partKey, NO_ZONE } from './zones.js';
 
 const _t = new THREE.Matrix4();
@@ -62,8 +63,8 @@ export class Parts {
    */
   async update(list, elements, { pause = null, progress = null } = {}) {
     const zones = list.map((z) => ({
-      id: z.id, name: z.name, cells: zoneCells(z), walls: zoneWalls(z), only: z.only ? new Set(z.only) : null,
-      shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir, z.plane, z.outline, z.holes, z.lines, z.path, z.width]),
+      id: z.id, name: z.name, cells: zoneCells(z), walls: zoneWalls(z), only: z.only ? new Set(z.only) : null, on: z.on ?? null, plane: z.plane ?? null,
+      shape: JSON.stringify([z.kind, z.min, z.max, z.angle, z.from, z.to, z.origin, z.dir, z.plane, z.outline, z.holes, z.lines, z.on, z.path, z.width]),
     }));
     const byId = new Map(zones.map((z) => [z.id, z]));
     const out = { made: [], gone: [], meshesIn: [], meshesOut: [] };
@@ -131,27 +132,36 @@ export class Parts {
     }
   }
 
-  /** One Element's solid, as built, divided: { whole: id or null } or { pieces, c }. */
+  /**
+   * One Element's solid, as built, divided: { whole: id or null } or { pieces, c }. The own edges
+   * of a face a sketch is drawn on (zones.js zoneWalls marks them) are no cut for the Element drawn
+   * on: what is past them goes with the pieces beside. For every other one they are where the Zone ends.
+   */
   _divide(e, zones) {
     const { s, c } = asBuiltSolid(e);
     const at = (v) => v[0] * c.x + v[1] * c.y + v[2] * c.z;
+    const faces = new Map();   // a sketch's plane -> how far a point is off the face drawn on
+    const gapOf = ({ plane }) => {
+      const key = JSON.stringify(plane);
+      if (!faces.has(key)) {
+        const about = { ...plane, origin: [plane.origin[0] - c.x, plane.origin[1] - c.y, plane.origin[2] - c.z] };
+        const face = faceOf(s, about.origin, normalOf(plane));
+        faces.set(key, face?.tris.length ? (q) => offFace(face, q) : null);
+      }
+      return faces.get(key);
+    };
     const local = zones.map((z) => ({
       cells: z.cells.map((cell) => cell.map(({ n, d }) => ({ n, d: d - at(n) }))),
-      walls: z.walls?.map((wall) => {
-        const { n, d, w, ta, tb } = wall;
-        return { ...wall, d: d - at(n), ...(w ? { ta: ta - at(w), tb: tb - at(w) } : {}) };
-      }) ?? null,
+      walls: z.walls?.map(({ n, d, w, ta, tb, edge }) => ({
+        n, d: d - at(n), ...(w ? { w, ta: ta - at(w), tb: tb - at(w) } : {}), ...(edge && z.on === e.key ? { edge } : {}),
+      })) ?? null,
+      gap: z.on === e.key && z.walls?.some((wall) => wall.edge) ? gapOf(z) : null,
     }));
     const r = divide(s, local);
     if (r.whole !== undefined) return { whole: r.whole >= 0 ? zones[r.whole].id : null };
-    const closed = r.parts[0].volume != null;
-    const whole = closed ? volume(s) : area(s, { cut: false });
     return {
       c,
-      pieces: r.parts.map((p) => {
-        const size = closed ? p.volume : area(p.solid, { cut: false });
-        return { zone: p.zone >= 0 ? zones[p.zone].id : null, solid: p.solid, share: whole > 0 ? size / whole : 0, volume: p.volume, by: closed ? 'volume' : 'area' };
-      }),
+      pieces: r.parts.map((p) => ({ zone: p.zone >= 0 ? zones[p.zone].id : null, solid: p.solid, share: p.share, volume: p.volume, by: p.volume != null ? 'volume' : 'area' })),
     };
   }
 

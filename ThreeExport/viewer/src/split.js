@@ -192,10 +192,14 @@ export function isClosed(s, tol = CRACK) {
   return openLeft(s.p, open, tol) <= tol;
 }
 
-/** How long the open edges are once those running along each other within tol cancel out. */
-function openLeft(p, open, tol) {
+const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+
+/**
+ * Open edges over their cracks: { pts, of: vertex -> which of pts (their ends, those within tol
+ * of each other one), runs: each edge as the pts along it, [from, ..., to] }.
+ */
+function runsAlong(p, open, tol) {
   const P = (i) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]];
-  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
   // the ends, gathered into points within tol of each other
   const pts = [], near = new Map(), of = new Map();
   const cellKey = (x, y, z) => `${x},${y},${z}`;
@@ -203,7 +207,7 @@ function openLeft(p, open, tol) {
     const q = P(v), c = q.map((x) => Math.floor(x / tol));
     let found = -1;
     for (let dx = -1; dx <= 1 && found < 0; dx++) for (let dy = -1; dy <= 1 && found < 0; dy++) for (let dz = -1; dz <= 1 && found < 0; dz++) {
-      for (const k of near.get(cellKey(c[0] + dx, c[1] + dy, c[2] + dz)) ?? []) if (dist(pts[k], q) <= tol) { found = k; break; }
+      for (const k of near.get(cellKey(c[0] + dx, c[1] + dy, c[2] + dz)) ?? []) if (apart(pts[k], q) <= tol) { found = k; break; }
     }
     if (found < 0) {
       found = pts.length;
@@ -214,20 +218,13 @@ function openLeft(p, open, tol) {
     }
     of.set(v, found);
   }
-  // the edges cut at the points lying along them, then each piece cancels one going the other way
-  const G = 0.5, coarse = new Map();
+  // the edges cut at the points lying along them
+  const G = 0.5, coarse = new Map(), runs = [];
   pts.forEach((q, k) => {
     const key = cellKey(...q.map((x) => Math.floor(x / G)));
     if (!coarse.has(key)) coarse.set(key, []);
     coarse.get(key).push(k);
   });
-  const left = new Map(), M = pts.length;
-  const add = (a, b) => {
-    if (a === b) return;
-    const back = b * M + a;
-    if (left.get(back) > 0) left.set(back, left.get(back) - 1);
-    else left.set(a * M + b, (left.get(a * M + b) ?? 0) + 1);
-  };
   for (const [v, w] of open) {
     const A = of.get(v), B = of.get(w);
     if (A === B) continue;
@@ -242,21 +239,137 @@ function openLeft(p, open, tol) {
         const q = pts[k];
         const f = (ab[0] * (q[0] - pa[0]) + ab[1] * (q[1] - pa[1]) + ab[2] * (q[2] - pa[2])) / L2;
         if (f <= 0 || f >= 1) continue;
-        if (dist(q, [pa[0] + f * ab[0], pa[1] + f * ab[1], pa[2] + f * ab[2]]) <= tol) along.push([f, k]);
+        if (apart(q, [pa[0] + f * ab[0], pa[1] + f * ab[1], pa[2] + f * ab[2]]) <= tol) along.push([f, k]);
       }
     }
     along.sort((x, y) => x[0] - y[0]);
-    let prev = A;
-    for (const [, k] of along) { add(prev, k); prev = k; }
-    add(prev, B);
+    runs.push([A, ...along.map(([, k]) => k), B]);
+  }
+  return { pts, of, runs };
+}
+
+/** How long the open edges are once those running along each other within tol cancel out. */
+function openLeft(p, open, tol) {
+  const { pts, runs } = runsAlong(p, open, tol), left = new Map(), M = pts.length;
+  for (const run of runs) for (let i = 1; i < run.length; i++) {
+    const a = run[i - 1], b = run[i], back = b * M + a;
+    if (a === b) continue;
+    if (left.get(back) > 0) left.set(back, left.get(back) - 1);
+    else left.set(a * M + b, (left.get(a * M + b) ?? 0) + 1);
   }
   let length = 0;
   for (const [key, c] of left) {
     if (c <= 0) continue;
     const a = Math.floor(key / M);
-    length += c * dist(pts[a], pts[key - a * M]);
+    length += c * apart(pts[a], pts[key - a * M]);
   }
   return length;
+}
+
+// ---------- separate bits, and which way they face ----------
+/** Of a solid the triangles f (their numbers), as a solid of its own. */
+function pick(s, list) {
+  const side = { t: [], n: [], cut: [], src: [] };
+  for (const f of list) {
+    for (let j = 0; j < 3; j++) side.t.push(s.t[3 * f + j]);
+    for (let j = 0; j < 9; j++) side.n.push(s.n[9 * f + j]);
+    side.cut.push(s.cut[f]);
+    side.src.push(s.src[f]);
+  }
+  return compact(s.p, side);
+}
+
+/** The triangles that hang together, over cracks and T-junctions (CRACK, as isClosed) too: [[f, ...], ...]. */
+function lotsOf(s) {
+  const { p, t } = s, up = Uint32Array.from({ length: p.length / 3 }, (_, i) => i);
+  const find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  const join = (a, b) => { up[find(a)] = find(b); };
+  for (let k = 0; k < t.length; k += 3) { join(t[k], t[k + 1]); join(t[k], t[k + 2]); }
+  const isOne = () => { const r = find(t[0]); for (let k = 3; k < t.length; k += 3) if (find(t[k]) !== r) return false; return true; };
+  if (t.length && !isOne()) {
+    const open = openEdges(p, t);
+    if (open.length) {
+      const { of, runs } = runsAlong(p, open, CRACK), first = [];
+      for (const [v, k] of of) { first[k] ??= v; join(v, first[k]); }
+      for (const run of runs) for (const k of run) join(first[k], first[run[0]]);
+    }
+  }
+  const lots = new Map();
+  for (let f = 0; f < t.length / 3; f++) {
+    const r = find(t[3 * f]);
+    if (!lots.has(r)) lots.set(r, []);
+    lots.get(r).push(f);
+  }
+  return [...lots.values()];
+}
+
+/** Whether point q is inside a closed solid: how much of all round it its triangles take up. */
+function holds(s, q) {
+  const { p, t } = s;
+  let turns = 0;
+  for (let k = 0; k < t.length; k += 3) {
+    const [a, b, c] = [t[k], t[k + 1], t[k + 2]].map((i) => [p[3 * i] - q[0], p[3 * i + 1] - q[1], p[3 * i + 2] - q[2]]);
+    const [A, B, C] = [a, b, c].map((v) => Math.hypot(...v)), dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const det = a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+    turns += Math.atan2(det, A * B * C + dot(a, b) * C + dot(b, c) * A + dot(c, a) * B);
+  }
+  return Math.abs(turns) > Math.PI;   // 2π all round it, 0 from outside
+}
+
+/** Which of the solids (whose volumes are more than nothing) solid x lies in: the smallest there is, or -1. */
+function around(x, solids, volumes) {
+  const q = [x.p[0], x.p[1], x.p[2]];
+  let best = -1;
+  solids.forEach((s, i) => {
+    if (!(volumes[i] > 0) || (best >= 0 && volumes[i] >= volumes[best])) return;
+    const { min, max } = boxOf(s);
+    if (q.every((v, j) => v > min[j] && v < max[j]) && holds(s, q)) best = i;
+  });
+  return best;
+}
+
+/**
+ * The separate bits of a solid, each a solid: what hangs together is one, and a hollow goes with
+ * the bit it is in. Only one: [s] itself.
+ */
+export function bitsOf(s) {
+  const lots = lotsOf(s);
+  if (lots.length < 2) return [s];
+  const solids = lots.map((l) => pick(s, l)), volumes = solids.map((x) => volume(x)), hollows = solids.map(() => []);
+  const own = solids.filter((x, i) => {
+    const k = volumes[i] < 0 ? around(x, solids, volumes) : -1;
+    if (k >= 0) hollows[k].push(x);
+    return k < 0;
+  });
+  return own.map((x) => merge([x, ...hollows[solids.indexOf(x)]]));
+}
+
+/** The solid turned inside out: its triangles and their normals look the other way. */
+export function turned(s) {
+  const t = s.t.slice(), n = s.n.map((x) => -x);
+  for (let k = 0; k < t.length; k += 3) {
+    [t[k + 1], t[k + 2]] = [t[k + 2], t[k + 1]];
+    for (let j = 0; j < 3; j++) [n[3 * k + 3 + j], n[3 * k + 6 + j]] = [n[3 * k + 6 + j], n[3 * k + 3 + j]];
+  }
+  return { ...s, t, n };
+}
+
+/**
+ * The solid with its faces looking out, as the cut needs them (some files' look in: a cut face is
+ * then not found, and its volume is less than nothing): { s, turned: whether all of it was
+ * turned round }. Of several closed bits one that looks in is turned by itself, a hollow is not.
+ */
+export function facingOut(s) {
+  const lots = lotsOf(s);
+  const all = lots.length < 2 ? [s] : lots.map((l) => pick(s, l));
+  let volumes = all.map((x) => volume(x));
+  if (!volumes.some((v) => v < 0)) return { s, turned: false };
+  volumes = volumes.map((v, i) => (isClosed(all[i]) ? v : 0));   // an open one has no in and out
+  const back = volumes.reduce((a, b) => a + b, 0) < 0;
+  if (back) { volumes = volumes.map((v) => -v); if (lots.length < 2) return { s: turned(s), turned: true }; }
+  if (!volumes.some((v) => v < 0)) return { s: back ? turned(s) : s, turned: back };
+  const solids = back ? all.map(turned) : all;
+  return { s: merge(solids.map((x, i) => (volumes[i] < 0 && around(x, solids, volumes) < 0 ? turned(x) : x))), turned: back };
 }
 
 // ---------- cutting ----------
@@ -669,6 +782,18 @@ export function uniqueWalls(walls) {
   return [...seen.values()].sort((a, b) => length(b) - length(a));
 }
 
+/** How far q is from the nearest of the walls, where they are. */
+function fromWalls(q, walls) {
+  let least = Infinity;
+  for (const { n, d, w, ta, tb } of walls) {
+    const off = Math.abs(n[0] * q[0] + n[1] * q[1] + n[2] * q[2] - d);
+    const at = w ? w[0] * q[0] + w[1] * q[1] + w[2] * q[2] : 0;
+    const past = w ? Math.max(ta - at, at - tb, 0) : 0;
+    least = Math.min(least, Math.hypot(off, past));
+  }
+  return least;
+}
+
 /**
  * A point of the solid's surface clear of every wall by more than margin (where the wall is): the
  * middle of its biggest triangle that has one, else of the one furthest from them. The solid
@@ -689,21 +814,10 @@ export function pointClear(s, walls, margin = CRACK, want = null) {
   if (!order.length) return [p[0], p[1], p[2]];
   order.sort((x, y) => y[0] - x[0]);
   const middle = (k) => [0, 1, 2].map((j) => (p[3 * t[k] + j] + p[3 * t[k + 1] + j] + p[3 * t[k + 2] + j]) / 3);
-  // how far q is from the nearest wall, where it is
-  const clearance = (q) => {
-    let least = Infinity;
-    for (const { n, d, w, ta, tb } of walls) {
-      const off = Math.abs(n[0] * q[0] + n[1] * q[1] + n[2] * q[2] - d);
-      const at = w ? w[0] * q[0] + w[1] * q[1] + w[2] * q[2] : 0;
-      const past = w ? Math.max(ta - at, at - tb, 0) : 0;
-      least = Math.min(least, Math.hypot(off, past));
-    }
-    return least;
-  };
   let best = null, most = -1, clear = null;
   for (const [a2, k] of order.slice(0, 256)) {
     if (!(a2 > 0)) break;
-    const q = middle(k), c = clearance(q);
+    const q = middle(k), c = fromWalls(q, walls);
     if (c > margin) {
       if (!want || want(q)) return q;
       clear ??= q;
@@ -712,23 +826,35 @@ export function pointClear(s, walls, margin = CRACK, want = null) {
   }
   return clear ?? best ?? middle(order[0][1]);
 }
+
 /** A wedge thinner than this (metres) past a wall is not cut off: it goes with the rest of its piece. */
 export const SLIVER = 0.03;
+/** A closed shape with less than this (m³) is a sheet with two sides: shared by its surface. */
+const NO_VOLUME = 1e-9;
 
 const inCells = (cells, q, eps) => cells.some((cell) => cell.every(({ n, d }) => n[0] * q[0] + n[1] * q[1] + n[2] * q[2] <= d + eps));
 
 /**
  * An Element's solid divided by Zones, in their order (the first wins where they overlap):
  *   { whole: i }   not cut: wholly in Zone i, or in none (-1)
- *   { parts: [{ zone (-1: in no Zone), solid, volume }] }   in the Zones' order, the rest last;
- *                  volume measured from the Element's first vertex, so the Parts add up to
- *                  volume(s) exactly; null when the Element is not closed
+ *   { parts: [{ zone (-1: in no Zone), solid, volume, share }] }   in the Zones' order, the rest
+ *                  last; volume measured from the Element's first vertex, so the Parts add up to
+ *                  volume(s) exactly; null when the Element is not closed, or has none (a sheet
+ *                  with two sides); share: of the whole's volume, or else of its surface
  * A piece smaller than TINY_SHARE of the whole goes to the biggest Part. For a solid that is
- * not closed, sizes are compared by surface area. A Zone is { cells }, or { cells, walls } when
- * its edges are walls (a sketch's piece): it is then cut only where its walls cross the solid.
+ * not closed, sizes are compared by surface area. One whose faces look in is cut turned round,
+ * and its Parts look in as it does.
+ * A Zone is { cells }, or { cells, walls } when its edges are walls (a sketch's piece): it is then
+ * cut only where its walls cross the solid, and each bit of it goes to the Zone it is in. Not at
+ * walls marked edge: true, the own edges of the face the sketch is drawn on (partscene.js marks
+ * them for that Element only): what sticks out past them, a skewed end or a chamfer, goes with the
+ * piece it is part of. A bit wholly past them goes with the Zone along that edge, as far as gap
+ * tells it is past the face there: gap(q), a Zone's: how far q is off the face (0: on it, where a
+ * Zone was removed); none: such a bit is in no Zone.
  */
-export function divide(s, zones, eps = ON_PLANE) {
-  const closed = isClosed(s);
+export function divide(whole, zones, eps = ON_PLANE) {
+  const { s, turned: back } = facingOut(whole);
+  const closed = isClosed(s) && volume(s) > NO_VOLUME;
   const from = [s.p[0], s.p[1], s.p[2]];
   const size = (x) => (closed ? volume(x, from) : area(x, { cut: false }));
   let rest = [s];
@@ -749,16 +875,29 @@ export function divide(s, zones, eps = ON_PLANE) {
       continue;
     }
     // Zones with walls side by side (a sketch's pieces): cut where their walls cross, then each
-    // piece to the first of them it lies in. Not on the face's own edges (edge: true): what
-    // sticks out past them, a skewed end or a chamfer, goes with the piece it is part of.
+    // bit to the first of them it lies in. A cut runs along a wall's whole plane, so what is on
+    // one side of it need not hang together: a U cut across one leg is cut across both.
     let zj = zi;
     while (zj < zones.length && zones[zj].walls) zj++;
     const walls = uniqueWalls(zones.slice(zi, zj).flatMap((z) => z.walls.filter((wall) => !wall.edge)));
-    const zoneAt = (q) => { let k = zi; while (k < zj && !inCells(zones[k].cells, q, eps)) k++; return k; };
+    const zoneAt = (q, by = eps) => { let k = zi; while (k < zj && !inCells(zones[k].cells, q, by)) k++; return k; };
+    const edges = zones.slice(zi, zj).map((z) => (z.gap ? z.walls.filter((wall) => wall.edge) : []));
+    /** The Zone a bit past the face's own edges goes with: the one whose edge is the nearest bit of the face. */
+    const zonePast = (q) => {
+      let k = zj, least = Infinity;
+      edges.forEach((list, i) => {
+        const d = fromWalls(q, list);
+        if (d < least && d <= zones[zi + i].gap(q) + 2 * CRACK) { least = d; k = zi + i; }
+      });
+      return k;
+    };
     const next = [];
     for (const piece of rest) {
-      for (const x of cutByWalls(piece, walls, Math.max(eps, CRACK), SLIVER)) {
-        const k = zoneAt(pointClear(x, walls, SLIVER, (q) => zoneAt(q) < zj));
+      for (const x of cutByWalls(piece, walls, Math.max(eps, CRACK), SLIVER).flatMap(bitsOf)) {
+        const q = pointClear(x, walls, SLIVER, (at) => zoneAt(at) < zj);
+        let k = zoneAt(q);
+        if (k === zj && fromWalls(q, walls) <= SLIVER) k = zoneAt(q, SLIVER);   // a wedge past an edge too thin to cut off
+        if (k === zj) k = zonePast(q);
         if (k < zj) got[k].push(x); else next.push(x);
       }
     }
@@ -777,7 +916,7 @@ export function divide(s, zones, eps = ON_PLANE) {
   return {
     parts: kept.map((g) => {
       const solid = merge(g.pieces);
-      return { zone: g.zone, solid, volume: closed ? volume(solid, from) : null };
+      return { zone: g.zone, solid: back ? turned(solid) : solid, volume: closed ? volume(solid, from) : null, share: g.size / total };
     }),
   };
 }

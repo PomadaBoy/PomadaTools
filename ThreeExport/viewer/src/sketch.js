@@ -202,6 +202,12 @@ export function inFace(face, q, tol = SAME) {
   return false;
 }
 
+/** How far a point in space is off the face, on its plane (however far in front of it or behind): 0 on it. */
+export function offFace(face, p) {
+  const q = to2(face.plane, p);
+  return inFace(face, q) ? 0 : face.edges.reduce((d, [x0, y0, x1, y1]) => Math.min(d, toSegment(q, [x0, y0], [x1, y1]).d), Infinity);
+}
+
 // ---------- the pieces ----------
 /** How far q is from the segment a b, and where along it (0..1) the nearest point is. */
 function toSegment(q, a, b) {
