@@ -454,7 +454,8 @@ test('a face with much against it: a moving pointer does not wait for the cut, a
   await page.fill('#a-near', '0.03');
   await page.press('#a-near', 'Enter');
   await click(8, 2.6, 0);
-  assert.deepEqual(await numbers(page), [['A1', 108, 12, 0]]);
+  assert.deepEqual(await numbers(page), [['A1', 108, 0, 0]]);
+  assert.equal(round((await areas(page))[0].covered), 12, 'the posts: covered, no openings of the wall');
   // left while it waits: nothing comes after
   await page.fill('#a-near', '0.04');
   await page.press('#a-near', 'Enter');
