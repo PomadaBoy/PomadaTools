@@ -33,14 +33,42 @@ const NOT = [
 /** Whether Elements of a category cut the faces they stand against: walls, slabs, beams do; doors, furniture, pipes do not. */
 export const coversFaces = (category) => !NOT.some((x) => x.test(String(category ?? '').trim()));
 
+/** Lines ([[a, b], ...]) by where they are: near(q): the numbers of those that may come within gap of q. */
+class Cells {
+  constructor(lines, gap) {
+    const xs = lines.flatMap((l) => [l[0][0], l[1][0]]), ys = lines.flatMap((l) => [l[0][1], l[1][1]]), least = (v) => v.reduce((a, b) => Math.min(a, b), Infinity), most = (v) => v.reduce((a, b) => Math.max(a, b), -Infinity);
+    this.x0 = least(xs) - gap;
+    this.y0 = least(ys) - gap;
+    this.n = Math.max(1, Math.min(200, Math.ceil(Math.sqrt(lines.length))));
+    this.w = Math.max((most(xs) + gap - this.x0) / this.n, 1e-9);
+    this.h = Math.max((most(ys) + gap - this.y0) / this.n, 1e-9);
+    this.cells = new Map();
+    lines.forEach(([a, b], i) => {
+      const [i0, i1] = [Math.min(a[0], b[0]) - gap, Math.max(a[0], b[0]) + gap].map((x) => Math.floor((x - this.x0) / this.w));
+      const [j0, j1] = [Math.min(a[1], b[1]) - gap, Math.max(a[1], b[1]) + gap].map((y) => Math.floor((y - this.y0) / this.h));
+      for (let u = i0; u <= i1; u++) for (let v = j0; v <= j1; v++) {
+        const at = this.cells.get(u * 1000 + v);
+        if (at) at.push(i); else this.cells.set(u * 1000 + v, [i]);
+      }
+    });
+  }
+  near(q) { return this.cells.get(Math.floor((q[0] - this.x0) / this.w) * 1000 + Math.floor((q[1] - this.y0) / this.h)) ?? []; }
+}
+
 // ---------- an Element's cover ----------
 /**
  * What an Element in front of a face covers of it. tris: its triangles on the face's plane, nine
  * numbers each: x, y and how far in front of the face (metres), three times, those behind and far
  * in front too. near: how far from the face it may stand. Covered is where its body goes through
  * the face's plane, or a side of it looks at the face from within near. null when it covers nothing.
+ * column(q): of a big one, tris have only those near the face, first (up to number `from`), and
+ * this tells what of the rest is straight in front of and behind q: { over, under: how many of its
+ * triangles, above, below: how far the nearest are, leaves, enters: whether the nearest in front
+ * looks away from the face, and the nearest behind at it }. box: [x0, y0, x1, y1] on the plane
+ * with all of the Element in it: what is outside is not asked about. (Its lines are no such box:
+ * of one bigger than the face only those near it are there.)
  */
-export function coverOf(tris, near) {
+export function coverOf(tris, near, { column = null, from = 0, box = null } = {}) {
   const far = Math.max(near, FRONT), lines = [], open = new Map(), list = [];
   const key = (q) => `${Math.round(q[0] * 1e5)},${Math.round(q[1] * 1e5)}`;
   for (let i = 0; i < tris.length; i += 9) {
@@ -56,7 +84,7 @@ export function coverOf(tris, near) {
     if (Math.abs(size) <= 1e-12) continue;   // square to the face
     const faces = size < 0;                  // the body begins there, going away from the face
     const looks = faces && -size > LOOKS * Math.hypot(size, (by - ay) * (ct - at) - (bt - at) * (cy - ay), (bt - at) * (cx - ax) - (bx - ax) * (ct - at));
-    list.push({ T, size, faces, looks, x0: Math.min(ax, bx, cx), x1: Math.max(ax, bx, cx), y0: Math.min(ay, by, cy), y1: Math.max(ay, by, cy) });
+    list.push({ T, size, faces, looks, told: i < from, x0: Math.min(ax, bx, cx), x1: Math.max(ax, bx, cx), y0: Math.min(ay, by, cy), y1: Math.max(ay, by, cy) });
     if (!looks || Math.max(at, bt, ct) < -FRONT || Math.min(at, bt, ct) > far) continue;
     // its part between the face and near, as laid on the face; sides two of them share go
     let ring = T;
@@ -80,13 +108,15 @@ export function coverOf(tris, near) {
   return {
     lines,
     has(q) {
-      let above = Infinity, below = -Infinity, over = 0, under = 0, leaves = false, enters = false;
-      for (const { T: [a, b, c], size, faces, looks, x0, x1, y0, y1 } of list) {
+      if (box && (q[0] < box[0] || q[0] > box[2] || q[1] < box[1] || q[1] > box[3])) return false;
+      let { over, under, above, below, leaves, enters } = column?.(q) ?? { over: 0, under: 0, above: Infinity, below: -Infinity, leaves: false, enters: false };
+      for (const { T: [a, b, c], size, faces, looks, told, x0, x1, y0, y1 } of list) {
         if (q[0] < x0 || q[0] > x1 || q[1] < y0 || q[1] > y1) continue;
         const u = ((b[0] - q[0]) * (c[1] - q[1]) - (b[1] - q[1]) * (c[0] - q[0])) / size, v = ((c[0] - q[0]) * (a[1] - q[1]) - (c[1] - q[1]) * (a[0] - q[0])) / size;
         if (u < 0 || v < 0 || u + v > 1) continue;
         const t = u * a[2] + v * b[2] + (1 - u - v) * c[2];
         if (looks && t >= -FRONT && t <= far) return true;
+        if (told) continue;
         if (t > FRONT) { over++; if (t < above) { above = t; leaves = !faces; } } else { under++; if (t > below) { below = t; enters = faces; } }
       }
       // inside its body there: between where it is entered and left, or by the count (a body in a body); an open sheet has no inside
@@ -96,20 +126,21 @@ export function coverOf(tris, near) {
 }
 
 // ---------- the face cut ----------
-/** Points of covers within CRACK of the face's corners and edges put on them. */
-function snapped(lines, outline) {
-  const corners = outline.map(([a]) => a);
-  const boxes = outline.map(([a, b]) => [Math.min(a[0], b[0]) - CRACK, Math.min(a[1], b[1]) - CRACK, Math.max(a[0], b[0]) + CRACK, Math.max(a[1], b[1]) + CRACK]);
+/** A property worked out when it is first asked for: many a part is only looked at in passing. */
+const lazy = (o, name, make) => Object.defineProperty(o, name, { enumerable: true, configurable: true, get() {
+  const value = make();
+  Object.defineProperty(o, name, { value, enumerable: true, configurable: true, writable: true });
+  return value;
+} });
+
+/** Points of covers within CRACK of the face's corners and edges (outline, and cells: Cells of it) put on them. */
+function snapped(lines, outline, cells) {
   const put = (q) => {
+    const at = cells.near(q);
     let best = null, d = CRACK;
-    for (const c of corners) if (Math.abs(c[0] - q[0]) <= d && Math.abs(c[1] - q[1]) <= d) { const l = Math.hypot(c[0] - q[0], c[1] - q[1]); if (l <= d) { d = l; best = c; } }
+    for (const i of at) for (const c of outline[i]) { const l = Math.hypot(c[0] - q[0], c[1] - q[1]); if (l <= d) { d = l; best = c; } }
     if (best) return best;
-    outline.forEach(([a, b], i) => {
-      const x = boxes[i];
-      if (q[0] < x[0] || q[0] > x[2] || q[1] < x[1] || q[1] > x[3]) return;
-      const n = nearestOn(q, a, b);
-      if (n.d <= d) { d = n.d; best = n.at; }
-    });
+    for (const i of at) { const n = nearestOn(q, ...outline[i]); if (n.d <= d) { d = n.d; best = n.at; } }
     return best ?? q;
   };
   return lines.map(([a, b]) => [put(a), put(b)]);
@@ -117,27 +148,21 @@ function snapped(lines, outline) {
 
 /** Lines across the slits, up to tol wide, from the corners of each group of lines ([[a, b], ...]) to the nearest line of another. */
 function across(groups, tol) {
-  const out = [], box = (l) => [Math.min(l[0][0], l[1][0]), Math.min(l[0][1], l[1][1]), Math.max(l[0][0], l[1][0]), Math.max(l[0][1], l[1][1])];
-  const all = groups.map((lines) => {
-    const boxes = lines.map(box);
-    return { lines, boxes, box: boxes.reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])], [Infinity, Infinity, -Infinity, -Infinity]) };
-  });
-  const near = (q, b) => q[0] >= b[0] - tol && q[0] <= b[2] + tol && q[1] >= b[1] - tol && q[1] <= b[3] + tol;
-  all.forEach((g, i) => {
-    const corners = new Map(g.lines.flat().map((q) => [`${q[0].toFixed(5)},${q[1].toFixed(5)}`, q]));
-    all.forEach((h, j) => {
-      if (i === j) return;
-      for (const q of corners.values()) {
-        if (!near(q, h.box)) continue;
-        let best = null, d = tol;
-        for (let k = 0; k < h.lines.length; k++) {
-          if (!near(q, h.boxes[k])) continue;
-          const n = nearestOn(q, ...h.lines[k]);
-          if (n.d <= d) { d = n.d; best = n.at; }
-        }
-        if (best && d > 1e-5) out.push([q, best]);
+  const out = [], lines = groups.flat(), of = groups.flatMap((g, i) => g.map(() => i)), cells = new Cells(lines, tol);
+  groups.forEach((g, i) => {
+    const seen = new Set();
+    for (const q of g.flat()) {
+      const key = `${Math.round(q[0] * 1e5)},${Math.round(q[1] * 1e5)}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const best = new Map();   // the nearest of each other group
+      for (const k of cells.near(q)) {
+        if (of[k] === i) continue;
+        const n = nearestOn(q, ...lines[k]);
+        if (n.d <= tol && !(best.get(of[k])?.d < n.d)) best.set(of[k], n);
       }
-    });
+      for (const n of best.values()) if (n.d > 1e-5) out.push([q, n.at]);
+    }
   });
   return out;
 }
@@ -170,7 +195,7 @@ function bitesOf(ring) {
  * A flat face (faces.js wholeFace) cut by covers, near: how near they were asked for. Returns { parts, coverAt(q): which cover hides q
  * (its place in covers), -1 for none }; each part, the biggest first, a face like the whole one,
  * with a flat, area, openings, opens, gaps and border of its own, and
- *   piece  { outline, holes } on the plane
+ *   piece  { outline, holes, mesh: them as sketch.js triangles() } on the plane
  *   at     a point in it, [x, y]
  *   whole  the face it is of
  * Openings are the face's, and the spots covered inside a part or in its edge, the part going on
@@ -184,7 +209,7 @@ export function cutByCovers(face, covers, near = 0) {
   // slits are closed on a face much wider than they are: a steel plate's edge is no slit
   const around = flat.edges.reduce((t, e) => t + Math.hypot(e[0] - e[2], e[1] - e[3]), 0), wide = Math.min(Math.max(near, CRACK), SLIT);
   const slit = [wide, CRACK].find((w) => (2 * flat.area) / around > 5 * w) ?? 0;
-  const lines = covers.map((c) => snapped(c.lines, outline));
+  const cells = new Cells(outline, CRACK), lines = covers.map((c) => snapped(c.lines, outline, cells));
   const all = new Regions([...outline, ...lines.flat(), ...(slit ? across([outline, ...lines], slit) : [])]), { list } = all;
   let cut = false;
   for (const r of list) {
@@ -198,15 +223,14 @@ export function cutByCovers(face, covers, near = 0) {
   if (!cut) return { parts: [face], coverAt };
   const parts = all.join((r) => r.left).filter((x) => x.area > TINY).sort((a, b) => b.area - a.area);
   const opens = parts.map(() => []);
-  const give = (i, rings, area, of) => opens[i].push({ area, of, rings });
   // the openings of the face, as far as nothing covers them: to the part each borders most
-  const sets = parts.map((x) => new Set(x.regions));
-  gaps.forEach((g, k) => {
+  const sets = parts.map((x) => new Set(x.regions)), mine = parts.map(() => new Set());
+  gaps.forEach((_, k) => {
     for (const x of all.join((r) => r.gap === k && r.by < 0)) {
       const own = new Set(x.regions);
       let best = -1, most = 0;
       sets.forEach((s, i) => { const l = all.shared(own, s); if (l > most) { most = l; best = i; } });
-      if (best >= 0) give(best, [x.outline], x.area, Math.abs(ringArea(g)));
+      if (best >= 0) for (const r of x.regions) mine[best].add(list[r]);
     }
   });
   // the spots covered in a part, and in its edges
@@ -220,21 +244,26 @@ export function cutByCovers(face, covers, near = 0) {
       if (Math.abs(in_.reduce((t, r) => t + (r.on || r.gap >= 0 ? r.area : 0), 0) - ringArea(b)) > Math.max(TINY, 1e-3 * ringArea(b))) continue;
       for (const r of in_) if (r.by >= 0) spots.add(r);
     }
-    gaps.forEach((g, k) => { for (const x of all.join((r) => spots.has(r) && r.gap === k)) give(i, [x.outline], x.area, Math.abs(ringArea(g))); });
-    for (const x of all.join((r) => spots.has(r) && r.gap < 0)) if (x.area > TINY) give(i, [x.outline], x.area, x.area);
+    // what stands in an opening is in it, not a spot beside it
+    for (const r of spots) if (r.gap >= 0) mine[i].add(r);
+    for (const k of new Set([...mine[i]].map((r) => r.gap))) {
+      for (const x of all.join((r) => r.gap === k && mine[i].has(r))) opens[i].push({ area: x.area, of: Math.abs(ringArea(gaps[k])), ring: x.outline, holes: x.holes });
+    }
+    for (const x of all.join((r) => spots.has(r) && r.gap < 0)) if (x.area > TINY) opens[i].push({ area: x.area, of: x.area, ring: x.outline, holes: x.holes });
   });
   return {
     coverAt,
     parts: parts.map((x, i) => {
-      const { outline: ring, holes, area } = x, { all: at, tris } = triangles(ring, holes), edges = [ring, ...holes].flatMap(sides);
-      const own = { plane, area, edges: edges.map(([a, b]) => [...a, ...b]), tris: tris.map((t) => t.flatMap((k) => at[k])) };
-      return {
-        ...face, flat: own, area, whole: face, piece: { outline: ring, holes },
-        at: middle({ flat: own }, { outline: ring, holes, own: [] }),
+      const { outline: ring, holes, area } = x, edges = [ring, ...holes].flatMap(sides);
+      const piece = lazy({ outline: ring, holes }, 'mesh', () => triangles(ring, holes));
+      const own = lazy({ plane, area, edges: edges.map(([a, b]) => [...a, ...b]) }, 'tris', () => piece.mesh.tris.map((t) => t.flatMap((k) => piece.mesh.all[k])));
+      return lazy({
+        ...face, flat: own, area, whole: face, piece,
         opens: opens[i].map(({ area: a, of }) => ({ area: a, of })), openings: opens[i].reduce((t, o) => t + o.area, 0),
-        gaps: opens[i].flatMap((o) => o.rings.map((r) => Object.assign([...r], { of: o.of }))),
+        // (with holes: walls standing in a ring, a room inside)
+        gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes })),
         border: edges.map(([a, b]) => [to3(plane, a), to3(plane, b)]),
-      };
+      }, 'at', () => middle({ flat: own }, { outline: ring, holes, own: [] }));
     }),
   };
 }

@@ -70,6 +70,14 @@ export const inUnit = (kind, si) => { const [f, small] = per(kind); return small
 /** A value in the unit now, in SI: 1250 (mm) -> 1.25 (m). */
 export const fromUnit = (kind, shown) => { const [f, small] = per(kind); return small ? shown / f : shown * f; };
 
+// a number format takes a few milliseconds to make, and the label by the pointer needs one at every move
+const formats = new Map();
+function formatOf(locale, min, max) {
+  const key = `${locale}|${min}|${max}`;
+  if (!formats.has(key)) formats.set(key, new Intl.NumberFormat(locale, { minimumFractionDigits: min, maximumFractionDigits: max }));
+  return formats.get(key);
+}
+
 /**
  * An SI value written in the unit now, in the reader's number format: "1,234.568 m".
  * unit: false leaves the unit out; trim: true drops zeros at the end ("8.53 m³", not 8.530);
@@ -79,7 +87,7 @@ export const fromUnit = (kind, shown) => { const [f, small] = per(kind); return 
 export function fmt(kind, si, { unit = true, trim = false, rough = false, decimals = units[kind].decimals, locale } = {}) {
   if (rough) { decimals = Math.max(0, Math.round(1 + Math.log10(size(kind, units[kind].unit)))); trim = true; }
   const v = inUnit(kind, si);
-  const text = (Object.is(v, -0) ? 0 : v).toLocaleString(locale, { minimumFractionDigits: trim ? 0 : decimals, maximumFractionDigits: decimals });
+  const text = formatOf(locale, trim ? 0 : decimals, decimals).format(Object.is(v, -0) ? 0 : v);
   return unit ? `${text} ${units[kind].unit}` : text;
 }
 

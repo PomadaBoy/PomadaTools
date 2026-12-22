@@ -2,7 +2,7 @@
 // face for Zones (sketch.js sketchPieces): each piece as a face of its own, measured without the
 // openings in it, and what becomes of the Areas on the face when its lines change.
 // Pure: testable in Node.
-import { sketchPieces, triangles, labelPoint, ringArea, pieceOverlap, inFace, nearestOn, to3 } from './sketch.js';
+import { sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, nearestOn, to3 } from './sketch.js';
 import { CRACK } from './split.js';
 import { inRing, sides } from './regions.js';
 
@@ -61,12 +61,12 @@ function openingsOf(face, pieces, lines) {
   const cuts = intoGaps(lines).map((l) => ({ l, box: boxOf(l.points) }));
   for (const gap of face.gaps ?? []) {
     const box = boxOf(gap), over = cuts.filter((x) => !apart(x.box, box)).map((x) => x.l);
-    // a part of a face (covered.js) may have only a part of an opening: of says how big all of it is
-    const area = Math.abs(ringArea(gap)), of = gap.of ?? area;
+    // a part of a face (covered.js) may have only a part of an opening: of says how big all of it is; and one with holes
+    const rings = [gap, ...(gap.holes ?? [])], area = pieceArea(gap, gap.holes), of = gap.of ?? area;
     let parts = [{ outline: gap, area }];
     if (over.length) {
-      const { all, tris } = triangles(gap);
-      parts = sketchPieces({ plane, tris: tris.map((t) => t.flatMap((i) => all[i])), edges: sides(gap).map(([a, b]) => [...a, ...b]) }, over, { within: true }).pieces;
+      const { all, tris } = triangles(gap, gap.holes);
+      parts = sketchPieces({ plane, tris: tris.map((t) => t.flatMap((i) => all[i])), edges: rings.flatMap(sides).map(([a, b]) => [...a, ...b]) }, over, { within: true }).pieces;
     }
     for (const part of parts) {
       let best = 0, most = -1;

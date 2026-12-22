@@ -9,6 +9,13 @@ As of December 22, 2026. Each line links to the details and the decisions below.
 - [ ] Areas: draw a shape on a face, for a piece of it only
   ([details](#areas-on-faces-formwork-paint-being-built))
 
+**To test more, on real models**
+
+- [ ] Areas: openings under a limit not deducted (looked right in a first try): small and large
+  openings, doors, openings divided by a line or a wall, the totals in Quantities and Excel
+- [ ] Areas: cut by elements: rooms along a long wall, slabs with beams and columns, walls that cross
+- [ ] Areas: the pointer on big models while faces are picked, after it was made faster
+
 **Then, in this order**
 
 - [ ] [Clash check](#1-clash-check) between files and inside one file

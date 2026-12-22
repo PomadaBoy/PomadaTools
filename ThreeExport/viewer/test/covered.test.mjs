@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { wholeFace } from '../src/faces.js';
 import { cutFace, pieceAt } from '../src/facecut.js';
 import { solidOf } from '../src/split.js';
-import { normalOf, to2, to3 } from '../src/sketch.js';
+import { normalOf, pieceArea, ringArea, to2, to3 } from '../src/sketch.js';
 import { Regions } from '../src/regions.js';
 import { coverOf, coverOfFace, coversFaces, cutByCovers } from '../src/covered.js';
 import { ROOMS, box, prism, rect } from './rooms-sample.mjs';
@@ -27,8 +27,16 @@ function cover(face, g, near_ = 0.01) {
   return coverOf(out, near_);
 }
 const cutBy = (face, solids, near_ = 0.01) => cutByCovers(face, solids.map((g) => cover(face, g, near_)).filter(Boolean), near_);
+/** What a part is drawn as is as big as it says, with the spots and openings in it. */
+function whole(r) {
+  for (const { piece, area, gaps, openings } of r.parts) {
+    if (!piece) continue;
+    near(Math.abs(ringArea(piece.outline)) - piece.holes.reduce((t, h) => t + Math.abs(ringArea(h)), 0), area, 1e-4, 'the outline');
+    near(gaps.reduce((t, g) => t + pieceArea(g, g.holes), 0), openings, 1e-4, 'the openings');
+  }
+}
 /** Each part: its area and its openings, [part of it, how big all of it is], smallest first. */
-const told = (r) => r.parts.map((x) => [round(x.area), x.opens.map((o) => [round(o.area), round(o.of)]).sort((a, b) => a[0] - b[0])]);
+const told = (r) => (whole(r), r.parts).map((x) => [round(x.area), x.opens.map((o) => [round(o.area), round(o.of)]).sort((a, b) => a[0] - b[0])]);
 
 test('regions: lines that cross, end on each other, lie twice; loose ends; joined again', () => {
   const r = new Regions([...sides(rect(0, 0, 4, 2)), [[2, 0], [2, 2]], [[2, 2], [2, 0]], [[2, 1], [4, 1]], [[1, 0.5], [1, 1.5]], [[0.5, 0], [0.5, 0.4]], ...sides(rect(1.2, 0.5, 1.6, 1))]);
@@ -91,8 +99,9 @@ test('spots: in the middle, over a window, at an edge, along an edge, in a corne
   assert.deepEqual(spots(box(2, 2, 0, 3, 3, 1), box(2.4, 1, 0, 2.6, 2, 1)), [[16.8, [[1.2, 1.2]]]], 'a bite with a step in it');
   // a beam's end half over a window (1 to 2, 1 to 2): the window stays one of 1 m²
   const w = faceAt(prism(rect(0, 0, 6, 3), [rect(1, 1, 2, 2)], -0.2, 0), [0.5, 0.5, 0], [0, 0, 1]);
-  assert.deepEqual(told(cutBy(w, [box(1.5, 1.5, -0.2, 2.5, 2.5, 1)])), [[16.25, [[0.25, 1], [0.75, 1], [0.75, 0.75]]]]);
+  assert.deepEqual(told(cutBy(w, [box(1.5, 1.5, -0.2, 2.5, 2.5, 1)])), [[16.25, [[0.75, 0.75], [1, 1]]]]);
   assert.equal(cutBy(w, [box(1, 1, -0.1, 2, 2, 1)]).parts[0], w, 'only in the window: the face itself');
+  assert.deepEqual(told(cutBy(w, [box(1.4, 1.4, -0.2, 1.6, 1.6, 1), box(4, 1, 0, 4.5, 1.5, 1)])), [[16.75, [[0.25, 0.25], [1, 1]]]], 'a post in the window: the window is one of 1 m² still');
   // a partition through the middle of it: each side has its half, of one of 1 m²
   assert.deepEqual(told(cutBy(w, [box(1.4, 0, 0, 1.6, 3, 1)])), [[12.8, [[0.4, 1]]], [3.8, [[0.4, 1]]]]);
 });
@@ -129,6 +138,11 @@ test('a round column on a slab, a sloped beam against a wall, a body inside out 
   const [part] = cutBy(plain, [prism(round_, [], 0, 3)]).parts;
   near(part.area, 18 - size);
   near(part.openings, size);
+  // drawn finely, its corners in pairs a hair apart, as IFC cylinders have them
+  const fine = Array.from({ length: 400 }, (_, i) => { const a = (Math.floor(i / 2) * Math.PI) / 100 + (i % 2) * 1.4e-4; return [3 + 0.35 * Math.cos(a), 1.5 + 0.35 * Math.sin(a)]; });
+  const dense = cutBy(plain, [prism(fine, [], 0, 3)]);
+  assert.deepEqual(told(dense).map((x) => [x[0], x[1].length]), [[round(18 - Math.abs(ringArea(fine))), 1]]);
+  assert.ok(dense.parts[0].piece.holes[0].length > 100, 'as round as it is');
   // leaning away: covered where it is at the face, or near it (10 mm out it is 10 mm to the right)
   const lean = box(2, 1, 0, 3, 2, 1);
   for (let i = 0; i < lean.positions.length; i += 3) lean.positions[i] += lean.positions[i + 2];
@@ -170,6 +184,14 @@ test('lines on a part: cut as a whole face is, openings by their whole size', ()
   const cut = cutFace(left, [{ points: [y(0, 1.5), y(2, 1.5)], closed: false }]);
   assert.deepEqual(cut.pieces.map((x) => [round(x.area), x.opens.map((o) => [round(o.area), round(o.of)])]), [[2.5, [[0.5, 2]]], [2.5, [[0.5, 2]]]]);
   assert.equal(cut.pieces[0].whole, left);
+});
+
+test('walls in a ring on a slab: the room inside is a part of its own; a line across all of it', () => {
+  const plain = faceAt(box(0, 0, -0.2, 6, 3, 0), [0.1, 0.1, 0], [0, 0, 1]);
+  const r = cutBy(plain, [box(2, 1, 0, 4, 1.1, 1), box(2, 1.9, 0, 4, 2, 1), box(2, 1.1, 0, 2.1, 1.9, 1), box(3.9, 1.1, 0, 4, 1.9, 1)]);
+  assert.deepEqual(told(r), [[16, [[0.56, 0.56]]], [1.44, []]]);
+  const cut = cutFace(r.parts[0], [{ points: [[3, 0], [3, 3]].map(([x, y]) => to2(plain.flat.plane, [x, y, 0])), closed: false }]);
+  assert.deepEqual(cut.pieces.map((x) => [round(x.area), round(x.openings), x.opens.map((o) => round(o.of))]), Array(2).fill([8, 0.28, [0.56]]));
 });
 
 test('which categories cut a face', () => {

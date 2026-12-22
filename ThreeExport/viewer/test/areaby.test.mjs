@@ -3,14 +3,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
+import { MeshBVH } from 'three-mesh-bvh';
 import { Areas, NEAR } from '../src/areas.js';
 import { AreaItems } from '../src/areascene.js';
 import { Frames } from '../src/frames.js';
-import { ROOMS, box } from './rooms-sample.mjs';
+import { ROOMS, box, prism } from './rooms-sample.mjs';
 
 const V = (...a) => new THREE.Vector3(...a);
 const UP = V(0, 1, 0), FRONT = V(0, 0, 1);
 const round = (x) => +x.toFixed(3);
+/** Whether the meshes have a spatial index, as the page makes them one after loading: each scene test runs without and with it. */
+let indexed = false;
+const both = (name, run) => { for (const on of [false, true]) test(on ? `${name} (with the spatial index)` : name, () => { indexed = on; run(); }); };
 
 /** The rooms as the page keeps them, in a File; extra: more Elements, changed: other solids, by name (null: left out). */
 function scene({ extra = [], changed = {} } = {}) {
@@ -18,11 +22,16 @@ function scene({ extra = [], changed = {} } = {}) {
   frames.place(rec);
   const els = [...ROOMS, ...extra].map((x) => (x.name in changed ? { ...x, solid: changed[x.name] } : x)).filter((x) => x.solid).map((x) => {
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(x.solid.positions, 3)).setAttribute('normal', new THREE.BufferAttribute(x.solid.normals, 3)).setIndex([...x.solid.indices]);
+    if (indexed) g.boundsTree = new MeshBVH(g, { indirect: true });
+    // one of two meshes, only one with an index, as small ones are left without
+    const more = x.more && new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(x.more.positions, 3)).setAttribute('normal', new THREE.BufferAttribute(x.more.normals, 3)).setIndex([...x.more.indices]);
     const obj = new THREE.Group(), mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'Concrete' }));
     obj.add(mesh);
+    const second = more && new THREE.Mesh(more, mesh.material);
+    if (second) obj.add(second);
     if (x.at) obj.applyMatrix4(x.at);
     rec.root.add(obj);
-    const e = { key: `m1/${x.name}`, d: { id: 1, category: x.category, type: x.name, level: 'L1', file: 'Rooms' }, obj, meshes: [mesh], offset: V(), model: rec };
+    const e = { key: `m1/${x.name}`, d: { id: 1, category: x.category, type: x.name, level: 'L1', file: 'Rooms' }, obj, meshes: [mesh, ...(second ? [second] : [])], offset: V(), model: rec };
     rec.root.updateMatrixWorld(true);
     e.box0 = new THREE.Box3().setFromObject(obj, true);
     return e;
@@ -81,7 +90,7 @@ test('the store: which a click marks, how near, one or all of a face; steps, Und
   assert.equal(s.setBy(['a9'], null).step, null);
 });
 
-test('a click marks the part of the wall it is in, or all of it; both m² known before; again: off', () => {
+both('a click marks the part of the wall it is in, or all of it; both m² known before; again: off', () => {
   const o = setup(), wall = (x, y = 0.5) => ['Long wall', V(x, y, 0), FRONT];
   let t = o.found(...wall(0.5));
   assert.deepEqual([round(t.face.area), t.by, round(t.other.area)], [31.8, null, 13.65], 'all of it, and what would be left');
@@ -112,7 +121,36 @@ test('a click marks the part of the wall it is in, or all of it; both m² known 
   assert.equal(o.found('Long wall', V(1, 0.5, -0.3), V(0, 0, -1)).other, null);
 });
 
-test('two walls that cross: the first keeps the corner, and gives it back when it goes; two full faces both have it', () => {
+both('one much bigger than the face, only an edge of it on it; one over all of it', () => {
+  // across the end of the wall along (x = 20, 3 x 0.3 m): a block from 1.2 up, past it on every other side
+  const o = setup(scene({ extra: [{ name: 'Block', category: 'Walls', solid: box(20, 1.2, -5, 30, 9, 5) }] }));
+  o.store.cutBy('elements');
+  assert.equal(round(o.found('Wall along', V(20, 0.5, 0.1), V(1, 0, 0)).face.area), 0.36);
+  o.swap(scene({ extra: [{ name: 'Block', category: 'Walls', solid: box(20, -5, -5, 30, 9, 5) }] }));
+  assert.equal(o.found('Wall along', V(20, 0.5, 0.1), V(1, 0, 0)).covered.e.d.type, 'Block');
+});
+
+test('a face is found once, wherever the pointer is on it: its own object; a curved one too; another in its plane is another', () => {
+  const round_ = prism(Array.from({ length: 48 }, (_, i) => [30 + Math.cos((i * Math.PI) / 24), 1.5 + Math.sin((i * Math.PI) / 24)]), [], 0, 2);
+  // a comb: two teeth whose ends lie in one plane
+  const comb = prism([[40, 0], [45, 0], [45, 3], [44, 3], [44, 1], [41, 1], [41, 3], [40, 3]], [], 0, 0.3);
+  const o = setup(scene({ extra: [{ name: 'Drum', category: 'Walls', solid: round_ }, { name: 'Comb', category: 'Walls', solid: comb }] }));
+  const at = (name, p, n) => o.items.faceAt(o.s.els.find((e) => e.d.type === name), p, n);
+  let made = 0;
+  const find = o.items._find;
+  o.items._find = function (...a) { made++; return find.apply(this, a); };
+  const wall = [[0.5, 0.5, 0], [11.9, 0.1, -1e-9], [6, 2.9, 1e-7], [3, 0.2, 4e-6], [7, 1, -6e-6]].map(([x, y, z]) => at('Long wall', V(x, y, z), FRONT));
+  assert.deepEqual([new Set(wall).size, made], [1, 1], 'a rounding apart: the same face');
+  const drum = Array.from({ length: 48 }, (_, i) => { const a = ((i + 0.5) * Math.PI) / 24, r = Math.cos(Math.PI / 48); return at('Drum', V(30 + r * Math.cos(a), 1.5 + r * Math.sin(a), 0.7), V(Math.cos(a), Math.sin(a), 0)); });
+  assert.deepEqual([drum[0].face.curved, new Set(drum).size, made], [true, 1, 2]);
+  const [left, right] = [at('Comb', V(40.5, 3, 0.1), UP), at('Comb', V(44.5, 3, 0.1), UP)];
+  assert.notEqual(left.face.id, right.face.id);
+  assert.equal(at('Comb', V(40.2, 3, 0.2), UP), left);
+  assert.equal(at('Comb', V(42, 1, 0.2), UP) === left, false);
+  assert.equal(at('Long wall', V(0.5, 0.5, -0.3), V(0, 0, -1)) === wall[0], false, 'its other side');
+});
+
+both('two walls that cross: the first keeps the corner, and gives it back when it goes; two full faces both have it', () => {
   const o = setup(), along = ['Wall along', V(15, 3, 0.1), UP], north = ['Wall across', V(17.1, 3, -1), UP], south = ['Wall across', V(17.1, 3, 1), UP];
   o.click(...along);
   o.click(...south);
@@ -140,7 +178,7 @@ test('two walls that cross: the first keeps the corner, and gives it back when i
   assert.deepEqual([o.now().length, o.lost()], [3, []]);
 });
 
-test('lines on a part: only it is cut; the lines and what stands against it both kept', () => {
+both('lines on a part: only it is cut; the lines and what stands against it both kept', () => {
   const o = setup();
   o.store.cutBy('elements');
   o.click('Long wall', V(6, 0.5, 0), FRONT);
@@ -162,7 +200,7 @@ test('lines on a part: only it is cut; the lines and what stands against it both
   assert.deepEqual(o.now(), [['a1', 9.6, 0]]);
 });
 
-test('how near; the model changed: cut again, what changed is told until seen; nothing changed: nothing made again', () => {
+both('how near; the model changed: cut again, what changed is told until seen; nothing changed: nothing made again', () => {
   const o = setup();
   o.store.cutBy('elements');
   o.click('Long wall', V(6, 0.5, 0), FRONT);
@@ -190,18 +228,19 @@ test('how near; the model changed: cut again, what changed is told until seen; n
   assert.deepEqual([o.now().map((x) => x[0]), o.lost()], [['a2'], ['a1']]);
 });
 
-test('what covers a face as it stands in the scene: turned, mirrored, exploded; on a Part its own Element does not', () => {
+both('what covers a face as it stands in the scene: turned, mirrored, exploded; on a Part its own Element does not', () => {
   // a box 0.4 x 0.4 through the wall along's front at 15..15.4, 1..1.4, made by a mirroring matrix, and one turned by 30°
   const mirrored = new THREE.Matrix4().makeScale(-1, 1, 1).setPosition(15.4, 1, 0), turned = new THREE.Matrix4().makeRotationY(Math.PI / 6).setPosition(19, 1, 0.3);
   const o = setup(scene({ extra: [
     { name: 'Mirrored', category: 'Structural Framing', solid: box(0, 0, 0, 0.4, 0.4, 1), at: mirrored },
     { name: 'Turned', category: 'Structural Framing', solid: box(0, 0, -1, 0.3, 0.4, 1), at: turned },
+    { name: 'Two', category: 'Structural Framing', solid: box(15, 2, 0.1, 15.5, 2.5, 1), more: box(15.3, 2, 0.2, 15.8, 2.5, 1.2) },
   ] }));
   o.store.cutBy('elements');
   const spot = 0.4 * (0.3 / Math.cos(Math.PI / 6));
   o.click('Wall along', V(14.5, 0.5, 0.3), FRONT);
   o.click('Wall along', V(17.8, 0.5, 0.3), FRONT);
-  assert.deepEqual(o.now(), [['a1', 9 - 0.16, 0.16], ['a2', round(2.7 * 3 - spot), round(spot)]]);
+  assert.deepEqual(o.now(), [['a1', 9 - 0.16 - 0.4, 0.56], ['a2', round(2.7 * 3 - spot), round(spot)]]);
   // exploded: measured as built
   const e = o.s.els.find((x) => x.d.type === 'Mirrored');
   e.offset.set(0, 5, 0);
@@ -209,11 +248,11 @@ test('what covers a face as it stands in the scene: turned, mirrored, exploded; 
   e.obj.updateMatrixWorld(true);
   o.n++;
   o.update();
-  assert.deepEqual(o.now()[0], ['a1', 9 - 0.16, 0.16]);
+  assert.deepEqual(o.now()[0], ['a1', 9 - 0.16 - 0.4, 0.56]);
   // a Part of the wall: the rest of the wall is not against it
   const wall = o.s.els.find((x) => x.d.type === 'Wall along');
   const part = { ...wall, key: `${wall.key}~z1`, part: true, of: wall, zone: 'z1' }, at = V(14.5, 0.5, 0.3);
-  assert.equal(round(o.items.target(o.items.faceAt(part, at, FRONT), 't2', at, { by: 'elements' }).face.area), 8.84);
+  assert.equal(round(o.items.target(o.items.faceAt(part, at, FRONT), 't2', at, { by: 'elements' }).face.area), 8.44);
   // nor where the Element was cut in two: the end of a pour is a face to put formwork on
   const half = scene({ extra: [{ name: 'Half', category: 'Walls', solid: box(14, 0, 0, 16, 3, 0.3) }] }).els.find((x) => x.d.type === 'Half');
   const end = V(16, 1, 0.1), pour = { ...half, key: `${wall.key}~z2`, part: true, of: wall, zone: 'z2' };

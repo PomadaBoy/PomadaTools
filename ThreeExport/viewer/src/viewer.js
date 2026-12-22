@@ -828,7 +828,35 @@ function vertexOf(hit) {
  * onAreas: the Areas too, which lie just in front of the faces (what measures and draws wants the faces).
  */
 function firstHit(min = 0, other = null, onAreas = false) {
-  for (const hit of raycaster.intersectObjects(onAreas ? [areaItems.root, model] : [model], true)) {
+  let best = onAreas ? firstOf(raycaster.intersectObject(areaItems.root, true), min, other) : null, at = -1;
+  // the nearest box first: an Element whose box begins behind what was hit is not asked
+  for (const { e, t } of underRay()) {
+    if (best && t > best.distance) break;
+    const hit = firstOf(raycaster.intersectObject(e.obj, true), min, other);
+    // two at one place: the first in the Files' order
+    if (hit && (!best || hit.distance < best.distance || (hit.distance === best.distance && e.i < at))) { best = hit; at = e.i; }
+  }
+  return best;
+}
+
+/** The Elements shown, or cut into Parts, whose boxes the ray goes through: [{ e, t: where it goes in }], the nearest first. */
+function underRay() {
+  const { origin: o, direction: d } = raycaster.ray, out = [], wide = raycaster.params.Line.threshold;
+  const ix = 1 / d.x, iy = 1 / d.y, iz = 1 / d.z, moved = !frames.raysAsBuilt;
+  for (const e of elements) {
+    const { min, max } = e.box0, m = e.lines ? wide : 1e-3;   // a line is hit from beside it too
+    const x = moved ? o.x - e.offset.x : o.x, y = moved ? o.y - e.offset.y : o.y, z = moved ? o.z - e.offset.z : o.z;
+    const ax = (min.x - m - x) * ix, bx = (max.x + m - x) * ix, ay = (min.y - m - y) * iy, by = (max.y + m - y) * iy, az = (min.z - m - z) * iz, bz = (max.z + m - z) * iz;
+    const from = Math.max(0, ax < bx ? ax : bx, ay < by ? ay : by, az < bz ? az : bz), to = Math.min(ax < bx ? bx : ax, ay < by ? by : ay, az < bz ? bz : az);
+    // (not a number: along one of its sides, and on it: asked)
+    if (!(from > to) && (e.parts || look.of(e) === 'shown')) out.push({ e, t: from || 0 });
+  }
+  return out.sort((a, b) => a.t - b.t || a.e.i - b.e.i);
+}
+
+/** The first of a ray's hits that counts (firstHit). */
+function firstOf(hits, min, other) {
+  for (const hit of hits) {
     if (hit.distance < min) continue;
     if (other && !hit.face) continue;
     if (!hit.face && (hit.object.isLine || hit.object.isPoints) && !nearLine(hit)) continue;
@@ -1338,16 +1366,21 @@ viewport.addEventListener('pointerleave', () => { hoverAt = null; clickModes.lea
 /**
  * Pointer moves: the cut-arrow cursor, then the Click mode's (the preview line of Measure and
  * Pick points). Until the spatial index is built a raycast on a big model can take tens of
- * milliseconds: at most one every 50 ms then.
+ * milliseconds: at most one every 50 ms then. After one that took long the page has twice as
+ * long for everything else before the next.
  */
-let hoverAt = null, lastHover = 0;
+let hoverAt = null, lastHover = 0, hoverTook = 0;
 function hover() {
   if (!hoverAt || !model || cuts.drag) return;
   const now = performance.now();
-  if (bvh.pending && now - lastHover < 50) return;   // still searching every triangle: not every frame
-  lastHover = now;
+  if (now - lastHover < Math.max(bvh.pending ? 50 : 0, hoverTook > 8 ? 2 * hoverTook : 0)) return;   // still searching every triangle, or slow: not every frame
   const ev = hoverAt;
   hoverAt = null;
+  hoverNow(ev);
+  lastHover = performance.now();
+  hoverTook = Math.min(lastHover - now, 250);
+}
+function hoverNow(ev) {
   const onHandle = cutTools().some((t) => t.count > 0 && !!t.handleAt(rayFrom(ev)));
   viewport.classList.toggle('on-handle', onHandle);
   if (cutAlign) { alignHover(ev); return; }
@@ -7639,12 +7672,13 @@ function undoArea(step) {
 const selectedAreas = () => selection.all.filter((e) => e.area);
 const removeAreas = (list) => areaDone(areas.remove(list.map((a) => a.id)));
 
-/** The whole face under the pointer (AreaItems.faceAt, with where it was clicked), or null. passing: 'heavy' on an element too big to work out for a pointer passing over. */
-function areaFaceAt(ev, passing = false) {
+/** The whole face under the pointer (AreaItems.faceAt, with where it was clicked), or null. passing: 'heavy' on an element too big to work out for a pointer passing over; moving: 'wait' on one that takes longer than a pointer on its way should. */
+function areaFaceAt(ev, passing = false, moving = false) {
   rayFrom(ev);
   const hit = firstHit();
   if (!hit?.face) return null;
   if (passing && areaItems.isHeavy(hit.e)) return 'heavy';
+  if (moving && areaItems.isHeavy(hit.e, true)) return 'wait';
   const at = frames.raysAsBuilt ? hit.point : frames.built(hit.e, hit.point);
   const found = areaItems.faceAt(hit.e, at, hit.normal);
   return found && { found, at, normal: hit.normal };
@@ -7749,10 +7783,16 @@ function showAreaFace(found, ev = null, heavy = false) {
   showAreaTip(`${U.area(m.net)}\n${other ? `${other}\n` : ''}${openings ? `${openings}\n` : ''}` +
     (mark ? `${type.name}: click to take it off` : type.name), ev, color);
 }
-/** The pointer passing over while marking. */
-function areaHover(ev, onHandle) {
-  const f = onHandle ? null : areaFaceAt(ev, true);
-  if (f === 'heavy') showAreaFace(null, ev, true); else showAreaFace(f && areaItems.target(f.found, areas.active, f.at, areas), ev);
+/** The pointer passing over while marking: at once what is quick to work out, the rest when it has rested a moment. */
+const AREA_REST = 120;   // ms
+let areaRest = 0;
+function areaHover(ev, onHandle, rested = false) {
+  clearTimeout(areaRest);
+  const f = onHandle ? null : areaFaceAt(ev, true, !rested);
+  if (f === 'heavy') { showAreaFace(null, ev, true); return; }
+  const t = f && f !== 'wait' ? areaItems.target(f.found, areas.active, f.at, areas, !rested) : null;
+  showAreaFace(t, ev);
+  if (f && (!t || t.later) && !rested) areaRest = setTimeout(() => { if (clickModes.is(areaMode) && !down) areaHover(ev, false, true); }, AREA_REST);
 }
 
 // ---------- an Area cut by lines ----------
@@ -7859,6 +7899,7 @@ const areaMode = {
   },
   end() {
     viewport.classList.remove('measuring');
+    clearTimeout(areaRest);
     showAreaFace(null);
     areaNote(AREA_NOTES.off);
     renderAreas();
@@ -7866,7 +7907,7 @@ const areaMode = {
   click: (ev) => areaClick(ev),
   dblclick() {},   // two faces clicked fast: no zoom
   hover: areaHover,
-  leave: () => showAreaFace(null),
+  leave() { clearTimeout(areaRest); showAreaFace(null); },
   escape: () => clickModes.end(areaMode),
 };
 

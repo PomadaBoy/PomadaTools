@@ -258,3 +258,53 @@ test('a file added, taken out or replaced: cut again, and the card and the note 
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+test('a face with much against it: a moving pointer does not wait for the cut, a resting one gets it; so does a click', async () => {
+  // a wall 40 x 3 m with 60 posts against it, 10 cm wide each
+  const posts = Array.from({ length: 60 }, (_, i) => ({ name: `Post ${i}`, category: 'Structural Columns', solid: box(0.6 + 0.65 * i, 0, 0, 0.7 + 0.65 * i, 2, 0.2) }));
+  const glb = roomsGlb({ elements: [{ name: 'Wall', category: 'Walls', solid: box(0, 0, -0.3, 40, 3, 0) }, ...posts] });
+  const { page, click, errors } = await open({ glb });
+  await page.click('#tb-areas');
+  const tip = () => page.evaluate(() => { const t = document.querySelector('#area-tip'); return t && !t.hidden ? t.textContent : null; });
+  /** The labels seen while the pointer goes along the wall (a step for each frame), then once it rests. */
+  const pass = async () => {
+    const seen = [];
+    for (let i = 0; i < 12; i++) {
+      const [x, y] = await page.evaluate((q) => window.viewer.project(q), [8 + i, 2.6, 0]);
+      await page.mouse.move(x, y);
+      // the next frame handles it: well before the pointer counts as resting
+      seen.push(await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => setTimeout(() => {
+        const t = document.querySelector('#area-tip');
+        r(t && !t.hidden ? t.textContent : null);
+      })))));
+    }
+    return seen;
+  };
+  const first = await pass();
+  assert.ok(first.slice(0, 3).some((t) => t === '120.00 m²\nFormwork'), `the face at once, without the other choice: ${JSON.stringify(first.slice(0, 3))}`);
+  await page.waitForFunction(() => /cut by elements: 108\.00 m²/.test(document.querySelector('#area-tip').textContent));
+  // known now: at every move
+  const second = await pass();
+  assert.ok(second.every((t) => /cut by elements: 108\.00 m²/.test(t)), JSON.stringify(second));
+  // the other choice, on a page that does not know it yet: nothing while it moves, the part once it rests
+  await page.click('#a-by [data-by="elements"]');
+  await page.fill('#a-near', '0.02');
+  await page.press('#a-near', 'Enter');
+  assert.equal((await pass())[0], null);
+  await page.waitForFunction(() => /^108\.00 m²\nfull face: 120\.00 m²/.test(document.querySelector('#area-tip').textContent));
+  // a click waits for nothing
+  await page.fill('#a-near', '0.03');
+  await page.press('#a-near', 'Enter');
+  await click(8, 2.6, 0);
+  assert.deepEqual(await numbers(page), [['A1', 108, 12, 0]]);
+  // left while it waits: nothing comes after
+  await page.fill('#a-near', '0.04');
+  await page.press('#a-near', 'Enter');
+  await page.keyboard.press('Escape');
+  const [x, y] = await page.evaluate((q) => window.viewer.project(q), [9, 2.6, 0]);
+  await page.mouse.move(x, y);
+  await page.waitForTimeout(400);
+  assert.equal(await tip(), null);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

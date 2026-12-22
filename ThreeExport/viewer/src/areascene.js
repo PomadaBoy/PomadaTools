@@ -22,15 +22,58 @@ import { areaKey, areaData, areaName, measured, NEAR } from './areas.js';
 
 /** How far in front of its face an Area is drawn (metres). */
 const LIFT = 0.002;
-const SOLIDS = 6;   // Elements' solids kept while the pointer goes over them
+const SOLIDS = 40, KEEP = 150000;   // Elements' solids kept while the pointer goes over them, and their triangles
 
 const HEAVY = 40000;   // triangles: about 0.15 s to make the solid
+const QUICK = 2500;    // about 10 ms: no more than that while the pointer moves
+const FEW = 25;        // Elements against a face, and sides of it, that are cut in as little
+const SIDES = 250;
+const DETAIL = 8000;   // triangles of those Elements together
+/** How many triangles an Element is drawn with. */
+const trianglesOf = (x) => x.meshes.reduce((t, m) => t + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
 
 const OUTLINE = 0x1b222c;   // the edges of a piece: two beside each other have the same colour
 
 const arr = (v) => [v.x, v.y, v.z];
 const _p = new THREE.Vector3();
 const boxOf = (x) => `${arr(x.box0.min)},${arr(x.box0.max)}`;
+
+/** Whether q (about the solid's middle), seen from where n points, is on the face r found on solid s. */
+function isOn(s, { face, side }, q, n) {
+  if (face.flat) {
+    const { plane } = face.flat, N = normalOf(plane), d = q.map((v, i) => v - plane.origin[i]);
+    return side * (N[0] * n[0] + N[1] * n[1] + N[2] * n[2]) > 0.9999 && Math.abs(d[0] * N[0] + d[1] * N[1] + d[2] * N[2]) < 1e-3 && inFace(face.flat, to2(plane, q), 1e-4);
+  }
+  // a curved one: on one of its triangles
+  const { p, t } = s;
+  for (const f of face.ids) {
+    const [a, b, c] = [t[3 * f], t[3 * f + 1], t[3 * f + 2]].map((v) => 3 * v);
+    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    const N = [uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx], l2 = N[0] * N[0] + N[1] * N[1] + N[2] * N[2];
+    const w = [q[0] - p[a], q[1] - p[a + 1], q[2] - p[a + 2]], l = Math.sqrt(l2);
+    if (!(l > 0) || side * (N[0] * n[0] + N[1] * n[1] + N[2] * n[2]) < 0.99 * l || Math.abs(w[0] * N[0] + w[1] * N[1] + w[2] * N[2]) > 1e-3 * l) continue;
+    // its share of each corner
+    const g = ((uy * w[2] - uz * w[1]) * N[0] + (uz * w[0] - ux * w[2]) * N[1] + (ux * w[1] - uy * w[0]) * N[2]) / l2;
+    const h = ((w[1] * vz - w[2] * vy) * N[0] + (w[2] * vx - w[0] * vz) * N[1] + (w[0] * vy - w[1] * vx) * N[2]) / l2;
+    if (g >= -1e-6 && h >= -1e-6 && g + h <= 1 + 1e-6) return true;
+  }
+  return false;
+}
+
+const _ray = new THREE.Ray();
+/** An Element's triangles straight in front of and behind a point q of a face, by its meshes' spatial indexes: covered.js column. */
+function columnAt(local, q) {
+  const out = { over: 0, under: 0, above: Infinity, below: -Infinity, leaves: false, enters: false };
+  for (const { tree, back, dir, size } of local) for (const s of [1, -1]) {
+    _ray.origin.set(q[0], q[1], FRONT).applyMatrix4(back);
+    _ray.direction.copy(dir).multiplyScalar(s);
+    for (const h of tree.raycast(_ray, THREE.DoubleSide)) {
+      const t = h.distance * size, away = h.face.normal.dot(dir) > 0;   // it looks away from the face
+      if (s > 0) { out.over++; if (FRONT + t < out.above) { out.above = FRONT + t; out.leaves = away; } } else { out.under++; if (FRONT - t > out.below) { out.below = FRONT - t; out.enters = !away; } }
+    }
+  }
+  return out;
+}
 
 export class AreaItems {
   constructor() {
@@ -39,8 +82,8 @@ export class AreaItems {
     this.root = new THREE.Group();
     this.root.name = 'areas';
     this._solids = new Map();
-    this._found = null;    // the face the pointer was over last
     this._cuts = new WeakMap();   // a face -> the pieces it is cut into, by the lines (lines -> pieces)
+    this._near = new WeakMap();   // a whole face -> the Elements beside it (_beside)
     this._covers = new WeakMap(); // a whole face -> what stands against it (_against)
     this._parts = new WeakMap();  // a whole face -> { key, r: covered.js cutByCovers }
     this._ids = new WeakMap();    // faces told apart in keys
@@ -56,12 +99,18 @@ export class AreaItems {
   get all() { return [...this.byKey.values()]; }
   get size() { return this.byKey.size; }
 
-  /** The solid of an Element or Part as built, kept for the next question about it. */
+  /** The solid of an Element or Part as built, kept for the next question about it, with the faces found on it. */
   _solid(x) {
-    const r = this._kept(x) ?? { at: boxOf(x), meshes: x.meshes, ...asBuiltSolid(x) };
+    const r = this._kept(x) ?? { at: boxOf(x), meshes: x.meshes, faces: [], ...asBuiltSolid(x) };
     this._solids.delete(x);
     this._solids.set(x, r);
-    if (this._solids.size > SOLIDS) this._solids.delete(this._solids.keys().next().value);
+    let n = 0;
+    for (const k of this._solids.values()) n += k.s.t.length / 3;
+    for (const [k, old] of this._solids) {
+      if (old === r || (this._solids.size <= SOLIDS && n <= KEEP)) break;
+      this._solids.delete(k);
+      n -= old.s.t.length / 3;
+    }
     return r;
   }
 
@@ -70,40 +119,53 @@ export class AreaItems {
     return r && r.at === boxOf(x) && r.meshes === x.meshes ? r : null;
   }
 
-  /** Whether the first question about x takes long (its solid not made yet, and big): not one to ask for a pointer passing over. */
-  isHeavy(x) {
+  /** Whether the first question about x takes long (its solid not made yet, and big): not one to ask for a pointer passing over; moving: nor one still on its way. */
+  isHeavy(x, moving = false) {
     if (this._kept(x)) return false;
-    const n = x.meshes.reduce((t, m) => t + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
-    return n > HEAVY;
+    return trianglesOf(x) > (moving ? QUICK : HEAVY);
+  }
+
+  /** Whether what cuts the face found (_cutBy, the same arguments) takes longer to work out than a moving pointer can wait. */
+  isBusy(found, near, before) {
+    const { face } = found;
+    if (!face.flat || this._parts.get(face)?.key === this._cutKey(found, near, this._level(found, before))) return false;
+    if (face.flat.edges.length > SIDES) return true;
+    const beside = this._beside(found, near);
+    return beside.length > FEW || beside.reduce((t, e) => t + trianglesOf(e), 0) > DETAIL;
+  }
+
+  /** The Elements whose boxes come near the flat face found, of the kinds that cut (not x's own). */
+  _beside({ x, c, face }, near) {
+    const key = `${near}|${this.around.now()}`, kept = this._near.get(face);
+    if (kept?.key === key) return kept.list;
+    const { plane, edges } = face.flat, box = new THREE.Box3(), host = x.of ?? x;
+    for (const [a, b] of edges) box.expandByPoint(_p.set(...to3(plane, [a, b])));
+    box.translate(c).expandByScalar(Math.max(near, FRONT) + 0.001);
+    const list = this.around.list().filter((e) => e !== host && e.meshes.length && e.box0.intersectsBox(box) && coversFaces(e.d.category));
+    this._near.set(face, { key, list });
+    return list;
   }
 
   /** The face at p (Vector3, as built) of x facing n: the way the reader sees it, or (an open shape seen from its back) the other way. */
   _find(x, p, n, reach = 0) {
-    const { s, c } = this._solid(x);
+    const { s, c, faces } = this._solid(x);
+    // one object for a face, however often it is found: what is worked out for it is kept with it
+    const same = (r) => { const had = faces.find((f) => f.side === r.side && f.face.id === r.face.id); if (!had) faces.push(r); return had ?? r; };
     const at = [p.x - c.x, p.y - c.y, p.z - c.z], N = arr(n), back = N.map((v) => -v);
     const face = wholeFace(s, at, N, { reach });
-    if (face) return { x, s, c, face, side: 1 };
+    if (face) return same({ x, s, c, face, side: 1 });
     const behind = wholeFace(s, at, back, { reach });
-    return behind && { x, s, c, face: behind, side: -1 };
+    return behind && same({ x, s, c, face: behind, side: -1 });
   }
 
   /**
    * The whole face of x (an Element or a Part) at point, facing normal (Vector3s, as built), or
-   * null: { x, s, c, face (faces.js wholeFace), side }. The last one is kept: the pointer
-   * moving over the same face asks again and again.
+   * null: { x, s, c, face (faces.js wholeFace), side }. Those found are kept with the solid: the
+   * pointer moving over the same faces asks again and again.
    */
   faceAt(x, point, normal) {
-    const { at } = this._solid(x);
-    const key = `${at}|${arr(normal).map((v) => v.toFixed(5))}|${normal.dot(point).toFixed(5)}`;
-    const last = this._found;
-    if (last?.x === x && last.key === key && last.meshes === x.meshes) {
-      // the same plane; on a flat face, the same face only where it is (another may lie in its plane)
-      const { c, face } = last.r;
-      if (face.curved || inFace(face.flat, to2(face.flat.plane, [point.x - c.x, point.y - c.y, point.z - c.z]), 1e-4)) return last.r;
-    }
-    const r = this._find(x, point, normal);
-    this._found = r && { x, key, meshes: x.meshes, r };
-    return r;
+    const { s, c, faces } = this._solid(x), q = [point.x - c.x, point.y - c.y, point.z - c.z], n = arr(normal);
+    return faces.find((r) => isOn(s, r, q, n)) ?? this._find(x, point, normal);
   }
 
   _id(o) {
@@ -111,43 +173,56 @@ export class AreaItems {
     return this._ids.get(o);
   }
 
+  /** An Element's box laid on a plane about c: [x0, y0, x1, y1]. */
+  _extent(e, plane, c) {
+    const { min, max } = e.box0, out = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const x of [min.x, max.x]) for (const y of [min.y, max.y]) for (const z of [min.z, max.z]) {
+      const [a, b] = to2(plane, [x - c.x, y - c.y, z - c.z]);
+      out[0] = Math.min(out[0], a - FRONT); out[1] = Math.min(out[1], b - FRONT); out[2] = Math.max(out[2], a + FRONT); out[3] = Math.max(out[3], b + FRONT);
+    }
+    return out;
+  }
+
   /** The Elements that cover some of the flat face found on x (of any File, shown or not; not x's own), within near of it: covered.js covers, each with e. Kept with the face. */
   _against({ x, c, face, side }, near) {
     const key = `${near}|${this.around.now()}`, kept = this._covers.get(face);
     if (kept?.key === key) return kept.covers;
-    const { plane } = face.flat, n = normalOf(plane), reach = Math.max(near, FRONT) + 0.001, out = [];
-    const box = new THREE.Box3();
-    for (const [x1, y1] of face.flat.edges) box.expandByPoint(_p.set(...to3(plane, [x1, y1])));
-    box.translate(c).expandByScalar(reach);
+    const { plane } = face.flat, n = normalOf(plane), far = Math.max(near, FRONT), out = [];
     // the face's own extent on its plane: what stands beside it covers nothing
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const [a, b] of face.flat.edges) { x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); }
-    const host = x.of ?? x;
-    for (const e of this.around.list()) {
-      if (e === host || !e.meshes.length || !e.box0.intersectsBox(box) || !coversFaces(e.d.category)) continue;
-      const tris = [];
-      for (const m of e.meshes) {
+    for (const e of this._beside({ x, c, face }, near)) {
+      const tris = [], local = [];
+      let from = 0;
+      // the big ones first, with the page's spatial index: only what is near the face, the rest asked for where it is needed
+      for (const m of [...e.meshes].sort((a, b) => !!b.geometry.boundsTree - !!a.geometry.boundsTree)) {
         // on the face's plane, and how far in front of it, straight from the mesh's own numbers
         const M = m.matrixWorld.elements, o = [0, 1, 2].map((i) => M[12 + i] - e.offset.getComponent(i) - c.getComponent(i) - plane.origin[i]);
         const row = (d, s = 1) => [0, 1, 2].map((k) => s * (d[0] * M[4 * k] + d[1] * M[4 * k + 1] + d[2] * M[4 * k + 2])).concat(s * (d[0] * o[0] + d[1] * o[1] + d[2] * o[2]));
         const U = row(plane.u), V = row(plane.v), N = row(n, side);
         const pos = numbers(m.geometry.getAttribute('position')), index = m.geometry.index?.array, count = index ? index.length : pos.length / 3;
         const flip = (m.matrixWorld.determinant() < 0) !== (side < 0);   // mirrored, or the face seen from its back
-        const at = new Float64Array(pos.length);
-        for (let i = 0; i < pos.length; i += 3) {
-          const a = pos[i], b = pos[i + 1], d = pos[i + 2];
-          at[i] = U[0] * a + U[1] * b + U[2] * d + U[3];
-          at[i + 1] = V[0] * a + V[1] * b + V[2] * d + V[3];
-          at[i + 2] = N[0] * a + N[1] * b + N[2] * d + N[3];
-        }
-        for (let k = 0; k + 2 < count; k += 3) {
-          const [i, j, l] = (index ? [index[k], index[k + 1], index[k + 2]] : [k, k + 1, k + 2]).map((v) => 3 * v);
-          if (Math.max(at[i], at[j], at[l]) < x0 || Math.min(at[i], at[j], at[l]) > x1 || Math.max(at[i + 1], at[j + 1], at[l + 1]) < y0 || Math.min(at[i + 1], at[j + 1], at[l + 1]) > y1) continue;
-          const [q, r] = flip ? [l, j] : [j, l];
-          tris.push(at[i], at[i + 1], at[i + 2], at[q], at[q + 1], at[q + 2], at[r], at[r + 1], at[r + 2]);
-        }
+        const X = (R, i) => R[0] * pos[i] + R[1] * pos[i + 1] + R[2] * pos[i + 2] + R[3];
+        const take = (k) => {
+          const i = 3 * (index ? index[k] : k), j = 3 * (index ? index[k + 1] : k + 1), l = 3 * (index ? index[k + 2] : k + 2);
+          const a = X(U, i), b = X(U, j), d = X(U, l);
+          if ((a < x0 && b < x0 && d < x0) || (a > x1 && b > x1 && d > x1)) return;
+          const a2 = X(V, i), b2 = X(V, j), d2 = X(V, l);
+          if ((a2 < y0 && b2 < y0 && d2 < y0) || (a2 > y1 && b2 > y1 && d2 > y1)) return;
+          if (flip) tris.push(a, a2, X(N, i), d, d2, X(N, l), b, b2, X(N, j)); else tris.push(a, a2, X(N, i), b, b2, X(N, j), d, d2, X(N, l));
+        };
+        const tree = m.geometry.boundsTree;
+        if (!tree) { for (let k = 0; k + 2 < count; k += 3) take(k); continue; }
+        const toFace = new THREE.Matrix4().set(...U, ...V, ...N, 0, 0, 0, 1), back = toFace.clone().invert();
+        const slab = new THREE.Box3(new THREE.Vector3(x0, y0, -FRONT), new THREE.Vector3(x1, y1, far)), b = new THREE.Box3();
+        tree.shapecast({
+          intersectsBounds: (bounds) => b.copy(bounds).applyMatrix4(toFace).intersectsBox(slab),
+          intersectsTriangle: (_, i) => { take(3 * i); return false; },
+        });
+        local.push({ tree, back, dir: new THREE.Vector3(0, 0, 1).transformDirection(back), size: 1 / new THREE.Vector3(0, 0, 1).applyMatrix4(back).sub(new THREE.Vector3().applyMatrix4(back)).length() });
+        from = tris.length;
       }
-      const cover = tris.length ? coverOf(Float64Array.from(tris), near) : null;
+      const cover = tris.length ? coverOf(Float64Array.from(tris), near, { column: local.length ? (q) => columnAt(local, q) : null, from, box: this._extent(e, plane, c) }) : null;
       if (cover) out.push(Object.assign(cover, { e }));
     }
     this._covers.set(face, { key, covers: out });
@@ -160,15 +235,8 @@ export class AreaItems {
    * keep what two faces share. covered.js cutByCovers, with covers. Kept with the face.
    */
   _cutBy(found, near, before) {
-    const { x, c, face, side } = found, { plane } = face.flat, N = normalOf(plane).map((v) => side * v);
-    const level = before.filter((b) => {
-      if (b.on === x || !b.face.flat) return false;
-      const m = normalOf(b.face.flat.plane).map((v) => b.side * v);
-      if (1 - (m[0] * N[0] + m[1] * N[1] + m[2] * N[2]) > 1e-6) return false;
-      const o = b.face.flat.plane.origin.map((v, i) => v + b.c.getComponent(i) - c.getComponent(i) - plane.origin[i]);
-      return Math.abs(o[0] * N[0] + o[1] * N[1] + o[2] * N[2]) <= FRONT && b.on.box0.intersectsBox(x.box0);
-    });
-    const key = `${near}|${this.around.now()}|${level.map((b) => this._id(b.face))}`, kept = this._parts.get(face);
+    const { c, face } = found, { plane } = face.flat, level = this._level(found, before);
+    const key = this._cutKey(found, near, level), kept = this._parts.get(face);
     if (kept?.key === key) return kept.r;
     const between = (from, a, to, b) => { const d = [0, 1, 2].map((i) => a.getComponent(i) - b.getComponent(i)); return (q) => to2(to, to3(from, q).map((v, i) => v + d[i])); };
     const covers = [...this._against(found, near), ...level.map((b) => {
@@ -180,12 +248,24 @@ export class AreaItems {
     return r;
   }
 
-  /** The flat face found, as an Area on it or the pointer had it before; null when neither did. */
+  _cutKey(found, near, level) { return `${near}|${this.around.now()}|${level.map((b) => this._id(b.face))}`; }
+
+  /** Those of the Areas before (_cutBy) in the plane of the face found, on other Elements. */
+  _level({ x, c, face, side }, before) {
+    const { plane } = face.flat, N = normalOf(plane).map((v) => side * v);
+    return before.filter((b) => {
+      if (b.on === x || !b.face.flat) return false;
+      const m = normalOf(b.face.flat.plane).map((v) => b.side * v);
+      if (1 - (m[0] * N[0] + m[1] * N[1] + m[2] * N[2]) > 1e-6) return false;
+      const o = b.face.flat.plane.origin.map((v, i) => v + b.c.getComponent(i) - c.getComponent(i) - plane.origin[i]);
+      return Math.abs(o[0] * N[0] + o[1] * N[1] + o[2] * N[2]) <= FRONT && b.on.box0.intersectsBox(x.box0);
+    });
+  }
+
+  /** The flat face found, as an Area on it has it (its solid may have been made anew since); null when none does. */
   _known({ face, side }, on, sig) {
     const a = this.all.find((x) => x.on === on && x._sig === sig && x._meshes === on.meshes && x.side === side && x.whole.id === face.id);
-    if (a) return { x: on, s: a._s, c: a._c, face: a.whole, side };
-    const f = this._found;
-    return f && f.x === on && f.meshes === on.meshes && f.key.startsWith(`${sig}|`) && f.r.side === side && f.r.face.id === face.id ? f.r : null;
+    return a ? { x: on, s: a._s, c: a._c, face: a.whole, side } : null;
   }
 
   /** The Areas there of a type as _cutBy takes them. */
@@ -206,8 +286,10 @@ export class AreaItems {
    * other choice (all of it, or that part) would mark, or null when it is the same }. by and
    * near: the choice for a face with no Area of the type yet, and areas.js near. On a spot that is covered face
    * is null, and covered what covers it: { e: an Element } or { a: an Area }.
+   * quick: for a pointer on its way: null when the part takes long to work out, and later: true
+   * when only `other` was left out.
    */
-  target(found, type, point, { by = null, near = NEAR } = {}) {
+  target(found, type, point, { by = null, near = NEAR } = {}, quick = false) {
     const p = [point.x - found.c.x, point.y - found.c.y, point.z - found.c.z], whole = found.face;
     const here = this.all.filter((a) => a.type === type && a.on === found.x && a.face.id === whole.id);
     // each face has a plane of its own, about the point it was found by
@@ -222,7 +304,9 @@ export class AreaItems {
     if (!whole.flat) return out;
     // a face with parts marked goes on in parts
     if (here.some((a) => a.by)) by = 'elements';
-    const { parts, covers, coverAt } = this._cutBy(found, near, this._marked(type));
+    const before = this._marked(type);
+    if (quick && this.isBusy(found, near, before)) return by === 'elements' ? null : { ...out, later: true };
+    const { parts, covers, coverAt } = this._cutBy(found, near, before);
     const part = parts[0] === whole ? whole : parts[pieceAt(parts, at(whole))] ?? null;
     if (by !== 'elements') return { ...out, other: part && part !== whole ? part : null };
     if (!part) return { ...out, by, face: null, covered: covers[coverAt(at(whole))] ?? null, other: whole };
@@ -246,7 +330,7 @@ export class AreaItems {
   /** Points of a face's (or a piece's) triangles, in front of it by lift, about its solid's middle c: { positions, normals }. */
   static sheet({ s, face, side }, lift = LIFT) {
     if (face.piece) {
-      const { plane } = face.flat, n = normalOf(plane).map((x) => side * x), { all, tris } = triangles(face.piece.outline, face.piece.holes);
+      const { plane } = face.flat, n = normalOf(plane).map((x) => side * x), { all, tris } = face.piece.mesh ?? triangles(face.piece.outline, face.piece.holes);
       const at = all.map((q) => to3(plane, q).map((x, i) => x + lift * n[i]));
       const corners = tris.flatMap(([a, b, c]) => (side > 0 ? [a, b, c] : [c, b, a]));
       return { positions: Float32Array.from(corners.flatMap((i) => at[i])), normals: Float32Array.from(corners.flatMap(() => n)) };

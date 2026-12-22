@@ -2,10 +2,12 @@
 // they are: for a face cut by what stands against it (covered.js). Lines may cross, end on each
 // other, lie on each other or come twice; loose ends divide nothing.
 // Pure: testable in Node.
-import { ringArea, triangles } from './sketch.js';
+import { ringArea } from './sketch.js';
 
 /** Points closer than this (metres) are one: two Files' numbers for one corner differ by less. */
 const SAME = 2e-5;
+/** A ring smaller than this (m²) is none. */
+const NOTHING = 1e-7;
 
 const cross2 = (ax, ay, bx, by) => ax * by - ay * bx;
 
@@ -21,27 +23,60 @@ export function inRing(q, ring) {
 /** A ring's sides: [[a, b], ...]. */
 export const sides = (ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]]);
 
+const CELL = 8 * SAME;
+/** A number for a cell; two may have the same: what is in it is measured anyway. */
+const cellOf = (i, j) => (Math.imul(i, 73856093) ^ Math.imul(j, 19349663));
 /** Points within SAME of each other as one. */
 class Points {
   constructor() { this.at = []; this.grid = new Map(); }
   id(q) {
-    const cx = Math.floor(q[0] / SAME), cy = Math.floor(q[1] / SAME);
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      for (const k of this.grid.get(`${cx + dx},${cy + dy}`) ?? []) if (Math.hypot(this.at[k][0] - q[0], this.at[k][1] - q[1]) <= SAME) return k;
+    const i0 = Math.floor((q[0] - SAME) / CELL), i1 = Math.floor((q[0] + SAME) / CELL), j0 = Math.floor((q[1] - SAME) / CELL), j1 = Math.floor((q[1] + SAME) / CELL);
+    for (let i = i0; i <= i1; i++) for (let j = j0; j <= j1; j++) {
+      for (const k of this.grid.get(cellOf(i, j)) ?? NONE) if (Math.hypot(this.at[k][0] - q[0], this.at[k][1] - q[1]) <= SAME) return k;
     }
-    const k = this.at.length, key = `${cx},${cy}`;
+    const k = this.at.length, key = cellOf(Math.floor(q[0] / CELL), Math.floor(q[1] / CELL));
     this.at.push([q[0], q[1]]);
     if (this.grid.has(key)) this.grid.get(key).push(k); else this.grid.set(key, [k]);
     return k;
   }
 }
+const NONE = [];
 
-/** Without the corners that turn nothing. */
+/** A point well inside a ring with holes: in the widest gap between its sides on one of a few level lines; null when there is none. */
+function inside(rings) {
+  let y0 = Infinity, y1 = -Infinity, best = null, most = 0;
+  for (const [, y] of rings[0]) { if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  for (const f of [0.31, 0.53, 0.74, 0.12, 0.91]) {
+    const y = y0 + f * (y1 - y0), xs = [];
+    for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
+      const a = r[i], b = r[j];
+      if ((a[1] > y) !== (b[1] > y)) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
+    }
+    xs.sort((a, b) => a - b);
+    // not the very middle: that may lie on a line of what the point is tried against
+    for (let i = 0; i + 1 < xs.length; i += 2) if (xs[i + 1] - xs[i] > most) { most = xs[i + 1] - xs[i]; best = [xs[i] + 0.47 * most, y]; }
+  }
+  return best;
+}
+
+/**
+ * Without the corners that turn nothing: each side goes on while every corner passed lies on it. (Not
+ * corner by corner: round a finely drawn circle none turns enough by itself, and all would go.)
+ */
 function straight(ring) {
-  const out = ring.filter((b, i) => {
-    const a = ring[(i + ring.length - 1) % ring.length], c = ring[(i + 1) % ring.length], l = Math.hypot(c[0] - a[0], c[1] - a[1]);
-    return !(l > 0) || Math.abs(cross2(c[0] - a[0], c[1] - a[1], b[0] - a[0], b[1] - a[1])) / l > SAME / 2;
-  });
+  const n = ring.length;
+  let first = 0;   // the leftmost: a corner for sure
+  ring.forEach((q, i) => { if (q[0] < ring[first][0] || (q[0] === ring[first][0] && q[1] < ring[first][1])) first = i; });
+  const at = (i) => ring[(first + i) % n], out = [at(0)];
+  for (let from = 0, i = 1; i < n; i++) {
+    const a = at(from), c = at(i + 1), dx = c[0] - a[0], dy = c[1] - a[1], l = Math.hypot(dx, dy);
+    let on = l > 0;
+    for (let k = from + 1; k <= i && on; k++) {
+      const q = at(k), along = (q[0] - a[0]) * dx + (q[1] - a[1]) * dy;
+      on = Math.abs(cross2(dx, dy, q[0] - a[0], q[1] - a[1])) / l <= SAME / 2 && along >= 0 && along <= l * l;
+    }
+    if (!on) { out.push(at(i)); from = i; }
+  }
   return out.length >= 3 ? out : ring;
 }
 
@@ -159,14 +194,7 @@ export class Regions {
       if (home >= 0) { this.list[home].holes.push(h.ring); this.list[home].area += h.area; }
     }
     for (const r of this.list) {
-      const { all, tris } = triangles(r.ring, r.holes);
-      let most = 0;
-      for (const [a, b, c] of tris) {
-        const s = cross2(all[b][0] - all[a][0], all[b][1] - all[a][1], all[c][0] - all[a][0], all[c][1] - all[a][1]);
-        // not its very middle: that may lie on a line of what the point is tried against
-        if (s > most) { most = s; r.mid = [0, 1].map((k) => 0.31 * all[a][k] + 0.33 * all[b][k] + 0.36 * all[c][k]); }
-      }
-      r.mid ??= r.ring[0];
+      r.mid = inside([r.ring, ...r.holes]) ?? r.ring[0];
       r.width = (2 * r.area) / [r.ring, ...r.holes].flatMap(sides).reduce((t, [a, b]) => t + Math.hypot(a[0] - b[0], a[1] - b[1]), 0);
     }
   }
@@ -194,7 +222,9 @@ export class Regions {
     });
     for (const ids of this._rings(border, (a, b) => has(left(a, b)) && !has(left(b, a)))) {
       const x = out.get(find(left(ids[0], ids[1]))), ring = straight(ids.map((i) => P[i]));
-      if (ringArea(ring) > 0) x.outline = ring; else x.holes.push(ring);
+      const size = ringArea(ring);
+      if (Math.abs(size) < NOTHING) continue;   // two lines nearly on each other
+      if (size < 0) x.holes.push(ring); else if (!x.outline || size > ringArea(x.outline)) x.outline = ring;
     }
     return [...out.values()].filter((x) => x.outline);
   }
