@@ -75,8 +75,8 @@ function toTriangle(q, a, b, c) {
 /**
  * The face of solid s (split.js) clicked at point, whose triangle faces along normal (roughly:
  * the clicked triangle's own normal is used). null when no triangle there faces that way.
- * Returns { plane, tris, edges, area }: tris, its triangles on the plane ([ax, ay, bx, by, cx,
- * cy], anticlockwise); edges, its outline ([x1, y1, x2, y2], the face on the left). The face is
+ * Returns { plane, tris, ids, edges, area }: tris, its triangles on the plane ([ax, ay, bx, by, cx,
+ * cy], anticlockwise); ids, which of the solid's triangles they are; edges, its outline ([x1, y1, x2, y2], the face on the left). The face is
  * every triangle in the clicked one's plane joined to it; Revit's cracks and T-junctions do not
  * break it: corners within CRACK are one, and an edge running past a corner is cut there.
  */
@@ -118,7 +118,7 @@ export function faceOf(s, point, normal) {
     cluster.set(id, found);
     return found;
   };
-  const tris = [];   // [a, b, c] clusters
+  const tris = [];   // [a, b, c] clusters, and the triangle they are
   let seedCluster = -1;
   for (let f = 0; f < t.length / 3; f++) {
     const fn = normalAt(f), l = Math.hypot(...fn);
@@ -129,7 +129,7 @@ export function faceOf(s, point, normal) {
     if (f === seed) seedCluster = a;
     const A = reps[a], B = reps[b], C = reps[c];
     if (cross2(B[0] - A[0], B[1] - A[1], C[0] - A[0], C[1] - A[1]) <= 1e-12) continue;   // a sliver gone to nothing
-    tris.push([a, b, c]);
+    tris.push([a, b, c, f]);
   }
   if (seedCluster < 0) return null;
   // joined to the clicked one
@@ -173,7 +173,7 @@ export function faceOf(s, point, normal) {
   const edges = open(cut).map(([a, b]) => [...reps[a], ...reps[b]]);
   const flat = mine.map(([a, b, c]) => [...reps[a], ...reps[b], ...reps[c]]);
   const area = flat.reduce((x, q) => x + cross2(q[2] - q[0], q[3] - q[1], q[4] - q[0], q[5] - q[1]) / 2, 0);
-  return { plane, tris: flat, edges, area };
+  return { plane, tris: flat, ids: mine.map((x) => x[3]), edges, area };
 }
 
 /** Whether q ([x, y]) is on the face: in one of its triangles, or within tol of one. */

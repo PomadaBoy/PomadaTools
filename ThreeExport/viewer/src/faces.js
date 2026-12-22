@@ -1,0 +1,286 @@
+// The whole face of an Element under a click (CONTEXT.md: Area), and what it measures: its area,
+// the openings in it, which way it faces. A flat face is every triangle of the Element in that
+// plane joined to the one clicked (sketch.js faceOf). A curved one (a round column, a curved
+// wall) is all of its curve: Revit's say so by their normals, which turn along the face; a File
+// without such normals (IFC) draws it as a row of flat strips, all about as wide, each turned a
+// little from the one before.
+// Pure: testable in Node.
+import { faceOf, normalOf, ringArea, to2, to3 } from './sketch.js';
+import { CRACK } from './split.js';
+
+const DEG = Math.PI / 180;
+/** Two triangles' normals this near at the edge they share (radians): one curve, drawn smooth. */
+const SMOOTH_EDGE = 2 * DEG;
+/** A strip of a curve turns less than this from the one before (IFC circles have 12 strips: 30° each). */
+const STRIP_TURN = 31 * DEG;
+/** Strips are about as wide as each other: at most this many times. */
+const STRIP_WIDTHS = 3;
+/** Fewer strips than this are no curve: a deck with a crown, a wall with a bend. */
+const STRIPS = 4;
+/** A face that moved up to this far along its normal (metres) in a newer Version is still found. */
+export const REACH = 0.5;
+/** The bottom edge on both sides of a door is on one line within this (metres). */
+const DOOR_LINE = 0.005;
+/** A hole or a door smaller than this (m²) is none. */
+const TINY = 1e-4;
+
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const len = (a) => Math.hypot(a[0], a[1], a[2]);
+
+/** The solid's triangles, their normals and areas, and which share an edge: worked out once for each solid. */
+const cache = new WeakMap();
+function meshOf(s) {
+  let m = cache.get(s);
+  if (m) return m;
+  const { p, t } = s, count = t.length / 3;
+  const P = (i) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]];
+  const normal = new Array(count), area = new Float64Array(count);
+  for (let f = 0; f < count; f++) {
+    const a = P(t[3 * f]), n = cross(sub(P(t[3 * f + 1]), a), sub(P(t[3 * f + 2]), a)), l = len(n);
+    area[f] = l / 2;
+    normal[f] = l > 0 ? [n[0] / l, n[1] / l, n[2] / l] : [0, 0, 0];
+  }
+  m = { P, count, normal, area, edges: null };
+  cache.set(s, m);
+  return m;
+}
+/** Which triangles have the edge between two vertices: "a,b" (a < b) -> [triangle, ...]. */
+function edgesOf(s, m) {
+  if (m.edges) return m.edges;
+  m.edges = new Map();
+  for (let f = 0; f < m.count; f++) {
+    if (!(m.area[f] > 0)) continue;
+    for (let k = 0; k < 3; k++) {
+      const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)], key = a < b ? `${a},${b}` : `${b},${a}`;
+      const list = m.edges.get(key);
+      if (list) list.push(f); else m.edges.set(key, [f]);
+    }
+  }
+  return m.edges;
+}
+
+/** Whether triangle f is drawn curved: a corner's normal is not the triangle's own. */
+function curvedAt(s, m, f) {
+  for (let k = 0; k < 3; k++) {
+    const i = 9 * f + 3 * k;
+    if (dot([s.n[i], s.n[i + 1], s.n[i + 2]], m.normal[f]) < Math.cos(0.3 * DEG)) return true;
+  }
+  return false;
+}
+const cornerNormal = (s, f, v) => {
+  for (let k = 0; k < 3; k++) if (s.t[3 * f + k] === v) return [s.n[9 * f + 3 * k], s.n[9 * f + 3 * k + 1], s.n[9 * f + 3 * k + 2]];
+  return null;
+};
+
+/** Triangles reached from `seed` over shared edges that `joins(f, g, a, b)` lets through. */
+function grow(s, m, seed, joins) {
+  const edges = edgesOf(s, m), got = new Set([seed]), todo = [seed];
+  while (todo.length) {
+    const f = todo.pop();
+    for (let k = 0; k < 3; k++) {
+      const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)];
+      for (const g of edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []) {
+        if (got.has(g) || !joins(f, g, a, b)) continue;
+        got.add(g);
+        todo.push(g);
+      }
+    }
+  }
+  return [...got];
+}
+
+/** The curve drawn smooth that triangle `seed` is on. */
+function smoothCurve(s, m, seed) {
+  const same = Math.cos(SMOOTH_EDGE);
+  return grow(s, m, seed, (f, g, a, b) => curvedAt(s, m, g) &&
+    [a, b].every((v) => dot(cornerNormal(s, f, v), cornerNormal(s, g, v)) > same) && dot(m.normal[f], m.normal[g]) > 0);
+}
+
+/** The curve drawn as flat strips that triangle `seed` is on, or null when it is none. */
+function stripCurve(s, m, seed) {
+  const edges = edgesOf(s, m), flat = Math.cos(0.1 * DEG), turn = Math.cos(STRIP_TURN);
+  const stripAt = new Map();   // triangle -> its strip { ids, n }
+  const strip = (f) => {
+    if (stripAt.has(f)) return stripAt.get(f);
+    const x = { ids: grow(s, m, f, (a, b) => dot(m.normal[a], m.normal[b]) > flat), n: m.normal[f] };
+    for (const g of x.ids) stripAt.set(g, x);
+    return x;
+  };
+  /** How wide a strip is, square to an edge it has. */
+  const width = (x, a, b) => {
+    const d = cross(x.n, sub(b, a)), l = len(d) || 1;
+    let lo = Infinity, hi = -Infinity;
+    for (const f of x.ids) for (let k = 0; k < 3; k++) {
+      const v = dot(m.P(s.t[3 * f + k]), d) / l;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+    }
+    return hi - lo;
+  };
+  const first = strip(seed), got = new Set([first]), todo = [first];
+  while (todo.length) {
+    const x = todo.pop();
+    for (const f of x.ids) for (let k = 0; k < 3; k++) {
+      const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)];
+      for (const g of edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []) {
+        const c = dot(m.normal[f], m.normal[g]);
+        if (c > flat || c < turn || curvedAt(s, m, g)) continue;
+        const y = strip(g);
+        if (got.has(y)) continue;
+        const A = m.P(a), B = m.P(b), wx = width(x, A, B), wy = width(y, A, B);
+        if (wx > STRIP_WIDTHS * wy || wy > STRIP_WIDTHS * wx) continue;
+        got.add(y);
+        todo.push(y);
+      }
+    }
+  }
+  return got.size >= STRIPS ? [...got].flatMap((x) => x.ids) : null;
+}
+
+/** [from, to] pairs joined end to end into closed rings of what `at` makes of each end. */
+function ringsOf(pairs, key) {
+  const from = new Map();
+  for (const e of pairs) { const k = key(e[0]); if (from.has(k)) from.get(k).push(e); else from.set(k, [e]); }
+  const rings = [];
+  for (const start of pairs) {
+    if (start.used) continue;
+    const ring = [];
+    let e = start;
+    while (e && !e.used) {
+      e.used = true;
+      ring.push(e[0]);
+      e = (from.get(key(e[1])) ?? []).find((x) => !x.used);
+    }
+    if (ring.length >= 3) rings.push(ring);
+  }
+  return rings;
+}
+
+/**
+ * The doors in a wall's face: bites up out of its bottom edge, which goes on in the same line on
+ * the other side. ring: the face's outline, anticlockwise; up: the way up on its plane. m².
+ */
+export function doorsIn(ring, up) {
+  const n = ring.length, at = (i) => ring[((i % n) + n) % n];
+  const side = [up[1], -up[0]];   // along the bottom, the face above it
+  const h = (q) => q[0] * up[0] + q[1] * up[1], x = (q) => q[0] * side[0] + q[1] * side[1];
+  const bottom = (i) => { const a = at(i), b = at(i + 1), d = x(b) - x(a); return d > 1e-9 && Math.abs(h(b) - h(a)) <= Math.max(0.02 * d, 1e-6); };
+  const bites = [];
+  for (let i = 0; i < n; i++) {
+    if (!bottom(i)) continue;
+    const from = at(i + 1), pts = [from];
+    for (let j = i + 1; j < i + n; j++) {
+      if (j > i + 1 && bottom(j) && Math.abs(h(at(j)) - h(from)) <= DOOR_LINE) {
+        if (x(at(j)) > x(from)) bites.push({ from: i, to: j, area: Math.abs(ringArea(pts)) });
+        break;
+      }
+      const q = at(j + 1);
+      if (h(q) < h(from) - DOOR_LINE) break;   // under the line: the face goes down there, no door
+      pts.push(q);
+    }
+  }
+  // one inside another (a step in a door's head) is part of it already
+  const inside = (a, b) => a !== b && [0, n].some((k) => a.from + k >= b.from && a.to + k <= b.to) && a.to - a.from < b.to - b.from;
+  return bites.filter((a) => a.area > TINY && !bites.some((b) => inside(a, b))).reduce((t, a) => t + a.area, 0);
+}
+
+/** The nearest triangle facing along normal: at point (within CRACK), else the nearest straight in front of or behind it within reach. */
+function seedAt(s, m, point, N, reach) {
+  if (!(reach > CRACK)) return point;
+  let best = null, near = reach;
+  const cos = Math.cos(20 * DEG);
+  for (let f = 0; f < m.count; f++) {
+    const n = m.normal[f];
+    if (dot(n, N) < cos) continue;
+    const a = m.P(s.t[3 * f]), b = m.P(s.t[3 * f + 1]), c = m.P(s.t[3 * f + 2]);
+    const t = dot(sub(a, point), n) / dot(N, n);
+    if (Math.abs(t) >= near) continue;
+    const q = [point[0] + t * N[0], point[1] + t * N[1], point[2] + t * N[2]];
+    // inside it, a hair outside allowed (the click is rounded)
+    if ([[a, b], [b, c], [c, a]].some(([u, v]) => dot(cross(sub(v, u), sub(q, u)), n) < -CRACK * len(sub(v, u)))) continue;
+    near = Math.abs(t);
+    best = { f, q };
+  }
+  return best;
+}
+
+/**
+ * The whole face of solid s (split.js) at `point`, facing along `normal`; when no face is right
+ * there, the nearest straight in front of or behind it within `reach` (a newer Version, where it
+ * moved a little). up: the way up in the solid's frame. null when there is none. Returns
+ *   { ids      which of the solid's triangles it is
+ *     id       the first of them: the same for every click on this face
+ *     curved   whether it is a curved one
+ *     flat     a flat one as sketch.js has it (faceOf: plane, tris, edges, area); null for a curved one
+ *     normal   the way it faces (a curved one: on the whole)
+ *     border   its outline, holes too: [[a, b], ...] in the solid's frame
+ *     area     without the openings, m²
+ *     openings the holes in it and, on a wall, the doors (bites out of its bottom edge), m²; on a
+ *              curved face the holes, no doors
+ *     facing   'Up', 'Down', 'Side' (within 45° of level), or 'Mixed' }
+ */
+export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) {
+  const m = meshOf(s), l = len(normal);
+  if (!(l > 0)) return null;
+  const N = [normal[0] / l, normal[1] / l, normal[2] / l];
+  const seed = seedAt(s, m, point, N, Math.max(reach, 2 * CRACK));
+  if (!seed) return null;
+  const curve = curvedAt(s, m, seed.f) ? smoothCurve(s, m, seed.f) : stripCurve(s, m, seed.f);
+  const face = curve && curve.length > 1 ? null : faceOf(s, seed.q, m.normal[seed.f]);
+  if (!curve && !face) return null;
+  const ids = (face ? face.ids : curve).sort((a, b) => a - b);
+  const out = { ids, id: ids[0], curved: !face, flat: face };
+
+  let area = 0, openings = 0;
+  const sum = [0, 0, 0], ways = { Up: 0, Down: 0, Side: 0 };
+  for (const f of ids) {
+    const n = m.normal[f], c = dot(n, up), a = m.area[f];
+    area += a;
+    for (let k = 0; k < 3; k++) sum[k] += a * n[k];
+    ways[c > Math.SQRT1_2 ? 'Up' : c < -Math.SQRT1_2 ? 'Down' : 'Side'] += a;
+  }
+  const [way, most] = Object.entries(ways).reduce((a, b) => (b[1] > a[1] ? b : a));
+  out.facing = most >= 0.9 * area ? way : 'Mixed';
+
+  if (face) {
+    area = face.area;
+    out.normal = normalOf(face.plane);
+    out.border = face.edges.map((e) => [to3(face.plane, [e[0], e[1]]), to3(face.plane, [e[2], e[3]])]);
+    const rings = ringsOf(face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]), (q) => `${q[0]},${q[1]}`);
+    const wall = Math.abs(dot(out.normal, up)) < 0.1;
+    const o = face.plane.origin, top = wall ? to2(face.plane, [o[0] + up[0], o[1] + up[1], o[2] + up[2]]) : null;
+    for (const r of rings) {
+      const a = ringArea(r);
+      if (a < -TINY) openings -= a;
+      else if (a > 0 && wall) openings += doorsIn(r, top);
+    }
+  } else {
+    // its border: the edges only one of its triangles has, the face on the left of each
+    const mine = new Set(ids), edges = edgesOf(s, m), pairs = [];
+    for (const f of ids) for (let k = 0; k < 3; k++) {
+      const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)];
+      if ((edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []).some((g) => g !== f && mine.has(g))) continue;
+      pairs.push(Object.assign([a, b], { n: m.normal[f] }));
+    }
+    out.border = pairs.map(([a, b]) => [m.P(a), m.P(b)]);
+    const L = len(sum);
+    out.normal = L > 0.2 * area ? [sum[0] / L, sum[1] / L, sum[2] / L] : [0, 0, 0];
+    // a hole goes round the other way, seen from in front of the face there; the round ends of a
+    // column lie across it and are none
+    const near = new Map(pairs.map((e) => [e[0], e.n]));
+    for (const r of ringsOf(pairs, (v) => v)) {
+      const v = [0, 0, 0], n = [0, 0, 0], a0 = m.P(r[0]);
+      for (let i = 0; i < r.length; i++) {
+        const c = cross(sub(m.P(r[i]), a0), sub(m.P(r[(i + 1) % r.length]), a0)), w = near.get(r[i]);
+        for (let k = 0; k < 3; k++) { v[k] += c[k] / 2; n[k] += w[k]; }
+      }
+      const size = len(v), nl = len(n);
+      if (size > TINY && nl > 0 && dot(v, n) < -0.5 * size * nl) openings += size;
+    }
+  }
+  out.area = area;
+  out.openings = openings;
+  return out;
+}
