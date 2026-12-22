@@ -403,7 +403,7 @@ export function clashPanel(v, saved) {
   // ---------- one looked at ----------
   const material = new LineMaterial({ color: LINE, linewidth: 2.5, depthTest: false, transparent: true });
   const label = document.createElement('div');
-  label.className = 'mlabel cl-mark';
+  label.className = 'cl-mark';
   label.hidden = true;
   v.marks.appendChild(label);
   let lines = null;
