@@ -367,6 +367,23 @@ export class AreaItems {
     return a.whole.flat ? this._cutBy({ x: a.on, c: a._c, face: a.whole, side: a.side }, near, this._marked(a.type).filter((b) => b.a !== a)).parts : [a.whole];
   }
 
+  /**
+   * The part of its face, or with lines of its piece of it, a mark would be with Cut by elements: the
+   * one its point is in, or where that is covered the biggest; null when all of it is covered.
+   */
+  cutOf(m, near = NEAR) {
+    const { plane } = m.whole.flat, at = to2(plane, m._at), parts = this.partsOf(m, near);
+    const mine = m.lined ? parts.flatMap((x) => this._pieces(x, m.cutLines)).filter((x) => inPiece(m.face.piece, x.at)) : parts;
+    return mine[pieceAt(mine, at)] ?? mine.reduce((a, b) => (a && a.area >= b.area ? a : b), null);
+  }
+
+  /** The marks of its type on its face that one cut by Elements takes in when it is not cut by them any more: what is in all of the face, or with lines in its piece of that. */
+  fullOf(m) {
+    const { plane } = m.whole.flat, at = (x) => to2(plane, x._at), pieces = m.cutLines ? this._pieces(m.whole, m.cutLines) : [];
+    const mine = pieces.length > 1 ? pieces[pieceAt(pieces, at(m))] : null;
+    return this.marks.filter((x) => x !== m && x.type === m.type && x.on === m.on && x.whole.id === m.whole.id && (!mine || inPiece(mine.piece, at(x))));
+  }
+
   /** Whether a mark has the point (Vector3, as built); n: the way the face there faces, null: any. */
   _holds(m, point, n = null) {
     return isOn(m._s, m, [point.x - m._c.x, point.y - m._c.y, point.z - m._c.z], n);

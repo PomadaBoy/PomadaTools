@@ -7956,23 +7956,17 @@ function setAreaBy(list, by) {
   const ids = [], at = {}, drop = [], none = [], marks = [...new Set(list.map((a) => a.mark))];
   if (by) {
     for (const a of marks.filter((x) => !x.by && x.whole.flat)) {
-      const parts = areaItems.partsOf(a, areas.near), plane = a.whole.flat.plane;
-      if (!parts.length) { none.push(a); continue; }
-      // where its point is covered: the biggest part. With lines it stays the piece its point is in
-      const part = parts[pieceAt(parts, to2(plane, a._at))] ?? parts[0];
-      if (!a.lined && part.piece) at[a.id] = frames.toOwn(a.model, new THREE.Vector3(...to3(plane, part.at)).add(a._c).sub(a._by), new THREE.Vector3(...normalOf(plane))).p;
+      const part = areaItems.cutOf(a, areas.near), plane = a.whole.flat.plane;
+      if (!part) { none.push(a); continue; }
+      if (part.piece) at[a.id] = frames.toOwn(a.model, new THREE.Vector3(...to3(plane, part.at)).add(a._c).sub(a._by), new THREE.Vector3(...normalOf(plane))).p;
       ids.push(a.id);
     }
   } else {
-    // one full face for all of its parts
-    const faces = new Set();
+    // one full face for all of its parts; a piece cut by lines, or a shape, takes in only what is in it
     for (const a of marks.filter((x) => x.by)) {
-      const others = areaItems.marks.filter((x) => x !== a && x.by && x.type === a.type && x.on === a.on && x.face.id === a.face.id);
-      const face = `${a.type} ${a.on.key} ${a.face.id}`;
-      if (faces.has(face)) continue;
-      faces.add(face);
+      if (drop.includes(a.id)) continue;
       ids.push(a.id);
-      drop.push(...others.map((x) => x.id));
+      drop.push(...areaItems.fullOf(a).map((x) => x.id));
     }
   }
   const left = none.length ? `${none.map((a) => areaName(a)).join(', ')} ${none.length === 1 ? 'is' : 'are'} covered all over: left as ${none.length === 1 ? 'it is' : 'they are'}` : '';

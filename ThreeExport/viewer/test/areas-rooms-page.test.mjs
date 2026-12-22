@@ -340,6 +340,42 @@ test('Draw a shape on a face marked already cuts it; a curved or covered face, a
   await page.close();
 });
 
+test('shapes drawn, cut by elements: Full face for one leaves the others on that face; and back', async () => {
+  const { page, click, errors } = await open();
+  const hover = (...p) => page.evaluate((q) => window.viewer.project(q), p).then(([x, y]) => page.mouse.move(x, y));
+  const rect = async (from, size, way) => { await click(...from); await hover(...way); await page.keyboard.type(size); await page.keyboard.press('Enter'); };
+  await page.click('#tb-areas');
+  await page.click('#a-by [data-by="elements"]');
+  // two in one drawing, left of the partition; one more right of it, in a drawing of its own
+  await page.click('#a-draw');
+  await click(4, 1, 0);
+  await rect([0, 0, 0], '0.8x2', [0.5, 0.5, 0]);
+  await rect([0, 3, 0], '4x0.8', [2, 2.5, 0]);
+  await page.click('#z-form [data-za="finish"]');
+  await page.click('#a-draw');
+  await click(11.5, 2.7, 0);
+  await rect([12, 0, 0], '1x2', [11.5, 0.5, 0]);
+  await page.click('#z-form [data-za="finish"]');
+  const now = async () => (await numbers(page)).map((x) => x.slice(0, 2)).sort();
+  assert.deepEqual(await now(), [['A1', 1.6], ['A2', 3.05], ['A3', 2]], 'the second less the beam’s end');
+  await click(3.6, 2.6, 0);
+  assert.equal(await page.textContent('#panel h2'), 'Formwork · 3.05 m²');
+  await page.click('#panel [data-area-act="full"]');
+  assert.equal(await note(page), 'A2 not cut by elements any more. Undo');
+  assert.deepEqual(await now(), [['A1', 1.6], ['A2', 3.2], ['A3', 2]]);
+  await page.click('#panel [data-area-act="by"]');
+  assert.deepEqual(await now(), [['A1', 1.6], ['A2', 3.05], ['A3', 2]]);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await now(), [['A1', 1.6], ['A2', 3.05], ['A3', 2]]);
+  // all three at once
+  await page.click('#a-types li[data-id="t1"] [data-aa="select"]');
+  await page.click('#panel [data-area-act="full"]');
+  assert.deepEqual(await now(), [['A1', 1.6], ['A2', 3.2], ['A3', 2]]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('a file added, taken out or replaced: cut again, and the card and the note in Files say which areas changed', async () => {
   const { page, click, errors } = await open(), changed = () => page.evaluate(() => window.viewer.areasChanged().map((x) => [x[0], ...x.slice(1).map((v) => +v.toFixed(2))]));
   await page.click('#tb-areas');

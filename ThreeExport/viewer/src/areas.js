@@ -229,7 +229,7 @@ export class Areas {
     const of = this.list.filter((a) => ids.includes(a.id) && (a.by ?? null) !== by && !drop.includes(a.id));
     const gone = this.list.filter((a) => drop.includes(a.id));
     if (!of.length) return { step: null };
-    const text = `${namesOf(of)} ${by ? 'cut by elements' : of.length === 1 ? 'is the full face' : 'are the full faces'}${gone.length ? `; ${namesOf(gone)}, ${gone.length === 1 ? 'a part' : 'parts'} of ${of.length === 1 ? 'it' : 'them'}, removed` : ''}`;
+    const text = `${namesOf(of)} ${by ? 'cut by elements' : of.some((a) => a.cut) ? 'not cut by elements any more' : of.length === 1 ? 'is the full face' : 'are the full faces'}${gone.length ? `; ${namesOf(gone)}, ${gone.length === 1 ? 'a part' : 'parts'} of ${of.length === 1 ? 'it' : 'them'}, removed` : ''}`;
     return this._step(text, () => {
       this.list = this.list.filter((a) => !gone.includes(a)).map((a) => {
         if (!of.includes(a)) return a;

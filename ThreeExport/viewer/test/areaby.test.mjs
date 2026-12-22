@@ -258,3 +258,33 @@ both('what covers a face as it stands in the scene: turned, mirrored, exploded; 
   const end = V(16, 1, 0.1), pour = { ...half, key: `${wall.key}~z2`, part: true, of: wall, zone: 'z2' };
   assert.equal(round(o.items.target(o.items.faceAt(pour, end, V(1, 0, 0)), 't2', end, { by: 'elements' }).face.area), 0.9);
 });
+
+both('a shape and Cut by elements: the piece its middle is in, or the biggest where a wall covers that; back: what is in the shape, not the others on the face', () => {
+  const o = setup(), e = o.s.els.find((x) => x.d.type === 'Long wall'), own = (x, y) => o.s.frames.toOwn(e.model, V(x, y, 0), FRONT).p;
+  const ring = (x0, y0, x1, y1) => ({ points: [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map((q) => own(...q)), closed: true });
+  const draw = (at, cut, by) => { const r = o.store.draw([{ on: e.key, p: own(...at), n: o.s.frames.toOwn(e.model, V(0, 0, 0), FRONT).n, c: o.s.frames.toOwn(e.model, e.box0.getCenter(V()), FRONT).p, cut, shape: true, by }]); o.update(); return r.areas[0]; };
+  const mark = (id) => o.items.marks.find((m) => m.id === id);
+  // over the partition (5 to 5.2 m), its middle under it: 1 x 2 m left of it, 1.2 x 2 right
+  const over = [ring(4, 0, 6.4, 2)], cut = o.items;
+  draw([5.1, 1], over);
+  draw([3.5, 0.5], [ring(3, 0, 3.9, 1)], 'elements');
+  assert.deepEqual(o.now(), [['a1', 4.8, 0], ['a2', 0.9, 0]]);
+  assert.equal(round(cut.cutOf(mark('a1'), NEAR).area), 2.4);
+  // its middle beside it: that piece, though the smaller
+  draw([4.5, 1], [ring(4, 0, 6.4, 2.1)]);
+  assert.equal(round(cut.cutOf(mark('a3'), NEAR).area), 2.1);
+  // on both sides of the partition an Area of one shape, and another shape: full again, the shape's own only
+  o.store.remove(['a1', 'a3']);
+  draw([4.5, 1], over, 'elements');
+  draw([6, 1], over, 'elements');
+  assert.deepEqual(o.now().map((x) => x.slice(0, 2)), [['a2', 0.9], ['a4', 2], ['a5', 2.4]]);
+  assert.deepEqual(['a4', 'a5', 'a2'].map((id) => cut.fullOf(mark(id)).map((m) => m.id)), [['a5'], ['a4'], []]);
+  // one with no lines: all there is on the face
+  o.store.add({ on: e.key, p: own(0.5, 0.5), n: o.s.frames.toOwn(e.model, V(0, 0, 0), FRONT).n, c: o.s.frames.toOwn(e.model, e.box0.getCenter(V()), FRONT).p, by: 'elements' });
+  o.update();
+  const all = o.items.marks.at(-1);
+  assert.deepEqual(cut.fullOf(all).map((m) => m.id), ['a2', 'a4', 'a5']);
+  // nothing left of it
+  const under = draw([5.1, 1], [ring(5.02, 0.5, 5.18, 1.5)]);
+  assert.equal(cut.cutOf(mark(under.id), NEAR), null);
+});
