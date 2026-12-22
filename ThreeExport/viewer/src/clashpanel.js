@@ -42,6 +42,7 @@ export const valueText = (x) => (x.value == null ? 'cross' : clashLength(x.value
  *   elements, models (the lists), byKey, look, selection, nameOf(e), select(e),
  *   unselect(), filterNow(): the filter as a View saves it, null when it is off; resolveName,
  *   handHidden(): something hidden or isolated by hand, card(open): this card,
+ *   free(): the middle of the view no card covers (x, y: -1 to 1) and its share of it (w, h: to 1),
  *   survey(p): [x, y, z] for a point of the scene, fly(position, target, animate), apply(): the Look drawn again,
  *   unexplode(), invalidate(), changed(): the checks are not in the file yet, step(step): into the Undo history,
  *   dropStep(step), saveFile(blob, name), fileBase(), isPhone()
@@ -147,15 +148,15 @@ export function clashPanel(v, saved) {
     const ticks = el.querySelector('.cl-cats[open] .cl-ticks');
     if (ticks) ticks.scrollTop = at;
   }
+  /** What a new check starts as: the first File against the second, or the one there is in itself. */
+  function blank() {
+    const [first, second] = v.models;
+    return { id: null, name: '', a: newSide({ file: first?.key ?? null }), b: newSide({ file: (second ?? first)?.key ?? null }), kind: 'overlap', limit: LIMITS.overlap, usual: true, skip: [] };
+  }
   /** The form open: for a new check, or one there is. */
   function ask(c = null) {
     leave();
-    if (c) form = JSON.parse(JSON.stringify({ id: c.id, name: c.name, a: c.a, b: c.b, kind: c.kind, limit: c.limit, usual: c.usual, skip: c.skip }));
-    else {
-      const [first, second] = v.models;
-      form = { id: null, name: '', a: newSide({ file: first?.key ?? null }), b: newSide({ file: (second ?? first)?.key ?? null }), kind: 'overlap', limit: LIMITS.overlap, usual: true, skip: [] };
-      // JSON has no undefined: a Side read back has none either
-    }
+    form = c ? JSON.parse(JSON.stringify({ id: c.id, name: c.name, a: c.a, b: c.b, kind: c.kind, limit: c.limit, usual: c.usual, skip: c.skip })) : blank();
     note('');
     render();
   }
@@ -290,6 +291,7 @@ export function clashPanel(v, saved) {
   const listed = (c) => c.items.filter((x) => on.has(x.status) || x === now?.x);
   function render() {
     const c = checks.shown, busy = !!running;
+    if (!checks.list.length && !busy && !form && !root.hidden && v.models.length) form = blank();   // nothing to list: the form
     $('#cl-bar').hidden = !checks.list.length || !!form;
     $('#cl-pick').innerHTML = checks.list.map((x) => `<option value="${x.id}"${x === c ? ' selected' : ''}>${esc(checkName(x, files()))}</option>`).join('');
     $('#cl-pick').disabled = $('#cl-new').disabled = busy;
@@ -348,7 +350,7 @@ export function clashPanel(v, saved) {
   $('#cl-run').addEventListener('click', () => run(checks.shown));
   $('#cl-pick').addEventListener('change', (ev) => { leave(); checks.current = ev.target.value; anew = true; note(''); render(); });
   $('#cl-by').addEventListener('change', (ev) => { by = ev.target.value; anew = true; render(); if (now) { openGroupOf(now.x); renderList(); } });
-  $('#cl-del').addEventListener('click', () => { leave(); const { step: s } = checks.remove(checks.current); if (!checks.list.length) ask(); done(s); });
+  $('#cl-del').addEventListener('click', () => { leave(); done(checks.remove(checks.current).step); });
   $('#cl-xlsx').addEventListener('click', toExcel);
   $('#cl-status').addEventListener('click', (ev) => {
     const s = ev.target.closest('button[data-st]')?.dataset.st;
@@ -461,10 +463,15 @@ export function clashPanel(v, saved) {
     const box = new THREE.Box3().setFromPoints([spot, ...(x.from ? [new THREE.Vector3(...x.from), new THREE.Vector3(...x.to)] : [])]);
     if (a && b && !x.from) { const both = a.box0.clone().intersect(b.box0); if (!both.isEmpty()) box.union(both); }
     const r = THREE.MathUtils.clamp(box.getSize(ndc).length() / 2, 0.6, 6) * 1.6, { camera, controls } = v;
-    const half = Math.min(THREE.MathUtils.degToRad(camera.fov / 2), Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect));
+    // in the middle of what no card covers, and as big as that allows
+    const free = v.free(), up = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), side = up * camera.aspect;
+    const dist = r / Math.sin(Math.atan(Math.min(up * free.h, side * free.w)));
     const dir = camera.position.clone().sub(controls.target);
     if (dir.lengthSq() < 1e-6) dir.set(-0.9, 0.75, 1.1);
-    v.fly(spot.clone().add(dir.normalize().multiplyScalar(r / Math.sin(half))), spot.clone());
+    dir.normalize();
+    const right = new THREE.Vector3(0, 1, 0).cross(dir).normalize(), above = dir.clone().cross(right);
+    const target = spot.clone().addScaledVector(right, -free.x * side * dist).addScaledVector(above, -free.y * up * dist);
+    v.fly(target.clone().addScaledVector(dir, dist), target);
   }
   /** The Clash no longer looked at: the scene as it was. False when none was. */
   function leave({ draw = true } = {}) {
@@ -505,16 +512,18 @@ export function clashPanel(v, saved) {
   return {
     checks,
     /** The card opened: with no check yet, on the form for one. Closed for another card, the Clash looked at stays: it can be measured, cut. */
-    opened(isOpen) { if (!isOpen) return; if (!checks.list.length && !form && v.models.length) ask(); else render(); },
+    opened(isOpen) { if (isOpen) render(); },
     /** Files came, went or moved: a run under way is of what was, and so is the Clash looked at. */
     refresh() {
       running?.abort.abort();
       if (leave({ draw: false })) queueMicrotask(() => v.apply());
-      if (form) form = null;
+      form = null;
       render();
     },
     /** The units changed. */
     redraw() { render(); if (now) label.textContent = labelOf(now.x); },
+    /** Where the Clash looked at is, which the view then turns about; null when none is. */
+    get at() { return now ? spot : null; },
     leave, place, undo,
     save: (present) => checks.save(present),
     /** What a View keeps of it: the Clash looked at. */

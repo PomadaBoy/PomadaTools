@@ -977,7 +977,7 @@ const orbit = {
   turn: new THREE.Quaternion(), a: new THREE.Vector3(), b: new THREE.Vector3(),
 };
 function findPivot() {
-  orbit.pivot = selection.size ? selectionBox().getCenter(new THREE.Vector3()) : null;
+  orbit.pivot = selection.size ? selectionBox().getCenter(new THREE.Vector3()) : clash.at?.clone() ?? null;
   if (orbit.pivot && !Number.isFinite(orbit.pivot.x)) orbit.pivot = null;
 }
 controls.addEventListener('start', () => { fitted = null; findPivot(); orbit.user = true; orbit.ended = false; });
@@ -1011,7 +1011,7 @@ function orbitBefore() {
 
 /** After controls.update() turned the camera by R about its target: moved by (P - target) - R (P - target), it has turned about P instead. */
 function orbitAboutPivot() {
-  if (!orbit.pivot || flight || !selection.size) return;
+  if (!orbit.pivot || flight || !(selection.size || clash.at)) return;
   orbit.turn.copy(orbit.quat).invert().premultiply(camera.quaternion);
   if (1 - Math.abs(orbit.turn.w) < 1e-12) return;   // no turn: a pan or a zoom
   orbit.a.copy(orbit.pivot).sub(orbit.tgt);
@@ -4730,6 +4730,11 @@ const clash = clashPanel({
   filterNow: () => (filterActive(filter) ? viewState.features.find((f) => f.name === 'filter').save().filter : null),
   handHidden: () => { const v = look.summary(); return v.hidden + v.off > 0 || v.isolated != null || models.some((r) => r.hidden); },
   survey: (at) => { const own = frames.own(new THREE.Vector3(...at)); return frames.surveyOf(own) ?? own; },
+  free: () => {
+    const a = freeArea(), r = viewport.getBoundingClientRect(), [W, H] = [r.width, r.height];
+    if (isPhone()) a.t = Math.max(a.t, Math.min(a.b - 120, $('#side').getBoundingClientRect().bottom - r.top + 8));   // under the card
+    return { x: (a.l + a.r) / W - 1, y: 1 - (a.t + a.b) / H, w: (a.r - a.l) / W, h: (a.b - a.t) / H };
+  },
   fly: flyTo,
   apply: () => applyVisibility(),
   unexplode: () => {

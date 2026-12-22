@@ -87,9 +87,18 @@ test('two files: asked in one click; a clash in the model: two in colour, the re
   const seen = await state(page);
   assert.ok(seen.lines > 0);
   assert.deepEqual(seen.colours, { Wall: '#eb6834', Pipe: '#7a5cf0' });
-  const at = await page.evaluate(() => window.viewer.camera());
-  assert.notDeepEqual(at.position, before.position);
-  assert.ok(Math.hypot(at.target[0] - 4.05, at.target[1] - 1.05, at.target[2] + 0.15) < 0.1, `looks at ${at.target}`);
+  assert.notDeepEqual((await page.evaluate(() => window.viewer.camera())).position, before.position);
+  // in the middle of what the card leaves free, and there it stays when the view is turned
+  const spot = () => page.evaluate(() => window.viewer.project(window.viewer.clashes().checks[0].items[0].at));
+  const card = await page.locator('#clashes').boundingBox(), [x, y] = await spot();
+  assert.ok(Math.abs(x - (card.x + card.width + 1280) / 2) < 12 && Math.abs(y - 475) < 60, `at ${x}, ${y}`);
+  await page.mouse.move(1000, 700);
+  await page.mouse.down();
+  await page.mouse.move(1130, 660, { steps: 6 });
+  await page.mouse.up();
+  const turned = await page.evaluate(() => window.viewer.camera()), [x2, y2] = await spot();
+  assert.ok(Math.hypot(x2 - x, y2 - y) < 3, `${[x, y]} is ${[x2, y2]} after a turn`);
+  assert.notDeepEqual(turned.position, before.position);
   // the wall, the bigger one, see-through
   assert.deepEqual(await page.evaluate(() => window.viewer.elements().filter((e) => ['Wall', 'Pipe'].includes(e.type)).map((e) => e.drawn[0].alpha)), [0.45, 1]);
   assert.equal(await page.textContent('#vis-text'), 'Clash: the rest transparent');
@@ -120,6 +129,11 @@ test('two files: asked in one click; a clash in the model: two in colour, the re
   await page.keyboard.press('Control+z');
   assert.deepEqual((await state(page)).checks[0].items.map((x) => [x.status, x.note]), [['new', '']]);
   assert.deepEqual(await check(page, '#cl-run'), [['Wall', 'Pipe', 150, 'active']]);
+  // the check itself undone: the form for one again
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('Control+z');
+  const undone = await state(page);
+  assert.deepEqual([undone.checks.length, undone.form.a.file, undone.note], [0, 'm1', 'Undone: Check added.']);
   assert.deepEqual(errors(), []);
   await page.close();
 });
