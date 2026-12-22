@@ -277,7 +277,8 @@ its own parameters. In three steps, each published on its own:
 2. Cutting an Area by lines drawn on it. Done, for flat faces. Maybe later: at Zones, and a curved
    face by levels.
    - Openings smaller than a limit of the Area type not deducted. Done.
-   - Next: a switch between the full face and the face cut by the elements that meet it.
+   - A switch between the full face and the part of it the elements against it leave. Done, for flat
+     faces.
 3. Drawing a shape on a face, for a piece of it only.
 
 Decided:
@@ -287,6 +288,13 @@ Decided:
 - Every piece of a cut Area becomes an Area; the ones not wanted are taken off. The lines are kept,
   so a newer version of the file is measured again with the same cut.
 - Openings are taken off and shown; a door is one too, though it only bites into the wall's edge.
+- Openings under an Area type's limit are not deducted: each by its own whole size, also when a line
+  or a wall divides it; one of exactly the limit is deducted. Without a limit all are.
+- Cut by elements marks the part clicked, one click for each part. Everything cuts but doors,
+  windows, furniture, railings, pipes and the like, Hidden or not, in any file. A small covered spot
+  (a beam's end) is an opening, with the same limit.
+- Where two faces share a corner in one plane, the area marked first keeps it. Two full faces both do.
+- When a file changes the cut is worked out again, and the card says which areas changed.
 - Areas are counted with the elements in Quantities, with a switch: Elements, Areas or Both.
 - An Area does not repeat its element's own parameter values: numbers would be added up twice.
   By pour, group by Zone.

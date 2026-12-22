@@ -153,6 +153,8 @@ function element(rec, key, outline, holes, depth, at = [0, 0, 0]) {
 }
 const file = (info = {}) => ({ key: 'm1', name: 'House', info, move: [0, 0, 0], rotate: 0, pivot: null, root: new THREE.Group() });
 const V = (...a) => new THREE.Vector3(...a);
+/** Areas by id: comparing the records themselves would print the whole scene when they differ. */
+const ids = (list) => list.map((a) => a?.id ?? null);
 
 /** The page's way: the face at a point of e marked, stored in the File's own coordinates. */
 function mark(items, store, frames, e, p, n) {
@@ -302,14 +304,14 @@ test('cut by lines: each Area its piece, clicked, drawn and measured apart; on a
   const store = new Areas(), items = new AreaItems(), up = V(0, 0, 1), P = (x, y) => V(x, y, -4.8);
   mark(items, store, frames, e, P(10.5, 0.5), up);
   update(items, store, frames, [e]);
-  assert.deepEqual(items.together(items.all[0]), [items.all[0]]);
+  assert.deepEqual(ids(items.together(items.all[0])), ['a1']);
   // upright at 1.75 along it: through the middle of the window
   const own = (x, y) => frames.toOwn(rec, P(x, y), up).p;
   store.cut(['a1'], [{ from: 'a1', keep: true, p: own(13, 1) }, { from: 'a1', keep: false, p: own(10.2, 1) }], [{ points: [own(11.75, 0), own(11.75, 3)], closed: false }]);
   update(items, store, frames, [e]);
   const [a, b] = items.all, num = (x) => ['Net area', 'Openings'].map((k) => +x.d.paramNumbers[k].toFixed(4));
   assert.deepEqual([num(a), num(b)], [[6, 0.75], [4.5, 0.75]]);
-  assert.deepEqual(items.together(a), [a, b]);
+  assert.deepEqual(ids(items.together(a)), ['a1', 'a2']);
   near(a.box0.min.x, 11.75, 1e-5);
   near(b.box0.max.x, 11.75, 1e-5);
   near(new THREE.Box3().setFromObject(a.obj, true).max.z, -4.8 + 0.002, 1e-5);
@@ -325,7 +327,7 @@ test('cut by lines: each Area its piece, clicked, drawn and measured apart; on a
   assert.equal(a.outline.length, 1);
   // what a click there does: the piece under it; one taken off is marked again as it was cut
   const at = (x, y, type = 't1') => items.target(items.faceAt(e, P(x, y), up), type, P(x, y));
-  assert.deepEqual([at(13, 2.9).mark, at(10.1, 2.9).mark, at(10.1, 2.9, 't2').mark], [a, b, null]);
+  assert.deepEqual(ids([at(13, 2.9).mark, at(10.1, 2.9).mark, at(10.1, 2.9, 't2').mark]), ['a1', 'a2', null]);
   assert.equal(at(10.1, 2.9, 't2').face.piece, undefined, 'the other type: the whole face');
   store.remove(['a2']);
   update(items, store, frames, [e]);

@@ -4,17 +4,8 @@
 // Pure: testable in Node.
 import { sketchPieces, triangles, labelPoint, ringArea, pieceOverlap, inFace, nearestOn, to3 } from './sketch.js';
 import { CRACK } from './split.js';
+import { inRing, sides } from './regions.js';
 
-/** Whether q is inside the ring (even-odd). */
-function inRing(q, ring) {
-  let r = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[i], b = ring[j];
-    if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < ((b[0] - a[0]) * (q[1] - a[1])) / (b[1] - a[1]) + a[0]) r = !r;
-  }
-  return r;
-}
-const sides = (ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]]);
 /** Whether q ([x, y]) is in a piece ({ outline, holes }). */
 export const inPiece = (piece, q) => inRing(q, piece.outline) && !piece.holes.some((h) => inRing(q, h));
 
@@ -70,8 +61,9 @@ function openingsOf(face, pieces, lines) {
   const cuts = intoGaps(lines).map((l) => ({ l, box: boxOf(l.points) }));
   for (const gap of face.gaps ?? []) {
     const box = boxOf(gap), over = cuts.filter((x) => !apart(x.box, box)).map((x) => x.l);
-    const of = Math.abs(ringArea(gap));
-    let parts = [{ outline: gap, area: of }];
+    // a part of a face (covered.js) may have only a part of an opening: of says how big all of it is
+    const area = Math.abs(ringArea(gap)), of = gap.of ?? area;
+    let parts = [{ outline: gap, area }];
     if (over.length) {
       const { all, tris } = triangles(gap);
       parts = sketchPieces({ plane, tris: tris.map((t) => t.flatMap((i) => all[i])), edges: sides(gap).map(([a, b]) => [...a, ...b]) }, over, { within: true }).pieces;
@@ -86,7 +78,7 @@ function openingsOf(face, pieces, lines) {
 }
 
 /** A point well inside a piece and on the face: where its Area is found again. */
-function middle(face, x) {
+export function middle(face, x) {
   const holes = [...x.holes, ...x.own], q = labelPoint(x.outline, holes);
   if (q && inPiece({ outline: x.outline, holes }, q) && inFace(face.flat, q)) return q;
   const { all, tris } = triangles(x.outline, holes);

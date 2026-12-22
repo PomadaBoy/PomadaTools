@@ -19,7 +19,7 @@ import { zoneCells, zoneWalls, zonesFor, partData, partKey, NO_ZONE } from './zo
 const _t = new THREE.Matrix4();
 
 /** A BufferAttribute's numbers in order (an interleaved one is copied out). */
-function numbers(attr) {
+export function numbers(attr) {
   if (!attr) return null;
   if (!attr.isInterleavedBufferAttribute) return attr.array;
   const out = new Float32Array(attr.count * 3);

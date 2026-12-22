@@ -35,7 +35,7 @@ import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline
 import { Parts, asBuiltSolid } from './partscene.js';
 import { Areas, areaKey, areaName, limitText, measured } from './areas.js';
 import { AreaItems } from './areascene.js';
-import { cutFace, matchPieces } from './facecut.js';
+import { cutFace, matchPieces, pieceAt } from './facecut.js';
 import {
   faceOf, planeFace, sketchPlane, inFace, chainsOf, reachesFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
@@ -1524,8 +1524,17 @@ function areaTypeRow(list) {
     (ids.size > 1 ? '<option value="" selected>(several)</option>' : '') +
     areas.types.map((t) => `<option value="${t.id}"${ids.size === 1 && ids.has(t.id) ? ' selected' : ''}>${esc(t.name)}</option>`).join('') + '</select></label>' +
     (list.length === 1 ? `<button type="button" class="ghost" data-area-act="cut" ${list[0].face.curved ? 'disabled title="A curved face: lines cut flat faces only"'
-      : 'title="Draw lines on it: each piece becomes an area of its own"'}>${list[0].face.piece ? 'Edit the lines' : 'Cut with lines'}</button>` : '') +
-    `<button type="button" class="ghost" data-area-act="remove" title="Take ${list.length > 1 ? 'them' : 'it'} off (Delete)">Remove${list.length > 1 ? ` ${list.length} areas` : ''}</button></div>`;
+      : 'title="Draw lines on it: each piece becomes an area of its own"'}>${list[0].lined ? 'Edit the lines' : 'Cut with lines'}</button>` : '') +
+    `<button type="button" class="ghost" data-area-act="remove" title="Take ${list.length > 1 ? 'them' : 'it'} off (Delete)">Remove${list.length > 1 ? ` ${list.length} areas` : ''}</button></div>` + areaByRow(list);
+}
+
+/** All of the face or the part the elements against it leave, for the Areas given. */
+function areaByRow(list) {
+  const flat = list.filter((a) => a.whole.flat), on = flat.filter((a) => a.by).length;
+  const b = (act, label, pressed, title) => `<button type="button" data-area-act="${act}" aria-pressed="${pressed}"${flat.length ? '' : ' disabled'} title="${title}">${label}</button>`;
+  return `<div class="ctl-row a-props"><div class="seg" role="group" aria-label="How much of the face">` +
+    b('full', 'Full face', flat.length > 0 ? on === 0 : true, flat.length ? 'All of the face, also where other elements stand against it' : 'A curved face is marked in full') +
+    b('by', 'Cut by elements', flat.length > 0 && on === flat.length, flat.length ? 'Only the part of the face it was clicked in, up to the elements that stand against it' : 'Flat faces only') + '</div></div>';
 }
 
 /** An Area in the details panel: its numbers, its type, its own parameters, and the element it is on. */
@@ -4638,6 +4647,7 @@ const zones = new Zones(savedZones);
 const parts = new Parts();
 const areas = new Areas(savedAreas);     // Areas (areas.js), and those in the scene: below setupZones
 const areaItems = new AreaItems();
+areaItems.around = { list: () => elements, now: () => models.map((r) => `${r.root.uuid} ${r.root.matrixWorld.elements}`).join() };
 const areaSteps = new WeakSet();
 let areasDirty = false;                  // Areas changed since the page was opened or saved
 let cutting = false;                     // the Elements are being cut into Parts now (recut)
@@ -7070,7 +7080,7 @@ function removeModel(rec) {
     move: rec.move, rotate: rec.rotate, pivot: rec.pivot, hidden: !!rec.hidden, previous: rec.previous ?? null, share,
   });
   filesChanged();
-  noteWithUndo(`Took “${rec.name}” out of the scene.`, () => putBack(rec.key));
+  noteWithUndo([`Took “${rec.name}” out of the scene.`, areaNews()].filter(Boolean).join(' '), () => putBack(rec.key));
 }
 
 /** Brings back a file taken out, as it was: its place in the list, name, move, eye, what was hidden on it, its measurements. */
@@ -7095,7 +7105,7 @@ async function putBack(key) {
   moveTo(rec, f.at);
   viewState.give(f.share);
   filesChanged(elementsOf(rec));
-  filesNote.textContent = `Put “${f.name}” back.`;
+  filesNote.textContent = [`Put “${f.name}” back.`, areaNews()].filter(Boolean).join(' ');
 }
 
 /**
@@ -7180,7 +7190,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   const lost = ownParams.count(null, [...was].filter((k) => !nowKeys.has(k)));
   const counts = `${kept} kept, ${now.length - kept} new, ${was.size - kept} no longer there` +
     (lost ? ` (${lost} of them with own parameter values, which Save file leaves out)` : '');
-  const renamed = takeOwnRenamed();
+  const renamed = [takeOwnRenamed(), areaNews()].filter(Boolean).join(' ');
   if (back) filesNote.textContent = `Back to “${name}”: ${counts}.${renamed ? ` ${renamed}` : ''}`;
   else noteWithUndo(`Replaced “${old.name}” with “${name}”: ${counts}.${renamed ? ` ${renamed}` : ''}`, () => backToPrevious(next));
 }
@@ -7269,7 +7279,7 @@ async function addFiles(files) {
   }
   renderFiles();
   const ok = added.length ? `Added ${added.map((r) => `“${r.name}”`).join(', ')}.` : '';
-  filesNote.textContent = [ok, ...problems.map((p) => `Could not open ${p}.`), takeOwnRenamed()].filter(Boolean).join(' ');
+  filesNote.textContent = [ok, ...problems.map((p) => `Could not open ${p}.`), takeOwnRenamed(), areaNews()].filter(Boolean).join(' ');
 }
 
 /** Frames the given elements where they are drawn now. */
@@ -7536,7 +7546,9 @@ const areaNote = (text, button = null, error = false) => noteIn($('#a-note'), te
 const AREA_NOTES = {
   on: 'Click a face: the whole face becomes an area of the type picked below. Click it again to take it off. Esc stops.',
   off: 'Click an area to see it. Click faces marks more.',
+  parts: 'Click a face: the part of it that other elements leave free, up to them, becomes an area of the type picked below. Click it again to take it off. Esc stops.',
 };
+const areaNoteOn = () => AREA_NOTES[areas.by ? 'parts' : 'on'];
 
 /** The Areas made again from the list, in the batches and the indexes; what is drawn and counted follows after. */
 function placeAreas() {
@@ -7642,6 +7654,24 @@ function areaFaceAt(ev, passing = false) {
 const openingsText = (m, type) => [m.openings > 0 ? `openings of ${U.area(m.openings)} deducted` : '',
   m.kept > 0 ? `${U.area(m.kept)} of openings under ${limitText(type)} not deducted` : ''].filter(Boolean).join(', ');
 
+/** The face found by areaFaceAt, or the part of it there, an Area of the type picked. t: AreaItems.target; instead: Areas (ids) it takes the place of. */
+function markArea(f, t, instead = []) {
+  const { x, face } = t, host = x.of ?? x, type = areas.type(areas.active);
+  areas.show(type.id, true);
+  // a part is kept by a point well inside it: what stands against the face may move a little
+  const at = t.by && !t.cut && face.at ? new THREE.Vector3(...to3(face.flat.plane, face.at)).add(f.found.c) : f.at;
+  const r = areas.add({
+    on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, at, f.normal),
+    c: frames.toOwn(x.model, host.box0.getCenter(new THREE.Vector3()), f.normal).p, cut: t.cut, by: t.by,
+  }, instead);
+  const m = measured(face, type), openings = openingsText(m, type);
+  const more = t.by && t.other ? ` (full face ${U.area(measured(t.other, type).net)})` : areas.by && face.curved ? ' (a curved face is marked in full)' : '';
+  areaDone(r, `: ${U.area(m.net)}${more}${openings ? `, ${openings}` : ''}`);
+}
+
+/** What covers a spot of a face (AreaItems.target covered), by name. */
+const coverName = (c) => (c?.a ? areaName(c.a) : c?.e ? elementName(c.e) : 'Another element');
+
 /** A click while marking: the face an Area of the type picked, or, one already, no longer. */
 let areaClicked = null;
 function areaClick(ev) {
@@ -7651,19 +7681,17 @@ function areaClick(ev) {
   if (again) return;
   const f = areaFaceAt(ev);
   if (!f) { areaNote('No face there: click a face of an element.', null, true); return; }
-  const { x, face, mark, cut } = areaItems.target(f.found, areas.active, f.at);
-  if (mark) areaDone(areas.remove([mark.id]));
+  const t = areaItems.target(f.found, areas.active, f.at, areas);
+  if (t.mark) areaDone(areas.remove([t.mark.id]));
+  else if (t.face) markArea(f, t);
   else {
-    areas.show(areas.active, true);
-    const host = x.of ?? x;
-    const r = areas.add({
-      on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, f.at, f.normal),
-      c: frames.toOwn(x.model, host.box0.getCenter(new THREE.Vector3()), f.normal).p, cut,
-    });
-    const type = areas.type(areas.active), m = measured(face, type), openings = openingsText(m, type);
-    areaDone(r, `: ${U.area(m.net)}${openings ? `, ${openings}` : ''}`);
+    // covered there, by one hidden or in the same plane: nothing to mark but all of the face
+    areaNote(`${coverName(t.covered)} covers the face there.`, { label: 'Mark the full face', run: () => {
+      const parts = areaItems.all.filter((a) => a.type === areas.active && a.on === t.x && a.face.id === t.whole.id);
+      markArea(f, { ...t, face: t.whole, by: null, other: null }, parts.map((a) => a.id));
+    } }, true);
   }
-  if (ev.pointerType === 'mouse') showAreaFace(areaItems.target(f.found, areas.active, f.at), ev);
+  if (ev.pointerType === 'mouse') showAreaFace(areaItems.target(f.found, areas.active, f.at, areas), ev);
 }
 
 /** The label by the pointer while marking or picking the Area to cut; none for no text. */
@@ -7687,6 +7715,11 @@ function showAreaTip(text, ev = null, colour = null) {
 let areaOver = null;   // { face, mark: its Area of the type picked, or null, type, group }
 function showAreaFace(found, ev = null, heavy = false) {
   const mark = found?.mark ?? null;
+  if (found && !found.face) {
+    showAreaFace(null);
+    showAreaTip(`${coverName(found.covered)} covers the face there`, ev);
+    return;
+  }
   if (areaOver && (areaOver.face !== found?.face || areaOver.mark !== mark || areaOver.type !== areas.type(areas.active))) {
     overlay.remove(areaOver.group);
     areaOver.group.traverse((m) => { m.geometry?.dispose(); m.material?.dispose(); });
@@ -7711,13 +7744,15 @@ function showAreaFace(found, ev = null, heavy = false) {
     invalidate();
   }
   const m = measured(found.face, type), openings = openingsText(m, type);
-  showAreaTip(`${U.area(m.net)}\n${openings ? `${openings}\n` : ''}` +
+  // both choices before the click, where they differ
+  const other = found.other && `${found.by ? 'full face' : 'cut by elements'}: ${U.area(measured(found.other, type).net)}`;
+  showAreaTip(`${U.area(m.net)}\n${other ? `${other}\n` : ''}${openings ? `${openings}\n` : ''}` +
     (mark ? `${type.name}: click to take it off` : type.name), ev, color);
 }
 /** The pointer passing over while marking. */
 function areaHover(ev, onHandle) {
   const f = onHandle ? null : areaFaceAt(ev, true);
-  if (f === 'heavy') showAreaFace(null, ev, true); else showAreaFace(f && areaItems.target(f.found, areas.active, f.at), ev);
+  if (f === 'heavy') showAreaFace(null, ev, true); else showAreaFace(f && areaItems.target(f.found, areas.active, f.at, areas), ev);
 }
 
 // ---------- an Area cut by lines ----------
@@ -7745,17 +7780,46 @@ function pickAreaToCut(ev) {
   drawOnArea(a);
 }
 
-/** The sketch on an Area's whole face, with the lines that cut it now. */
+/** The sketch on an Area's whole face, or the part of it Elements leave, with the lines that cut it now. */
 function drawOnArea(a) {
-  const whole = a.face.whole ?? a.face, c = a._c, flat = whole.flat;
+  const whole = a.base, c = a._c, flat = whole.flat;
   const face = { ...flat, plane: { ...flat.plane, origin: flat.plane.origin.map((x, i) => x + c.getComponent(i)) } };
-  const was = areaItems.together(a).map((x) => ({ id: x.id, piece: x.face.piece ?? null }));
-  const lines = (a.face.piece ? a.cutLines : []).map((l) => ({ points: l.points.map((q) => to2(flat.plane, q)), closed: l.closed }));
+  const was = areaItems.together(a).map((x) => ({ id: x.id, piece: x.lined ? x.face.piece : null }));
+  const lines = (a.lined ? a.cutLines : []).map((l) => ({ points: l.points.map((q) => to2(flat.plane, q)), closed: l.closed }));
   Object.assign(zoneForm, {
     e: a.of, face, axes: faceAxes(face), lines, tool: lines.length ? 'modify' : 'line',
-    area: { whole, c, was, cut: !!a.face.piece, model: a.model, type: areas.type(a.type) },
+    area: { whole, c, was, cut: a.lined, model: a.model, type: areas.type(a.type) },
   });
   sketchChanged();
+}
+
+/** Areas cut by what stands against their face (by 'elements'), each the part it was clicked in, or all of the face again (null). */
+function setAreaBy(list, by) {
+  const ids = [], at = {}, drop = [], none = [];
+  if (by) {
+    for (const a of list.filter((x) => !x.by && x.whole.flat)) {
+      const parts = areaItems.partsOf(a, areas.near), plane = a.whole.flat.plane;
+      if (!parts.length) { none.push(a); continue; }
+      // where its point is covered: the biggest part. With lines it stays the piece its point is in
+      const part = parts[pieceAt(parts, to2(plane, a._at))] ?? parts[0];
+      if (!a.lined && part.piece) at[a.id] = frames.toOwn(a.model, new THREE.Vector3(...to3(plane, part.at)).add(a._c).sub(a._by), new THREE.Vector3(...normalOf(plane))).p;
+      ids.push(a.id);
+    }
+  } else {
+    // one full face for all of its parts
+    const faces = new Set();
+    for (const a of list.filter((x) => x.by)) {
+      const others = areaItems.all.filter((x) => x !== a && x.by && x.type === a.type && x.on === a.on && x.face.id === a.face.id);
+      const face = `${a.type} ${a.on.key} ${a.face.id}`;
+      if (faces.has(face)) continue;
+      faces.add(face);
+      ids.push(a.id);
+      drop.push(...others.map((x) => x.id));
+    }
+  }
+  const left = none.length ? `${none.map((a) => areaName(a)).join(', ')} ${none.length === 1 ? 'is' : 'are'} covered all over: left as ${none.length === 1 ? 'it is' : 'they are'}` : '';
+  const r = areas.setBy(ids, by, { at, drop });
+  if (r.step) areaDone(r, left && `. ${left}`); else if (left) areaNote(`${left}.`, null, true);
 }
 
 /** What Finish makes of an Area's face: how many pieces and how big, the biggest first. */
@@ -7790,7 +7854,7 @@ const areaMode = {
   start() {
     select(null);
     viewport.classList.add('measuring');
-    areaNote(AREA_NOTES.on);
+    areaNote(areaNoteOn());
     renderAreas();
   },
   end() {
@@ -7831,6 +7895,11 @@ function renderAreas() {
         `<input class="field a-min" inputmode="decimal" autocomplete="off" placeholder="–" value="${t.min ? U.areaInput(t.min) : ''}" aria-label="Openings under this size are not deducted from ${name}, in ${U.unitOf('area')}"> ${U.unitOf('area')}</label>` : '') + '</li>';
   }).join('');
   if (busy) list.querySelector(`li[data-id="${busy}"] .${CSS.escape(what.split(' ').at(-1) || 'a-name')}`)?.focus();
+  for (const x of document.querySelectorAll('#a-by button')) x.setAttribute('aria-pressed', String((x.dataset.by || null) === areas.by));
+  $('#a-near-row').hidden = !areas.by && !areas.list.some((a) => a.by);
+  if (document.activeElement !== $('#a-near')) $('#a-near').value = nearInput();
+  $('#a-near-u').textContent = `${U.unitOf('length')} away`;
+  renderAreasChanged();
   $('#a-qto').hidden = !areaItems.size;
   $('#a-cut').disabled = !areaItems.size;
   const lost = $('#a-lost'), k = areaItems.lost.length;
@@ -7839,6 +7908,37 @@ function renderAreas() {
     noteIn(lost, `${k === 1 ? `${areaName(areaItems.lost[0])} is` : `${k} areas are`} not counted: ${k === 1 ? 'its face is' : 'their faces are'} no longer there, or counted by another area (the element or its zones changed).`,
       { label: k === 1 ? 'Remove it' : 'Remove them', run: () => areaDone(areas.remove(areaItems.lost.map((a) => a.id))) });
   }
+}
+
+const nearInput = () => String(Number(U.inUnit('length', areas.near).toPrecision(10)));
+
+/** Which Areas a File that came, went or moved changed, until OK; the button on the rail shows it too. */
+function renderAreasChanged() {
+  const el = $('#a-changed'), list = areaItems.all.filter((a) => areaItems.changed.has(a.id)), badge = $('#tb-areas-n');
+  el.hidden = !list.length;
+  badge.classList.toggle('news', !!list.length);
+  badge.title = list.length ? `${plural(list.length, 'area')} changed with the model` : '';
+  if (!list.length) return;
+  const some = list.slice(0, 4).map((a) => { const x = areaItems.changed.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; });
+  noteIn(el, `Changed with the model: ${some.join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}.`, { label: 'Select', run: () => {
+    clickModes.end(areaMode);
+    if (selection.set(list.filter((a) => look.of(a) === 'shown'))) selectionChanged();
+    renderAreasChanged();
+  } });
+  const ok = document.createElement('button');
+  ok.type = 'button';
+  ok.className = 'link';
+  ok.textContent = 'OK';
+  ok.addEventListener('click', () => { areaItems.changed.clear(); renderAreasChanged(); });
+  el.append(' ', ok);
+}
+/** For the note in Files on what a File did: how many Areas it changed, once; '' for none. */
+let areasTold = '';
+function areaNews() {
+  const now = [...areaItems.changed].map(([id, x]) => `${id} ${x.now}`).join(), n = areaItems.changed.size;
+  if (now === areasTold) return '';
+  areasTold = now;
+  return n ? `${plural(n, 'area')} changed with it: see Areas.` : '';
 }
 
 /** Quantities of the Areas alone, a row for each type. */
@@ -7861,6 +7961,23 @@ function setupAreas() {
     if (areaDone(r)) { const f = $(`#a-types li[data-id="${r.type.id}"] .a-name`); f?.focus(); f?.select(); }
   });
   $('#a-qto').addEventListener('click', quantitiesOfAreas);
+  for (const b of document.querySelectorAll('#a-by button')) {
+    b.addEventListener('click', () => {
+      if (areas.cutBy(b.dataset.by || null)) areasDirty = true;
+      if (!clickModes.is(areaMode)) clickModes.start(areaMode); else { areaNote(areaNoteOn()); renderAreas(); }
+      renderViews();
+    });
+  }
+  const near = $('#a-near');
+  near.addEventListener('change', () => {
+    const m = U.readLength(near.value);
+    areaDone(m == null ? { error: 'Type a distance such as 0.01, or 1 cm' } : areas.setNear(m));
+    near.value = nearInput();
+  });
+  near.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') near.value = nearInput();
+    if (ev.key === 'Enter' || ev.key === 'Escape') near.blur();
+  });
   const list = $('#a-types'), idOf = (el) => el.closest('li[data-id]')?.dataset.id;
   list.addEventListener('change', (ev) => {
     const t = ev.target, id = idOf(t);
@@ -7911,6 +8028,7 @@ function setupAreas() {
   panel.addEventListener('click', (ev) => {
     const act = ev.target.closest('[data-area-act]')?.dataset.areaAct;
     if (act === 'remove') removeAreas(selectedAreas());
+    else if (act === 'full' || act === 'by') setAreaBy(selectedAreas(), act === 'by' ? 'elements' : null);
     else if (act === 'cut' && selection.current?.area) cutArea(selection.current);
     else if (act === 'host' && selection.current?.area) select(selection.current.on.obj);
   });
@@ -8073,12 +8191,13 @@ window.viewer = {
   /** The Areas in the scene, those whose face is gone, and what is kept (areas.js save()). */
   areas: () => areaItems.all.map((a) => ({
     key: a.key, id: a.d.id, of: a.of.key, on: a.on.key, type: a.d.type, zone: a.d.zone ?? null, look: look.of(a), selected: selection.has(a),
-    net: a.m.net, openings: a.m.openings, kept: a.m.kept, facing: a.face.facing, curved: a.face.curved, piece: !!a.face.piece,
+    net: a.m.net, openings: a.m.openings, kept: a.m.kept, facing: a.face.facing, curved: a.face.curved, piece: !!a.face.piece, by: a.by ?? null, lined: a.lined,
     outline: (a.outline ?? []).map((m) => ({ ...lineBatches.drawnOf(m), first: lineBatches.firstOf(m) })), at: drawnSpot(a), params: a.d.params, own: { ...(a.d.own ?? {}) },
     box: (() => { const b = drawnBox(a); return [b.min.toArray(), b.max.toArray()]; })(), drawn: a.meshes.map((m) => batches.drawnOf(m)),
   })),
   areasLost: () => areaItems.lost.map((a) => a.id),
   areasKept: () => areas.save(),
+  areasChanged: () => [...areaItems.changed].map(([id, x]) => [id, x.was, x.now]),
   /** The Parts in the scene: key, Element key, Zone (id, name), volume, share, Look, meshes. */
   parts: () => parts.all.map((p) => ({
     key: p.key, of: p.of.key, zone: p.zone, name: p.d.zone, volume: p.d.volume_m3, share: p.d.share,

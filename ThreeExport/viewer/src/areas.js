@@ -10,17 +10,21 @@
 //     there, c: the middle of the Element's box then; all in the File's own coordinates (metres,
 //     Z up: frames.js), so moving the File takes its Areas along; cut: only when the face was cut
 //     by lines, those lines ([{ points: [[x, y, z], ...], closed }], File's coordinates too): the
-//     Area is the piece of the face that p is in (facecut.js) }
+//     Area is the piece of the face that p is in (facecut.js); by: 'elements' only when what
+//     stands against the face cuts it (covered.js): the Area is then the part of it p is in,
+//     lines cutting that part }
 // A type: { id: 't1', name, colour: '#rrggbb', off: true when its Areas are not shown, min: only
 // when openings smaller than that (m²) are not deducted from its Areas }.
 // Pure: testable in Node.
 import { fileOfKey } from './keys.js';
 import { partKey } from './zones.js';
-import { area as areaText } from './units.js';
+import { area as areaText, len as lenText } from './units.js';
 
 /** Colours for types, in the order they are given: none is the Selection's blue or the wall grey. */
 export const AREA_COLOURS = ['#eda100', '#1baf7a', '#e87ba4', '#4a3aa7', '#eb6834', '#008300', '#e34948', '#0f9bb3'];
 const STARTERS = ['Formwork', 'Paint'];
+/** How far from a face an Element may stand and still cut it (metres), until another is typed; and the most. */
+export const NEAR = 0.01, NEAR_MOST = 0.5;
 /** The category of every Area, as Filter, Colour by and Quantities read it. */
 export const AREA_CATEGORY = 'Areas';
 /** An Area's own numbers, as Quantities and Filter name them. Not "Area": that is Revit's, on the Elements. */
@@ -31,6 +35,7 @@ const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 const point = (p) => (Array.isArray(p) && p.length === 3 && p.every(finite) ? [...p] : null);
 const number = (id) => { const m = /^[at](\d+)$/.exec(String(id ?? '')); return m ? Number(m[1]) : 0; };
+const nearOf = (v) => (finite(v) && v >= 0 && v <= NEAR_MOST ? v : null);
 const limit = (v) => (finite(v) && v > 0 ? v : null);
 const colour = (c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null);
 
@@ -48,7 +53,7 @@ function cleanArea(a) {
   const cut = cleanCut(a.cut);
   return {
     id: number(a.id) && String(a.id)[0] === 'a' ? a.id : null, type: String(a.type ?? ''), on: a.on, part: typeof a.part === 'string' ? a.part : null,
-    p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}),
+    p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}), ...(a.by === 'elements' ? { by: 'elements' } : {}),
   };
 }
 /** "A1", "A1 and A4", "A1, A4 and A5"; many: how many. */
@@ -81,6 +86,8 @@ export class Areas {
       this.list.push(a);
     }
     this.active = this.type(saved?.active)?.id ?? this.types[0].id;   // the type clicks mark
+    this.by = saved?.by === 'elements' ? 'elements' : null;           // what a click marks: the part of the face the Elements against it leave, or (null) all of it
+    this.near = nearOf(saved?.near) ?? NEAR;                          // how far from the face those Elements may stand
   }
 
   get(id) { return this.list.find((a) => a.id === id) ?? null; }
@@ -98,19 +105,25 @@ export class Areas {
 
   /** Runs change(), and gives the step that takes it back: the lists as they were (their records are replaced, never changed). */
   _step(text, change) {
-    const before = { list: this.list, types: this.types, active: this.active };
+    const before = { list: this.list, types: this.types, active: this.active, near: this.near };
     this.list = [...before.list];
     this.types = [...before.types];
     change();
     return { step: { kind: 'areas', before, text } };
   }
 
-  /** Marks a face, or with cut the piece of it p is in: { on, part, p, n, c, cut? }, of the type clicks mark now (or spec.type). */
-  add(spec) {
+  /**
+   * Marks a face, or with cut or by the piece of it p is in: { on, part, p, n, c, cut?, by? }, of
+   * the type clicks mark now (or spec.type). instead: Areas (ids) that go in the same step.
+   */
+  add(spec, instead = []) {
     const a = cleanArea({ ...spec, id: null, type: spec.type ?? this.active });
     if (!a || !this.type(a.type)) return { step: null, area: null };
     a.id = `a${this._next++}`;
-    return { ...this._step(`Marked ${areaName(a)}, ${this.type(a.type).name}`, () => this.list.push(a)), area: a };
+    const gone = this.list.filter((x) => instead.includes(x.id));
+    return { ...this._step(`Marked ${areaName(a)}, ${this.type(a.type).name}${gone.length ? `, instead of ${namesOf(gone)}` : ''}`, () => {
+      this.list = [...this.list.filter((x) => !gone.includes(x)), a];
+    }), area: a };
   }
 
   remove(ids) {
@@ -140,6 +153,32 @@ export class Areas {
     const now = [...after.values()].flat();
     const text = !lines ? `${namesOf(now)} is the whole face again` : of.some((a) => a.cut) ? `Cut ${namesOf(of)} again: now ${namesOf(now)}` : `Cut ${namesOf(of)} into ${namesOf(now)}`;
     return { ...this._step(text, () => { this.list = this.list.flatMap((a) => after.get(a.id) ?? [a]); }), added };
+  }
+
+  /**
+   * Areas now the part of their face that the Elements against it leave (by 'elements'), or all
+   * of it (null). at: { id: the point it is found by from now on }; drop: Areas (ids) that were
+   * other parts of a face now marked whole: they go.
+   */
+  setBy(ids, by, { at = {}, drop = [] } = {}) {
+    const of = this.list.filter((a) => ids.includes(a.id) && (a.by ?? null) !== by && !drop.includes(a.id));
+    const gone = this.list.filter((a) => drop.includes(a.id));
+    if (!of.length) return { step: null };
+    const text = `${namesOf(of)} ${by ? 'cut by elements' : of.length === 1 ? 'is the full face' : 'are the full faces'}${gone.length ? `; ${namesOf(gone)}, ${gone.length === 1 ? 'a part' : 'parts'} of ${of.length === 1 ? 'it' : 'them'}, removed` : ''}`;
+    return this._step(text, () => {
+      this.list = this.list.filter((a) => !gone.includes(a)).map((a) => {
+        if (!of.includes(a)) return a;
+        const { by: _, ...rest } = a;
+        return { ...rest, p: point(at[a.id]) ?? a.p, ...(by ? { by } : {}) };
+      });
+    });
+  }
+
+  /** How far from a face an Element may stand and still cut it (metres), for every Area cut by Elements. */
+  setNear(m) {
+    if (nearOf(m) == null) return { error: `Type a distance up to ${lenText(NEAR_MOST, { trim: true })}` };
+    if (m === this.near) return { step: null };
+    return this._step(`Elements up to ${lenText(m, { trim: true, decimals: 6 })} away cut a face`, () => { this.near = m; });
   }
 
   /** Areas given another type. */
@@ -192,6 +231,13 @@ export class Areas {
     });
   }
 
+  /** Whether a click marks what the Elements against a face leave of it ('elements') or all of it (null). Not a step. */
+  cutBy(by) {
+    if (this.by === by) return false;
+    this.by = by;
+    return true;
+  }
+
   /** Which type clicks mark. Not a step. */
   use(id) {
     if (!this.type(id) || this.active === id) return false;
@@ -215,14 +261,15 @@ export class Areas {
     this.list = step.before.list;
     this.types = step.before.types.map(({ off: _, ...t }) => (off.has(t.id) ? { ...t, off: true } : t));
     this.active = this.type(this.active) ? this.active : step.before.active;
+    this.near = step.before.near;
   }
 
-  /** For Save file: { version, active, types, areas }, the Areas on the Files in `present` (their keys); null when there is nothing to keep. */
+  /** For Save file: { version, active, by, near, types, areas }, the Areas on the Files in `present` (their keys); null when there is nothing to keep. */
   save(present = null) {
     const areas = this.list.filter((a) => !present || present.has(fileOfKey(a.on)));
     const plain = this.types.length === STARTERS.length && this.types.every((t, i) => t.name === STARTERS[i] && t.colour === AREA_COLOURS[i] && !t.min);
-    if (!areas.length && plain) return null;
-    return { version: 1, active: this.active, types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
+    if (!areas.length && plain && !this.by && this.near === NEAR) return null;
+    return { version: 1, active: this.active, ...(this.by ? { by: this.by } : {}), ...(this.near !== NEAR ? { near: this.near } : {}), types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
   }
 }
 

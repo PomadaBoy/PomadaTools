@@ -678,6 +678,11 @@
   #areas .f-body { display: grid; gap: 8px; overflow-y: auto; min-height: 0; }
   #areas.sketching :is(.a-add, #a-types, #a-lost, #a-qto) { display: none; }
   #a-mark[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+  #areas .a-how { flex-wrap: wrap; font-size: 12px; }
+  #a-near-row { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+  #a-near-row[hidden] { display: none; }
+  #a-near { width: 52px; padding: 2px 5px; font-size: 12px; text-align: right; }
+  #tb-areas-n.news { background: var(--warn, #eb6834); color: #fff; }
   #a-types { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12.5px; }
   #a-types li { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto; gap: 2px 4px; align-items: center; padding: 4px 2px; border-bottom: 1px solid var(--line); }
   #a-types li[aria-current="true"] { background: var(--accent-soft); border-radius: 6px; }
@@ -699,7 +704,7 @@
   #a-types button[aria-pressed="false"] { color: var(--muted); }
   #panel .a-props { margin: 8px 0; align-items: center; justify-content: space-between; }
   #panel .a-props label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-  @media (max-width: 640px) { #a-types :is(.a-name, .a-min) { font-size: 16px; } }
+  @media (max-width: 640px) { :is(#a-types .a-name, #a-types .a-min, #a-near) { font-size: 16px; } }
 
   /* Measure */
   #measure { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
@@ -1065,7 +1070,15 @@
         <button id="a-cut" class="ghost" type="button" title="Draw lines on an area: each piece becomes an area of its own" disabled>Cut with lines</button>
         <button id="a-new" class="ghost" type="button" title="Another type of area: tiles, insulation…">+ Type</button>
       </div>
+      <div class="ctl-row a-add a-how">
+        <div class="seg" id="a-by" role="group" aria-label="What a click marks">
+          <button type="button" data-by="" aria-pressed="true" title="Clicks mark all of a face, also where other elements stand against it">Full face</button>
+          <button type="button" data-by="elements" aria-pressed="false" title="Clicks mark the part of a face up to the elements that stand against it or cross it: walls, slabs, beams, columns. Doors, windows, furniture, railings, pipes and ducts do not cut">Cut by elements</button>
+        </div>
+        <label id="a-near-row" title="Elements this near to a face or nearer cut it. For every area cut by elements" hidden>up to <input class="field" id="a-near" inputmode="decimal" autocomplete="off" aria-label="How far from a face an element may stand and still cut it"> <span id="a-near-u"></span></label>
+      </div>
       <p id="a-note" class="note" role="status"></p>
+      <p id="a-changed" class="note" role="status" hidden></p>
       <ul id="a-types" aria-label="Types of area: the one picked is what clicks mark"></ul>
       <p id="a-lost" class="note" hidden></p>
       <div class="ctl-row"><button id="a-qto" class="link" type="button" title="The Quantities table of the areas alone, a row for each type (and its Excel export)" hidden>Quantities of the areas</button></div>
