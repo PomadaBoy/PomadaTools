@@ -6,7 +6,8 @@
 //   skip: [[category, category], ...], run: null or { at (ISO time), files, asked }, items }
 //   usual  leaves out what always is in each other: bars in concrete, insulation on its pipe, a
 //          Revit Part in the Element it was made from (an export of a view that shows both)
-//   run    files: what each File was then (seen()), so a run that is out of date is said;
+//   run    files: what each File in the scene was then (seen()), so a run that is out of date is
+//          said; names: what those it looks at were called, for one no longer there;
 //          asked: what was asked then, so a check changed since is known
 // A Side: { file: a File's entry, or null for all; link: a linked model in that File ('' for the
 //   File without its links), or undefined for both; categories: [those taken], or null for all;
@@ -79,16 +80,29 @@ export function sideText(side, files = new Map()) {
   const what = side.categories?.length ? (side.categories.length <= 2 ? side.categories.join(', ') : `${side.categories.length} categories`) : '';
   return [where, what, side.filter ? 'filter' : ''].filter(Boolean).join(': ') || 'Everything';
 }
-export function checkName(c, files) {
+export function checkName(c, files = new Map()) {
   if (c.name) return c.name;
-  const [a, b] = [sideText(c.a, files), sideText(c.b, files)];
+  const called = new Map([...Object.entries(c.run?.names ?? {}), ...files]), [a, b] = [sideText(c.a, called), sideText(c.b, called)];
   return a === b ? `${a}, in itself` : `${a} × ${b}`;
 }
 
 /** What a check asks for, as text: another text, another question. */
 const askedFor = (c) => JSON.stringify([c.a, c.b, c.kind, c.limit, c.usual, c.skip]);
-/** What a File is now, as far as its Clashes go: where it is and what is in it. rec: { root: { matrixWorld }, count }. */
-export const seen = (rec) => `${rec.count}@${[...rec.root.matrixWorld.elements].map((v) => Math.round(v * 1e4) / 1e4).join(',')}`;
+/** What a File is now, as far as its Clashes go: where it is and what is in it. rec: { root: { matrixWorld }, count }; content: its Elements' places and shapes in a word (clashpanel.js). */
+export const seen = (rec, content = '') => `${rec.count}@${[...rec.root.matrixWorld.elements].map((v) => Math.round(v * 1e4) / 1e4).join(',')}${content && `#${content}`}`;
+/** Whether a File is as it was. A check saved before the content was kept tells its number of Elements and its place only. */
+function sameFile(was, now) {
+  const [p, q] = [was, now].map((t) => String(t).split('#'));
+  return p[0] === q[0] && (p[1] === undefined || q[1] === undefined || p[1] === q[1]);
+}
+/** The Files (entries) a check looks at, a Set; null for all there are. */
+function filesOf(c) {
+  const on = new Set();
+  for (const s of [c.a, c.b]) {
+    if (s.keys) for (const k of s.keys) on.add(fileOfKey(k)); else if (s.file) on.add(s.file); else return null;
+  }
+  return on;
+}
 
 export class Clashes {
   constructor(saved = null) {
@@ -131,8 +145,19 @@ export class Clashes {
 
   /** Whether the check asks something else than its last run did. */
   changed(c) { return !!c.run && c.run.asked !== askedFor(c); }
-  /** The Files (entries) that are not as they were in its last run, moved or replaced, of those in `files` (entry -> seen()). */
-  outOfDate(c, files) { return c.run ? Object.keys(c.run.files).filter((k) => files.has(k) && files.get(k) !== c.run.files[k]) : []; }
+  /**
+   * What is not as it was in its last run, of the Files it looks at; files: those in the scene now
+   * (entry -> seen()). Entries: { changed: moved or replaced, added: not there then, gone: not there now }.
+   */
+  since(c, files) {
+    if (!c.run) return { changed: [], added: [], gone: [] };
+    const then = c.run.files, on = filesOf(c), here = [...files.keys()].filter((k) => !on || on.has(k));
+    return {
+      changed: here.filter((k) => k in then && !sameFile(then[k], files.get(k))),
+      added: here.filter((k) => !(k in then)),
+      gone: [...on ?? Object.keys(then)].filter((k) => !files.has(k)),
+    };
+  }
 
   /** A test for two Elements: whether that pair is left out, by the usual ones or by hand. */
   skips(c) {
@@ -171,12 +196,12 @@ export class Clashes {
 
   /**
    * What a run found put to what was known: found: [{ a, b, value, at, from?, to?, names }];
-   * files: entry -> seen() of those that were in it. A Clash found again keeps its status and
+   * files: entry -> seen() of those in the scene; called: entry -> name. A Clash found again keeps its status and
    * note (a new one is active from then on); one no longer found is resolved, or goes when the
    * check asked something else before (it may be there still). Returns { found, fresh, back,
    * resolved, more: not kept, past MOST }.
    */
-  take(id, found, { at, files }) {
+  take(id, found, { at, files, called = new Map() }) {
     const c = this.get(id), changed = this.changed(c), known = new Map(c.items.map((x) => [pairKey(x), x]));
     const r = { found: found.length, fresh: 0, back: 0, resolved: 0, more: 0 };
     let list = found;
@@ -204,7 +229,8 @@ export class Clashes {
     }
     items.sort(worse(c.kind));
     c.items = items;
-    c.run = { at, files: Object.fromEntries(files), asked: askedFor(c) };
+    const on = filesOf(c);
+    c.run = { at, files: Object.fromEntries(files), names: Object.fromEntries([...called].filter(([k]) => !on || on.has(k))), asked: askedFor(c) };
     return r;
   }
 
@@ -309,7 +335,7 @@ function readCheck(c) {
   const check = {
     id: c.id, name: '', a: newSide(), b: newSide(), kind: 'overlap', limit: LIMITS.overlap, usual: true, ...clean(c),
     skip: Array.isArray(c.skip) ? c.skip.filter((p) => Array.isArray(p) && p.length === 2).map((p) => p.map(String)) : [],
-    run: c.run && typeof c.run === 'object' && c.run.files ? { at: String(c.run.at ?? ''), files: { ...c.run.files }, asked: String(c.run.asked ?? '') } : null,
+    run: c.run && typeof c.run === 'object' && c.run.files ? { at: String(c.run.at ?? ''), files: { ...c.run.files }, names: { ...c.run.names }, asked: String(c.run.asked ?? '') } : null,
     items: [],
   };
   const name = (i) => { const e = c.elements?.[i]; return Array.isArray(e) ? { key: String(e[0]), name: { category: String(e[1] ?? ''), name: String(e[2] ?? '') } } : null; };

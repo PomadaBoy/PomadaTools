@@ -3,7 +3,7 @@
 // as the page does it where there are no workers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkName, Clashes, grouped, hasBody, madeFrom, MOST, newSide, onSide, sideText, usual } from '../src/clashes.js';
+import { checkName, Clashes, grouped, hasBody, madeFrom, MOST, newSide, onSide, seen, sideText, usual } from '../src/clashes.js';
 import { runCheck, workersFor } from '../src/clashrun.js';
 
 const el = (file, id, category, more = {}) => ({ key: `${file}/${id}`, d: { id, category, ...more }, model: { key: file } });
@@ -91,11 +91,26 @@ test('a File not in the scene: its Clashes stay as they were; a check changed: t
 
 test('what a File was when it ran: moved, or with other Elements in it, is said', () => {
   const c = new Clashes(), { check } = c.add({}), id = check.id;
-  assert.deepEqual(c.outOfDate(check, FILES), [], 'not run yet');
-  run(c, id, []);
-  assert.deepEqual(c.outOfDate(check, FILES), []);
-  assert.deepEqual(c.outOfDate(check, new Map([['m1', 'x'], ['m2', 'moved'], ['m3', 'z']])), ['m2']);
-  assert.deepEqual(c.outOfDate(check, new Map([['m1', 'x']])), [], 'one taken out is not out of date');
+  const since = (files) => { const { changed, added, gone } = c.since(check, new Map(files)); return [changed.join(), added.join(), gone.join()]; };
+  assert.deepEqual(since(FILES), ['', '', ''], 'not run yet');
+  c.take(id, [], { at: 'now', files: FILES, called: new Map([['m1', 'One.ifc'], ['m2', 'Two.ifc']]) });
+  assert.deepEqual(since(FILES), ['', '', '']);
+  assert.deepEqual(since([['m1', 'x'], ['m2', 'moved'], ['m3', 'z']]), ['m2', 'm3', '']);
+  assert.deepEqual(since([['m1', 'x']]), ['', '', 'm2'], 'one taken out');
+  // only those it looks at
+  c.edit(id, { a: { file: 'm1' }, b: { keys: ['m2/7'] } });
+  assert.deepEqual(since([['m1', 'moved'], ['m2', 'y'], ['m3', 'z']]), ['m1', '', '']);
+  c.take(id, [], { at: 'now', files: new Map([['m1', 'x']]), called: new Map([['m1', 'One.ifc'], ['m9', 'Other.ifc']]) });
+  assert.deepEqual([since([['m1', 'x']]), since(FILES)], [['', '', 'm2'], ['', 'm2', '']], 'not there when it ran, and back');
+  assert.deepEqual(check.run.names, { m1: 'One.ifc' });
+  // called as it was when it ran, once it is taken out
+  c.edit(id, { b: { file: 'm3' } });
+  assert.deepEqual([checkName(check, new Map([['m3', 'Three.ifc']])), checkName(new Clashes(JSON.parse(JSON.stringify(c.save()))).shown)], ['One × Three', 'One × m3']);
+  // where it is and what is in it
+  const rec = (x, count = 3) => ({ count, root: { matrixWorld: { elements: [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, x, 0, 0, 1] } } });
+  const as = (was, now) => { c.edit(id, { b: { file: 'm1' } }); c.take(id, [], { at: 'now', files: new Map([['m1', was]]) }); return since([['m1', now]])[0] === ''; };
+  assert.deepEqual([as(seen(rec(0), 'a1'), seen(rec(0), 'a1')), as(seen(rec(0), 'a1'), seen(rec(0.001), 'a1')), as(seen(rec(0), 'a1'), seen(rec(0, 4), 'a1')), as(seen(rec(0), 'a1'), seen(rec(0), 'b2'))], [true, false, false, false]);
+  assert.equal(as(seen(rec(0)), seen(rec(0), 'b2')), true, 'saved before its content was kept: not known');
 });
 
 test('two categories left out: now and in later runs; back in; bars in concrete by a switch', () => {

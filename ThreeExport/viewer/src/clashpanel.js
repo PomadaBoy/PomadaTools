@@ -34,6 +34,12 @@ const GROUPS = { categories: 'Categories', types: 'Types', a: 'Element of A', b:
 
 /** A small length as a clash is read: "20 mm" where the unit is metres, else as the unit has it. */
 export const clashLength = (m) => (U.unitOf('length') === 'm' && Math.abs(m) < 0.9995 ? `${Math.round(m * 1000) || 0} mm` : U.len(m));
+/** A typed array's bytes in a number (FNV-1a, 32 bits at a time where they allow it), on from another. */
+function hashed(a, h) {
+  const by4 = a.byteOffset % 4 === 0 && a.byteLength % 4 === 0, w = by4 ? new Uint32Array(a.buffer, a.byteOffset, a.byteLength / 4) : new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
+  for (let i = 0; i < w.length; i++) h = Math.imul(h ^ w[i], 16777619);
+  return h;
+}
 /** What was measured, in words for a row. */
 export const valueText = (x) => (x.value == null ? 'cross' : `${x.through ? 'through ' : ''}${clashLength(x.value)}`);
 
@@ -61,7 +67,33 @@ export function clashPanel(v, saved) {
   let groups = [];
 
   const files = () => new Map(v.models.map((r) => [r.key, r.name]));
-  const filesNow = () => new Map(v.models.map((r) => [r.key, seen(r)]));
+  const contents = new WeakMap();   // a File's root, a geometry -> its content in a number
+  /** A File's content as far as Clashes go, in a word: each Element's key, place and shape. Read once: another version is another root. */
+  function contentOf(rec) {
+    let all = contents.get(rec.root);
+    if (all !== undefined) return all;
+    all = 0;
+    const place = new Float32Array(16);
+    for (const e of v.elements.slice(rec.first, rec.first + rec.count)) {
+      for (let i = 0; i < e.key.length; i++) all = Math.imul(all ^ e.key.charCodeAt(i), 16777619);
+      // (its node as the file has it: explode moves it)
+      place.set(e.obj.matrix.elements);
+      place.set(e.orig.toArray(), 12);
+      all = hashed(place, all);
+      for (const m of e.meshes) {
+        let shape = contents.get(m.geometry);
+        if (shape === undefined) {
+          const { index } = m.geometry, attr = m.geometry.getAttribute('position');
+          contents.set(m.geometry, shape = hashed((attr.data ?? attr).array, index ? hashed(index.array, 7) : 7));
+        }
+        if (m !== e.obj) all = hashed(place.fill(0).map((_, i) => m.matrix.elements[i]), all);
+        all = Math.imul(all ^ shape, 16777619);
+      }
+    }
+    contents.set(rec.root, all = (all >>> 0).toString(36));
+    return all;
+  }
+  const filesNow = () => new Map(v.models.map((r) => [r.key, seen(r, contentOf(r))]));
   const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
   const note = (text, button = null, error = false) => v.noteIn($('#cl-note'), text, button, error);
 
@@ -244,6 +276,13 @@ export function clashPanel(v, saved) {
     leave();
     const list = v.elements, no = new Map(list.map((e, i) => [e, i])), where = filesNow(), abort = new AbortController();
     const [sideA, sideB] = [c.a, c.b].map((s) => members(s).map((e) => no.get(e)));
+    if (!sideA.length || !sideB.length) {
+      const gone = checks.since(c, where).gone.map((k) => nameOfFile(c, k)).join(', ');
+      note(`Nothing is on side ${sideA.length ? 'B' : 'A'}${gone ? `: ${gone} is not in the scene` : ''}. ${c.run ? 'What was found before stays.' : ''}`.trim(), null, true);
+      checks.current = c.id;
+      render();
+      return;
+    }
     running = { abort, id: c.id };
     checks.current = c.id;
     $('#cl-prog').removeAttribute('value');
@@ -273,7 +312,7 @@ export function clashPanel(v, saved) {
     // (Elements taken out of the scene meanwhile are none)
     const found = r.found.map(([i, j, m]) => ({ a: list[i], b: list[j], m })).filter(({ a, b }) => a && b)
       .map(({ a, b, m }) => ({ a: a.key, b: b.key, ...m, names: { a: named(a), b: named(b) } }));
-    const ran = c.run, told = checks.take(c.id, found, { at: new Date().toISOString(), files: where });
+    const ran = c.run, told = checks.take(c.id, found, { at: new Date().toISOString(), files: where, called: files() });
     anew = true;
     v.changed();
     const s = (performance.now() - t0) / 1000, bits = [];
@@ -304,14 +343,23 @@ export function clashPanel(v, saved) {
     if (!c || form || busy) { groups = []; $('#cl-list').innerHTML = ''; return; }
     $('#cl-run').textContent = c.run ? 'Run again' : 'Run';
     $('#cl-edit').title = `${ASKS[c.kind]} ${clashLength(c.limit)}`;
-    const old = checks.changed(c) ? 'The check was changed since it ran.' : checks.outOfDate(c, filesNow()).map((k) => files().get(k)).join(', ');
+    const old = outOfDate(c);
     $('#cl-old').hidden = !old;
-    $('#cl-old').textContent = !old ? '' : checks.changed(c) ? `${old} Run it again.` : `Moved or replaced since it ran: ${old}. Run it again.`;
+    $('#cl-old').textContent = old;
     const n = checks.counts(c);
     $('#cl-status').innerHTML = STATUSES.map((s) => `<button type="button" data-st="${s}" aria-pressed="${on.has(s)}"${n[s] ? '' : ' hidden'}><i class="cl-dot ${s}"></i>${STATUS_LABELS[s]} <b>${n[s].toLocaleString()}</b></button>`).join('');
     $('#cl-by-row').hidden = !c.items.length;
     $('#cl-by').value = by;
     renderList(c);
+  }
+  /** What a File of a check is called; one taken out, as it was when the check ran. */
+  const nameOfFile = (c, k) => files().get(k) ?? c.run?.names[k] ?? 'a file';
+  /** Why a check's last run is not of what is here now, in words, or ''. */
+  function outOfDate(c) {
+    if (!c.run) return '';
+    const { changed, added, gone } = checks.since(c, filesNow()), called = (list) => list.map((k) => nameOfFile(c, k)).join(', ');
+    const why = [checks.changed(c) && 'The check was changed since it ran.', changed.length && `Moved or replaced since it ran: ${called(changed)}.`, added.length && `Added since it ran: ${called(added)}.`].filter(Boolean);
+    return [...why, why.length && 'Run it again.', gone.length && `Not in the scene: ${called(gone)}. Its clashes stay as they were.`].filter(Boolean).join(' ');
   }
   function renderList(c = checks.shown) {
     const list = listed(c), el = $('#cl-list'), at = root.querySelector('.f-body').scrollTop;

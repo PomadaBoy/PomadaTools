@@ -288,6 +288,46 @@ test('a file moved: said, and run again the clash is resolved; Save file, a View
   await again.page.close();
 });
 
+test('a file replaced by one as large, taken out, put back, another added: said on the card; a run without a file it needs finds nothing, and says why', async () => {
+  const { page, errors } = await open();
+  const old = async () => { await page.click('#tb-clashes'); const t = await page.isVisible('#cl-old') ? await page.textContent('#cl-old') : ''; return t; };
+  const files = () => page.click('#tb-files');
+  await page.click('#tb-clashes');
+  await check(page);
+  // the same elements in the same place, the pipe 2 m along: another version
+  await files();
+  const version = SERVICES.map((e) => (e.id === 11 ? { ...e, solid: box(4, 1, 1, 4.1, 1.1, 3) } : e));
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('#fl-list li[data-key="m2"] [data-a="replace"]')]);
+  await chooser.setFiles([glb(version, 'Services v2')]);
+  await page.waitForFunction(() => window.viewer.models().some((m) => m.name === 'Services v2'));
+  assert.equal(await old(), 'Moved or replaced since it ran: Services v2. Run it again.');
+  assert.deepEqual(await check(page, '#cl-run'), [['Wall', 'Pipe', 150, 'resolved']]);
+  assert.equal(await page.isVisible('#cl-old'), false);
+  // taken out: its clashes stay, a run says what is missing
+  await files();
+  await page.click('#fl-list li[data-key="m2"] [data-a="remove"]');
+  assert.equal(await old(), 'Not in the scene: Services v2. Its clashes stay as they were.');
+  assert.equal(await page.textContent('#cl-pick option'), 'Structure × Services v2', 'called as it was');
+  await page.click('#cl-run');
+  assert.deepEqual([(await state(page)).note, (await found(page)).map((x) => x[3])], ['Nothing is on side B: Services v2 is not in the scene. What was found before stays.', ['resolved']]);
+  // put back: as it was
+  await files();
+  await page.click('#fl-list [data-a="putback"]');
+  await page.waitForFunction(() => window.viewer.models().length === 2);
+  assert.equal(await old(), '');
+  // a check of all files, and one more file
+  await page.click('#cl-new');
+  for (const side of ['a', 'b']) await page.selectOption(`[data-side="${side}"] [data-src]`, 'all');
+  await check(page);
+  assert.equal(await page.isVisible('#cl-old'), false);
+  await files();
+  await page.setInputFiles('#fl-input', [glb(SERVICES, 'More')]);
+  await page.waitForFunction(() => window.viewer.models().length === 3);
+  assert.equal(await old(), 'Added since it ran: More. Run it again.');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 // a plate of 8 mm: a rod right through it, a stud 5 mm into it
 const THIN = [
   { id: 1, name: 'Plate', category: 'Plates', solid: box(0, 0, 0, 1, 1, 0.008) },
