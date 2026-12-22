@@ -4,7 +4,7 @@
 //
 // The section box can turn about the vertical, like Revit's: box.box is its extent in its
 // own frame, turned by box.angle (radians, anticlockwise seen from above) about the viewer's
-// origin; world = R(angle) * local.
+// origin; in the scene: R(angle) * local.
 import * as THREE from 'three';
 import { axisParam, keptBy } from './geom.js';
 
@@ -175,7 +175,7 @@ export class Cuts {
 
   /**
    * The section box; replaces an earlier one. box: its extent in its own frame, turned by
-   * angle (radians) about the vertical; with angle 0 it is the box in viewer space. color: its
+   * angle (radians) about the vertical; with angle 0 it is a box square to the Scene's axes. color: its
    * edges' (a box Zone being edited draws its own); snug: its sides snapped onto the model
    * (['y:max', ...], SNUG).
    */
@@ -254,7 +254,7 @@ export class Cuts {
     b.group.quaternion.setFromAxisAngle(Y, b.angle);
     b.edges.position.copy(b.box.getCenter(new THREE.Vector3()));
     b.edges.scale.copy(size);
-    // in the box's frame: min face x - min >= 0, max face -x + max >= 0. A world point p has
+    // in the box's frame: min face x - min >= 0, max face -x + max >= 0. A point p of the scene has
     // x = (R^-1 p).ex = p.(R ex): the same constants, with the normals turned
     b.planes.forEach((pl, i) => pl.normal.copy(b.normals[i]).applyQuaternion(b.group.quaternion));
     let i = 0;
@@ -285,7 +285,7 @@ export class Cuts {
     this.onChange();
   }
 
-  /** The section box's bounds in viewer space (around its eight corners), or null. */
+  /** The section box's bounds in Scene coordinates (around its eight corners), or null. */
   boxBounds() {
     const b = this.box;
     if (!b) return null;

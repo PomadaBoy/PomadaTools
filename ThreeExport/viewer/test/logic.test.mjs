@@ -400,7 +400,8 @@ test('range labels keep enough decimals to tell steps apart', () => {
 
 // ---------- cuts and measuring ----------
 import { Vector3, Plane } from 'three';
-import { axisParam, snapNormal, nearestWithin, keptBy, metres } from '../src/geom.js';
+import { axisParam, snapNormal, nearestWithin, keptBy } from '../src/geom.js';
+import { metres } from '../src/units.js';
 import { toRevit } from '../src/frames.js';
 
 test('preciseBox: the same numbers as three.js setFromObject(precise), for every kind of position data', async () => {

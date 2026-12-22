@@ -533,6 +533,17 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   then the camera and the selection, one element or several), Whole model (the files and axes switched off stay off),
   a View without a feature's state (none of a clash ends the one looked at), the words in the list, Save file leaving out the files not in
   the scene, and a file's share taken when it goes and given back when it comes back.
+- `viewer/test/own-table.test.mjs` (Playwright): a table of every element out of Quantities and back
+  with values for the parts of a cut element; a plain CSV of Central Europe, a length turned from mm;
+  Undo of a change that is not the last; what is typed while the group is drawn again.
+- `viewer/test/filter-page.test.mjs` (Playwright): the filter's lists after a view, a zone renamed or
+  gone, a file replaced; marks that start like a number, dates that can't be read, names that differ
+  in capitals; Set value's Add it.
+- `viewer/test/measure-page.test.mjs` (Playwright): the laser over things cast in an element or under
+  it, to a cut, on a curved deck, between two files when one is moved (a saved view too); Add cut on
+  a slope; the Cuts panel and the pointer saying the same.
+- `viewer/test/quantities-page.test.mjs` (Playwright): Quantities of a Revit export and an IFC
+  together: the volume to start with, how many have none, averages, what Excel says.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
   and their errors; a cut Element's Parts a row each; columns in the units of Settings: dm³ and

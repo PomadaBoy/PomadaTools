@@ -6,7 +6,8 @@
 // faces faces.js, the Areas in the scene areascene.js; what they are drawn by, and what reads them
 // (Filter, Colour by, Quantities), stays the viewer's.
 import * as THREE from 'three';
-import { AREA_NUMBERS, areaKey, areaName, Areas, limitText, measured, pieceKey, plural } from './areas.js';
+import { AREA_NUMBERS, areaKey, areaName, Areas, limitText, measured, pieceKey } from './areas.js';
+import { plural } from './text.js';
 import { aboutNothing, AreaItems } from './areascene.js';
 import { swatchBackground } from './colour.js';
 import { cutFace, matchPieces, matchShapes } from './facecut.js';

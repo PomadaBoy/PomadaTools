@@ -1,4 +1,5 @@
-// Geometry helpers for cuts and measuring: pure, testable in Node. Coordinates: frames.js.
+// Geometry helpers for cuts, measuring and opening files, testable in Node: numbers in, numbers
+// out, but for preciseBox, which reads a three.js object. Coordinates: frames.js.
 import { Vector3 } from 'three';
 
 // what three.js divides a normalized integer by (MathUtils.denormalize)
@@ -202,9 +203,4 @@ export function bestTurn(flat) {
 export function keptBy(planes, p, eps = 1e-4) {
   for (const pl of planes) if (pl.distanceToPoint(p) < -eps) return false;
   return true;
-}
-
-/** Metres with 3 decimals, in the reader's number format. */
-export function metres(v, locale) {
-  return v.toLocaleString(locale, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
 }

@@ -17,6 +17,8 @@ const FG = { light: new THREE.Color(0x404040), dark: new THREE.Color(0xd8d8d8) }
 const _c = new THREE.Color();
 const _v = new THREE.Vector3();
 
+/** How many vertices an object's lines or points are drawn with: a line strip (glTF mode 3) becomes segments, each inner vertex twice. l: its vertexList. */
+const drawnCount = (o, l, points) => (o.isLineSegments || points ? (l.order ? l.order.length : l.pos.count) : Math.max(0, (l.pos.count - 1) * 2));
 /** What a line or point object of the logical model gives to a batch: its vertices, in order. */
 function vertexList(o) {
   const pos = o.geometry.getAttribute('position');
@@ -48,9 +50,7 @@ export class LineBatches {
     let n = 0;
     const lists = objects.map((o) => {
       const l = vertexList(o);
-      // a line strip (glTF mode 3) becomes segments: each inner vertex twice
-      const count = o.isLineSegments || points ? (l.order ? l.order.length : l.pos.count) : Math.max(0, (l.pos.count - 1) * 2);
-      n += count;
+      n += drawnCount(o, l, points);
       return l;
     });
     const position = new THREE.BufferAttribute(new Float32Array(n * 3), 3);
@@ -86,7 +86,7 @@ export class LineBatches {
     let start = 0;
     objects.forEach((o, k) => {
       const l = lists[k];
-      const count = o.isLineSegments || points ? (l.order ? l.order.length : l.pos.count) : Math.max(0, (l.pos.count - 1) * 2);
+      const count = drawnCount(o, l, points);
       const fg = !!o.material?.userData?.foreground;
       const s = { batch, start, count, own: o.material?.color?.clone() ?? new THREE.Color(0x808080), fg, list: l, strip: !o.isLineSegments && !points };
       this.slots.set(o, s);

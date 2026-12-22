@@ -1612,7 +1612,7 @@ test('Transparent rest: the cube shows what the filter, Isolate and the colour l
   await page.locator('#c-legend input[data-entry="0"]').uncheck();
   assert.deepEqual(await summary(), { shown: all, ghost: all - marked + first });
   assert.equal((await state(page)).off, first);
-  assert.equal(await page.textContent('#vis-text'), `Colour: Mark · Transparent: ${first} element${first === 1 ? '' : 's'}`);
+  assert.equal(await page.textContent('#vis-text'), `Colour: Mark · Ghosts: ${first} element${first === 1 ? '' : 's'}`);
   await page.click('#vis-ghost');
   assert.deepEqual(await summary(), { shown: all - first, ghost: 0 }, 'cube off: the unticked row is hidden');
   await page.locator('#c-legend input[data-entry="0"]').check();
@@ -2163,7 +2163,7 @@ test('Measure: position marker gives survey coordinates', async () => {
   assert.ok([7985, 7995, 8005, 8015].some((y) => Math.abs(p.at[1] - y) < 1e-4), `Y ${p.at[1]}`);
   assert.ok(Math.abs(p.at[2] - 16) < 1e-4, `Z ${p.at[2]}`);
   // survey: the model's shared coordinates put the internal origin at E 6 600 000, N 4 700 000, 100 m
-  assert.ok(near(p.shared, [6600000 + p.at[0], 4700000 + p.at[1], 100 + p.at[2]]), `survey ${p.shared}`);
+  assert.ok(near(p.survey, [6600000 + p.at[0], 4700000 + p.at[1], 100 + p.at[2]]), `survey ${p.survey}`);
   assert.match(await page.textContent('#marks .mpos'), /^E 6,61\d,\d{3}\.\d{3}\nN 4,70\d,\d{3}\.\d{3}\nZ 116\.000$/);
   assert.equal(p.text.title, 'Position (survey)');
   assert.deepEqual(errors(), []);
@@ -2622,15 +2622,15 @@ test('Quantities: rows show, isolate and hide their elements; one row per elemen
   const wallRow = page.locator('#q-table tbody tr', { hasText: 'Obloga od Kulira' });
   // a row highlights its elements and zooms to them; again, or Esc, turns that off
   await wallRow.click();
-  assert.equal((await qtoOf(page)).marked, 1);
+  assert.equal((await qtoOf(page)).highlighted, 1);
   assert.equal(await wallRow.getAttribute('class'), 'q-group on');
   await page.keyboard.press('Escape');
-  assert.equal((await qtoOf(page)).marked, 0);
+  assert.equal((await qtoOf(page)).highlighted, 0);
   const subtotal = page.locator('#q-table tbody tr.q-subtotal', { hasText: 'Walls' });
   await subtotal.click();
-  assert.equal((await qtoOf(page)).marked, walls.length);
+  assert.equal((await qtoOf(page)).highlighted, walls.length);
   await subtotal.click();
-  assert.equal((await qtoOf(page)).marked, 0);
+  assert.equal((await qtoOf(page)).highlighted, 0);
 
   // Isolate from the row: only those elements show, and the table counts them alone
   await subtotal.hover();

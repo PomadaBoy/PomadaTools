@@ -27,12 +27,12 @@ import { prismCells, prismWalls, faceEdges, pieceArea, pieceOverlap } from './sk
 import { bandOutline } from './stations.js';
 import { numberOf } from './colour.js';
 import { toSI } from './units.js';
+import { fold, plural } from './text.js';
 
 export const SHOW_MODES = ['parts', 'original', 'both'];
 export const SHOW_LABELS = { parts: 'Show Parts', original: 'Show Original', both: 'Show Both' };
 const KINDS = ['box', 'heights', 'segment', 'sketch', 'stations'];
 const PLAN = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, 1] };   // (x, z) in plan: a band is a prism square to it
-const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 const point3 = (p) => Array.isArray(p) && p.length === 3 && p.every(finite);
 const point2 = (p) => Array.isArray(p) && p.length === 2 && p.every(finite);
@@ -231,7 +231,6 @@ function cleanZone(z) {
 }
 
 const idNumber = (id) => Number(String(id).slice(1)) || 0;
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** The Zones of the scene, in order, and the Parts visibility switch. Every change is one step for Undo. */
 export class Zones {

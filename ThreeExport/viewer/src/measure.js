@@ -5,15 +5,13 @@ import * as THREE from 'three';
 import { Line2 } from 'three/addons/lines/Line2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
-import { metres } from './geom.js';
 import * as U from './units.js';
 import { drawnPoint } from './frames.js';
 
-export const AXIS_COLOURS = { X: '#e34948', Y: '#008300', Z: '#2a78d6' };
 const DISTANCE_COLOUR = '#eb6834';
 
 /** A coordinate: always metres (units.js), said so when lengths are shown in another unit. */
-const coord = (v) => `${metres(v)}${U.unitOf('length') === 'm' ? '' : ' m'}`;
+const coord = (v) => `${U.metres(v)}${U.unitOf('length') === 'm' ? '' : ' m'}`;
 
 /** Where an anchor is drawn now (with the explode offset). */
 export const drawnAt = (a) => drawnPoint(a.e, a.local);
@@ -37,10 +35,10 @@ export class Measure {
     this.rubber = null;      // the line from the first point to the pointer
   }
 
-  /** An anchor's own coordinates (Revit internal, IFC world) as built. */
-  revit(a) { return this.frames.own(realAt(a)); }
+  /** An anchor in the scene File's own coordinates (Revit's, an IFC's), as built. */
+  own(a) { return this.frames.own(realAt(a)); }
   /** Survey coordinates of own ones, when the scene has them; else null. */
-  shared(r) { return this.frames.surveyOf(r); }
+  survey(r) { return this.frames.surveyOf(r); }
 
   material(colour) {
     let m = this.materials.get(colour);
@@ -94,7 +92,7 @@ export class Measure {
   addDistance(a, b) {
     const pa = realAt(a), pb = realAt(b);
     const d = pa.distanceTo(pb);
-    const ra = this.revit(a), rb = this.revit(b);
+    const ra = this.own(a), rb = this.own(b);
     const item = {
       kind: 'distance', anchors: [a, b], d, delta: [rb[0] - ra[0], rb[1] - ra[1], rb[2] - ra[2]],
       lines: [this.line(DISTANCE_COLOUR, a, b)],
@@ -104,14 +102,14 @@ export class Measure {
     return this.add(item);
   }
 
-  /** Position: survey coordinates (East, North, elevation) when the model has them, else Revit's. */
+  /** Position: survey coordinates (East, North, elevation) when the scene has them, else the scene File's own. */
   addPoint(a) {
-    const r = this.revit(a), sh = this.shared(r);
-    const text = () => (sh
-      ? `E ${coord(sh[0])}\nN ${coord(sh[1])}\nZ ${coord(sh[2])}`
+    const r = this.own(a), survey = this.survey(r);
+    const text = () => (survey
+      ? `E ${coord(survey[0])}\nN ${coord(survey[1])}\nZ ${coord(survey[2])}`
       : `X ${coord(r[0])}\nY ${coord(r[1])}\nZ ${coord(r[2])}`);
     const item = {
-      kind: 'point', anchors: [a], at: r, shared: sh, lines: [],
+      kind: 'point', anchors: [a], at: r, survey, lines: [],
       marks: [this.dot(a, '#1b222c'), { el: this.el('mlabel mpos', text()), at: () => drawnAt(a), above: true, text }],
     };
     return this.add(item);
@@ -137,7 +135,7 @@ export class Measure {
       marks.push({ el: this.el('mlabel', label(), b.colour), at: () => drawnAt(la).lerp(drawnAt(lb), t), text: label });
     }
     // beams kept as given: a saved view writes them down again
-    return this.add({ kind: 'laser', anchors: [origin, ...ends], origin: this.revit(origin), info, beams, lines, marks });
+    return this.add({ kind: 'laser', anchors: [origin, ...ends], origin: this.own(origin), info, beams, lines, marks });
   }
 
   /** One put in another's place in the list, as the same one. */
@@ -169,8 +167,8 @@ export class Measure {
       return { title: U.len(item.d), detail: `ΔX ${dx} · ΔY ${dy} · ΔZ ${dz}` };
     }
     if (item.kind === 'point') {
-      if (item.shared) {
-        const [e, n, z] = item.shared.map(coord);
+      if (item.survey) {
+        const [e, n, z] = item.survey.map(coord);
         return { title: 'Position (survey)', detail: `E ${e} · N ${n} · Z ${z}` };
       }
       const [x, y, z] = item.at.map(coord);

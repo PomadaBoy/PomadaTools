@@ -12,10 +12,9 @@ import { KIND_LABELS, DATE_FORMATS, cleanDef, valueText, formatNumber } from './
 import { readDate } from './dates.js';
 import { planImport, applyImport } from './ownimport.js';
 import { unitScale } from './units.js';
+import { fold, plural } from './text.js';
 
-const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const cellText = (v) => (v == null ? '' : String(v).trim());
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const HEAD = ['Name', 'Kind', 'Unit', 'Values', 'Format'];
 const HOW = 'Kind: Text, Number, Yes / No, List of values or Date. Values of a list: separated by ";" or one per line. ' +
   'Format of a date: yyyy-mm-dd, dd.mm.yyyy or yyyy/mm/dd; only a month: yyyy-mm, mm.yyyy or yyyy/mm.';

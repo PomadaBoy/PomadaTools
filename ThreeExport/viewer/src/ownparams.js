@@ -22,6 +22,7 @@
 
 import { parseNumber } from './filter.js';
 import { DATE_FORMATS, DEFAULT_DATE_FORMAT, dateFormat, isDateFormat, readDate, formatDate, excelDay, isoDay, dayNumber, dayOfNumber } from './dates.js';
+import { fold } from './text.js';
 
 export { DATE_FORMATS };
 
@@ -32,8 +33,6 @@ export const UNITS = ['', 'm', 'm²', 'm³', 'kg', 't', 'pcs', '%'];
 export const VERSION = 1;
 
 const MAX_NAME = 60, MAX_UNIT = 12, MAX_TEXT = 2000, MAX_LIST = 200;
-const fold = (s) => String(s).trim().toLocaleLowerCase();
-const hasOwn = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 
 // ---------- values: parsing and display ----------
 // typed numbers: 12.5, 12,5, .5, or grouped in threes: 1.234,5, 1,234.5, 1.234.567
@@ -167,6 +166,9 @@ export class OwnParams {
     this._rows = new Map();     // Element key -> { name: text } (each Element's data has its row)
     if (saved && typeof saved === 'object') this._load(saved);
   }
+
+  /** What has these keys, in words, for a step's text; the viewer knows Parts, Areas and Zones from Elements. */
+  words(keys) { return `${keys.length} element${keys.length === 1 ? '' : 's'}`; }
 
   _load(saved) {
     for (const x of Array.isArray(saved.defs) ? saved.defs : []) {
@@ -345,8 +347,7 @@ export class OwnParams {
     }
     if (!before.length && added == null) return null;
     const what = value == null ? `Cleared ${def.name}` : `${def.name} = ${valueText(def, value)}`;
-    return { kind: 'values', name: def.name, def, before, value, added, count: before.length,
-      text: `${what} on ${before.length} element${before.length === 1 ? '' : 's'}` };
+    return { kind: 'values', name: def.name, def, before, value, added, count: before.length, text: `${what} on ${this.words(before.map(([key]) => key))}` };
   }
 
   /** The definition a step was of, whatever it is called now. */

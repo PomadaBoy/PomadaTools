@@ -1,4 +1,4 @@
-// A minimal .xlsx writer, no library: one sheet of Office Open XML in a zip (files stored,
+// A minimal .xlsx writer, no library: sheets of Office Open XML in a zip (files stored,
 // not compressed). Numbers are written as numbers with a number format, so Excel adds them
 // up whatever the reader's region and decimal separator.
 

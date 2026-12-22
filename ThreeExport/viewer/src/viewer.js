@@ -52,6 +52,7 @@ import { elementKeys, fileOfKey, newKey } from './keys.js';
 import { ViewState, viewFeatures, measureOut, measureIn, moveMeasures } from './viewstate.js';
 import { ClickModes } from './clickmode.js';
 import { Selection, clickHow } from './selection.js';
+import { fold, plural } from './text.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -732,7 +733,7 @@ function flyTo(toPos, toTgt, animate = true) {
 
 /** Highlighted (look.js): the Selection and the elements of the take-off row clicked last. */
 function highlight() {
-  look.setHighlighted([...marked, ...selection.all]);
+  look.setHighlighted([...rowElements, ...selection.all]);
 }
 
 // ---------- picking ----------
@@ -801,7 +802,7 @@ async function buildLods(list = elements) {
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const selection = new Selection();   // the elements selected, one or several (selection.js)
-const marked = new Set();     // elements of the take-off row clicked last, highlighted like a selection
+const rowElements = new Set();     // elements of the take-off row clicked last, highlighted like a selection
 
 function rayFrom(ev) {
   const r = renderer.domElement.getBoundingClientRect();
@@ -941,7 +942,7 @@ function select(obj, point = null, normal = null, how = 'only') {
 
 /** The Selection changed: the highlight, the inspect panel, the bar, the list and the tree show it. */
 function selectionChanged() {
-  clearMarks();
+  clearRow();
   highlight();
   const e = selection.current;
   if (e) {
@@ -1140,7 +1141,7 @@ function boxSnap(v, d, ev) {
  */
 let faceEdgesKey = null, faceEdgesList = [];
 function faceEdgesAt(s) {
-  const key = `${s.e.key}|${s.normal.toArray().map((x) => x.toFixed(6))}|${s.normal.dot(s.hit).toFixed(6)}`;
+  const key = faceKey(s);
   if (key === faceEdgesKey) return faceEdgesList;
   const { s: solid, c } = asBuiltSolid(s.e.part ? s.e.of : s.e);
   const face = faceOf(solid, frames.built(s.e, s.hit).sub(c).toArray(), s.normal.toArray());
@@ -1152,18 +1153,24 @@ function faceEdgesAt(s) {
 
 /** The edge a side dragged snapped to, drawn orange over the model; null: none. */
 let snapEdge = null;
+/** Which face a surface under the pointer is on: its Element and its plane, in a word. */
+const faceKey = (s) => `${s.e.key}|${s.normal.toArray().map((x) => x.toFixed(6))}|${s.normal.dot(s.hit).toFixed(6)}`;
+/** Orange lines over everything, for what a side goes to: points two by two. */
+function overLines(points) {
+  const l = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xeb6834, depthTest: false, transparent: true }));
+  l.geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+  l.renderOrder = 11;
+  overlay.add(l);
+  return l;
+}
 function showSnapEdge(edge) {
   if (!edge) {
     if (snapEdge) { overlay.remove(snapEdge); snapEdge.geometry.dispose(); snapEdge = null; invalidate(); }
     return;
   }
-  if (!snapEdge) {
-    snapEdge = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xeb6834, depthTest: false, transparent: true }));
-    snapEdge.renderOrder = 11;
-    snapEdge.name = 'snapped edge';
-    overlay.add(snapEdge);
-  }
-  snapEdge.geometry.setAttribute('position', new THREE.Float32BufferAttribute([...edge[0].toArray(), ...edge[1].toArray()], 3));
+  if (snapEdge) { overlay.remove(snapEdge); snapEdge.geometry.dispose(); }
+  snapEdge = overLines([...edge[0].toArray(), ...edge[1].toArray()]);
+  snapEdge.name = 'snapped edge';
   invalidate();
 }
 
@@ -1313,7 +1320,7 @@ function alignHover(ev) {
     invalidate();
     return;
   }
-  const key = s?.e && fits.ok ? `${s.e.key}|${s.normal.toArray().map((x) => x.toFixed(6))}|${s.normal.dot(s.hit).toFixed(6)}` : null;
+  const key = s?.e && fits.ok ? faceKey(s) : null;
   if (key === cutAlign.key) return;
   if (cutAlign.outline) { overlay.remove(cutAlign.outline); cutAlign.outline.geometry.dispose(); cutAlign.outline = null; }
   cutAlign.key = key;
@@ -1321,12 +1328,7 @@ function alignHover(ev) {
     // the face: the element's triangles in that plane, joined to the one under the pointer (as + Sketch takes it)
     const edges = faceEdgesAt(s);
     if (edges.length) {
-      const pts = edges.flatMap(([a, b]) => [...a.toArray(), ...b.toArray()]);
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
-      cutAlign.outline = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: 0xeb6834, depthTest: false, transparent: true }));
-      cutAlign.outline.renderOrder = 11;
-      overlay.add(cutAlign.outline);
+      cutAlign.outline = overLines(edges.flatMap(([a, b]) => [...a.toArray(), ...b.toArray()]));
     }
   }
   invalidate();
@@ -1422,7 +1424,7 @@ const selectMode = {
     if (ev.pointerType !== 'mouse') swallowClicksUntil = performance.now() + 500;
     select(hit?.obj ?? null, hit?.point, hit?.normal, clickHow(ev));
   },
-  escape() { clearMarks(); select(null); },
+  escape() { clearRow(); select(null); },
 };
 const clickModes = new ClickModes(selectMode);
 renderer.domElement.addEventListener('dblclick', (ev) => { if (!clickModes.dblclick(ev) && model) fit(model); });
@@ -2037,6 +2039,12 @@ function undoLast() {
 // Made, filled in and managed in the details panel; Filter, Colour by and Quantities read them
 // from each Element's row like any parameter. Values are kept by Element key and saved by Save file.
 const ownParams = new OwnParams(savedParams);
+/** What has these keys, in words: "3 elements", "1 zone", "2 elements, 4 parts". */
+ownParams.words = (keys) => {
+  const n = { element: 0, part: 0, area: 0, zone: 0 };
+  for (const k of keys) { const x = byKey.get(k); n[k.startsWith('zone:') ? 'zone' : x?.area ? 'area' : x?.part ? 'part' : 'element']++; }
+  return Object.entries(n).filter(([, k]) => k).map(([word, k]) => plural(k, word)).join(', ') || 'no element';
+};
 let ownMode = null;          // the group shows: null, its fields; 'add', the form for a new one; 'manage'
 let ownDirty = false;        // values or definitions changed since the page was opened or saved
 let fileNames = new Set();   // the files' parameter and field names, without case: never an own parameter's
@@ -2046,8 +2054,7 @@ let ownNoteState = null;     // the line under the group: { text, error, label, 
 let ownNoteRun = null;       // what its button does
 let ownLater = false;        // in a field's change on leaving it: draw the group once focus has moved
 let ownDrawing = false, ownTimer = 0;
-const foldName = (n) => String(n ?? '').trim().toLocaleLowerCase();
-const takenByFile = (name) => fileNames.has(foldName(name));
+const takenByFile = (name) => fileNames.has(fold(name));
 
 /** The keys the details panel's Own parameters group is for: the Zone it shows, or the Selection's. */
 const ownKeys = () => (panelZone ? [zoneKey(panelZone)] : selection.all.map((e) => e.key));
@@ -2225,16 +2232,18 @@ function commitOwnInput(t) {
   const def = name && ownParams.def(name);
   if (!def) return;
   const keys = ownShownKeys;
-  const raw = def.kind === 'yesno' ? ({ yes: true, no: false }[t.value] ?? null) : t.value;
-  const r = ownParams.parse(name, raw);
-  if (r.add != null) {
-    t.dataset.orig = t.value;
-    ownNote(`“${r.add}” is not in the list of ${def.name}.`, { label: 'Add it', act: 'add-value', run: () => setOwn(keys, def.name, r.add) });
-    return;
-  }
-  if (r.error) { t.setAttribute('aria-invalid', 'true'); ownNote(`${def.name}: ${r.error}.`, null, true); return; }
-  t.dataset.orig = t.value;
-  setOwn(keys, def.name, r.value);
+  if (takeTyped(def, t.value, ownNote, (v) => { t.dataset.orig = t.value; setOwn(keys, def.name, v); })) t.dataset.orig = t.value; else t.setAttribute('aria-invalid', 'true');
+}
+
+/**
+ * A value typed for def: read, and given to set (null for none). One not in a list yet is
+ * offered to be added to it; what can't be read is said (say: text, button, error). False then.
+ */
+function takeTyped(def, text, say, set) {
+  const r = ownParams.parse(def.name, text);
+  if (r.add != null) say(`“${r.add}” is not in the list of ${def.name}.`, { label: 'Add it', act: 'add-value', run: () => set(r.add) });
+  else if (r.error) { say(`${def.name}: ${r.error}.`, null, true); return false; } else set(r.value);
+  return true;
 }
 
 /** Says why a name cannot be taken, offering one that can. */
@@ -2350,7 +2359,6 @@ function pickedDate(pick) {
 
 // ---------- the filter's Set value: one value on every matching Element ----------
 const setForm = $('#f-set-form');
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const matchingKeys = () => sceneItems().filter((e) => e.match).map((e) => e.key);
 
 /** The form's parameter and value field (kept as they were when only the count changes). */
@@ -2373,8 +2381,9 @@ function setCount() {
   if (setForm.hidden) return;
   const n = sceneItems().reduce((k, e) => k + (e.match ? 1 : 0), 0);
   const go = $('#fs-go'), clear = $('#fs-clear');
-  if (go) { go.textContent = `Set on ${plural(n, 'element')}`; go.disabled = !n; }
-  if (clear) { clear.textContent = `Clear on ${plural(n, 'element')}`; clear.disabled = !n; }
+  const words = n ? ownParams.words(matchingKeys()) : 'no element';
+  if (go) { go.textContent = `Set on ${words}`; go.disabled = !n; }
+  if (clear) { clear.textContent = `Clear on ${words}`; clear.disabled = !n; }
 }
 $('#f-set').addEventListener('click', (ev) => {
   const open = setForm.hidden;
@@ -2393,17 +2402,10 @@ setForm.addEventListener('submit', (ev) => {
   const def = ownParams.def($('#fs-param')?.value ?? '');
   const input = $('#fs-in');
   if (!def || !input) return;
-  const keys = matchingKeys();
   const say = (...a) => noteIn($('#fs-note'), ...a);
-  const raw = def.kind === 'yesno' ? ({ yes: true, no: false }[input.value] ?? null) : input.value;
-  if (raw == null || raw === '') { say('Give a value (or Clear).', null, true); input.focus(); return; }
-  const r = ownParams.parse(def.name, raw);
-  if (r.add != null) {
-    say(`“${r.add}” is not in the list of ${def.name}.`, { label: 'Add it', run: () => setOwnOn(matchingKeys(), def.name, r.add, say) });   // (those that match then)
-    return;
-  }
-  if (r.error) { say(`${def.name}: ${r.error}.`, null, true); input.focus(); return; }
-  setOwnOn(keys, def.name, r.value, say);
+  if (!input.value.trim()) { say('Give a value (or Clear).', null, true); input.focus(); return; }
+  // on those that match when it is taken: for one not in the list yet, when Add it is clicked
+  if (!takeTyped(def, input.value, say, (v) => setOwnOn(matchingKeys(), def.name, v, say))) input.focus();
 });
 setForm.addEventListener('click', (ev) => {
   if (ev.target.closest('#fs-clear')) {
@@ -2435,7 +2437,7 @@ const sceneIndexNow = () => sceneIndex([...elements.map((e) => ({ key: e.key, id
   ...[...parts.byKey.keys(), ...areaItems.byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))].map((key) => ({ key, uniqueId: key }))]);
 /** The Zones for the Zones sheet, and a Zone's key by its name (any case) when a file names it. */
 const zonesNow = () => zones.list.map((z) => ({ key: zoneKey(z.id), name: z.name }));
-const zoneKeyOf = (name) => { const z = zones.list.find((x) => foldName(x.name) === foldName(name)); return z ? zoneKey(z.id) : null; };
+const zoneKeyOf = (name) => { const z = zones.list.find((x) => fold(x.name) === fold(name)); return z ? zoneKey(z.id) : null; };
 /** How many Elements, Parts, Areas and Zones in the scene have an own value. */
 const valuedNow = () => ownParams.count(null, [...sceneNow().map((e) => e.key), ...zones.list.map((z) => zoneKey(z.id))]);
 const valuedWord = (n) => {
@@ -2654,9 +2656,9 @@ function renameEverywhere(from, to) {
   renameIn({ filter, colour, qto }, from, to);
   for (const v of views.list) if (renameIn(v.state, from, to)) views.dirty = true;
   if (clash.checks.eachFilter((f) => renameIn({ filter: f }, from, to))) clashesDirty = true;
-  const picked = Object.keys(customColours).find((k) => foldName(k) === foldName(from));
+  const picked = Object.keys(customColours).find((k) => fold(k) === fold(from));
   if (picked) { customColours[to] = customColours[picked]; delete customColours[picked]; rememberColours(); }
-  const see = Object.keys(customTransparency).find((k) => foldName(k) === foldName(from));
+  const see = Object.keys(customTransparency).find((k) => fold(k) === fold(from));
   if (see) { customTransparency[to] = customTransparency[see]; delete customTransparency[see]; rememberTransparency(); }
   refreshFilterData();
   renderRules();
@@ -2711,7 +2713,7 @@ function renderVisibility() {
     colour.scheme && `Colour: ${resolveName(colour.field.trim())}`,
     v.isolated != null && `Isolated: ${n(v.isolated)}`,
     h && `Hidden: ${n(h)}`,
-    look.ghostCube && v.offOnly && `Transparent: ${n(v.offOnly)}`,
+    look.ghostCube && v.offOnly && `Ghosts: ${n(v.offOnly)}`,
     cuts.count && `Cuts: ${cuts.count}`,
   ].filter(Boolean).join(' · ');
   $('#vis-cuts').hidden = !cuts.count;
@@ -3056,7 +3058,7 @@ function refreshFilterData() {
     for (const k of Object.keys(e.d.typeParams ?? {})) names.add(k);
   }
   // an own parameter may not take a file's name (every field counts, shown here or not)
-  fileNames = new Set([...names, ...Object.keys(FIELDS)].map(foldName));
+  fileNames = new Set([...names, ...Object.keys(FIELDS)].map(fold));
   for (const def of ownParams.defs) names.add(def.name);
   const sorted = [...names].sort((a, b) => a.localeCompare(b));
   dated.clear();
@@ -3323,7 +3325,7 @@ const MEASURE_NOTES = {
   distance: 'Click two points. A corner within a few pixels is snapped to.',
   distance2: 'Click the second point. Esc starts again.',
   laser: 'Click a surface: the laser measures along it to its edges or to the first element standing in the way, through the element (thickness) and out to the next surface.',
-  point: 'Click a point for its coordinates: survey (East, North) when the model has them, else Revit internal.',
+  point: 'Click a point for its coordinates: survey (East, North) when the scene has them, else the first file\'s own.',
 };
 
 /** The Measure Click mode: on while the Measure card is open (another mode closes the card). */
@@ -4063,7 +4065,7 @@ const qto = {
   scope: 'visible',          // visible | all
   height: null,              // px, after the reader resized the table
   table: null, items: [],    // the table shown and the elements it counts (members index items)
-  markedKey: null,           // the row whose elements are highlighted
+  highlighted: null,         // the row whose elements are highlighted
 };
 const QTO_ACTS =
   `<button type="button" data-a="isolate" title="Isolate these elements" aria-label="Isolate these elements">${ICONS.isolate}</button>` +
@@ -4134,7 +4136,7 @@ function renderQto() {
     return `<th scope="col" data-key="${h.key}"${field ? ` data-field="${field}"` : ''} aria-sort="${sort}"${h.numeric ? ' class="num"' : ''}>` +
       `<button type="button" title="${esc(tip)}">${esc(h.label)}</button></th>`;
   }).join('') + '<th class="q-acts"><span class="sr">Hide or isolate</span></th></tr></thead>';
-  const row = (r, i) => `<tr class="q-${r.kind}${rowKey(r) === qto.markedKey ? ' on' : ''}" data-r="${i}" tabindex="0">` +
+  const row = (r, i) => `<tr class="q-${r.kind}${rowKey(r) === qto.highlighted ? ' on' : ''}" data-r="${i}" tabindex="0">` +
     r.cells.map((v, c) => qtoCell(v, t.head[c])).join('') + `<td class="q-acts">${r.members.length ? QTO_ACTS : ''}</td></tr>`;
   const body = [], foot = [];
   t.rows.forEach((r, i) => {
@@ -4190,27 +4192,27 @@ function showQtoRow(r) {
     return;
   }
   const key = rowKey(r);
-  if (qto.markedKey === key) { clearMarks(); return; }
+  if (qto.highlighted === key) { clearRow(); return; }
   select(null);
-  clearMarks();
-  for (const e of list) marked.add(e);
-  qto.markedKey = key;
+  clearRow();
+  for (const e of list) rowElements.add(e);
+  qto.highlighted = key;
   highlight();
-  markQtoRows();
+  showRow();
   const box = new THREE.Box3();
   for (const e of list) if (look.of(e) === 'shown') box.union(drawnBox(e));
   if (!box.isEmpty()) fit(box);
 }
-function clearMarks() {
-  if (!marked.size && !qto.markedKey) return;
-  marked.clear();
-  qto.markedKey = null;
+function clearRow() {
+  if (!rowElements.size && !qto.highlighted) return;
+  rowElements.clear();
+  qto.highlighted = null;
   highlight();
-  markQtoRows();
+  showRow();
 }
-function markQtoRows() {
+function showRow() {
   for (const tr of qtoEl.querySelectorAll('tr[data-r]')) {
-    tr.classList.toggle('on', !!qto.table && rowKey(qto.table.rows[Number(tr.dataset.r)]) === qto.markedKey);
+    tr.classList.toggle('on', !!qto.table && rowKey(qto.table.rows[Number(tr.dataset.r)]) === qto.highlighted);
   }
 }
 
@@ -4235,7 +4237,7 @@ function addToQto(field) {
 function qtoOpened(open) {
   document.body.classList.toggle('qto-open', open);
   if (open) renderQto();
-  else { clearMarks(); $('#q-fform').hidden = true; }
+  else { clearRow(); $('#q-fform').hidden = true; }
 }
 
 function setQtoHeight(h) {
@@ -7400,7 +7402,7 @@ function removeModel(rec) {
   if (models.length < 2) return;
   endPickMove();
   select(null);
-  clearMarks();
+  clearRow();
   const share = viewState.take(rec.key);
   const at = takeOut(rec);
   removedFiles.push({
@@ -7492,7 +7494,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   }
   const sel = selection.all.map((e) => e.key);
   select(null);
-  clearMarks();
+  clearRow();
   const share = viewState.take(rec.key);
   const old = { packed: rec.packed, name: rec.name, scene: rec.info === frames.info };
   const moveWasOpen = moveOpen === rec.key;
@@ -7899,7 +7901,7 @@ function placeAreas() {
   if (r.gone.length) {
     const gone = new Set(r.gone);
     look.forget(r.gone);
-    for (const a of r.gone) marked.delete(a);
+    for (const a of r.gone) rowElements.delete(a);
     if (selection.keep((x) => !gone.has(x))) selectionChanged();
   }
   return r;
@@ -8259,14 +8261,14 @@ window.viewer = {
   }),
   /** The quantity take-off table as shown: head labels and rows (cells raw: numbers stay numbers). */
   qto: () => ({
-    open: !qtoEl.hidden, scope: qto.scope, spec: JSON.parse(JSON.stringify(qto.spec)), marked: marked.size,
+    open: !qtoEl.hidden, scope: qto.scope, spec: JSON.parse(JSON.stringify(qto.spec)), highlighted: rowElements.size,
     head: qto.table?.head.map((h) => h.label) ?? [],
     rows: qto.table?.rows.map((r) => ({ kind: r.kind, n: r.members.length, cells: r.cells.map((v) => (v === VARIES ? 'varies' : v)) })) ?? [],
   }),
   /** Measurements in Revit metres. */
   measures: () => (measure ? measure.items.map((i) => ({
-    kind: i.kind, d: i.d ?? null, delta: i.delta ?? null, at: i.at ?? null, origin: i.origin ?? null, info: i.info ?? null, shared: i.shared ?? null,
-    points: i.anchors.map((a) => measure.revit(a)), text: measure.describe(i),
+    kind: i.kind, d: i.d ?? null, delta: i.delta ?? null, at: i.at ?? null, origin: i.origin ?? null, info: i.info ?? null, survey: i.survey ?? null,
+    points: i.anchors.map((a) => measure.own(a)), text: measure.describe(i),
   })) : []),
   /** The saved views (name, what they hold), the state as a view would save it, and the camera. */
   views: () => views.list.map((v) => ({ name: v.name, summary: viewState.describe(v.state) })),

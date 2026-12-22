@@ -16,6 +16,7 @@
 import { parseValue } from './ownparams.js';
 import { readDate, excelDay, DEFAULT_DATE_FORMAT } from './dates.js';
 import { isUnit, unitScale } from './units.js';
+import { fold } from './text.js';
 
 // ---------- reading the file ----------
 const td = new TextDecoder();
@@ -181,7 +182,6 @@ function sheetRows(sheet, shared, styled) {
 }
 
 // ---------- matching rows to Elements ----------
-const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const ID_HEADERS = {
   key: ['element key'],
   unique: ['unique id', 'uniqueid', 'globalid', 'global id', 'ifc globalid', 'guid'],

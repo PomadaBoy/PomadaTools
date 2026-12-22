@@ -25,6 +25,7 @@ import { fileOfKey } from './keys.js';
 import { partKey, NO_ZONE } from './zones.js';
 import { area as areaText, len as lenText } from './units.js';
 import { cleanTransparency } from './colour.js';
+import { fold, plural } from './text.js';
 
 /** Colours for types, in the order they are given: none is the Selection's blue or the wall grey. */
 export const AREA_COLOURS = ['#eda100', '#1baf7a', '#e87ba4', '#4a3aa7', '#eb6834', '#008300', '#e34948', '#0f9bb3'];
@@ -38,8 +39,6 @@ export const AREA_NUMBERS = { net: 'Net area', openings: 'Openings', kept: 'Open
 /** Those an Area has: what its type does not deduct only with a limit, what Elements cover only cut by them. */
 const hasNumber = (a, type) => ({ net: true, openings: true, kept: !!type.min, covered: !!a.by, coveredKept: !!a.by && !!type.min, gross: true });
 
-export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const finite = (x) => typeof x === 'number' && Number.isFinite(x);
 const point = (p) => (Array.isArray(p) && p.length === 3 && p.every(finite) ? [...p] : null);
 const number = (id) => { const m = /^[at](\d+)$/.exec(String(id ?? '')); return m ? Number(m[1]) : 0; };

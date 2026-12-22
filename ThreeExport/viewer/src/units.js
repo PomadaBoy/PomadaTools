@@ -108,6 +108,11 @@ export const lenInput = (m) => String(Number(inUnit('length', m).toFixed(units.l
 /** An area in the unit now for a field to edit, as exact as it was typed: "2.5". */
 export const areaInput = (m2) => String(Number(inUnit('area', m2).toPrecision(10)));
 
+/** Metres with 3 decimals, in the reader's number format. */
+export function metres(v, locale) {
+  return v.toLocaleString(locale, { minimumFractionDigits: 3, maximumFractionDigits: 3 });
+}
+
 const WORDS = { m: 'metres', cm: 'centimetres', mm: 'millimetres', km: 'kilometres' };
 /** The length unit now in words, for notes and labels: "metres", "millimetres". */
 export const lengthWord = () => WORDS[units.length.unit];
