@@ -40,7 +40,7 @@ function scene() {
     measureObj: new FakeMeasure(), measuresShown: 0,
     qto: { spec: { groupBy: ['category'], columns: [{ name: 'Volume', agg: 'sum' }, { name: 'Count', count: true }], itemize: false, sort: { by: 'c0', dir: 1 } }, scope: 'visible' }, qtoOpen: false,
     axes: { items: [{ key: 'm2:Road', rec: models[1], on: true }] },
-    selected: [], fitted: 0, flown: 0, draws: [], order: [], grid: true,
+    selected: [], fitted: 0, flown: 0, draws: [], order: [], grid: true, clash: null, clashShown: 0,
   };
   const features = viewFeatures({
     camera, controls, explode: live.explode, filter: live.filter, facets: FACETS, look, colour: live.colour,
@@ -51,6 +51,7 @@ function scene() {
     pickedTransparency: { get: () => live.see, set: (t) => { live.see = { ...(t ?? {}) }; } },
     qtoOpen: { get: () => live.qtoOpen, set: (open) => { live.qtoOpen = open; } },
     grid: { get: () => live.grid, set: (on) => { live.grid = on; } },
+    clash: { get: () => live.clash, set: (c) => { const other = !!c || !!live.clash; live.clash = c; return other; }, show: () => { live.clashShown++; } },
     selection: { get: () => live.selected, set: (list) => { live.selected = list; live.order.push(list.length ? 'select' : 'deselect'); } },
     fly: (p, t) => { camera.position.copy(p); controls.target.copy(t); live.flown++; live.order.push('fly'); },
     fitAll: () => { live.fitted++; live.order.push('fit'); },
@@ -86,6 +87,7 @@ function busy(sc) {
   live.axes.items[0].on = false;
   live.camera.position.set(10, 20, 30); live.controls.target.set(1, 2, 3);
   live.selected = [el(sc, 'm1/e2')];
+  live.clash = { check: 'c1', a: 'm1/e1', b: 'm2/e1' };
   live.look.refresh();
 }
 
@@ -93,7 +95,7 @@ test('every feature\'s state goes into a View and comes back the same, drawn onc
   const a = scene();
   busy(a);
   const s = a.view.capture();
-  assert.deepEqual(Object.keys(s).sort(), ['axes', 'camera', 'colour', 'cuts', 'explode', 'files', 'filter', 'ghostRest',
+  assert.deepEqual(Object.keys(s).sort(), ['axes', 'camera', 'clash', 'colour', 'cuts', 'explode', 'files', 'filter', 'ghostRest',
     'grid', 'hidden', 'isolated', 'measures', 'off', 'qto', 'selected']);
   assert.equal(s.grid, false);
   assert.deepEqual([s.cuts.planes[0].snug, s.cuts.box.snug], [true, ['x:min', 'y:max']], 'the sides snapped onto the model');
@@ -129,6 +131,7 @@ test('every feature\'s state goes into a View and comes back the same, drawn onc
     assert.ok(b.live.draws[0].includes(name), `${name} is drawn`);
   }
   assert.equal(b.live.measuresShown, 1);
+  assert.deepEqual([b.live.clash, b.live.clashShown], [s.clash, 1], 'the Clash looked at, once the scene is drawn');
   // a laser's beams and info come back too
   const c = scene();
   const o = { e: el(c, 'm1/e0'), local: new THREE.Vector3(0, 0, 0) };
@@ -192,6 +195,7 @@ test('Whole model clears the filter, colours, hiding, cuts, explode, measurement
   assert.deepEqual(s.measures, []);
   assert.equal(s.selected, null);
   assert.equal(a.live.fitted, 1, 'the whole scene is fitted on the screen');
+  assert.equal('clash' in s, false, 'no Clash is looked at');
   // left as they were: the Files' eyes, the axes, the Ghost cube, the grid, the filter's mode, the Quantities table
   assert.deepEqual(s.files.hidden, ['m2']);
   assert.deepEqual(s.axes.off, ['m2:Road']);
@@ -201,7 +205,7 @@ test('Whole model clears the filter, colours, hiding, cuts, explode, measurement
   assert.deepEqual([s.qto.open, s.qto.scope], [true, 'all']);
 });
 
-test('a View without a feature\'s keys leaves it as it is; one with no axes switched off turns them all on', () => {
+test('a View without a feature\'s keys leaves it as it is; one with no axes switched off turns them all on, one with no Clash ends the one looked at', () => {
   const a = scene();
   busy(a);
   const before = a.view.capture();
@@ -213,6 +217,7 @@ test('a View without a feature\'s keys leaves it as it is; one with no axes swit
   assert.deepEqual(s.explode, { mode: 'centre', amount: 0 });
   assert.equal(a.live.axes.items[0].on, true);
   assert.equal(s.selected, null, 'the selection is cleared by every view');
+  assert.deepEqual([a.live.clash, a.live.clashShown], [null, 0]);
   // a view from before the Ghost cube: its filter mode "ghost" turns the cube on
   const b = scene();
   b.view.apply({ filter: { mode: 'ghost' } });
@@ -223,9 +228,9 @@ test('the summary names what a View holds, in a fixed order', () => {
   const a = scene();
   assert.equal(a.view.describe(a.view.capture()), 'camera only');
   busy(a);
-  assert.equal(a.view.describe(a.view.capture()), 'filter · colour: Type · hidden · box + 1 cut · exploded · 2 measures · quantities');
+  assert.equal(a.view.describe(a.view.capture()), 'clash · filter · colour: Type · hidden · box + 1 cut · exploded · 2 measures · quantities');
   a.live.look.isolate([el(a, 'm1/e1')]);
-  assert.match(a.view.describe(a.view.capture()), /^filter · colour: Type · isolated · hidden · /);
+  assert.match(a.view.describe(a.view.capture()), /^clash · filter · colour: Type · isolated · hidden · /);
   assert.equal(a.view.describe({ cuts: { planes: [{}, {}] } }), '2 cuts');
   assert.equal(a.view.describe({ cuts: { planes: [{}, {}], box: {} } }), 'box + 2 cuts');
   assert.equal(a.view.describe({ measures: [{}] }), '1 measure');
@@ -242,6 +247,8 @@ test('Save file leaves out what a View names on a File not in the scene; the Vie
   assert.deepEqual(o.files.hidden, []);
   assert.deepEqual(o.axes.off, []);
   assert.equal(o.selected, 'm1/e2');
+  assert.equal('clash' in o, false, 'one of its Elements is on m2');
+  assert.deepEqual(a.view.only({ clash: { check: 'c1', a: 'm1/e1', b: 'm1/e2' } }, new Set(['m1'])).clash, { check: 'c1', a: 'm1/e1', b: 'm1/e2' });
   assert.deepEqual(s, a.view.capture(), 'the view is not changed');
   assert.equal(a.view.only({ isolated: ['m2/e0'] }, new Set(['m1'])).isolated, null, 'only absent Files\' elements were isolated: Isolate ends');
   assert.deepEqual(a.view.only({ isolated: [] }, new Set(['m1'])).isolated, []);

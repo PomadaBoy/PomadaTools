@@ -264,7 +264,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   Isolate, Isolate by hand, unticked legend rows and missing colour values as Hidden or Ghosts,
   Undo (50 steps), Show all, the visibility bar's counts, saved views' indexes, removing a File and putting it back;
   what it draws: colour by parameter per mesh (and how solid, with a Transparency), Highlighted (only what changes is drawn again),
-  a Ghost never Highlighted.
+  a Ghost never Highlighted; a clash looked at: its two elements in their colours whatever hid them,
+  their Parts too, the rest as Ghosts, Areas out of the way.
 - `viewer/test/keys.test.mjs`: Element keys (UniqueId, linked elements, GlobalId, no ID, IDs
   met again, the same model in two files, keys kept by a newer version), alignment axis keys.
 - `viewer/test/frames.test.mjs`: where things are (`src/frames.js`, words in `CONTEXT.md`): a
@@ -506,7 +507,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/viewstate.test.mjs`: what a View remembers (`src/viewstate.js`, words in
   `CONTEXT.md`): every feature saved and taken back the same in one pass (the scene drawn once,
   then the camera and the selection, one element or several), Whole model (the files and axes switched off stay off),
-  a View without a feature's state, the words in the list, Save file leaving out the files not in
+  a View without a feature's state (none of a clash ends the one looked at), the words in the list, Save file leaving out the files not in
   the scene, and a file's share taken when it goes and given back when it comes back.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
@@ -690,7 +691,9 @@ active, 2 accepted, 3 resolved; when it was first found; for a distance or a hei
 `{ through: true, was }`: `through` for something thin gone right through, whose value is its thickness,
 `was` the status a resolved one has again when it is found again, resolved only because the check
 asked something else (a higher limit). What a clash
-has not is `0` or `""`, and left out at the end of the list.
+has not is `0` or `""`, and left out at the end of the list. In saved views and `start`,
+`clash: { check, a, b }` is the clash looked at, by its check's `id` and its elements' keys; a view
+without it ends the look at one.
 
 Areas are saved in `<script id="pb-areas" type="application/json">`:
 `{ version: 1, active, by, split, near, types: [{ id, name, colour, transparency, off, min }], areas: [{ id, type, on, part, p, n, c, cut, shape, by, split, not }] }`.

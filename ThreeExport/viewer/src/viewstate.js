@@ -19,10 +19,12 @@
 //   qto        { open, spec, scope }
 //   files      { hidden: [File entries] }   (only with more than one File)
 //   axes       { off: [axis keys] }         (only when some are switched off)
+//   clash      { check, a, b }   the Clash looked at: its check's id, its Elements' keys (only while one is)
 //   camera     { position, target }, viewer metres (null in Whole model: fitted)
 //   selected   an Element key, a list of them when several are selected (the current one last), or null
-// A View without a feature's keys leaves that feature as it is, except the axes: a View with
-// none switched off turns them all on.
+// A View without a feature's keys leaves that feature as it is, except two. The axes: a View with
+// none switched off turns them all on. The Clash: a View with none ends the one looked at, whose
+// Ghosts would hide what the View is of.
 
 import * as THREE from 'three';
 import { fileOfKey } from './keys.js';
@@ -147,6 +149,8 @@ export function measureIn(m, measure, byKey) {
  *   byKey                  Element key -> Element ({ key, model: { key } })
  *   selection              { get(): [Element], set([Element]) }: the Selection, the current one last
  *   grid                   { get(), set(shown) }: the grid
+ *   clash                  { get(): the Clash looked at as saved, or null; set(that): none (null)
+ *                          ends it; show(that) } (clashpanel.js)
  */
 export function viewFeatures(v) {
   const elementsOf = (list) => (Array.isArray(list) ? list.map((k) => (typeof k === 'string' ? v.byKey.get(k) : null)).filter(Boolean) : []);
@@ -162,6 +166,15 @@ export function viewFeatures(v) {
   const axesOff = () => v.axes.items.filter((a) => !a.on).map((a) => a.key);
 
   return [
+    {
+      // before the others: with it ended, the scene is as they left it
+      name: 'clash',
+      save: () => { const c = v.clash?.get(); return c ? { clash: c } : {}; },
+      set: (s) => v.clash?.set(s.clash ?? null) ?? false,
+      show: (s) => { if (s.clash) v.clash?.show(s.clash); },
+      describe: (s) => (s.clash ? ['clash'] : []),
+      only(s, present) { if (s.clash && (absent(s.clash.a, present) || absent(s.clash.b, present))) delete s.clash; },
+    },
     {
       name: 'filter',
       save: () => ({

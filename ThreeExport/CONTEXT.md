@@ -110,7 +110,7 @@ Tinted blue over whatever colour the Element has, and see-through, so what is be
 _Avoid_: marked
 
 **Look order**:
-When several things decide an Element's Look, the first one in this list wins: Hidden, Ghost, Highlighted, clash or issue colour, colour by parameter (with its Transparency), own colour. While a Clash is looked at, its two Elements show whatever hid them or left them out, and everything else that shows is a Ghost, whether the Ghost cube is on or not.
+When several things decide an Element's Look, the first one in this list wins: Hidden, Ghost, Highlighted, clash or issue colour, colour by parameter (with its Transparency), own colour. While a Clash is looked at, its two Elements show whatever hid them or left them out, and everything else that shows is a Ghost, whether the Ghost cube is on or not; Areas are Hidden, or one on either of the two would cover its colour.
 
 ### Clashes
 
@@ -119,7 +119,7 @@ A question asked of the scene and kept under a name: the Elements of side A agai
 _Avoid_: test (Navisworks' word), rule
 
 **Clash**:
-Two Elements that a Clash check found, one for each pair however many places they meet at. It has the worst of what was measured, the point where that is, a status and a note. What only touches is no Clash.
+Two Elements that a Clash check found, one for each pair however many places they meet at. It has the worst of what was measured, the point where that is, a status and a note. What only touches is no Overlap, but it is a Distance of 0.
 _Avoid_: collision, interference, issue (BCF's word)
 
 **Overlap**:
@@ -150,9 +150,9 @@ _Avoid_: picked elements, selection set
 ### Views
 
 **View**:
-A named way of looking at the scene that the viewer remembers: the camera, Explode, the filter, the Ghost cube, colour by parameter, the Elements hidden and isolated by hand, the cuts, the measurements, the Selection, the Files and axes switched off, and the Quantities table. Save file writes the Views and opens on what was shown when it was saved.
+A named way of looking at the scene that the viewer remembers: the camera, Explode, the filter, the Ghost cube, colour by parameter, the Elements hidden and isolated by hand, the cuts, the measurements, the Selection, the Clash looked at, the Files and axes switched off, and the Quantities table. Save file writes the Views and opens on what was shown when it was saved.
 _Avoid_: viewpoint (BCF's word, for an issue's view), bookmark, scene
 
 **Whole model**:
-The View with nothing filtered, coloured, hidden by hand, cut, exploded or measured, fitted on the screen. The Files and axes switched off stay off: which ones to look at is a choice of its own, like a link's visibility in Revit.
+The View with nothing filtered, coloured, hidden by hand, cut, exploded or measured and no Clash looked at, fitted on the screen. The Files and axes switched off stay off: which ones to look at is a choice of its own, like a link's visibility in Revit.
 _Avoid_: home, reset

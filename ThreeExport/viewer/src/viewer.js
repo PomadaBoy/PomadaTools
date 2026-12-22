@@ -2681,7 +2681,7 @@ function renderVisibility() {
   $('#vis').hidden = !handMade && !active && !colour.scheme && !cuts.count && !look.focused;
   const filtered = active ? [...elements, ...areaItems.all] : [];
   $('#vis-text').textContent = [
-    look.focused && 'Clash: the rest transparent',
+    look.focused && 'Clash: the rest as ghosts',
     active && `Filter: ${filtered.filter((e) => e.match).length} of ${filtered.length}`,
     colour.scheme && `Colour: ${resolveName(colour.field.trim())}`,
     v.isolated != null && `Isolated: ${n(v.isolated)}`,
@@ -4513,7 +4513,7 @@ const VIEW_VERSION = 2;
 const views = { list: [], current: -1, dirty: false, savedAt: null, saving: false };
 
 // What a view remembers, and how each feature saves and takes back its state: viewstate.js.
-const viewState = new ViewState([{ name: 'clash', save: () => clash.feature.save(), set: (s) => clash.feature.set(s), show: (s) => clash.feature.show(s), describe: (s) => clash.feature.describe(s) }, ...viewFeatures({
+const viewState = new ViewState(viewFeatures({
   camera, controls, explode, filter, facets: FACETS, look, colour, cuts, qto, models, axes, byKey,
   fly: flyTo,
   fitAll: (animate) => fit(model, animate),
@@ -4526,12 +4526,13 @@ const viewState = new ViewState([{ name: 'clash', save: () => clash.feature.save
   grid: { get: () => gridOn, set: showGrid },
   // Parts visibility, in a scene with Zones
   parts: { get: () => (zones.list.length ? zones.show : null), set: (mode) => setShow(mode, false) },
+  clash: { get: () => clash.looked.get(), set: (x) => clash.looked.set(x), show: (x) => clash.looked.show(x) },
   // the current one last: it is current again when the view is shown
   selection: {
     get: () => (selection.current ? [...selection.all.filter((e) => e !== selection.current), selection.current] : []),
     set: (list) => { if (selection.set(list)) selectionChanged(); },
   },
-})], { draw: drawView });
+}), { draw: drawView });
 
 /** The measurements were replaced: a half-made one ends, the list shows them. */
 function measuresShown() {

@@ -589,6 +589,11 @@ export function clashPanel(v, saved) {
     v.saveFile(new Blob([xlsx({ name: 'Clashes', rows, widths, freeze: 4 })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${v.fileBase()}_clashes.xlsx`);
   }
 
+  function savedClash(s) {
+    const c = s && checks.get(s.check), x = c?.items.find((y) => y.a === s.a && y.b === s.b);
+    return x ? { c, x } : null;
+  }
+
   render();
   return {
     checks,
@@ -609,22 +614,21 @@ export function clashPanel(v, saved) {
     exploded() { apart = 0; leave(); },
     leave, place, undo,
     save: (present) => checks.save(present),
-    /** What a View keeps of it: the Clash looked at. */
-    feature: {
-      name: 'clash',
-      save: () => (now ? { clash: { check: now.id, a: now.x.a, b: now.x.b } } : {}),
-      set(s) {
-        const c = s.clash && checks.get(s.clash.check), x = c?.items.find((y) => y.a === s.clash.a && y.b === s.clash.b);
+    /** The Clash looked at, as a View keeps it (viewstate.js): { check, a, b }, or null. */
+    looked: {
+      get: () => now && { check: now.id, a: now.x.a, b: now.x.b },
+      /** Before the scene is drawn: the check shown, or the look at a Clash ended. True when it is another. */
+      set(saved) {
+        const found = savedClash(saved);
         apart = 0;   // (the View says how far it is exploded)
-        if (!x) return leave({ draw: false });
-        checks.current = c.id;
+        if (!found) return leave({ draw: false });
+        checks.current = found.c.id;
         return true;
       },
-      show(s) {
-        const x = s.clash && checks.get(s.clash.check)?.items.find((y) => y.a === s.clash.a && y.b === s.clash.b);
-        if (x) { v.card(true); show(x, { fly: false, open: true, focus: false }); }
+      show(saved) {
+        const found = savedClash(saved);
+        if (found) { v.card(true); show(found.x, { fly: false, open: true, focus: false }); }
       },
-      describe: (s) => (s.clash ? ['clash'] : []),
     },
     /** For the tests. */
     hook: () => ({

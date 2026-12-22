@@ -101,7 +101,7 @@ test('two files: asked in one click; a clash in the model: two in colour, the re
   assert.notDeepEqual(turned.position, before.position);
   // the wall, the bigger one, see-through
   assert.deepEqual(await page.evaluate(() => window.viewer.elements().filter((e) => ['Wall', 'Pipe'].includes(e.type)).map((e) => e.drawn[0].alpha)), [0.45, 1]);
-  assert.equal(await page.textContent('#vis-text'), 'Clash: the rest transparent');
+  assert.equal(await page.textContent('#vis-text'), 'Clash: the rest as ghosts');
   // one of them selected for its properties: the clash stays; Escape first ends that, then the clash
   await page.click('.cl-el[data-el="b"]');
   assert.equal(await page.evaluate(() => window.viewer.state().selected), 11);
