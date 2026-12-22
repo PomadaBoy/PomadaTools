@@ -30,7 +30,8 @@ import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
-import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME_TOTAL, zoneCells, solidMeets } from './zones.js';
+import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME_TOTAL, zoneCells, solidMeets, boxAgainst } from './zones.js';
+import { zoneLength, faceArea } from './zonesize.js';
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid } from './partscene.js';
 import { areaKey, areaName } from './areas.js';
@@ -39,7 +40,7 @@ import { clashPanel } from './clashpanel.js';
 import {
   faceOf, planeFace, sketchPlane, inFace, chainsOf, reachesFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
-  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceLength,
+  edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint,
   isSliver, joinSlivers, SLIVER_WIDTH,
 } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
@@ -1066,6 +1067,7 @@ const endDrag = (ev, open = true) => {
   measure?.preview(null);
   viewport.releasePointerCapture?.(ev.pointerId);
   viewport.classList.remove('dragging');
+  if (tool === boxEdit) boxRecord();
   if (open && click && !h.turn) openCutMove(h, ev, tool);
 };
 viewport.addEventListener('pointerup', (ev) => endDrag(ev));
@@ -1435,8 +1437,9 @@ window.addEventListener('keydown', (ev) => {
   // keys the click mode that is on takes (a sketch: Enter, Backspace)
   if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && clickModes.key(ev)) { ev.preventDefault(); return; }
   if (ev.ctrlKey || ev.metaKey || ev.altKey) {
-    // while sketching, Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) step through the sketch
-    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (k === 'z' || k === 'y') && sketchStep(k === 'y' || ev.shiftKey ? 1 : -1)) { ev.preventDefault(); return; }
+    // while sketching or editing a box, Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) step through that
+    const by = k === 'y' || ev.shiftKey ? 1 : -1;
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (k === 'z' || k === 'y') && (sketchStep(by) || boxStep(by))) { ev.preventDefault(); return; }
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && k === 'z' && model) { ev.preventDefault(); undoLast(); }
     return;
   }
@@ -1926,7 +1929,7 @@ function countMatches() {
   for (const e of allItems()) e.match = !active || matches(e, filter, resolveName);
   const shown = sceneItems();
   const n = shown.reduce((k, e) => k + (e.match ? 1 : 0), 0);
-  $('#f-count').textContent = active ? `${n} of ${shown.length} ${piecesWord()}` : `${shown.length} ${piecesWord()}`;
+  $('#f-count').textContent = active ? `${n} of ${shown.length} ${countedWord()}` : `${shown.length} ${countedWord()}`;
   const badge = $('#tb-filter-n');
   badge.hidden = !active;
   badge.textContent = String(n);
@@ -2008,7 +2011,7 @@ function undoVisibility() {
 const LOOK_STEP = 'look';
 const undoHistory = [];
 look.onStep = () => { undoHistory.push(LOOK_STEP); if (undoHistory.length > 200) undoHistory.shift(); };
-/** Ctrl+Z: the last change, whichever it was. A Hide / Isolate step the Look has dropped is skipped. */
+/** Ctrl+Z: the last change, whichever it was. A Hide / Isolate step the Look has dropped, or with nothing to see (on Parts that are gone), is skipped. */
 function undoLast() {
   if (cpTarget?.done) closeColourPicker();   // what is being picked is the last step
   while (undoHistory.length) {
@@ -3198,6 +3201,8 @@ const degrees = (a) => Math.round(THREE.MathUtils.radToDeg(a) * 100) / 100;
 let cutsKey = '', cutsBefore = 0;
 function renderCuts() {
   invalidate(2);
+  const size = $('#z-new-size');   // + Box's form
+  if (size) size.textContent = cuts.box ? boxSize(cuts.box) : 'none, it was removed';
   const list = $('#cut-list'), n = cuts.count;
   // the Cuts panel opens when a cut is made while no other panel is open, and closes when the last goes
   if (n !== cutsBefore) {
@@ -3628,7 +3633,7 @@ const pieces = (e) => (e.lines ? [...e.meshes, ...e.lines] : e.meshes);
 
 /**
  * Each element's and Part's colour (or none) for Colour by, as it is set now. The legend counts
- * what Quantities count (countedItems): a piece once, a cut Element or its Parts.
+ * what Quantities count (countedItems): each once, a cut Element or its Parts.
  */
 function colourElements() {
   const name = colour.field.trim() ? resolveName(colour.field.trim()) : '';
@@ -4017,7 +4022,7 @@ function qtoCell(v, h) {
 
 function renderQto() {
   if (qtoEl.hidden) return;
-  const counted = qtoCounted(), word = piecesWord(qtoOf());
+  const counted = qtoCounted(), word = countedWord(qtoOf());
   qto.items = counted.filter(inQto);
   const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName, convert: U.columnIn });
   qto.table = t;
@@ -4146,7 +4151,7 @@ function setQtoHeight(h) {
 
 /** Lines above the table in the Excel file: what was counted, from which model. */
 function qtoMeta() {
-  const n = qto.items.length, of = qtoCounted().length, what = piecesWord(qtoOf());
+  const n = qto.items.length, of = qtoCounted().length, what = countedWord(qtoOf());
   const which = qto.scope === 'all' ? `All ${n} ${what} in the file`
     : n === of ? `All ${n} ${what}` : `${n} of ${of}: the ${what} shown in the viewer (filter, hide and isolate applied)`;
   const meta = [
@@ -4632,7 +4637,7 @@ async function saveWithViews() {
     const meta = modelsMeta();
     // own parameters: the values of the elements in the scene
     const params = ownParams.save(new Set([...byKey.keys(), ...zones.list.map((z) => zoneKey(z.id)), ...areas.list.flatMap(areaCard.keysOf)]));
-    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save() : null, areas: areas.save(present, zones.list.map((z) => z.id)), clashes: clash.save() }), { type: 'text/html' });
+    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save(present) : null, areas: areas.save(present, zones.list.map((z) => z.id)), clashes: clash.save() }), { type: 'text/html' });
     if (handle) {
       const w = await handle.createWritable();
       await w.write(blob);
@@ -4804,13 +4809,13 @@ const inScene = (e) => (e.area ? !e.absent : e.part ? zones.show !== 'original' 
 const allItems = () => (parts.byKey.size || areaItems.size ? [...elements, ...parts.byKey.values(), ...areaItems.all] : elements);
 /** What is in the scene: what the Filter counts and lists. */
 const sceneItems = () => (parts.byKey.size || areaItems.size ? allItems().filter(inScene) : elements);
-/** What Quantities and Colour by count: each piece once (Show Both: the Parts, not the Elements they cut), and the Areas. */
+/** What Quantities and Colour by count, each once (Show Both: the Parts, not the Elements they cut), and the Areas. */
 const countedItems = () => {
   const list = parts.byKey.size && zones.show !== 'original' ? [...elements.filter((e) => !e.parts), ...parts.byKey.values()] : elements;
   return areaItems.size ? [...list, ...areaItems.all] : list;
 };
 /** What those are called; of: 'elements' or 'areas' when only they are meant. */
-const piecesWord = (of = 'both') => {
+const countedWord = (of = 'both') => {
   if (of === 'areas') return 'areas';
   const words = parts.byKey.size && zones.show !== 'original' ? ['elements', 'parts'] : ['elements'];
   if (areaItems.size && of === 'both') words.push('areas');
@@ -4897,7 +4902,7 @@ function recut({ status = null } = {}) {
     if (r.gone.length) {
       const gone = new Set(r.gone);
       for (const p of r.gone) { byObject.delete(p.obj); byKey.delete(p.key); }
-      look.remove(r.gone);
+      look.away(r.gone);
       if (selection.keep((x) => !gone.has(x))) selectionChanged();
     }
     for (const p of r.made) { byObject.set(p.obj, p); byKey.set(p.key, p); }
@@ -4914,6 +4919,7 @@ function recut({ status = null } = {}) {
     if (colourField()) { colourElements(); renderLegend(); }
     renderQtoSoon();
     busy.hidden = true;
+    measureSketches();
     renderZones();
     areaCard.render();
     applyVisibility();
@@ -4982,6 +4988,11 @@ const selectedKeys = () => [...new Set(selection.all.map((x) => (x.of ?? x).key)
 /** Shown (not Hidden, not a Ghost): the Element, or one of its Parts. */
 const elementShown = (e) => look.of(e) === 'shown' || !!e.parts?.some((p) => look.of(p) === 'shown');
 
+/** The Zones the form that is open edits: a sketch's, or the one whose box it is. */
+const editedZones = (f) => (f?.edit ? zones.list.filter((z) => (f.kind === 'box' ? z.id === f.id : z.sketch === f.edit)) : []);
+/** Whether clicks on the model are the form's (a sketch drawn, a box edited), not the Selection's: then + Select more is there. */
+const clicksDraw = (f) => f?.kind === 'sketch' || f?.kind === 'box';
+
 /**
  * What the Zones of the form that is open can divide (CONTEXT.md, Zone), a row of it to choose from
  * before Finish: [{ id, label, title, keys: the Elements (null: every one they cross; undefined: as
@@ -4989,7 +5000,7 @@ const elementShown = (e) => look.of(e) === 'shown' || !!e.parts?.some((p) => loo
  */
 function cutChoices(f) {
   const out = [], add = (id, label, keys, what, title) => out.push({ id, label, keys, what, title });
-  const own = f?.edit ? [...new Set(zones.list.filter((z) => z.sketch === f.edit).map((z) => JSON.stringify(z.only)))] : [];
+  const own = [...new Set(editedZones(f).map((z) => JSON.stringify(z.only)))];
   if (f?.edit && !['null', JSON.stringify([f.e?.key])].includes(own.join())) {
     const only = own.length === 1 ? JSON.parse(own[0]) : null;
     add('kept', only ? `As now (${only.length})` : 'As now', undefined, only ? `their ${plural(only.length, 'element')}` : 'what each does now', 'The elements they divide now');
@@ -4997,7 +5008,7 @@ function cutChoices(f) {
   if (f?.kind === 'sketch' && f.e) add('one', 'This element', [f.e.key], 'the element drawn on', 'Only the element drawn on');
   const keys = selectedKeys();
   add('sel', `Selected (${keys.length})`, keys, `the ${plural(keys.length, 'selected element')}`,
-    f?.kind === 'sketch' ? 'Only the elements selected: click more of them with + Select more' : 'Only the elements selected: click them in the model, Ctrl+click for more');
+    clicksDraw(f) ? 'Only the elements selected: click more of them with + Select more' : 'Only the elements selected: click them in the model, Ctrl+click for more');
   const shown = elements.filter(elementShown);
   if (shown.length < elements.length) add('shown', `Shown (${shown.length})`, shown.map((e) => e.key), `the ${plural(shown.length, 'element')} shown`, 'Only what the filter, Hide and Isolate leave shown now');
   add('all', 'All', null, null, 'Every element they cross, in all files');
@@ -5008,7 +5019,7 @@ function cutChoices(f) {
 function cutNow(f, choices = cutChoices(f)) {
   const is = (id) => choices.find((c) => c.id === id);
   if (f?.cuts && is(f.cuts)) return is(f.cuts);
-  if (f?.edit) return is('kept') ?? (f.e && zones.list.find((z) => z.sketch === f.edit)?.only ? is('one') : is('all'));
+  if (f?.edit) return is('kept') ?? (f.e && editedZones(f)[0]?.only ? is('one') : is('all'));
   return (selection.size ? is('sel') : is('shown') ?? is('one')) ?? is('all');
 }
 
@@ -5017,21 +5028,21 @@ function cutRow(f) {
   const choices = cutChoices(f), now = cutNow(f, choices);
   return '<div class="ctl-row z-cut"><span>Cuts</span><div class="seg" role="group" aria-label="Which elements are cut">' +
     choices.map((c) => `<button type="button" data-cut="${c.id}" aria-pressed="${c === now}" title="${esc(c.title)}">${esc(c.label)}</button>`).join('') + '</div>' +
-    (f.kind === 'sketch' && now.id === 'sel' ? `<button type="button" class="ghost" data-za="pick-cut" aria-pressed="${!!f.picking}">${f.picking ? 'Done' : '+ Select more'}</button>` : '') + '</div>' +
-    (f.picking ? '<p class="note">Click elements to add them, or again to take them off. Enter, Esc or Done: back to drawing.</p>'
-      : f.kind !== 'sketch' && now.id === 'sel' && !now.keys.length ? '<p class="note">Click what to cut in the model; Ctrl+click for more.</p>' : '');
+    (clicksDraw(f) && now.id === 'sel' ? `<button type="button" class="ghost" data-za="pick-cut" aria-pressed="${!!f.picking}">${f.picking ? 'Done' : '+ Select more'}</button>` : '') + '</div>' +
+    (f.picking ? '<p class="note">Click elements to add them, or again to take them off. Enter, Esc or Done: back to ' + (f.kind === 'box' ? 'the box' : 'drawing') + '.</p>'
+      : !clicksDraw(f) && now.id === 'sel' && !now.keys.length ? '<p class="note">Click what to cut in the model; Ctrl+click for more.</p>' : '');
 }
 
-/** A choice clicked. Selected with nothing selected yet, in a sketch: the element drawn on, and clicks add more. */
+/** A choice clicked. Selected with nothing selected yet, in a sketch: the element drawn on, and clicks add more; editing a box: clicks add them. */
 function chooseCut(id) {
   const f = zoneForm;
   f.cuts = id;
-  f.picking = id === 'sel' && f.kind === 'sketch' && !selection.size;
+  f.picking = id === 'sel' && clicksDraw(f) && !selection.size;
   if (f.picking && f.e && selection.set(f.e.absent && f.e.parts ? f.e.parts : [f.e])) selectionChanged();
   pickingChanged();
 }
 
-/** A sketch's + Select more on or off: clicks on the model choose what is cut, then draw again. */
+/** + Select more (of a sketch, a box edited) on or off: clicks on the model choose what is cut, then draw again. */
 function pickingChanged() {
   if (zoneForm?.picking) { hidePanel(); document.body.classList.remove('inspecting'); }   // the model free to click
   drawSketchAim(null);
@@ -5062,9 +5073,42 @@ function addZones(specs) {
   if (only.id === 'sel' && !only.keys.length) { zoneNote('Nothing is selected to cut: click it in the model, or choose All.', null, true); return; }
   const r = zones.add(specs.map((z) => ({ ...z, only: only.keys })));
   zoneForm = null;
-  const one = r.added.length === 1;
-  zoneDone(r.step, ` ${one ? 'It divides' : 'They divide'} ${only.what ?? `every element ${one ? 'it crosses' : 'they cross'}`}.`);
+  zoneDone(r.step, dividesText(r.added, only));
 }
+
+/** Those of the Zones that reach into none of the Elements they divide (any: into none at all): by the Elements' boxes, then by their triangles (zones.js solidMeets); a drawing's lines, never cut, when they lie in it. */
+function crossNone(list, any = false) {
+  let left = list.map((z) => ({ z, cells: zoneCells(z), only: z.only && !any ? new Set(z.only) : null }));
+  for (const e of elements) {
+    if (!left.length) break;
+    const box = { min: e.box0.min.toArray(), max: e.box0.max.toArray() };
+    let solid = null;
+    left = left.filter(({ cells, only }) => {
+      const where = only && !only.has(e.key) ? 'out' : boxAgainst(cells, box);
+      if (where !== 'cross') return where === 'out';
+      solid ??= asBuiltSolid(e);
+      return !solidMeets(cells, solid.s, solid.c.toArray());
+    });
+  }
+  return left.map(({ z }) => z);
+}
+
+/** What the Zones just made or changed divide, for their note: cuts (cutChoices'; what null: every one; none: not said), and which of them cross none of it. */
+function dividesText(list, cuts = null) {
+  const one = list.length === 1, off = crossNone(list), every = off.length === list.length;
+  const what = cuts?.what ?? `every element ${one ? 'it crosses' : 'they cross'}`;
+  const says = cuts && !(every && off.length) ? ` ${one ? 'It divides' : 'They divide'} ${what}.` : '';
+  if (!off.length) return says;
+  const names = off.length > 3 ? `${off.slice(0, 3).map((z) => z.name).join(', ')} and ${off.length - 3} more` : off.map((z) => z.name).join(', ');
+  const many = off.length > 1, who = every ? (many ? 'They' : 'It') : names;
+  if (!off[0].only) return `${says} ${who} ${many ? 'cross' : 'crosses'} no element.`;
+  const nothing = crossNone(off, true).length === off.length;
+  const them = every && cuts?.what ? cuts.what : off[0].only.length === 1 ? 'it' : 'any of them';
+  return `${says} ${who} ${many ? 'do' : 'does'} not cross ${them}${nothing ? ', nor any other element' : `: every one, in ${many ? 'their' : 'its'} row, cuts what is there`}.`;
+}
+
+/** A row's every one, only the selected, + and − the selected. */
+const divideOnly = (id, keys) => { const { step } = zones.setOnly(id, keys); zoneDone(step, dividesText([zones.get(id)])); };
 
 /** Clear all: every Zone removed, once the question is answered; one Undo. */
 function clearZones() {
@@ -5079,11 +5123,27 @@ const zoneBox = (z) => {
   const [w, h, d] = [0, 1, 2].map((i) => z.max[i] - z.min[i]);
   return `Box ${U.lenN(w)} × ${U.len(d)}, ${U.len(h)} high`;
 };
+/** The same of a box with arrows (cuts.js box): "Box 8.943 × 4.943 m, 3.943 m high". */
+const boxSize = (b) => zoneBox({ min: b.box.min.toArray(), max: b.box.max.toArray() });
 const areaText = (a) => U.area(a);
+/** A sketched Zone's area: of the faces on the plane drawn on that are in it, once it is cut (measureSketches); as drawn until then, or where there is none. */
+let sketchAreas = new Map();
+const sketchArea = (z) => sketchAreas.get(z.id) || z.area;
+function measureSketches() {
+  const inZone = whatIsIn();
+  sketchAreas = new Map(zones.list.filter((z) => z.kind === 'sketch').map((z) => [z.id, faceArea(z, inZone.get(z.id))]));
+}
+/** The Parts and the whole Elements in each Zone: id -> [record, ...]. */
+function whatIsIn() {
+  const inZone = new Map(zones.list.map((z) => [z.id, []]));
+  for (const p of parts.byKey.values()) inZone.get(p.zone)?.push(p);
+  for (const e of elements) if (e.zone) inZone.get(e.zone)?.push(e);
+  return inZone;
+}
 function zoneWhat(z) {
   if (z.kind === 'box') return zoneBox(z);
   if (z.kind === 'heights') return `Heights ${heightText(z.from)} to ${heightText(z.to)} ${U.unitOf('length')}`;
-  if (z.kind === 'sketch') return `A piece of ${z.sketch}, ${areaText(z.area)}`;
+  if (z.kind === 'sketch') return `A piece of ${z.sketch}, ${areaText(sketchArea(z))}`;
   if (z.kind === 'stations') {
     if (z.from == null) return `Along ${z.axis}, before station ${stationName(z.to)}`;
     return z.to == null ? `Along ${z.axis}, after station ${stationName(z.from)}` : `Along ${z.axis}, stations ${stationName(z.from)} to ${stationName(z.to)}`;
@@ -5206,6 +5266,11 @@ function makeZoneForm() {
   form.hidden = false;
   if (zoneForm.kind === 'sketch') { renderSketchForm(form); return; }
   if (zoneForm.kind === 'box') { renderBoxForm(form); return; }
+  if (zoneForm.kind === 'new-box') {
+    form.innerHTML = `<p class="note">The zone takes the Box cut's size: <span id="z-new-size">${cuts.box ? esc(boxSize(cuts.box)) : ''}</span>.</p>${cutRow(zoneForm)}` +
+      '<div class="ctl-row"><button type="submit" class="ghost">Add zone</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
+    return;
+  }
   if (zoneForm.kind === 'heights') {
     const box = selection.size ? selectionBox() : sceneBox();
     form.innerHTML = '<div class="ctl-row"><label>From <input id="z-from" class="field" inputmode="decimal" autocomplete="off"></label>' +
@@ -5267,9 +5332,7 @@ function buildZoneLabels() {
   zoneLabels = [];
   $('#z-labels-row').hidden = !zones.list.length;
   $('#z-labels-what').value = zoneLabelWhat;
-  const inZone = new Map(zones.list.map((z) => [z.id, []]));
-  for (const p of parts.byKey.values()) inZone.get(p.zone)?.push(p);
-  for (const e of elements) if (e.zone) inZone.get(e.zone)?.push(e);
+  const inZone = whatIsIn();
   const totals = zoneLabelWhat === 'length' ? null : totalsNow().byZone;
   for (const z of zones.list) {
     const list = inZone.get(z.id), spots = labelSpots(z, list);
@@ -5301,10 +5364,9 @@ function labelSpots(z, list) {
 }
 
 /**
- * A Zone's label under its name. Area: a sketched piece's on the face, else what is in the Zone
- * added up (its Area values). Length: a sketched piece's (sketch.js pieceLength); else how far
- * what is in it reaches within the Zone: along its line or axis, the longer way in a box's plan,
- * or up between two heights (H). Volume: what is in it added up. – for none.
+ * A Zone's label under its name. Area: a sketched piece's on the face (sketchArea), else what is in
+ * the Zone added up (its Area values). Length: zonesize.js zoneLength (up between two heights: H).
+ * Volume: what is in it added up. – for none.
  */
 function zoneLabelText(z, totals, list) {
   const sum = (k) => totals?.get(z.id)?.sums.get(k);
@@ -5316,44 +5378,9 @@ function zoneLabelText(z, totals, list) {
     const l = zoneLength(z, list);
     return `${z.kind === 'heights' ? 'H' : 'L'} ${l == null ? '–' : U.len(l)}`;
   }
-  if (z.kind === 'sketch') return areaText(z.area);
+  if (z.kind === 'sketch') return areaText(sketchArea(z));
   const a = sum('Area');
   return a?.kind === 'area' ? U.area(a.si) : 'A –';
-}
-
-/** A Zone's length for its label (zoneLabelText), as built; null when nothing tells it. */
-function zoneLength(z, list) {
-  if (z.kind === 'sketch') return pieceLength(z.plane, z.outline);
-  if (z.kind === 'stations') {
-    let n = 0;
-    for (let i = 1; i < z.path.length; i++) n += Math.hypot(z.path[i][0] - z.path[i - 1][0], z.path[i][1] - z.path[i - 1][1]);
-    return n;
-  }
-  // how far the boxes of what is in it reach along f, kept between the Zone's ends (null: open)
-  const reach = (f, lo, hi) => {
-    let a = Infinity, b = -Infinity;
-    for (const { box0: B } of list) {
-      for (const x of [B.min.x, B.max.x]) for (const y of [B.min.y, B.max.y]) for (const w of [B.min.z, B.max.z]) {
-        const t = f(x, y, w);
-        if (t < a) a = t;
-        if (t > b) b = t;
-      }
-    }
-    const l = Math.min(hi ?? Infinity, b) - Math.max(lo ?? -Infinity, a);
-    return Number.isFinite(l) && l > 0 ? l : null;
-  };
-  if (z.kind === 'heights') return reach((x, y) => y, z.from, z.to);
-  if (z.kind === 'segment') {
-    const [ox, oz] = z.origin, [ux, uz] = z.dir, at = ux * ox + uz * oz;
-    return reach((x, y, w) => ux * x + uz * w - at, z.from, z.to);
-  }
-  if (z.kind === 'box') {
-    // in the box's own frame: world = R(angle) * local, turned about +Y as three.js turns (zones.js)
-    const c = Math.cos(z.angle ?? 0), sn = Math.sin(z.angle ?? 0);
-    const lx = reach((x, y, w) => x * c - w * sn, z.min[0], z.max[0]), lz = reach((x, y, w) => x * sn + w * c, z.min[2], z.max[2]);
-    return Math.max(lx ?? 0, lz ?? 0) || null;
-  }
-  return null;
 }
 
 /**
@@ -6327,22 +6354,6 @@ function renderSketchForm(form) {
   if (edge) $('#z-sk-len').value = f.offsetText ?? '';
 }
 
-/** For each of new Zones (specs), whether it reaches into one of the Elements with keys: by their boxes, then by their triangles (zones.js solidMeets). */
-function zoneHits(specs, keys) {
-  const mine = new Set(keys), cells = specs.map(zoneCells), hit = specs.map(() => false);
-  for (const e of elements) {
-    if (!mine.has(e.key) || !e.meshes?.length || hit.every(Boolean)) continue;
-    const b = e.box0, box = { min: b.min.toArray(), max: b.max.toArray() };
-    let solid = null;
-    cells.forEach((c, i) => {
-      if (hit[i]) return;
-      if (!solid) { const a = asBuiltSolid(e); solid = { s: a.s, c: a.c.toArray() }; }
-      hit[i] = solidMeets(c, solid.s, solid.c, box);
-    });
-  }
-  return hit;
-}
-
 /** The lines or the face changed: the pieces again, drawn, the form, and a step for Ctrl+Z (record false: not, as while a drag is on its way). */
 function sketchChanged(record = true) {
   const f = zoneForm;
@@ -6470,16 +6481,13 @@ function finishZones(f) {
     clickModes.end(sketchMode);
     const r = zones.editSketch(f.edit, pieces.map(spec), f.cuts ? cuts.keys : undefined);
     if (!r.step) { zoneNote(`${f.edit} is not in the list any more.`, null, true); return; }
-    zoneDone(r.step, f.cuts && cuts.id !== 'kept' ? ` ${pieces.length === 1 ? 'It divides' : 'They divide'} ${cuts.what ?? `every element ${pieces.length === 1 ? 'it crosses' : 'they cross'}`}.` : '');
+    zoneDone(r.step, dividesText(zones.list.filter((z) => z.sketch === f.edit), f.cuts && cuts.id !== 'kept' ? cuts : null));
     return;
   }
   const name = zones.nextSketch(), specs = pieces.map((x) => ({ ...spec(x), sketch: name, only: cuts.keys }));
-  // one that reaches none of what it is to cut is said, not asked about: All in its row makes it cut what it crosses
-  const hit = cuts.keys ? zoneHits(specs, cuts.keys) : specs.map(() => true);
   clickModes.end(sketchMode);
-  const r = zones.add(specs), one = specs.length === 1, off = r.added.filter((_, i) => !hit[i]).map((z) => z.name);
-  zoneDone(r.step, ` ${one ? 'It divides' : 'They divide'} ${cuts.what ?? `every element ${one ? 'it crosses' : 'they cross'}`}.` +
-    (off.length ? ` ${off.join(', ')} ${off.length === 1 ? 'does' : 'do'} not cross ${cuts.keys.length === 1 ? 'it' : 'any of them'}: every one, in ${off.length === 1 ? 'its' : 'their'} row, cuts what is there.` : ''));
+  const r = zones.add(specs);
+  zoneDone(r.step, dividesText(r.added, cuts));   // one that crosses none of it is said, not asked about
 }
 
 /**
@@ -6524,33 +6532,68 @@ function editBoxOf(id) {
 
 const boxEditMode = {
   name: 'box-edit',
-  start() { hidePick(); },   // a click on the model does nothing while the box is edited
+  start() { hidePick(); },   // a click on the model does nothing while the box is edited, but with + Select more
+  click(ev) { if (zoneForm?.picking) pickToCut(ev); },
+  hover(ev, onHandle) { if (zoneForm?.picking && !onHandle) hoverToCut(ev); else showTip(null); },
+  leave() { showTip(null); },
+  key(ev) {
+    if (!zoneForm?.picking || ev.key !== 'Enter') return false;
+    zoneForm.picking = false;
+    pickingChanged();
+    return true;
+  },
   end() {
+    showTip(null);
     closeCutMove();
     endAlign();
     boxEdit.removeBox();
     if (zoneForm?.kind === 'box') { zoneForm = null; renderZoneForm(); }
     if (selection.current) showPick(selection.current);
   },
-  escape() { clickModes.end(boxEditMode); },
+  escape() {
+    if (zoneForm?.picking) { zoneForm.picking = false; pickingChanged(); return; }
+    clickModes.end(boxEditMode);
+  },
 };
+
+/** The box as it is now, a step for Ctrl+Z when it differs from the last (not while a side is dragged or a turn typed: then once it is done). */
+function boxRecord() {
+  const f = zoneForm, b = boxEdit.box;
+  if (f?.kind !== 'box' || !b) return;
+  const h = f.history ??= { states: [], at: -1 }, now = JSON.stringify({ min: b.box.min.toArray(), max: b.box.max.toArray(), angle: b.angle, snug: boxEdit.boxSnug() });
+  if (h.states[h.at] === now) return;
+  h.states.splice(++h.at, Infinity, now);
+}
+/** Ctrl+Z (-1) and Ctrl+Y (1) while a box is edited: the box a change before or after. False when none is. */
+function boxStep(by) {
+  const f = zoneForm, h = f?.history;
+  if (f?.kind !== 'box' || !h || !clickModes.is(boxEditMode)) return false;
+  if (boxEdit.drag || h.at + by < 0 || h.at + by >= h.states.length) return true;   // no step further: the key is still the box's
+  closeCutMove();
+  endAlign();
+  h.at += by;
+  const { min, max, angle, snug } = JSON.parse(h.states[h.at]);
+  boxEdit.setBox(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), angle, { color: ZONE_LINE, snug });
+  return true;
+}
 
 /** The box being edited changed: its size and turn in the form; drawn again. */
 function boxEditChanged() {
   invalidate(2);
   const b = boxEdit.box;
   if (!b || zoneForm?.kind !== 'box') return;
-  const size = $('#z-box-size'), turn = $('#z-box-turn');
-  if (size) size.textContent = zoneBox({ min: b.box.min.toArray(), max: b.box.max.toArray() });
-  if (turn && document.activeElement !== turn) turn.value = String(degrees(b.angle));
+  const size = $('#z-box-size'), turn = $('#z-box-turn'), typing = turn && document.activeElement === turn;
+  if (size) size.textContent = boxSize(b);
+  if (turn && !typing) turn.value = String(degrees(b.angle));
+  if (!boxEdit.drag && !typing) boxRecord();
 }
 
 /** The form while a box Zone is edited: Finish and Cancel first, its turn and size, how the arrows work. */
 function renderBoxForm(form) {
   form.innerHTML = `<p class="note"><strong>Editing ${esc(zoneForm.edit)}</strong>: Finish cuts again; the zone keeps its name, values and hidden parts. Esc leaves it as it was.</p>` +
-    '<div class="ctl-row z-finish"><button type="button" class="ghost" data-za="finish-box">Finish</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>' +
+    '<div class="ctl-row z-finish"><button type="button" class="ghost" data-za="finish-box">Finish</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>' + cutRow(zoneForm) +
     '<div class="ctl-row"><label title="Turn the box about the vertical through its middle, anticlockwise seen from above">Turn <input id="z-box-turn" class="field narrow" type="number" step="1" min="-180" max="180" aria-label="Turn the zone\'s box, degrees"> °</label> <span class="note" id="z-box-size"></span></div>' +
-    '<p class="note">Drag an orange arrow to move its side, the round arrow on the top corner to turn the box. A side dragged goes to a corner or a face square to it under the pointer, or another zone\'s side, when it comes near (Shift: freely); an arrow clicked asks how far to move its side.</p>';
+    '<p class="note">Drag an orange arrow to move its side, the round arrow on the top corner to turn the box. A side dragged goes to a corner or a face square to it under the pointer, or another zone\'s side, when it comes near (Shift: freely); an arrow clicked asks how far to move its side. Ctrl+Z and Ctrl+Y step back and on.</p>';
   boxEditChanged();
 }
 
@@ -6558,11 +6601,19 @@ function renderBoxForm(form) {
 function finishBoxEdit() {
   const f = zoneForm, b = boxEdit.box;
   if (f?.kind !== 'box' || !b) return;
-  const spec = { min: b.box.min.toArray(), max: b.box.max.toArray(), angle: b.angle };
+  const spec = { min: b.box.min.toArray(), max: b.box.max.toArray(), angle: b.angle }, cut = cutNow(f);
+  if (cut.id === 'sel' && !cut.keys.length) {
+    f.cuts = 'sel';
+    f.picking = true;
+    pickingChanged();
+    zoneNote('Nothing is selected to cut: click it in the model, then Finish.', null, true);
+    return;
+  }
   clickModes.end(boxEditMode);
-  const r = zones.editBox(f.id, spec);
+  if (!zones.get(f.id)) { zoneNote(`${f.edit} is not in the list any more.`, null, true); return; }
+  const r = zones.editBox(f.id, spec, f.cuts ? cut.keys : undefined);
   if (!r.step) { zoneNote(`${f.edit}'s box is as it was.`); return; }
-  zoneDone(r.step, ' It keeps its name, values and hidden parts.');
+  zoneDone(r.step, ` It keeps its name, values and hidden parts.${dividesText([zones.get(f.id)], f.cuts && cut.id !== 'kept' ? cut : null)}`);
 }
 
 const sketchMode = {
@@ -6687,6 +6738,7 @@ const sketchMode = {
   },
 };
 
+const NO_BOX = 'Make a Box cut first: select elements, then Cut, then Box cut. Its size becomes the zone.';
 const numberOf = (text) => { const x = Number(String(text).trim().replace(',', '.')); return String(text).trim() && Number.isFinite(x) ? x : null; };
 
 function setupZones() {
@@ -6718,13 +6770,12 @@ function setupZones() {
     buildZoneLabels();
   });
   $('#z-box').addEventListener('click', () => {
+    clickModes.end(zonePickMode);
     clickModes.end(sketchMode);
-    if (!cuts.box) {
-      zoneNote('Make a Box cut first: select elements, then Cut, then Box cut. Its size becomes the zone.', null, true);
-      return;
-    }
-    const b = cuts.box;
-    addZones([{ kind: 'box', min: b.box.min.toArray(), max: b.box.max.toArray(), angle: b.angle }]);
+    zoneForm = cuts.box ? { kind: 'new-box' } : null;
+    renderZoneForm();
+    if (zoneForm) $('#z-form [type="submit"]').focus();
+    else zoneNote(NO_BOX, null, true);
   });
   $('#z-heights').addEventListener('click', () => {
     clickModes.end(zonePickMode);
@@ -6746,6 +6797,12 @@ function setupZones() {
   });
   $('#z-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
+    if (zoneForm?.kind === 'new-box') {
+      const b = cuts.box;
+      if (!b) { zoneNote(NO_BOX, null, true); return; }   // taken away meanwhile
+      addZones([{ kind: 'box', min: b.box.min.toArray(), max: b.box.max.toArray(), angle: b.angle }]);
+      return;
+    }
     if (zoneForm?.kind === 'heights') {
       const from = U.readLength($('#z-from').value), to = U.readLength($('#z-to').value);
       if (from == null || to == null || from === to) { zoneNote('Type two different heights.', null, true); return; }
@@ -6839,7 +6896,7 @@ function setupZones() {
     if (ev.target.closest('[data-za="finish-box"]')) finishBoxEdit();
     const c = ev.target.closest('[data-cut]');
     if (c && zoneForm) { chooseCut(c.dataset.cut); return; }
-    if (ev.target.closest('[data-za="pick-cut"]') && zoneForm?.kind === 'sketch') { zoneForm.cuts = 'sel'; zoneForm.picking = !zoneForm.picking; pickingChanged(); return; }
+    if (ev.target.closest('[data-za="pick-cut"]') && clicksDraw(zoneForm)) { zoneForm.cuts = 'sel'; zoneForm.picking = !zoneForm.picking; pickingChanged(); return; }
     if (ev.target.closest('[data-za="cancel"]')) {
       clickModes.end(zonePickMode);
       clickModes.end(sketchMode);
@@ -6851,6 +6908,7 @@ function setupZones() {
   $('#z-form').addEventListener('input', (ev) => {   // Edit box's turn, in degrees
     if (ev.target.id === 'z-box-turn' && ev.target.value.trim() !== '') boxEdit.setBoxAngle(THREE.MathUtils.degToRad(Number(ev.target.value)));
   });
+  $('#z-form').addEventListener('change', (ev) => { if (ev.target.id === 'z-box-turn') boxRecord(); });
   const list = $('#z-list');
   list.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-za]');
@@ -6863,13 +6921,13 @@ function setupZones() {
     else if (act === 'up') zoneDone(zones.move(id, -1).step);
     else if (act === 'down') zoneDone(zones.move(id, 1).step);
     else if (act === 'remove') { if (zoneShown === id) zoneShown = null; zoneDone(zones.remove(id).step); }
-    else if (act === 'all') zoneDone(zones.setOnly(id, null).step);
-    else if (act === 'only') zoneDone(zones.setOnly(id, selectedKeys()).step);
+    else if (act === 'all') divideOnly(id, null);
+    else if (act === 'only') divideOnly(id, selectedKeys());
     else if (act === 'add' || act === 'drop') {
       const z = zones.get(id), picked = new Set(selectedKeys());
       const keys = act === 'add' ? [...new Set([...z.only, ...picked])] : z.only.filter((k) => !picked.has(k));
       if (keys.length === z.only.length) zoneNote(act === 'add' ? `The selected are in ${z.name} already.` : `None of the selected is in ${z.name}.`);
-      else zoneDone(zones.setOnly(id, keys).step);
+      else divideOnly(id, keys);
     }
     else if (act === 'show') {
       zoneShown = zoneShown === id ? null : id;

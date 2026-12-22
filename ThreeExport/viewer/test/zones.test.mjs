@@ -303,6 +303,18 @@ test('a box Zone edited (Edit box): its box and turn change, the same Zone (id, 
   // saved and read as it is
   const saved = JSON.parse(JSON.stringify(zones.save()));
   assert.deepEqual(new Zones(saved).save(), saved);
+  // what it divides too: every one, or others; the same ones in another order: no step
+  const all = zones.editBox('z2', { min: z.min, max: z.max, angle: z.angle }, null);
+  assert.deepEqual([all.step.text, zones.get('z2').only], ["Edited Pour A's box", null]);
+  zones.undo(all.step);
+  const two = zones.editBox('z2', { min: z.min, max: z.max, angle: z.angle }, ['m1/wall', 'm2/slab', 'm1/wall']);
+  assert.deepEqual(zones.get('z2').only, ['m1/wall', 'm2/slab']);
+  assert.equal(zones.editBox('z2', { min: z.min, max: z.max, angle: z.angle }, ['m2/slab', 'm1/wall']).step, null);
+  // saved with only some of the Files: the Elements of the others left out, the list here as it is
+  assert.deepEqual(zones.save(new Set(['m1'])).zones[1].only, ['m1/wall']);
+  assert.deepEqual(zones.save(new Set(['m3'])).zones.map((x) => x.only), [null, [], null], 'none left: none, not every one');
+  assert.deepEqual(zones.get('z2').only, ['m1/wall', 'm2/slab']);
+  zones.undo(two.step);
   // nothing changed (within a hair), not a box, no such Zone, a damaged box: no step
   assert.equal(zones.editBox('z2', { min: [-1, 0, 1e-12], max: [5, 3, 2], angle: Math.PI / 6 }).step, null);
   assert.equal(zones.editBox('z1', { min: [0, 0, 0], max: [1, 1, 1] }).step, null);

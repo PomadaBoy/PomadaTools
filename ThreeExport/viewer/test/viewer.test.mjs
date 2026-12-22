@@ -1435,6 +1435,7 @@ test('Cut: Align to a face from an arrow\'s prompt: a side arrow turns the box t
   // Edit box on a box zone made from the box: the same, its own arrows (they cut nothing)
   await page.click('#tb-zones');
   await page.click('#z-box');
+  await page.click('#z-form [type="submit"]');
   await page.click('#vis-cuts');
   await page.click('#z-list li[data-id="z1"] [data-za="edit-box"]');
   const eb0 = await page.evaluate(() => window.viewer.boxEdit());

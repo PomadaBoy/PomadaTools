@@ -2,7 +2,7 @@
 // faces closed again, so every piece is a closed solid and the volumes add up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solidOf, splitByPlane, clip, divide, volume, area, isClosed, renderable, renderGroups, plane, crosses, cutByWalls, uniqueWalls, pointClear, CRACK, SLIVER } from '../src/split.js';
+import { solidOf, splitByPlane, clip, divide, volume, area, isClosed, renderGroups, plane, crosses, cutByWalls, uniqueWalls, pointClear, CRACK, SLIVER } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
 
@@ -139,7 +139,7 @@ test('turned and moved meshes, a smooth cylinder: exact, and the normals stay sm
   const { below, above } = splitByPlane(s, plane([1, 0, 0], [100.25 + 0.7, 0, 0]));
   near(volume(below) + volume(above), v, 1e-9);
   assert.ok(isClosed(below) && isClosed(above));
-  const g = renderable(above, [100, 0, 0]);
+  const g = renderGroups(above, [100, 0, 0])[0];
   assert.equal(g.positions.length, g.normals.length);
   // every corner on the curved side, the cut points too: its normal points away from the axis
   // (y, z), not along a flat face's
@@ -164,14 +164,14 @@ test('a mirrored instance (as Revit exports stand): its triangles turned back, s
   near(volume(below), 1);
   near(volume(above), 1);
   // its normals still point out: the +x face of the box now faces -x
-  const g = renderable(s);
+  const g = renderGroups(s)[0];
   let out = 0;
   for (let i = 0; i < g.normals.length; i += 3) if (g.normals[i] < -0.5 && g.positions[i] < 3.5) out++;
   assert.equal(out, 6, 'the face at x = 3 faces -x');
 });
 
 test('a mesh wound the other way than its normals look (an IFC shape first met mirrored): the solid faces out, plain and mirrored', () => {
-  const { positions, normals, index } = renderable(one(box([0, 0, 0], [2, 1, 1]))), other = Uint32Array.from({ length: positions.length / 3 }, (_, i) => (index ?? Array.from({ length: positions.length / 3 }, (_x, k) => k))[i - (i % 3) + [0, 2, 1][i % 3]]);
+  const { positions, normals, index } = renderGroups(one(box([0, 0, 0], [2, 1, 1])))[0], other = Uint32Array.from({ length: positions.length / 3 }, (_, i) => (index ?? Array.from({ length: positions.length / 3 }, (_x, k) => k))[i - (i % 3) + [0, 2, 1][i % 3]]);
   const mirrored = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 0, 0, 1], plain = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
   for (const ids of [index ?? null, other]) for (const matrix of [plain, mirrored]) {
     const s = solidOf([{ positions, normals, index: ids, matrix }]);

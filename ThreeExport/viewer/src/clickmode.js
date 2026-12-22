@@ -1,5 +1,6 @@
 // Click modes (see CONTEXT.md): what a click on the model does. Exactly one is on: Select, the
-// default, or a mode a tool started (Measure, Pick points to place a File). Starting one ends
+// default, or a mode a tool started (Measure, Click faces, Pick points to place a File, and for
+// Zones: the points to split along, a sketch drawn, a box edited). Starting one ends
 // the one that was on; the pointer and Escape go to the one that is on; when a mode ends,
 // Select is on again. Dragging a cut arrow is not a mode: it works in every one.
 //

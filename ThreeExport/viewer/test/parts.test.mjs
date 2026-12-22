@@ -40,7 +40,8 @@ const parts = async (page) => { await page.evaluate(() => window.viewer.recut())
 const zoneOf = (page) => page.evaluate(() => window.viewer.zoneOf());
 const zones = (page) => page.evaluate(() => window.viewer.zones());
 const note = (page) => page.textContent('#z-note');
-const names = (page) => page.$$eval('#z-list .z-name', (l) => l.map((x) => x.value));
+/** The names in the list, once it is cut again (the list is drawn after that). */
+const names = async (page) => { await page.evaluate(() => window.viewer.recut()); return page.$$eval('#z-list .z-name', (l) => l.map((x) => x.value)); };
 
 /** The Zones card open, + Heights from `from` to `to` (heights as shown: the Survey's). */
 async function addHeights(page, from, to) {
@@ -184,6 +185,8 @@ test('the Zones card: + Box from the Box cut divides the selected; rename, reord
   await page.click('#pk-menu [data-scope="box"]');
   if (!(await page.isVisible('#zones'))) await page.click('#tb-zones');
   await page.click('#z-box');
+  assert.match(await page.textContent('#z-new-size'), /^Box [\d.]+ × [\d.]+ m, [\d.]+ m high$/);
+  await page.click('#z-form [type="submit"]');
   assert.match(await note(page), /^Added Zone 1\. It divides the 1 selected element\. Undo$/);
   const z = (await zones(page)).zones[0];
   assert.equal(z.kind, 'box');
@@ -267,6 +270,7 @@ test('Edit box: a box Zone\'s box with the Box cut\'s arrows, cutting nothing; a
   await page.click('#pk-menu [data-scope="box"]');
   await page.click('#tb-zones');
   await page.click('#z-box');
+  await page.click('#z-form [type="submit"]');
   await page.click('#vis-cuts');
   await page.keyboard.press('Escape');
   const name = page.locator('#z-list li[data-id="z1"] .z-name');
@@ -893,7 +897,7 @@ test('+ Sketch: a rectangle past the face is a zone as drawn; what it cuts chose
   assert.deepEqual(k.pieces.map((a) => +a.toFixed(4)), [4], 'the shape only: the top, all of it left, is none');
   assert.equal(await page.textContent('#z-sketch-n'), '1 piece: it becomes a zone.');
   await page.click('#z-form [data-za="finish"]');
-  assert.match(await note(page), /^Added Zone 5 from Sketch 2\. It divides the 1 selected element\. Zone 5 does not cross it: every one, in its row, cuts what is there\. Undo$/);
+  assert.match(await note(page), /^Added Zone 5 from Sketch 2\. It does not cross the 1 selected element: every one, in its row, cuts what is there\. Undo$/);
   await page.click('#z-list li[data-id="z5"] [data-za="all"]');
   assert.equal((await zones(page)).zones[2].only, null);
   assert.deepEqual(errors(), []);
@@ -982,7 +986,9 @@ test('what + Heights cuts is chosen in its form, what is typed staying; Edit ske
   const [picked] = (await state(page)).selection, pickedKey = all.find((e) => e.id === picked).key;
   assert.deepEqual([await row(), await page.inputValue('#z-from'), await page.inputValue('#z-to')], [['Selected (1) *', 'All'], '98.5', '99']);
   await page.click('#z-form [type="submit"]');
-  assert.match(await note(page), /^Added Zone 1\. It divides the 1 selected element\. Undo$/);
+  // (it is the roof, over those heights: said)
+  assert.ok(all.find((e) => e.id === picked).box[0][1] > -1);
+  assert.match(await note(page), /^Added Zone 1\. It does not cross the 1 selected element: every one, in its row, cuts what is there\. Undo$/);
   assert.deepEqual((await zones(page)).zones[0].only, [pickedKey]);
   // Selected though something is selected, but All chosen
   await page.click('#z-heights');

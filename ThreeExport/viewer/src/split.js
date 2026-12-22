@@ -950,16 +950,3 @@ export function renderGroups(s, origin = [0, 0, 0]) {
   }
   return [...groups.values()].map(({ src, positions, normals }) => ({ src, positions, normals }));
 }
-
-/** A solid for drawing: positions (Float32, from origin) and normals, three per triangle corner. */
-export function renderable(s, origin = [0, 0, 0]) {
-  const { p, t } = s;
-  const positions = new Float32Array(t.length * 3);
-  for (let k = 0; k < t.length; k++) {
-    const i = 3 * t[k];
-    positions[3 * k] = p[i] - origin[0];
-    positions[3 * k + 1] = p[i + 1] - origin[1];
-    positions[3 * k + 2] = p[i + 2] - origin[2];
-  }
-  return { positions, normals: Float32Array.from(s.n) };
-}

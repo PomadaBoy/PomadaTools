@@ -25,6 +25,12 @@
 
 const UNDO_STEPS = 50;
 
+/** Whether two snapshots hide and isolate the same. */
+function sameView(a, b) {
+  const same = (x, y) => x === y || (!!x && !!y && x.length === y.length && new Set([...x, ...y]).size === new Set(x).size);
+  return same(a.hidden, b.hidden) && same(a.off, b.off) && same(a.isolated, b.isolated);
+}
+
 export class Look {
   /**
    * elements: the scene's Elements, in order. This is the viewer's own list; the Look reads it
@@ -54,6 +60,7 @@ export class Look {
     this._hidden = new Set();      // hidden by hand
     this._off = new Set();         // unticked in the colour legend
     this._isolated = null;         // when set, only these can show
+    this._only = null;             // the same, as the last refresh() took it (_isolatedHere)
     this._focus = null;            // the Clash looked at: Element -> { colour, alpha }
     this._undo = [];
     this.onStep = null;            // called for each step to undo (the viewer's one Undo history)
@@ -114,6 +121,7 @@ export class Look {
 
   /** Decides every Element's Look and draws it. */
   refresh() {
+    this._only = this._isolatedHere();
     for (const e of this._all()) {
       this._looks.set(e, this._decide(e));
       this._drawElement(e);
@@ -123,6 +131,7 @@ export class Look {
 
   /** Decides and draws these again, and nothing else: Areas just marked or drawn anew. */
   refreshThese(list) {
+    this._only = this._isolatedHere();
     for (const e of list) {
       this._looks.set(e, this._decide(e));
       this._drawElement(e);
@@ -186,13 +195,22 @@ export class Look {
   }
 
   /** Isolate on, and e not isolated: neither it nor (a Part, an Area) its Element or the Part it is on, which isolate it with them. */
-  _isolatedAway(e) {
-    const only = this._isolated;
+  _isolatedAway(e, only = this._only) {
     return only != null && !only.has(e) && !((e.part || e.area) && (only.has(e.of) || only.has(e.on)));
   }
 
   /** Hidden by hand: by Hide, isolated away, or in an unticked colour legend row. */
-  handHidden(e) { return this._hidden.has(e) || this._off.has(e) || this._isolatedAway(e); }
+  handHidden(e) { return this._hidden.has(e) || this._off.has(e) || this._isolatedAway(e, this._isolatedHere()); }
+
+  // A Part whose Zone is gone has `gone` set and stays in what is kept here, so Undo of the Zone brings
+  // it back as it was (away). Until then it does not count.
+  _here(set) { return [...set].filter((e) => !e.gone); }
+  /** The isolated ones, or null when Isolate is off: also when all it was for are gone. */
+  _isolatedHere() {
+    const only = this._isolated;
+    if (only) for (const e of only) if (!e.gone) return only;
+    return only?.size ? null : only;
+  }
 
   // ---------- hidden by hand, and Undo ----------
   // Each change below is one step that Undo takes back. Call refresh() afterwards.
@@ -227,7 +245,8 @@ export class Look {
 
   /** Clears everything hidden by hand. False, and no step to undo, when there is nothing to clear. */
   showAll() {
-    if (!this._hidden.size && !this._off.size && !this._isolated) return false;
+    const { hidden, off, isolated } = this.snapshot();
+    if (!hidden.length && !off.length && !isolated) return false;
     this._remember();
     this._hidden.clear();
     this._off.clear();
@@ -235,14 +254,15 @@ export class Look {
     return true;
   }
 
-  /** Takes back the last step. False when there is none. */
+  /** Takes back the last step. False when there is none, or it was only about Parts that are gone: nothing to see. */
   undo() {
     const last = this._undo.pop();
     if (!last) return false;
+    const was = this.snapshot(), any = [this._hidden, this._off, this._isolated ?? []].some((set) => [...set].some((e) => e.gone));
     this._hidden = last.hidden;
     this._off = last.off;
     this._isolated = last.isolated;
-    return true;
+    return !any || !sameView(was, this.snapshot());
   }
 
   _remember() {
@@ -257,11 +277,10 @@ export class Look {
    * undo: steps to take back.
    */
   summary() {
-    let offOnly = 0;
-    for (const e of this._off) if (!this._hidden.has(e)) offOnly++;
+    const { hidden, off, isolated } = this.snapshot();
     return {
-      hidden: this._hidden.size, off: this._off.size, offOnly,
-      isolated: this._isolated ? this._isolated.size : null, undo: this._undo.length,
+      hidden: hidden.length, off: off.length, offOnly: off.filter((e) => !this._hidden.has(e)).length,
+      isolated: isolated && isolated.length, undo: this._undo.length,
     };
   }
 
@@ -272,7 +291,8 @@ export class Look {
    * rows, and isolated (null when Isolate is off), each in the order they were added.
    */
   snapshot() {
-    return { hidden: [...this._hidden], off: [...this._off], isolated: this._isolated ? [...this._isolated] : null };
+    const only = this._isolatedHere();
+    return { hidden: this._here(this._hidden), off: this._here(this._off), isolated: only && this._here(only) };
   }
 
   /**
@@ -280,13 +300,11 @@ export class Look {
    * One step to undo, only when something changes. Returns whether it changed.
    */
   restore({ hidden = [], off = [], isolated = null }) {
-    const next = { hidden: new Set(hidden), off: new Set(off), isolated: isolated ? new Set(isolated) : null };
-    const same = (x, y) => x === y || (!!x && !!y && x.size === y.size && [...x].every((e) => y.has(e)));
-    if (same(this._hidden, next.hidden) && same(this._off, next.off) && same(this._isolated, next.isolated)) return false;
+    if (sameView(this.snapshot(), { hidden, off, isolated })) return false;
     this._remember();
-    this._hidden = next.hidden;
-    this._off = next.off;
-    this._isolated = next.isolated;
+    this._hidden = new Set(hidden);
+    this._off = new Set(off);
+    this._isolated = isolated ? new Set(isolated) : null;
     return true;
   }
 
@@ -309,10 +327,22 @@ export class Look {
   }
 
   /**
+   * Parts no longer in the scene (partscene.js sets `gone`: their Zone was removed, or cuts
+   * elsewhere now). What was hidden by hand on them and the steps to undo stay for when they
+   * are back; those of an Element that is not in the scene any more are forgotten.
+   */
+  away(gone) {
+    const there = new Set(this.elements);
+    for (const e of gone) { this._looks.delete(e); this._highlighted.delete(e); }
+    this.forget(gone.filter((e) => !there.has(e.of)));
+  }
+
+  /**
    * Areas taken away: forgotten here and in the steps to undo, which stay (remove drops them).
    * When only they were isolated, Isolate ends.
    */
   forget(gone) {
+    if (!gone.length) return;
     const drop = (x) => {
       const only = x.isolated?.size > 0;
       for (const e of gone) { x.hidden.delete(e); x.off.delete(e); x.isolated?.delete(e); }

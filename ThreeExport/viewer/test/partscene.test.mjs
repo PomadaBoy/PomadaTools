@@ -66,6 +66,14 @@ test('a wall with skewed ends, a sketch on its face: the Parts are the whole wal
   near(byX[1], 6 * 3 + 0.75);
   near(byX[0] + byX[1], whole);
 
+  // a Zone taken away and put back (Undo): its Parts are the ones they were, so what was hidden on them holds
+  const was = parts.all.find((p) => p.zone === 'z2');
+  const r = await parts.update(list.slice(0, 1), [e]);
+  assert.ok(r.gone.includes(was) && was.gone && !was.meshes.length);
+  await parts.update(list, [e]);
+  assert.equal(parts.all.find((p) => p.zone === 'z2'), was);
+  assert.ok(!was.gone && was.meshes.length === 1 && was.obj.parent === e.obj);
+
   // saved before sketches kept their lines: every edge cuts, as before, the ends apart
   const old = new Parts();
   await old.update(list.map(({ lines: _, on: __, ...z }) => z), [e]);

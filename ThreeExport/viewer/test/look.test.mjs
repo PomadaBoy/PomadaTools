@@ -291,6 +291,47 @@ test('removing a File\'s Elements keeps the rest hidden by hand and drops the st
   assert.deepEqual(c.look.snapshot().isolated, [], 'an empty Isolate stays');
 });
 
+test('Parts whose Zone goes: the steps to undo stay, and they come back as they were; until then they do not count', () => {
+  const { els, look } = scene(2);
+  const part = (name) => ({ name, part: true, of: els[0], model: els[0].model, meshes: [{ name }] });
+  const [a, b] = [part('a'), part('b')];
+  const go = (...list) => { for (const p of list) { p.gone = true; p.meshes = []; } look.away(list); look.setPartsAndAreas([a, b].filter((p) => !p.gone)); look.refresh(); };
+  const back = () => { for (const p of [a, b]) p.gone = false; look.setPartsAndAreas([a, b]); look.refresh(); };
+  back();
+  look.hide([els[1]]);      // before a Zone is changed
+  look.hide([a]);
+  go(a, b);
+  assert.deepEqual(look.snapshot(), { hidden: [els[1]], off: [], isolated: null });
+  assert.deepEqual([look.summary().hidden, look.summary().undo], [1, 2], 'the steps stay');
+  back();
+  assert.equal(look.of(a), 'hidden', 'its Zone back: hidden as it was');
+  // the step about it while it is gone: nothing to see, said so (the next one is taken back instead)
+  go(a, b);
+  assert.equal(look.undo(), false);
+  assert.equal(look.undo(), true);
+  assert.deepEqual(look.snapshot().hidden, []);
+
+  // only a Part isolated: Isolate is off while it is gone, on again with it
+  back();
+  look.isolate([b]);
+  look.refresh();
+  assert.deepEqual([look.of(els[1]), look.of(a), look.of(b)], ['hidden', 'hidden', 'shown']);
+  go(a, b);
+  assert.equal(look.of(els[1]), 'shown');
+  assert.equal(look.summary().isolated, null);
+  assert.equal(look.handHidden(els[1]), false);
+  assert.equal(look.showAll(), false, 'nothing to show');
+  back();
+  assert.deepEqual([look.of(els[1]), look.of(b), look.summary().isolated], ['hidden', 'shown', 1]);
+
+  // its Element taken out of the scene with its File: forgotten
+  look.hide([a]);
+  els.splice(0, 1);
+  go(a, b);
+  a.gone = b.gone = false;
+  assert.deepEqual(look.snapshot(), { hidden: [], off: [], isolated: null });
+});
+
 test('Elements come back with what was hidden on them: isolated ones join Isolate or start it; no step to undo', () => {
   const { els, look } = scene(5);
   look.isolate([els[0], els[1]]);

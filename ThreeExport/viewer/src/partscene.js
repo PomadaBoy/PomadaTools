@@ -3,7 +3,8 @@
 // its Element's meshes it has triangles of (so it keeps their materials), hung under the
 // Element's node: it moves with Explode and with its File. Parts are kept by key (zones.js
 // partKey): cut again after a change, a Part that is still there stays the same object, so
-// what was hidden by hand or selected stays so. An Element is cut again only when the Zones it
+// what was hidden by hand or selected stays so; one that went (`gone` set) is that object again
+// when its Zone is back (Undo). An Element is cut again only when the Zones it
 // needs or where it is have changed.
 //
 // A Part is a record like an Element's, so the Look, the Selection and the inspect panel take
@@ -49,6 +50,7 @@ export class Parts {
   constructor() {
     this.byKey = new Map();      // part key -> Part
     this._cut = new Map();       // Element -> { sig, parts }
+    this._gone = new Map();      // part key -> a Part no longer there, for when it is back
     this._elements = [];
   }
 
@@ -70,6 +72,7 @@ export class Parts {
     const out = { made: [], gone: [], meshesIn: [], meshesOut: [] };
     const present = new Set(elements);
     for (const [e, was] of this._cut) if (!present.has(e)) this._drop(e, was.parts, out);
+    for (const [key, p] of this._gone) if (!present.has(p.of)) this._gone.delete(key);
     let t0 = performance.now();
     for (const [n, e] of elements.entries()) {
       if (pause && performance.now() - t0 > 40) {
@@ -99,12 +102,13 @@ export class Parts {
       }
       e.zone = undefined;
       const keep = new Map((was?.parts ?? []).map((p) => [p.key, p]));
-      const parts = r.pieces.map((piece) => {
-        const key = partKey(e.key, piece.zone);
-        const p = keep.get(key) ?? { key, part: true, of: e };
-        keep.delete(key);
-        if (p.obj) this._unhang(p, out);
-        this._hang(p, e, piece, r.c, byId);
+      const parts = r.parts.map((made) => {
+        const key = partKey(e.key, made.zone);
+        const p = keep.get(key) ?? this._gone.get(key) ?? { key, part: true, of: e };
+        if (keep.delete(key)) this._unhang(p, out);
+        this._gone.delete(key);
+        p.gone = false;
+        this._hang(p, e, made, r.c, byId);
         this.byKey.set(key, p);
         out.made.push(p);
         out.meshesIn.push(...p.meshes);
@@ -133,7 +137,7 @@ export class Parts {
   }
 
   /**
-   * One Element's solid, as built, divided: { whole: id or null } or { pieces, c }. The own edges
+   * One Element's solid, as built, divided: { whole: id or null } or { parts, c }. The own edges
    * of a face a sketch is drawn on (zones.js zoneWalls marks them) are no cut for the Element drawn
    * on: what is past them goes with the pieces beside. For every other one they are where the Zone ends.
    */
@@ -161,15 +165,15 @@ export class Parts {
     if (r.whole !== undefined) return { whole: r.whole >= 0 ? zones[r.whole].id : null };
     return {
       c,
-      pieces: r.parts.map((p) => ({ zone: p.zone >= 0 ? zones[p.zone].id : null, solid: p.solid, share: p.share, volume: p.volume, by: p.volume != null ? 'volume' : 'area' })),
+      parts: r.parts.map((p) => ({ zone: p.zone >= 0 ? zones[p.zone].id : null, solid: p.solid, share: p.share, volume: p.volume, by: p.volume != null ? 'volume' : 'area' })),
     };
   }
 
-  /** A Part's group of meshes under its Element's node, and its record filled in. */
-  _hang(p, e, piece, c, byId) {
-    const zone = piece.zone ? byId.get(piece.zone) : null;
-    p.zone = piece.zone;
-    p.d = partData(e.d, { zone: zone?.name ?? '', share: piece.share, volume: piece.volume, by: piece.by });
+  /** A Part's group of meshes under its Element's node, and its record filled in; made: what _divide gives for it. */
+  _hang(p, e, made, c, byId) {
+    const zone = made.zone ? byId.get(made.zone) : null;
+    p.zone = made.zone;
+    p.d = partData(e.d, { zone: zone?.name ?? '', share: made.share, volume: made.volume, by: made.by });
     const group = new THREE.Group();
     group.name = `Part ${p.key}`;
     group.userData = p.d;
@@ -177,7 +181,7 @@ export class Parts {
     _t.makeTranslation(-e.offset.x, -e.offset.y, -e.offset.z).multiply(e.obj.matrixWorld).invert();
     group.matrix.copy(_t).multiply(new THREE.Matrix4().makeTranslation(c.x, c.y, c.z));
     group.matrixAutoUpdate = false;
-    p.meshes = renderGroups(piece.solid).map((g) => {
+    p.meshes = renderGroups(made.solid).map((g) => {
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(g.positions, 3));
       geometry.setAttribute('normal', new THREE.BufferAttribute(g.normals, 3));
@@ -196,7 +200,7 @@ export class Parts {
     p.offset = e.offset;
     p.match = e.match;
     const box = new THREE.Box3();
-    const q = piece.solid.p;
+    const q = made.solid.p;
     for (let i = 0; i < q.length; i += 3) box.expandByPoint(new THREE.Vector3(q[i] + c.x, q[i + 1] + c.y, q[i + 2] + c.z));
     p.box0 = box;
     p.center0 = box.getCenter(new THREE.Vector3());
@@ -213,6 +217,10 @@ export class Parts {
     for (const p of parts) {
       if (this.byKey.get(p.key) !== p) continue;
       this._unhang(p, out);
+      p.obj.clear();
+      p.meshes = [];
+      p.gone = true;
+      this._gone.set(p.key, p);
       this.byKey.delete(p.key);
       out.gone.push(p);
     }

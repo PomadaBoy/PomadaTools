@@ -1,12 +1,15 @@
 // Zones where the quantities came out wrong (a review, December 22, 2026), each on a shape made for
 // it, cut as the page cuts it (src/partscene.js): an Element cut into separate bits, each in the
-// Zone it is in; a sketch's outer edges on the Elements it was not drawn on; solids that face in.
+// Zone it is in; a sketch's outer edges on the Elements it was not drawn on; solids that face in;
+// how long a Zone is and how much of the faces is in it, for its label (src/zonesize.js).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Parts } from '../src/partscene.js';
 import { faceOf, sketchPieces, to2 } from '../src/sketch.js';
 import { solidOf, volume, isClosed, bitsOf, facingOut } from '../src/split.js';
+import { zoneLength, faceArea } from '../src/zonesize.js';
+import { splitStations, axisPlan } from '../src/stations.js';
 import { prism, rect } from './rooms-sample.mjs';
 
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -192,4 +195,50 @@ test('facing out: one solid of several that looks in is turned, a hollow stays o
   const parts = new Parts();
   await parts.update([{ id: 'z1', name: 'z1', kind: 'box', min: [-1, -1, -9], max: [1, 9, 9], angle: 0, only: null }], [e]);
   assert.deepEqual(e.parts.map((p) => +p.d.share.toFixed(6)), [0.25, 0.75]);
+});
+
+// ---------- a Zone's length and area, for its label ----------
+test('Length: how far what is in the Zone reaches, at its own corners: along a line askew, an axis, a turned box, up; moved, measured again', () => {
+  const turn = (a) => new THREE.Matrix4().makeRotationY(a);
+  /** A strip from x0 to x1, 4 wide about z = 0, turned about the vertical by a. */
+  const strip = (x0, x1, a) => {
+    const e = element('s', prism(rect(x0, 0, x1, 0.5), [], -2, 2));
+    e.obj.applyMatrix4(turn(a));
+    e.obj.updateMatrixWorld(true);
+    e.box0.setFromObject(e.obj, true);
+    return e;
+  };
+  for (const a of [0, Math.PI / 6, 1]) {
+    const e = strip(0, 20, a), dir = [Math.cos(a), -Math.sin(a)];
+    const seg = (from, to) => zoneLength({ kind: 'segment', origin: [0, 0], dir, from, to }, [e]);
+    near(seg(null, 12), 12);
+    near(seg(5, 12), 7);
+    near(seg(12, null), 8);
+    near(zoneLength({ kind: 'box', min: [1, 0, -9], max: [99, 1, 9], angle: a }, [e]), 19);
+    near(zoneLength({ kind: 'heights', from: -9, to: 0.2 }, [e]), 0.2);
+    assert.equal(seg(30, 40), null, 'nothing of it there');
+    // moved with its File: not as it was measured before
+    e.obj.position.addScaledVector(new THREE.Vector3(dir[0], 0, dir[1]), 3);
+    e.obj.updateMatrixWorld(true);
+    e.box0.setFromObject(e.obj, true);
+    near(seg(null, 12), 9);
+  }
+  // an axis along x with stations every metre: a deck from 12 to 38, cut at 20 and 30
+  const pts = Array.from({ length: 101 }, (_, i) => [i, 0]), axis = { name: 'A', ...axisPlan(pts, pts.map((q) => q[0])) }, deck = strip(12, 38, 0);
+  const zs = splitStations(axis, { from: 12, to: 38, left: 2, right: 2 }, { at: [20, 30] });
+  assert.deepEqual(zs.map((z) => +zoneLength(z, [deck]).toFixed(4)), [8, 10, 8], 'not the metre past its ends');
+  const wide = splitStations(axis, { from: 12, to: 38, left: 2, right: 2 }, { at: [0, 50] })[1];
+  near(zoneLength(wide, [deck]), 26);
+});
+
+test('Area: of the faces on the plane drawn on, on every Element in the Zone; not of what stands on it or lies lower', async () => {
+  const deck = element('a', slab(rect(0, 0, 10, 8))), beside = element('b', slab(rect(12, 0, 20, 8))), lower = element('c', prism(rect(10, 0, 12, 8), [], -2, -0.5)), post = element('d', prism(rect(8, 3, 9, 4), [], 0, 3));
+  const [z] = sketchOn(deck, [{ pts: [[7, 2], [15, 2], [15, 7], [7, 7]], closed: true }], { only: null });
+  near(z.area, 40);
+  const parts = new Parts(), all = [deck, beside, lower, post];
+  await parts.update([z], all);
+  const into = (e) => (e.parts?.length ? e.parts.filter((p) => p.zone === z.id) : e.zone === z.id ? [e] : []);
+  near(faceArea(z, into(deck)), 15);
+  near(faceArea(z, all.flatMap(into)), 30);
+  assert.equal(faceArea(z, [...into(lower), ...into(post)]), 0);
 });

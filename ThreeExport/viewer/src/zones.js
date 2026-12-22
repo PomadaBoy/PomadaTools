@@ -22,6 +22,7 @@
 // of Element keys (its own Elements). The cut itself is split.js; this is the list, which
 // Zones each Element needs, and what a Part carries. Pure: testable in Node.
 import { SHAVE } from './split.js';
+import { fileOfKey } from './keys.js';
 import { prismCells, prismWalls, faceEdges, pieceArea, pieceOverlap } from './sketch.js';
 import { bandOutline } from './stations.js';
 import { toSI } from './units.js';
@@ -382,15 +383,16 @@ export class Zones {
   /**
    * A box Zone's box changed (Edit box): its extent in its own frame and its turn, as the Box
    * cut's. The same Zone (id, name, place in the list, Elements), so its Parts keep their names,
-   * own values and looks where they stay. Nothing changed: no step.
+   * own values and looks where they stay. only: the Elements it divides from now on (null: every
+   * one it crosses); left out: as it does. Nothing changed: no step.
    */
-  editBox(id, { min, max, angle = 0 }) {
+  editBox(id, { min, max, angle = 0 }, only = undefined) {
     const z = this.get(id);
     if (!z || z.kind !== 'box') return { step: null };
-    const next = cleanZone({ ...z, min, max, angle });
+    const next = cleanZone({ ...z, min, max, angle, only: only === undefined ? z.only : only && [...new Set(only)] });
     if (!next) return { step: null };
-    const near = (a, b) => Math.abs(a - b) < 1e-9;
-    if ([0, 1, 2].every((k) => near(next.min[k], z.min[k]) && near(next.max[k], z.max[k])) && near(next.angle, z.angle ?? 0)) return { step: null };
+    const near = (a, b) => Math.abs(a - b) < 1e-9, keys = (x) => (x.only ? [...x.only].sort().join() : null);
+    if (keys(next) === keys(z) && [0, 1, 2].every((k) => near(next.min[k], z.min[k]) && near(next.max[k], z.max[k])) && near(next.angle, z.angle ?? 0)) return { step: null };
     const before = [...this.list];
     this.list = before.map((x) => (x === z ? next : x));
     return { step: { kind: 'box', before, after: [...this.list], text: `Edited ${z.name}'s box` } };
@@ -416,9 +418,10 @@ export class Zones {
     else if (step.kind === 'sketch' || step.kind === 'box' || step.kind === 'clear') this.list = [...step.before];
   }
 
-  /** For Save file: { version, show, zones }. */
-  save() {
-    return { version: 1, show: this.show, zones: this.list.map((z) => ({ ...z, only: z.only ? [...z.only] : null })) };
+  /** For Save file: { version, show, zones }; present: the Files' keys that go into it (a Set), the Elements of others left out of what a Zone divides. */
+  save(present = null) {
+    const there = (k) => !present || present.has(fileOfKey(k));
+    return { version: 1, show: this.show, zones: this.list.map((z) => ({ ...z, only: z.only ? z.only.filter(there) : null })) };
   }
 }
 
