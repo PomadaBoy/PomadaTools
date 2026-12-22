@@ -1,5 +1,43 @@
 # PB Viewer: roadmap
 
+## At a glance
+
+As of December 22, 2026. Each line links to the details and the decisions below.
+
+**Next**
+
+- [ ] Areas: draw a shape on a face, for a piece of it only
+  ([details](#areas-on-faces-formwork-paint-being-built))
+
+**Then, in this order**
+
+- [ ] [Clash check](#1-clash-check) between files and inside one file
+- [ ] [BCF issues](#2-bcf-issues), to and from Revit, Solibri, BIMcollab and others
+
+**Later, or when needed**
+
+- [ ] Areas cut at Zones, and curved faces by levels
+- [ ] Civil 3D [corridor solids](#5-dwg-and-dxf-files-from-civil-3d-built): waits for a sample drawing
+- [ ] Own parameter values written back into the Revit model
+- [ ] Compare versions: what is new, gone or changed after a Replace
+- [ ] Circles and arcs in the zone sketch
+- [ ] A mode bar, and Quantities as a drawer ([UI](#6-ui-optimisation))
+- [ ] [Converter .exe](#4-converter-exe-only-if-needed), only if a file is too big for the browser
+- [ ] The [smaller things](#smaller-things-noted-on-the-way) noted on the way
+
+**Done**
+
+- [x] IFC files and Revit exports in one scene; Save file; web app with an offline copy
+- [x] [Replace a file with a newer version](#done-replace-a-file-with-a-newer-version)
+- [x] [Several elements selected](#done-several-selected-with-ctrlclick)
+- [x] [Own parameters](#done-own-parameters), with Excel import and export
+- [x] [Zones and Parts](#3-zones-and-parts-like-revit-parts-built), with sketches and splits along an axis
+- [x] [DWG and DXF files](#5-dwg-and-dxf-files-from-civil-3d-built)
+- [x] [Areas](#areas-on-faces-formwork-paint-being-built): faces measured for formwork and paint, cut by
+  lines or by the elements against them, with a limit for small openings
+
+## The first version
+
 The viewer of Export 3D HTML and PB Viewer are one page (see [README](README.md)). The first
 version, December 2026, opens IFC files and our exports together:
 
@@ -122,7 +160,7 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   which the IFC exporter turns into the same GlobalId.
 - A clash (1.) can become an issue.
 
-## 3. Zones and Parts (like Revit Parts): being built
+## 3. Zones and Parts (like Revit Parts): built
 
 Decided (grilling, December 10, 2026), built in this order, each step tested and published:
 
@@ -279,11 +317,12 @@ its own parameters. In three steps, each published on its own:
    - Openings smaller than a limit of the Area type not deducted. Done.
    - A switch between the full face and the part of it the elements against it leave. Done, for flat
      faces.
-3. Drawing a shape on a face, for a piece of it only.
+3. Drawing a shape on a face, for a piece of it only. Next.
 
 Decided:
 
-- A click always takes the whole face; a curved side is one face. Each face is an Area of its own
+- A click takes the whole face, or with Cut by elements on, the part of it clicked; a curved side is
+  one face. Each face is an Area of its own
   (formwork and paint are counted face by face), not one Area for a room.
 - Every piece of a cut Area becomes an Area; the ones not wanted are taken off. The lines are kept,
   so a newer version of the file is measured again with the same cut.
