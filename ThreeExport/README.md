@@ -191,10 +191,11 @@ tables) is left out. A surface saved with a style that shows only contours comes
 contours, and Files says so: give it a style that shows triangles in Civil 3D and save again.
 Text and hatches are left out for now. Under the file's row in **Files**: the drawing's units
 (a drawing without units is read in metres, with a choice of others while the page is open),
-what was left out, the notes, and **Its coordinates are survey coordinates**: ticked to begin
-with when the drawing has a geolocation or lies more than 10 km from the origin (a state grid),
-so it lands with the Revit model's shared coordinates; untick it for a drawing in its own local
-coordinates. 3D solids (3DSOLID, REGION, BODY) come as their faces, read from the ACIS data the
+what was left out (with what was damaged and could not be read), the notes, and **Its coordinates
+are survey coordinates**: ticked to begin with when the drawing has a geolocation (on the grid,
+or a local one with its point and north on it) or lies more than 10 km from the origin (a state
+grid), so it lands with the Revit model's shared coordinates; untick it for a drawing in its own
+local coordinates. A newer version of a drawing without units is read in the units chosen here. 3D solids (3DSOLID, REGION, BODY) come as their faces, read from the ACIS data the
 drawing keeps by a reader of our own (`src/dwg/acis.js`, `acismesh.js`): flat faces, cylinders
 and cones, spheres, tori, and spline faces kept as a B-spline, to within 1 mm; other spline
 faces are left out and counted. The faces of a solid meet edge to edge, so a closed solid has a
@@ -589,12 +590,17 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/dwg.test.mjs`, `dwg-geom.test.mjs`: drawings to our .glb (`src/dwg/`), on a
   drawing the tests write with acad-ts (`dwg-sample.mjs`): DXF and DWG, entities, a block with
   its base point turned and scaled, ByLayer and ByBlock colours, layers off and frozen, units,
-  survey coordinates far from the origin, Civil 3D parts per layer and annotation left out; the
-  .glb through the glTF validator and GLTFLoader. `dwg-page.test.mjs` (Playwright): adding the
+  survey coordinates far from the origin, a stray shape that moves neither, geolocations (the
+  grid, a local grid turned on it, degrees), blocks on layers switched off, a polyline's elevation
+  in a raised block, closed and periodic splines, MESH, paper space in an older DXF, what is
+  damaged or has no length counted, Civil 3D parts per layer and annotation left out, a damaged
+  shape and true colours; the .glb through the glTF validator and GLTFLoader. `dwg-page.test.mjs` (Playwright): adding the
   drawing in the page, its lines drawn in their colours, clicked a few pixels off and tinted,
   colour 7 following the theme, a layer switched off hidden, the Tree by layer, Files' details,
   the survey switch placing it with the synthetic model's shared coordinates, and a drawing
-  without units read again in millimetres; zones from a drawing of pours: + Sketch in the open,
+  without units read again in millimetres, replaced by a newer version (its units kept, what is new
+  on a layer switched off hidden), saved, and the saved page added to another with its survey
+  switch as it was; zones from a drawing of pours: + Sketch in the open,
   Pick line over a closed outline's side naming its layer, a click laying it on the grid's level
   (its plan area), nothing there a note, Every line on its layer taking both outlines and the
   line (not another layer's), Finish making a zone of each outline dividing every element it
@@ -603,11 +609,13 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   that come onto it joined, the slab divided into its pours and two slivers red, Join them
   joining each to the piece beside it, Ctrl+Z and Ctrl+Y, Finish keeping it, Edit sketch
   joining them again. 3D solids in a drawing: a box's `volume_m3` to the
-  last digit, a block of them inserted scaled and mirrored (facing out), a region and a solid
-  with a face left out without one.
+  last digit, a block of them inserted scaled (to 1 mm as inserted) and mirrored (facing out), a
+  region, a solid with a face left out and a block with a solid that cannot be read without one.
 - `viewer/test/acis.test.mjs`: 3D solids' ACIS data (`src/dwg/acis.js`, `acismesh.js`), in its
-  text form and AutoCAD's binary one, on solids written in `acis-sample.mjs` (a box, a cylinder,
-  cones, a hemisphere, a block with a round hole, half a torus, blocks with a Bézier top):
+  text form (ACIS before 7 too) and AutoCAD's binary one, on solids written in `acis-sample.mjs`
+  (a box, a cylinder, cones, a hemisphere, a block with a round hole, with half a ball on it and
+  sunk into it, with a conical pit and with a ball left empty inside, a whole ball and ring, half a
+  torus, blocks with a Bézier top):
   meshed closed, every triangle side meeting one other the other way round, the volume to 1 part
   in 10,000; a face that cannot be meshed counted.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
@@ -780,10 +788,11 @@ gzip + base64. They are only unpacked when an IFC is added.
 **Drawings** (.dwg, .dxf, `viewer/src/dwg/`) become the same .glb, with `source: "DWG"`, `format`
 (`dwg` or `dxf`), `drawingUnits` (the drawing's own, or `unitless`), `unitScale` (metres per
 drawing unit), `unitless` (what a drawing without units was read in), `revitOffsetMetres` (the
-drawing coordinates of the model's origin: the middle of everything in it, rounded to the
-metre), `layers` (`[{ name, rgb, on, frozen, elements }]`), `skipped` (`{ kind: count }`: what
-was left out) and `notes` (`[text]`) on the root; `sharedCoordinates` (the identity, `from` saying
-why) when the drawing is placed by survey coordinates. Category nodes are the layers. An element
+drawing coordinates of the model's origin: the middle one of its elements, each way, rounded to
+the metre, so a shape left far away does not move it), `layers` (`[{ name, rgb, on, frozen, elements }]`), `skipped` (`{ kind: count }`: what
+was left out) and `notes` (`[text]`) on the root; `sharedCoordinates` (`from` saying why) when
+the drawing is placed by survey coordinates: the identity, or for a geolocation of a local grid
+where that puts it (heights stay the drawing's). Category nodes are the layers. An element
 has `id` (the handle), `uniqueId` (the handle; for a Civil 3D object's part, the handle and its
 layer: `"1A2B:C-DTM Triangulation"`), `category` (the layer), `type` (the kind), `family` (the
 block, or "Civil 3D" and the like), `block`, `params` (`Drawing.Block`, `Drawing.Length`,
@@ -825,7 +834,8 @@ also inside it, and earcut's, ISC), unpacked only when a drawing is added.
 - Cut faces are open, not filled: you look into the cut elements.
 - Drawings: text, hatches and dimensions are not read yet. A 3D solid's spline faces that ACIS
   keeps by how they were made (a loft, a sweep) rather than as a B-spline are left out and
-  counted, and that solid has no volume. The shapes of a Civil 3D object are what Civil 3D saved
+  counted, and that solid has no volume. A geolocation given only in latitude and longitude does
+  not place the drawing (Files says so). The shapes of a Civil 3D object are what Civil 3D saved
   with it: a surface with a contour style comes as contours. A drawing acad-ts cannot open can go through the ODA File Converter
   (DWG to DXF) first.
 - IFC: the geometry is web-ifc's reading of the file. Elements it cannot make a shape for

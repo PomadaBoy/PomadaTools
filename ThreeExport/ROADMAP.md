@@ -417,8 +417,9 @@ Decided:
   to their ends. New extras: on the root `source: "DWG"`, `drawingUnits` and `layers` (name,
   colour, on, frozen); on an Element the handle, layer and kind in the fields every Element
   has (`id`, `category`, `type`), and `block` for a block insert (README, File format).
-- Placed by survey coordinates (East, North, height) when the drawing has a geolocation or
-  lies more than 10 km from the origin, else by its own coordinates, switchable per File.
+- Placed by survey coordinates (East, North, height) when the drawing has a geolocation (on the
+  grid; or a local grid, by its point and north) or lies more than 10 km from the origin, else by
+  its own coordinates, switchable per File.
   Units from the drawing; a drawing without units is read in metres, with a choice in Files.
 
 Built in this order, each step tested (December 14, 2026; 7 on December 15):
@@ -436,6 +437,9 @@ Built in this order, each step tested (December 14, 2026; 7 on December 15):
    `acismesh.js`, `nurbs.js`): flat faces, cylinders and cones, spheres, tori and B-spline faces,
    and closed solids' volumes.
 8. Done: README, the DLL's test pages, a run on real drawings.
+9. Done, December 22, 2026: a code review of the import, its findings mended, each with a test
+   (rounded pockets, the origin, blocks on layers switched off and more). Left as it is: a DWG
+   damaged in some ways keeps acad-ts reading without end, and Files has no Cancel for it.
 
 ## 6. UI optimisation
 

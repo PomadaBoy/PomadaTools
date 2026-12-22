@@ -26,6 +26,7 @@ async function openPage() {
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   await page.route(/^https?:/, (route) => route.abort());
+  await page.addInitScript(() => { window.showSaveFilePicker = undefined; });   // Save file downloads
   await page.goto(pathToFileURL(path.join(out, 'synthetic.html')).href);
   await page.waitForSelector('#status', { state: 'hidden' });
   await page.click('#tb-files');
@@ -151,6 +152,49 @@ test('a drawing in Files: what was left out, survey coordinates switched, a draw
   assert.equal(after.find((e) => e.category === 'OFF').shown, false, 'still Hidden');
   assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);   // the internet is shut off
   await page.close();
+});
+
+test('a drawing replaced by a newer version keeps its units, and what is new on a layer switched off starts Hidden; a saved page added in Files keeps the survey switch', async () => {
+  const first = path.join(out, 'drawing-v1.dxf'), second = path.join(out, 'drawing-v2.dxf');
+  fs.writeFileSync(first, dxfBytes(makeDrawing({ units: 0 })));
+  const newer = makeDrawing({ units: 0 });
+  const added = new acad.Line(new acad.XYZ(0, 0, 0), new acad.XYZ(0, 3, 0));
+  added.layer = [...newer.layers].find((l) => l.name === 'OFF');
+  newer.entities.add(added);
+  fs.writeFileSync(second, dxfBytes(newer));
+  const { page, errors } = await openPage();
+  const { rec, els } = await addDrawing(page, first, 2);
+  const row = `#fl-list li[data-key="${rec.key}"]`;
+  const model = () => page.evaluate((k) => window.viewer.models().find((m) => m.key === k), rec.key);
+  const elements = async () => (await page.evaluate(() => window.viewer.elements())).filter((e) => e.model === rec.key);
+  await page.click(`${row} .fl-dwg summary`);
+  await page.selectOption(`${row} select[data-a="unitless"]`, 'mm');
+  await page.waitForFunction((k) => window.viewer.models().find((m) => m.key === k)?.unitless === 'mm', rec.key, { timeout: 60000 });
+
+  const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click(`${row} [data-a="replace"]`)]);
+  await chooser.setFiles(second);
+  await page.waitForFunction(() => /^Replaced/.test(document.querySelector('#fl-note').textContent), null, { timeout: 60000 });
+  assert.equal((await model()).unitless, 'mm', 'still read in millimetres');
+  const now = await elements(), off = now.filter((e) => e.category === 'OFF');
+  assert.equal(now.length, els.length + 1);
+  assert.deepEqual(off.map((e) => e.shown), [false, false], 'the one it had and the new one');
+  const wall = now.find((e) => e.category === 'WALLS' && e.type === 'Line');
+  near([wall.box[1][0] - wall.box[0][0]], [0.01], 1e-6, '10 mm long');
+
+  // its survey switch ticked, saved, and the saved page added to another: ticked still
+  await page.check(`${row} input[data-a="survey"]`);
+  await page.waitForFunction((k) => window.viewer.models().find((m) => m.key === k).placement === 'survey', rec.key);
+  await page.click('#tb-views');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
+  const saved = path.join(out, 'drawing-saved.html');
+  fs.copyFileSync(await dl.path(), saved);
+  assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);   // the internet is shut off
+  await page.close();
+  const other = await openPage();
+  await other.page.setInputFiles('#fl-input', saved);
+  await other.page.waitForFunction(() => window.viewer.models().length === 3, null, { timeout: 60000 });
+  assert.equal((await other.page.evaluate(() => window.viewer.models())).find((m) => m.source === 'DWG').placement, 'survey');
+  await other.page.close();
 });
 
 test('zones from a drawing: + Sketch, Pick line lays a drawing\'s line on the plane; a closed one is a shape; every line on its layer at once', async () => {

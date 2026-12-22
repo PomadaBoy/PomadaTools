@@ -24,6 +24,15 @@ test('nothing set: every Element shows in its own colour', () => {
   assert.deepEqual(drawn.get(els[0].meshes[0]), { visible: true, ghost: false, colour: null, alpha: 1, highlighted: false });
 });
 
+test("a Clash looked at colours its Elements' lines as their faces (a drawing's block has both)", () => {
+  const { els, look, drawn } = scene(2);
+  for (const e of els) e.lines = [{ name: `l${e.i}` }];
+  look.setFocus(new Map([[els[0], { colour: '#e5484d', alpha: 0.5 }]]));
+  look.refresh();
+  for (const m of [...els[0].meshes, ...els[0].lines]) assert.deepEqual([drawn.get(m).colour, drawn.get(m).alpha], ['#e5484d', 0.5], m.name);
+  for (const m of [...els[1].meshes, ...els[1].lines]) assert.equal(drawn.get(m).ghost, true, m.name);
+});
+
 test('Hide wins over the Ghost cube, also for an Element that is Left out too', () => {
   const { els, look } = scene(3);
   look.hide([els[0]]);

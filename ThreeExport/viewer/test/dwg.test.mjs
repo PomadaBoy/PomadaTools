@@ -234,10 +234,12 @@ test('a block on a layer switched off or frozen starts Hidden, whatever is in it
       insertOf(doc, 'PIER', [line([0, 0, 0], [1, 0, 0])], layerOf(doc, 'PIERS', how));
       const inner = line([0, 0, 0], [2, 0, 0]);
       inner.layer = layerOf(doc, 'INNER', how);
-      insertOf(doc, 'INSIDE', [inner], layerOf(doc, 'SHOWN'));
+      const text = new acad.TextEntity();
+      text.value = 'note';
+      insertOf(doc, 'INSIDE', [text, inner], layerOf(doc, 'SHOWN'));
       const w = walked(doc, bytesOf);
       assert.deepEqual(w.items.map((i) => [i.block, i.layer, i.hidden, i.length]), [['PIER', 'PIERS', true, 1], ['INSIDE', 'SHOWN', true, 2]], format);
-      assert.deepEqual(w.skipped, {});
+      assert.deepEqual(w.skipped, { Text: 1 });
     }
   }
 });

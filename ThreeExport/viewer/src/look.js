@@ -153,15 +153,11 @@ export class Look {
     d.ghost = look === 'ghost';
     d.highlighted = !d.ghost && highlighted;
     const clash = d.ghost ? undefined : this._clash(e);
-    for (const m of e.meshes) {
-      d.colour = d.ghost ? null : clash ? clash.colour : this._colourOf(e, m);
-      d.alpha = d.ghost ? 1 : clash ? clash.alpha : this._alphaOf(e, m);
-      this._draw(m, d);
-    }
-    if (e.lines) {
-      for (const m of e.lines) {
-        d.colour = d.ghost ? null : this._colourOf(e, m);
-        d.alpha = d.ghost ? 1 : this._alphaOf(e, m);
+    // its faces, and the lines and points of a Drawing's
+    for (const list of [e.meshes, e.lines ?? []]) {
+      for (const m of list) {
+        d.colour = d.ghost ? null : clash ? clash.colour : this._colourOf(e, m);
+        d.alpha = d.ghost ? 1 : clash ? clash.alpha : this._alphaOf(e, m);
         this._draw(m, d);
       }
     }

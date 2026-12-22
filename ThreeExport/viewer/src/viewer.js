@@ -7281,7 +7281,8 @@ async function replaceFile(rec, file) {
   filesNote.textContent = `Opening ${file.name}…`;
   let found;
   try {
-    found = await readFile(file, (t) => { filesNote.textContent = t; });
+    // a drawing without units: in those the reader chose for this one
+    found = await readFile(file, (t) => { filesNote.textContent = t; }, { unitless: rec.info.unitless });
   } catch (err) {
     console.warn(err);
     filesNote.textContent = `Could not open ${file.name}: ${err?.message ?? err}.`;
@@ -7343,6 +7344,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   moveTo(next, at);
   if (moveWasOpen) moveOpen = next.key;
   viewState.give(share);
+  startHidden(next, (e) => !was.has(e.key));   // (the others are as they were)
   // the File facet names files: a value unticked stays unticked
   const off = filter.excluded.file;
   if (off?.delete(old.name)) off.add(name);
@@ -7375,7 +7377,7 @@ async function pageModels(text, base) {
   for (const [n, m] of found.entries()) {
     const info = listed[n] ?? {};
     const { glb, gz } = await unpackModel(m.base64, m.gz);
-    out.push([glb, { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move, rotate: info.rotate, pivot: info.pivot }, gz]);
+    out.push([glb, { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move, rotate: info.rotate, pivot: info.pivot, placement: info.placement }, gz]);
   }
   if (!out.length) throw new Error('no model in this page');
   return out;
@@ -7416,9 +7418,9 @@ async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
   return recs;
 }
 
-/** A drawing's Elements on layers switched off or frozen start Hidden, as by Hide (Show all shows them). The file. */
-function startHidden(rec) {
-  const list = elementsOf(rec).filter((e) => e.d.hidden);
+/** A drawing's Elements on layers switched off or frozen start Hidden, as by Hide (Show all shows them): all, or those which() is true for. The file. */
+function startHidden(rec, which = () => true) {
+  const list = elementsOf(rec).filter((e) => e.d.hidden && which(e));
   if (list.length) look.admit({ hidden: list });
   return rec;
 }

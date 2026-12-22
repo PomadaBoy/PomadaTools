@@ -210,8 +210,10 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
       for (const a of iter(e.attributes)) if (a.tag) attributes[a.tag] = a.value ?? '';
       if (Object.keys(attributes).length) item.attributes = attributes;
     }
+    const counted = e.objectName === 'INSERT' ? { ...skipped } : null;
     let drew = tryDraw(e, MODEL, item, env);
     if (!drew && env.leftOff) { // a block with everything in it on layers switched off: Hidden, as they are
+      for (const k of Object.keys(skipped)) if (counted[k]) skipped[k] = counted[k]; else delete skipped[k];
       drew = tryDraw(e, { ...MODEL, off: true }, item, env);
       item.hidden = true;
     }
@@ -288,7 +290,7 @@ function tryDraw(e, ctx, item, env) {
   try { return draw(e, ctx, item, env); } catch { return false; }
 }
 
-/** How many samples a spline is drawn with; its points, the last one the first again when it is closed. */
+/** The points a spline is drawn through; the last is the first again when it is closed. */
 function splinePoints(e) {
   const c = e.controlPoints ?? [], fit = e.fitPoints ?? [], knots = e.knots ?? [], degree = e.degree;
   const n = Math.min(512, Math.max(16, c.length * 8, fit.length * 4));
