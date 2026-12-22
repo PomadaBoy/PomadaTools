@@ -16,7 +16,10 @@
 //   names: { a, b: { category, name } }, as they were, for when an Element is gone }
 //   status  'new' found for the first time (or again, after it was resolved), 'active' found
 //           before, 'accepted' it may stay, 'resolved' no longer found
-// Every change that can be undone gives a step { text, undo }.
+//   was     its status before the check asked something else and no longer found it: it has that
+//           again when it is found again (the limit put up, and down again)
+// Every change that can be undone gives a step { text, undo }. A run is no step: what it measured
+// stays, and the undo of a change made before it changes what the run left of that change.
 // Pure: testable in Node.
 import { KINDS } from './clash.js';
 import { fileOfKey } from './keys.js';
@@ -50,6 +53,8 @@ export function madeFrom(p, e) {
     && [['Original Family', 'family'], ['Original Type', 'type']].every(([name, k]) => !from[name] || !e.d[k] || from[name] === e.d[k]);
 }
 const pairOf = (a, b) => (String(a) <= String(b) ? [a, b] : [b, a]).join('\n');
+/** Which Clash it is, whichever run found it: its two Elements. */
+const pairKey = (x) => pairOf(x.a, x.b);
 
 /**
  * The Elements ({ key, d, model: { key } }) on a Side. passes(filter): a test for one, of a saved
@@ -147,8 +152,15 @@ export class Clashes {
     c.skip = [...skip, [a, b]];
     c.items = items.filter((x) => pairOf(x.names.a.category, x.names.b.category) !== pair);
     if (run && run.asked === askedFor({ ...c, skip })) c.run = { ...run, asked: askedFor(c) };
-    const n = items.length - c.items.length;
-    return { n, step: { text: `${a} × ${b} left out, ${n} clash${n === 1 ? '' : 'es'}`, undo: () => { c.skip = skip; c.items = items; c.run = run; } } };
+    const n = items.length - c.items.length, after = c.run;
+    const undo = () => {
+      c.skip = skip;
+      if (c.run === after) { c.items = items; c.run = run; return; }
+      // run since, without them: they are back as they were, and the check asks more than that run did
+      const have = new Set(c.items.map(pairKey));
+      c.items = [...c.items, ...items.filter((x) => pairOf(x.names.a.category, x.names.b.category) === pair && !have.has(pairKey(x)))].sort(worse(c.kind));
+    };
+    return { n, step: { text: `${a} × ${b} left out, ${n} clash${n === 1 ? '' : 'es'}`, undo } };
   }
   /** Two categories back in: the next run looks at them again. */
   takeIn(id, k) {
@@ -165,19 +177,20 @@ export class Clashes {
    * resolved, more: not kept, past MOST }.
    */
   take(id, found, { at, files }) {
-    const c = this.get(id), changed = this.changed(c), known = new Map(c.items.map((x) => [pairOf(x.a, x.b), x]));
+    const c = this.get(id), changed = this.changed(c), known = new Map(c.items.map((x) => [pairKey(x), x]));
     const r = { found: found.length, fresh: 0, back: 0, resolved: 0, more: 0 };
     let list = found;
     if (list.length > MOST) { r.more = list.length - MOST; list = [...list].sort(worse(c.kind)).slice(0, MOST); }
     const items = [];
     for (const f of list) {
-      const key = pairOf(f.a, f.b), was = known.get(key);
+      const key = pairKey(f), was = known.get(key);
       known.delete(key);
       const x = { ...f, status: 'new', note: '', since: at };
       if (was) {
         x.note = was.note;
         x.since = was.since;
-        if (was.status === 'resolved') { r.back++; x.since = at; } else x.status = was.status === 'new' ? 'active' : was.status;
+        const before = was.status === 'resolved' ? was.was : was.status;
+        if (before) x.status = before === 'new' ? 'active' : before; else { r.back++; x.since = at; }
       } else r.fresh++;
       items.push(x);
     }
@@ -187,7 +200,7 @@ export class Clashes {
       if (!looked || was.status === 'resolved') { items.push(was); continue; }
       if (changed && was.status !== 'accepted' && !was.note) continue;
       r.resolved++;
-      items.push({ ...was, status: 'resolved' });
+      items.push({ ...was, status: 'resolved', ...(changed ? { was: was.status } : {}) });
     }
     items.sort(worse(c.kind));
     c.items = items;
@@ -197,11 +210,26 @@ export class Clashes {
 
   /** A status, or a note, for these Clashes of a check. */
   set(id, list, { status, note }) {
-    const was = list.map((x) => [x, x.status, x.note]);
+    const c = this.get(id), run = c.run, before = new Map(list.map((x) => [pairKey(x), { status: x.status, note: x.note, was: x.was }]));
     if (list.every((x) => (status === undefined || x.status === status) && (note === undefined || x.note === note))) return {};
-    for (const x of list) { if (status !== undefined) x.status = status; if (note !== undefined) x.note = note; }
+    for (const x of list) {
+      if (status !== undefined) { x.status = status; delete x.was; }
+      if (note !== undefined) x.note = note;
+    }
+    const undo = () => {
+      for (const x of c.items) {
+        const b = before.get(pairKey(x));
+        if (!b) continue;
+        if (note !== undefined && x.note === note) x.note = b.note;
+        if (status === undefined) continue;
+        if (c.run === run) { x.status = b.status; if (b.was) x.was = b.was; } else if (x.status === status) {
+          // run since, and found: as that run would have said it
+          x.status = { new: 'active', resolved: 'new' }[b.status] ?? b.status;
+        } else if (x.was === status) x.was = b.status;
+      }
+    };
     const what = status !== undefined ? STATUS_LABELS[status] : note ? 'Note' : 'Note cleared';
-    return { step: { text: list.length === 1 ? what : `${what}: ${list.length} clashes`, undo: () => { for (const [x, s, n] of was) { x.status = s; x.note = n; } } } };
+    return { step: { text: list.length === 1 ? what : `${what}: ${list.length} clashes`, undo } };
   }
 
   /** How many of each status. */
@@ -224,7 +252,8 @@ export class Clashes {
           ...c,
           clashes: items.map((x) => {
             const row = [at(x.a, x.names.a), at(x.b, x.names.b), x.value == null ? null : Math.round(x.value * 1e5) / 1e5, r(x.at), STATUSES.indexOf(x.status), x.since,
-              x.note, x.from ? r(x.from) : 0, x.to ? r(x.to) : 0, x.through ? { through: true } : 0];
+              x.note, x.from ? r(x.from) : 0, x.to ? r(x.to) : 0,
+              x.through || x.was ? { ...(x.through ? { through: true } : {}), ...(x.was ? { was: STATUSES.indexOf(x.was) } : {}) } : 0];
             while (!row.at(-1)) row.pop();   // (what a Clash has not, at the end, is not written)
             return row;
           }),
@@ -288,7 +317,7 @@ function readCheck(c) {
     if (!Array.isArray(x)) continue;
     const [i, j, value, at, status, since, note, from, to, more] = x, a = name(i), b = name(j);
     if (!a || !b || !point(at) || !(value === null || Number.isFinite(value))) continue;
-    check.items.push({ a: a.key, b: b.key, value, at, ...(point(from) && point(to) ? { from, to } : {}), ...(more?.through ? { through: true } : {}), status: STATUSES[status] ?? 'new', note: String(note ?? ''), since: String(since ?? ''), names: { a: a.name, b: b.name } });
+    check.items.push({ a: a.key, b: b.key, value, at, ...(point(from) && point(to) ? { from, to } : {}), ...(more?.through ? { through: true } : {}), ...(STATUSES[more?.was] ? { was: STATUSES[more.was] } : {}), status: STATUSES[status] ?? 'new', note: String(note ?? ''), since: String(since ?? ''), names: { a: a.name, b: b.name } });
   }
   return check;
 }

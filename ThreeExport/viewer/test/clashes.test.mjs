@@ -138,6 +138,64 @@ test('Undo of each change; nothing changed is no step', () => {
   assert.deepEqual([c.shown.id, c.shown.items.length], ['c1', 2]);
 });
 
+test('Undo of a change made before the last run: the status and the note go back, what the run said stays', () => {
+  const c = new Clashes(), { check } = c.add({}), id = check.id, one = hit('m1/1', 'm2/1', 0.02), two = hit('m1/2', 'm2/2', 0.03), of = (a) => check.items.find((x) => [x.a, x.b].includes(a));
+  run(c, id, [one, two]);
+  const both = c.set(id, check.items, { status: 'accepted' }).step, note = c.set(id, [of('m1/1')], { note: 'agreed' }).step;
+  // found again (the other way round), the other one gone
+  run(c, id, [hit('m2/1', 'm1/1', 0.02)]);
+  assert.deepEqual([of('m1/1').status, of('m1/1').note, of('m1/2').status], ['accepted', 'agreed', 'resolved']);
+  note.undo();
+  assert.deepEqual([of('m1/1').status, of('m1/1').note], ['accepted', '']);
+  both.undo();
+  assert.deepEqual([of('m1/1').status, of('m1/2').status], ['active', 'resolved'], 'found before too; gone is gone');
+  // one resolved, set to accepted, found by the next run: new again without that
+  const back = c.set(id, [of('m1/2')], { status: 'accepted' }).step;
+  run(c, id, [one, two]);
+  assert.equal(of('m1/2').status, 'accepted');
+  back.undo();
+  assert.equal(of('m1/2').status, 'new');
+  // a note changed since is not the one to take back
+  const old = c.set(id, [of('m1/1')], { note: 'one' }).step;
+  c.set(id, [of('m1/1')], { note: 'two' });
+  old.undo();
+  assert.equal(of('m1/1').note, 'two');
+});
+
+test('Undo of Leave out after a run: those taken off are back, and the run is not what the check asks', () => {
+  const c = new Clashes(), { check } = c.add({}), id = check.id, walls = ['Walls', 'Walls'];
+  const all = [hit('m1/1', 'm1/2', 0.02), hit('m1/3', 'm1/4', 0.05), hit('m1/5', 'm1/6', 0.03, walls)];
+  run(c, id, all);
+  c.set(id, [check.items.find((x) => x.a === 'm1/1')], { status: 'accepted' });
+  const { step } = c.leaveOut(id, 'Walls', 'Floors');
+  run(c, id, [all[2], hit('m1/7', 'm1/8', 0.04, walls)], '2026-12-23T10:00:00Z');
+  assert.deepEqual([check.items.length, c.changed(check)], [2, false]);
+  step.undo();
+  assert.deepEqual(list(c, id), [['m1/3', 'm1/4', 0.05, 'new'], ['m1/7', 'm1/8', 0.04, 'new'], ['m1/5', 'm1/6', 0.03, 'active'], ['m1/1', 'm1/2', 0.02, 'accepted']], 'what the run found stays');
+  assert.deepEqual([check.skip.length, c.changed(check), check.run.at], [0, true, '2026-12-23T10:00:00Z']);
+});
+
+test('a limit put up and down again: accepted is accepted still, what is noted keeps its status; resolved for real is new when it is back', () => {
+  const c = new Clashes(), { check } = c.add({}), id = check.id, one = hit('m1/1', 'm2/1', 0.02), two = hit('m1/2', 'm2/2', 0.03), of = (a) => check.items.find((x) => x.a === a);
+  run(c, id, [one, two]);
+  c.set(id, [of('m1/1')], { status: 'accepted' });
+  c.set(id, [of('m1/2')], { note: 'ask' });
+  c.edit(id, { limit: 0.2 });
+  run(c, id, []);
+  assert.deepEqual([of('m1/1').status, of('m1/2').status], ['resolved', 'resolved']);
+  run(c, id, []);
+  // (through a saved file too)
+  const d = new Clashes(JSON.parse(JSON.stringify(c.save())));
+  for (const x of [c, d]) {
+    x.edit(id, { limit: 0.01 });
+    assert.deepEqual(run(x, id, [one, two]), { found: 2, fresh: 0, back: 0, resolved: 0, more: 0 });
+    assert.deepEqual(x.get(id).items.map((i) => [i.a, i.status, i.note, i.since]), [['m1/2', 'active', 'ask', '2026-12-22T10:00:00Z'], ['m1/1', 'accepted', '', '2026-12-22T10:00:00Z']]);
+  }
+  run(c, id, []);
+  assert.equal(run(c, id, [one, two]).back, 2);
+  assert.deepEqual([of('m1/1').status, of('m1/2').status], ['new', 'new']);
+});
+
 test('saved and read back: the checks, each Element once, points to 0.1 mm; damaged data is left out', () => {
   const c = new Clashes(), { check } = c.add({ name: 'Pipes', a: { file: 'm1', link: '', categories: ['Walls'] }, b: { filter: { search: 'a' } }, kind: 'distance', limit: 0.05 });
   run(c, check.id, [{ ...hit('m1/1', 'm2/1', 0.0123456), at: [1.23456, 2, 3], from: [1, 2, 3], to: [4, 5, 6] }, hit('m1/1', 'm2/2', 0)]);
