@@ -174,6 +174,7 @@ export class Parts {
     const zone = made.zone ? byId.get(made.zone) : null;
     p.zone = made.zone;
     p.d = partData(e.d, { zone: zone?.name ?? '', share: made.share, volume: made.volume, by: made.by });
+    p.d.rowKey = p.key;   // its own in a table of every element, where its Unique ID is its Element's
     const group = new THREE.Group();
     group.name = `Part ${p.key}`;
     group.userData = p.d;

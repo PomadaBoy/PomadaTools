@@ -2,16 +2,20 @@
 // an Excel workbook (.xlsx, its first sheet) or a CSV file, read here with no library, so it
 // works offline. The table's header row is the first one with an ID column (a Quantities
 // export has a title block above it). Each row is matched to an Element by, in this order:
-//   Element key            "m1/<UniqueId>", exact
-//   Unique ID / GlobalId   when one Element in the scene has it
-//   Element ID             when one Element in the scene has it (two Revit files may share one)
+//   Element key            "m1/<UniqueId>", exact; else the one that is so but for the File's m1
+//   Unique ID / GlobalId   when one Element in the scene has it (a GlobalId as it is written: aB is
+//                          not Ab); a Part's or an Area's, as Quantities writes it, is its key
+//   Element ID             where a row has neither, when one Element in the scene has it (two Revit
+//                          files may share one)
 // Rows matching nothing are counted as not found; rows whose ID more than one Element has, as
 // unclear. Every other column can go into an Own parameter: one of the same name (a number's
-// header may carry its unit, "Pour (m³)", as Quantities writes it), or a new one with its kind
-// guessed from the values. Empty cells leave values as they are. All of it is one Undo step.
+// header may carry its unit, "Pour (m³)", as Quantities writes it: values in another unit than
+// the parameter's are turned into it), or a new one with its kind guessed from the values. Empty
+// cells leave values as they are. All of it is one Undo step.
 
 import { parseValue } from './ownparams.js';
 import { readDate, excelDay, DEFAULT_DATE_FORMAT } from './dates.js';
+import { isUnit, unitScale } from './units.js';
 
 // ---------- reading the file ----------
 const td = new TextDecoder();
@@ -20,8 +24,19 @@ const td = new TextDecoder();
 export async function readTable(name, bytes) {
   const ext = String(name).split('.').pop().toLowerCase();
   if (ext === 'xlsx') return readXlsx(bytes);
-  if (ext === 'csv' || ext === 'txt') return parseCsv(td.decode(bytes));
+  if (ext === 'csv' || ext === 'txt') return parseCsv(decodeText(bytes).text);
   throw new Error('Pick an Excel workbook (.xlsx) or a CSV file');
+}
+
+/**
+ * A text file's text, and what it was read as: UTF-8, UTF-16 where it says so, else the code page
+ * Excel's plain CSV has in Central Europe (č ć š ž đ), as nothing else in it is said.
+ */
+export function decodeText(bytes) {
+  const [a, b] = bytes;
+  if (a === 0xff && b === 0xfe) return { text: new TextDecoder('utf-16le').decode(bytes), as: 'UTF-16' };
+  if (a === 0xfe && b === 0xff) return { text: new TextDecoder('utf-16be').decode(bytes), as: 'UTF-16' };
+  try { return { text: new TextDecoder('utf-8', { fatal: true }).decode(bytes), as: 'UTF-8' }; } catch { return { text: new TextDecoder('windows-1250').decode(bytes), as: 'Windows-1250' }; }
 }
 
 /** CSV: the separator is the one of ; , or tab the first line uses most; quotes as Excel writes them. */
@@ -92,18 +107,19 @@ const xmlText = (s) => s.replace(/&(#x[0-9a-f]+|#\d+|\w+);/gi, (m, e) => (e[0] =
 const attr = (tag, name) => tag.match(new RegExp(`\\b${name}="([^"]*)"`))?.[1] ?? null;
 /** The text of a shared string or an inline string: its <t> runs, without phonetic hints. */
 const runs = (xml) => [...xml.replace(/<rPh\b[\s\S]*?<\/rPh>/g, '').matchAll(/<t\b[^>]*>([\s\S]*?)<\/t>/g)].map((m) => xmlText(m[1])).join('');
-const DATE_FORMATS = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]);
+/** Excel's built-in number formats that are dates, and those that are percents. */
+const EXCEL_DATES = new Set([14, 15, 16, 17, 18, 19, 20, 21, 22, 45, 46, 47]), EXCEL_PERCENTS = new Set([9, 10]);
 
-/** The first sheet of an .xlsx as rows of cells; a date cell becomes "YYYY-MM-DD". */
+/** The first sheet of an .xlsx as rows of cells; a date cell becomes "YYYY-MM-DD", one shown as 50% (0.5 in the file) "50%". */
 export async function readXlsx(bytes) {
   return (await readXlsxBook(bytes))[0].rows;
 }
 
-/** A file's sheets, [{ name, rows }]: every sheet of an .xlsx in its order, a CSV as one. */
+/** A file's sheets, [{ name, rows }]: every sheet of an .xlsx in its order, a CSV as one, with what it was read as (decodeText). */
 export async function readBook(name, bytes) {
   const ext = String(name).split('.').pop().toLowerCase();
   if (ext === 'xlsx') return readXlsxBook(bytes);
-  return [{ name: String(name), rows: await readTable(name, bytes) }];
+  return [{ name: String(name), rows: await readTable(name, bytes), as: decodeText(bytes).as }];
 }
 
 /** Every sheet of an .xlsx, in the workbook's order: [{ name, rows }]. */
@@ -119,24 +135,25 @@ export async function readXlsxBook(bytes) {
   });
   if (!list.length) throw new Error('The workbook has no sheet');
   const shared = [...((await z.text('xl/sharedStrings.xml')) ?? '').matchAll(/<si\b[^>]*>([\s\S]*?)<\/si>/g)].map((m) => runs(m[1]));
-  // which cell styles are dates: built-in date formats, or own ones with d, m or y outside quotes
+  // which cell styles are dates: built-in date formats, or own ones with d, m or y outside quotes; which percents
   const styles = (await z.text('xl/styles.xml')) ?? '';
   const custom = new Map([...styles.matchAll(/<numFmt\b[^>]*>/g)].map((m) => [Number(attr(m[0], 'numFmtId')), xmlText(attr(m[0], 'formatCode') ?? '')]));
-  const isDateFormat = (id) => DATE_FORMATS.has(id) || (custom.has(id) && /[dmy]/i.test(custom.get(id).replace(/"[^"]*"|\[[^\]]*\]|\\./g, '')));
+  const signs = (id) => (custom.get(id) ?? '').replace(/"[^"]*"|\[[^\]]*\]|\\./g, '');
+  const shownAs = (id) => (EXCEL_DATES.has(id) || /[dmy]/i.test(signs(id)) ? 'date' : EXCEL_PERCENTS.has(id) || signs(id).includes('%') ? 'percent' : '');
   const xfs = (styles.match(/<cellXfs\b[^>]*>([\s\S]*?)<\/cellXfs>/)?.[1] ?? '').match(/<xf\b[^>]*>/g) ?? [];
-  const dateStyle = xfs.map((x) => isDateFormat(Number(attr(x, 'numFmtId') ?? 0)));
+  const styled = xfs.map((x) => shownAs(Number(attr(x, 'numFmtId') ?? 0)));
 
   const book = [];
   for (const { name, path } of list) {
     const sheet = await z.text(path);
-    if (sheet != null) book.push({ name, rows: sheetRows(sheet, shared, dateStyle) });
+    if (sheet != null) book.push({ name, rows: sheetRows(sheet, shared, styled) });
   }
   if (!book.length) throw new Error('The workbook has no sheet');
   return book;
 }
 
 /** A sheet's XML as rows of cells. */
-function sheetRows(sheet, shared, dateStyle) {
+function sheetRows(sheet, shared, styled) {
   const rows = [];
   for (const rm of sheet.matchAll(/<row\b([^>]*)>([\s\S]*?)<\/row>/g)) {
     const r = Number(attr(rm[1], 'r') ?? rows.length + 1) - 1;
@@ -154,7 +171,7 @@ function sheetRows(sheet, shared, dateStyle) {
       else if (t === 'e') value = null;
       else if (v != null) {
         const n = Number(v);
-        value = Number.isFinite(n) ? (dateStyle[s] ? excelDay(n) : n) : xmlText(v);
+        value = !Number.isFinite(n) ? xmlText(v) : styled[s] === 'date' ? excelDay(n) : styled[s] === 'percent' ? `${Number((n * 100).toPrecision(12))}%` : n;
       }
       row[col] = value === '' ? null : value;
     }
@@ -174,18 +191,37 @@ const idKind = (h) => Object.keys(ID_HEADERS).find((k) => ID_HEADERS[k].includes
 /** Headers that are a Quantities table's own, never a parameter. */
 const NOT_PARAMETERS = new Set(['count']);
 
+/** A key without its File's entry: "m1/<UniqueId>" -> "<UniqueId>". */
+const inFile = (key) => String(key).replace(/^[^/]*\//, '');
+/** An ID to compare: any case, but an IFC GlobalId's, whose capitals tell elements apart. */
+const idText = (v) => { const s = String(v ?? '').trim(); return /^[0-3][0-9A-Za-z_$]{21}$/.test(s) ? s : s.toLocaleLowerCase(); };
+
 /**
- * The scene's Elements by their IDs, to match rows. elements: [{ key, id, uniqueId }].
+ * The scene's Elements by their IDs, to match rows. elements: [{ key, id, uniqueId }]; a Part, an
+ * Area or a Zone has its key only, which is its Unique ID in a Quantities table too.
  */
 export function sceneIndex(elements) {
-  const keys = new Set(), unique = new Map(), ids = new Map();
-  const add = (m, k, key) => { if (k == null || k === '') return; const s = fold(k); if (!m.has(s)) m.set(s, []); m.get(s).push(key); };
+  const keys = new Set(), within = new Map(), unique = new Map(), ids = new Map();
+  const add = (m, k, key) => { if (k == null || k === '') return; if (!m.has(k)) m.set(k, []); m.get(k).push(key); };
   for (const e of elements) {
     keys.add(e.key);
-    add(unique, e.uniqueId, e.key);
-    add(ids, e.id, e.key);
+    add(within, inFile(e.key), e.key);
+    add(unique, idText(e.uniqueId), e.key);
+    add(ids, idText(e.id), e.key);
   }
-  return { keys, unique, ids };
+  return { keys, within, unique, ids };
+}
+/** The Elements a row's ID cells name: [keys], by the first of them that names any. of(kind): a kind's cell as text. */
+function namedBy(of, index) {
+  const [key, unique, id] = ['key', 'unique', 'id'].map(of);
+  const byKey = (k) => (index.keys.has(k) ? [k] : k.includes('/') ? index.within.get(inFile(k)) ?? [] : []);
+  if (key) {
+    const found = byKey(key);
+    // (a Part's or an Area's row has its Element's Unique ID beside its own key)
+    return found.length || /[~#]/.test(key) ? found : unique ? index.unique.get(idText(unique)) ?? [] : [];
+  }
+  if (unique) return index.unique.get(idText(unique)) ?? byKey(unique);
+  return id ? index.ids.get(idText(id)) ?? [] : [];
 }
 
 /** A cell as text, for IDs and headers (a number ID as written: 843064, not 843064.0). */
@@ -196,7 +232,8 @@ const cellText = (v) => (v == null ? '' : typeof v === 'number' ? String(v) : St
  *   index  sceneIndex(...)
  *   own    the OwnParams; taken(name): a file's parameter (such a column is left out)
  * Returns { header (row number), matched: [{ key, row }], notFound, unclear,
- *   columns: [{ header, col, action: 'existing' | 'new' | 'skip', name, kind, unit, reason, values }] }
+ *   columns: [{ header, col, action: 'existing' | 'new' | 'skip', name, kind, unit, from (the unit in
+ *   its header), reason, values }] }
  * or { error }.
  */
 export function planImport(rows, index, own, taken = () => false) {
@@ -205,17 +242,12 @@ export function planImport(rows, index, own, taken = () => false) {
   const head = rows[at];
   const idCols = [];
   head.forEach((h, c) => { const k = typeof h === 'string' ? idKind(h) : null; if (k) idCols.push({ c, k }); });
-  const order = ['key', 'unique', 'id'];
-  idCols.sort((a, b) => order.indexOf(a.k) - order.indexOf(b.k));
-
   const matched = [];
   let notFound = 0, unclear = 0;
   for (const row of rows.slice(at + 1)) {
-    const first = idCols.find(({ c }) => cellText(row[c]) !== '');
-    if (!first) continue;   // no ID: a total, an empty line
-    const v = cellText(row[first.c]);
-    if (fold(v) === 'total') continue;   // a Quantities subtotal
-    const found = first.k === 'key' ? (index.keys.has(v) ? [v] : []) : (first.k === 'unique' ? index.unique : index.ids).get(fold(v)) ?? [];
+    const cells = idCols.map(({ c, k }) => ({ k, v: cellText(row[c]) })).filter(({ v }) => v !== '');
+    if (!cells.length || cells.some(({ v }) => fold(v) === 'total')) continue;   // no ID: an empty line; a Quantities total
+    const found = namedBy((k) => cells.find((x) => x.k === k)?.v ?? '', index);
     if (found.length === 1) matched.push({ key: found[0], row });
     else if (found.length) unclear++;
     else notFound++;
@@ -226,19 +258,23 @@ export function planImport(rows, index, own, taken = () => false) {
     const header = cellText(h);
     if (!header || idCols.some((x) => x.c === c) || NOT_PARAMETERS.has(fold(header))) return;
     const values = matched.map((m) => m.row[c]).filter((v) => v != null && v !== '');
-    const withUnit = header.match(/^(.+?) \(([^()]+)\)$/);
-    const base = withUnit ? withUnit[1] : null;
-    const col = { header, col: c, values: values.length };
-    const existing = own.def(header) ?? (base ? own.def(base) : null);
+    // a unit in brackets is one, or the one its parameter has here; "Date (planned)" is a name
+    const [, before, inside] = header.match(/^(.+?) \(([^()]+)\)$/) ?? [], mine = before && own.def(before);
+    const base = before && (isUnit(inside) || (mine?.unit && fold(mine.unit) === fold(inside))) ? before : null;
+    const col = { header, col: c, values: values.length, from: base ? inside : '' };
+    const existing = own.def(header) ?? (base ? mine : null);
     // a date column's format: as the table writes its dates (kept for a column made a date in the preview)
     col.format = guessDateFormat(values);
-    if (existing) Object.assign(col, { action: 'existing', name: existing.name, kind: existing.kind, unit: existing.unit ?? '', format: existing.format ?? col.format });
+    if (existing) {
+      Object.assign(col, { action: 'existing', name: existing.name, kind: existing.kind, unit: existing.unit ?? '', format: existing.format ?? col.format });
+      if (existing.kind === 'number' && unitScale(col.from, existing.unit) == null) Object.assign(col, { action: 'skip', reason: `in ${col.from}, which can't be turned into ${existing.unit}` });
+    }
     else if (taken(header) || (base && taken(base))) Object.assign(col, { action: 'skip', name: header, kind: 'text', unit: '', reason: 'a file has this parameter' });
     else {
       const kind = guessKind(values);
       Object.assign(col, kind === 'number' && base
-        ? { action: 'new', name: base, kind, unit: withUnit[2] }
-        : { action: 'new', name: header, kind, unit: '' });
+        ? { action: 'new', name: base, kind, unit: inside }
+        : { action: 'new', name: header, kind, unit: kind === 'number' && values.every((v) => /%\s*$/.test(String(v))) ? '%' : '' });
       if (!values.length) Object.assign(col, { action: 'skip', reason: 'no values' });
     }
     columns.push(col);
@@ -247,12 +283,13 @@ export function planImport(rows, index, own, taken = () => false) {
 }
 
 const YESNO = new Set(['yes', 'no', 'y', 'n', 'true', 'false', 'da', 'ne']);
-/** The kind a new parameter would have from its values: yes / no, date (12.2026 too), number, else text. */
+/** The kind a new parameter would have from its values: yes / no, date (12.2026 too), number, else text (codes such as 0012 too). */
 export function guessKind(values) {
   const vs = values.filter((v) => v != null && v !== '');
   if (!vs.length) return 'text';
   if (vs.every((v) => typeof v === 'boolean' || (typeof v === 'string' && YESNO.has(fold(v))))) return 'yesno';
   if (vs.every((v) => typeof v === 'string' && readDate(v, true))) return 'date';
+  if (vs.some((v) => typeof v === 'string' && /^\s*0\d/.test(v))) return 'text';
   const num = { kind: 'number', unit: '' };
   if (vs.every((v) => typeof v === 'number' || parseValue(num, v).value != null)) return 'number';
   return 'text';
@@ -271,8 +308,8 @@ export function guessDateFormat(values) {
 
 /**
  * Imports the plan's matched rows into Own parameters. choices: the plan's columns, as the reader
- * left them ({ action, name, kind, unit } each). A list's values are the column's, in the order
- * met. Returns { step (one, for Undo), values, columns: [{ name, set, unread }], errors: [text] }.
+ * left them ({ action, name, kind, unit, from } each): numbers in another unit (from) than the
+ * parameter's are turned into it. A list's values are the column's, in the order met. Returns { step (one, for Undo), values, columns: [{ name, set, unread }], errors: [text] }.
  */
 export function applyImport(plan, choices, own, taken = () => false, source = 'the table') {
   const steps = [], errors = [], report = [];
@@ -287,6 +324,8 @@ export function applyImport(plan, choices, own, taken = () => false, source = 't
     }
     const def = own.def(ch.name);
     if (!def) return;
+    const scale = def.kind === 'number' ? unitScale(ch.from, def.unit) : 1;
+    if (scale == null) { errors.push(`${ch.header}: ${ch.from} can't be turned into ${def.unit}`); return; }
     const byValue = new Map();
     let unread = 0;
     for (const { key, row } of plan.matched) {
@@ -295,6 +334,7 @@ export function applyImport(plan, choices, own, taken = () => false, source = 't
       let r = parseValue(def, v);
       if (r.add != null) r = { value: r.add };
       if (r.error || r.value == null) { unread++; continue; }
+      if (scale !== 1 && !String(v).trim().endsWith(def.unit)) r = { value: Number((r.value * scale).toPrecision(12)) };
       const k = typeof r.value === 'string' ? `s${r.value}` : `${typeof r.value}${r.value}`;
       if (!byValue.has(k)) byValue.set(k, { value: r.value, keys: [] });
       byValue.get(k).keys.push(key);

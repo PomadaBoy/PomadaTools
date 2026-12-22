@@ -178,6 +178,14 @@ const UNIT = /^(?:(?:[kcdmµ]?m|ft|in|yd)[²³23]?|k?g|t|tonnes?|lbs?|kips?|[kMG
 /** Whether a text is a unit, or units multiplied or divided: "m³", "kg/m³", "kN·m"; "gross" and "planned" are none. */
 export const isUnit = (text) => String(text ?? '').split(/[/·*]/).every((u) => UNIT.test(u.trim()));
 
+const plainUnit = (u) => String(u ?? '').trim().replace('³', '3').replace('²', '2');
+/** How many of unit b one of unit a is: 0.001 for mm in m; 1 for the same, and where one says none; null when they can't be turned into each other. */
+export function unitScale(a, b) {
+  if (!plainUnit(a) || !plainUnit(b) || plainUnit(a) === plainUnit(b)) return 1;
+  const [x, y] = [toSI(1, String(a).trim()), toSI(1, String(b).trim())];
+  return x && y && x.kind === y.kind ? Number((x.si / y.si).toPrecision(12)) : null;
+}
+
 /** A number written in `unit` ("m²", "kg", "mm"), in SI: { kind, si }; null when the unit is none of those. */
 export function toSI(value, unit) {
   for (const kind of KINDS) {

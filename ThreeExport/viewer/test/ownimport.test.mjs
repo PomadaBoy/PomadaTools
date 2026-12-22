@@ -3,8 +3,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { parseCsv, readXlsx, readTable, sceneIndex, planImport, applyImport, guessKind, guessDateFormat } from '../src/ownimport.js';
+import { parseCsv, readBook, readXlsx, readTable, sceneIndex, planImport, applyImport, guessKind, guessDateFormat } from '../src/ownimport.js';
 import { OwnParams } from '../src/ownparams.js';
+import { unitScale } from '../src/units.js';
 import { buildQto, toCsv, toSheet } from '../src/qto.js';
 import { xlsx, crc32 } from '../src/xlsx.js';
 
@@ -199,4 +200,52 @@ test('dates: a column of months becomes a month parameter written the way the ta
   assert.equal(own.def('Poured in').format, 'mm.yyyy');
   assert.deepEqual(own.row('m1/abc-2'), { 'Poured in': '01.2027' });
   assert.deepEqual(own.row('m1/abc-1'), { 'Poured in': '12.2026', 'Checked on': '2026/12/10' });
+});
+
+test('a column\'s unit: turned into the parameter\'s, left out when it can\'t be; a word in brackets is a name', () => {
+  const own = new OwnParams();
+  own.define({ name: 'Cover', kind: 'number', unit: 'm' });
+  own.define({ name: 'Pour', kind: 'number', unit: 'l' });
+  own.define({ name: 'Bags', kind: 'number', unit: 'pcs.' });
+  own.define({ name: 'Date', kind: 'date', format: 'yyyy-mm-dd' });
+  const rows = [['Unique ID', 'Cover (mm)', 'Pour (kg)', 'Bags (pcs.)', 'Date', 'Date (planned)', 'Reach (m3)', 'Share'], ['u1', 2457, 3, 4, '2026-12-01', '2026-11-20', 1.5, '50%'], ['u2', '30 m', 3, null, '2026-12-02', '2026-11-21', 2, '7.5%']];
+  const plan = planImport(rows, sceneIndex([{ key: 'm1/u1', uniqueId: 'u1' }, { key: 'm1/u2', uniqueId: 'u2' }]), own);
+  const col = (h) => plan.columns.find((c) => c.header === h);
+  assert.deepEqual(['Cover (mm)', 'Pour (kg)', 'Bags (pcs.)', 'Date', 'Date (planned)', 'Reach (m3)', 'Share'].map((h) => [col(h).action, col(h).name, col(h).unit]),
+    [['existing', 'Cover', 'm'], ['skip', 'Pour', 'l'], ['existing', 'Bags', 'pcs.'], ['existing', 'Date', ''], ['new', 'Date (planned)', ''], ['new', 'Reach', 'm3'], ['new', 'Share', '%']]);
+  assert.match(col('Pour (kg)').reason, /in kg, which can't be turned into l/);
+  // taken all the same: said, nothing set
+  const r = applyImport(plan, plan.columns.map((c) => (c.header === 'Pour (kg)' ? { ...c, action: 'existing' } : c)), own);
+  assert.deepEqual(r.errors, ['Pour (kg): kg can\'t be turned into l']);
+  assert.deepEqual([own.get('m1/u1', 'Cover'), own.get('m1/u2', 'Cover'), own.get('m1/u1', 'Pour'), own.get('m1/u1', 'Bags')], [2.457, 30, null, 4]);
+  assert.deepEqual([own.get('m1/u1', 'Date'), own.get('m1/u1', 'Date (planned)'), own.get('m1/u1', 'Share'), own.get('m1/u2', 'Share')], ['2026-12-01', '2026-11-20', 50, 7.5]);
+  assert.deepEqual([unitScale('mm', 'm'), unitScale('m³', 'm3'), unitScale('', 'm'), unitScale('kg', 'm'), unitScale('m³', 'l'), unitScale('kN', 'kN')], [0.001, 1, 1, null, 1000, 1]);
+});
+
+test('codes such as 0012 are text; numbers are not', () => {
+  assert.deepEqual([guessKind(['0012', '0013']), guessKind(['12', '13']), guessKind(['0.5', '12']), guessKind([12, 7]), guessKind(['0', '5'])], ['text', 'number', 'number', 'number', 'number']);
+});
+
+test('which element a row is of: a GlobalId as it is written, a file with another place in the scene, a Part by its own key; not another element that has the same Element ID', () => {
+  const A = '0abcdefghijklmnopqr05a', B = '0abcdefghijklmnopqr05A';
+  const index = sceneIndex([{ key: `m1/${A}`, id: 7, uniqueId: A }, { key: `m1/${B}`, id: 8, uniqueId: B }, { key: 'm2/F3A-01', id: 9, uniqueId: 'F3A-01' }, { key: 'm2/F3A-01~z1', uniqueId: 'm2/F3A-01~z1' }, { key: 'm2/F3A-01~z2', uniqueId: 'm2/F3A-01~z2' }]);
+  const match = (head, ...rows) => { const p = planImport([[...head, 'V'], ...rows.map((r) => [...r, 1])], index, new OwnParams()); return [p.matched.map((m) => m.key), p.notFound, p.unclear]; };
+  assert.deepEqual(match(['GlobalId'], [A], [B], [A.slice(0, -1) + 'B']), [[`m1/${A}`, `m1/${B}`], 1, 0]);
+  assert.deepEqual(match(['Unique ID'], ['f3a-01']), [['m2/F3A-01'], 0, 0], 'a Revit one in any case');
+  assert.deepEqual(match(['Element key', 'Unique ID'], ['m1/F3A-01', 'F3A-01'], ['m9/x', 'f3a-01']), [['m2/F3A-01', 'm2/F3A-01'], 0, 0]);
+  // a Part's row, as Quantities and the parameters' file write it
+  assert.deepEqual(match(['Unique ID'], ['m2/F3A-01~z1'], ['m5/F3A-01~z2']), [['m2/F3A-01~z1', 'm2/F3A-01~z2'], 0, 0]);
+  assert.deepEqual(match(['Element key', 'Unique ID', 'Element ID'], ['m2/F3A-01~z9', 'F3A-01', '9']), [[], 1, 0], 'a Part not here is not its element');
+  assert.deepEqual(match(['Unique ID', 'Element ID'], ['gone', '9']), [[], 1, 0], 'nor one of the same number');
+  assert.deepEqual(match(['Unique ID', 'Element ID'], [null, '9']), [['m2/F3A-01'], 0, 0]);
+});
+
+test('a CSV Excel wrote plainly in Central Europe, UTF-8 and UTF-16: the letters are read right, and what it was read as is said', async () => {
+  const text = 'Unique ID;Status\r\nu1;Izvršeno – čćšžđ\r\n', cp = { š: 0x9a, '–': 0x96, č: 0xe8, ć: 0xe6, ž: 0x9e, đ: 0xf0 };
+  const plain = Uint8Array.from([...text].map((c) => cp[c] ?? c.charCodeAt(0)));
+  const wide = new Uint8Array([0xff, 0xfe, ...[...text].flatMap((c) => [c.charCodeAt(0) & 255, c.charCodeAt(0) >> 8])]);
+  for (const [bytes, as] of [[plain, 'Windows-1250'], [new TextEncoder().encode(text), 'UTF-8'], [new TextEncoder().encode(`\ufeff${text}`), 'UTF-8'], [wide, 'UTF-16']]) {
+    const [sheet] = await readBook('a.csv', bytes);
+    assert.deepEqual([sheet.rows, sheet.as], [[['Unique ID', 'Status'], ['u1', 'Izvršeno – čćšžđ']], as]);
+  }
 });

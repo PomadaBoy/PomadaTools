@@ -308,7 +308,7 @@ export function buildQto(ds, spec, opts = {}) {
   const leafKind = spec.itemize ? 'item' : 'group';
   const leafRows = [...leaves.values()].map((g) => ({
     kind: leafKind, keys: g.keys, members: g.members, cells: [...g.keys, ...cellsOf(g.members)],
-    ...(spec.itemize ? { uid: String(ds[g.members[0]].uniqueId ?? '') } : {}),
+    ...(spec.itemize ? { uid: String(ds[g.members[0]].rowKey ?? ds[g.members[0]].uniqueId ?? '') } : {}),
   }));
 
   // order: by the keys (natural, "(none)" last), or by the column the reader clicked

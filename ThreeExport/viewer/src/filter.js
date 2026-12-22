@@ -3,7 +3,7 @@
 // facet and the rules (combined with AND or OR).
 
 import { readDate, compareDates } from './dates.js';
-import { isUnit } from './units.js';
+import { isUnit, unitScale } from './units.js';
 
 export const OPERATORS = [
   { id: 'eq', label: 'equals' },
@@ -155,8 +155,8 @@ function testOne(v, op, value, exact) {
       const dv = number ? null : dateKey(v), c = dv ? dateAgainst(dv, value) : NaN;
       if (!Number.isNaN(c)) return c === 0;
       // "8.53" equals "8.53 m³", "1.5" equals "1,5"; 12 is not 12A, 12/3 or 012, and a mark 1.1 is not 1.10
-      const unit = isPlainNumber(value) ? unitAfter(v) : null;
-      if (unit == null) return false;
+      const unit = unitAfter(v), asked = isPlainNumber(value) ? '' : unitAfter(value);
+      if (unit == null || asked == null || (asked && (!unit || unitScale(unit, asked) !== 1))) return false;   // (12.5 m³ is 12.5 m3)
       if (!unit && !number) return ungrouped(lower(v)).replace(',', '.') === ungrouped(lower(value)).replace(',', '.');
       const a = numberIn(v, exact), b = parseNumber(value);
       return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));

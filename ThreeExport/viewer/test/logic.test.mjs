@@ -26,6 +26,7 @@ test('equals a number: with a unit or none, never a code or a size that starts l
   for (const v of ['12A', '12 A', '12/3', '012', '12x60', '12.5', '5.1.3', 'M12', '1 2']) assert.ok(!eq(v, '12'), v);
   assert.ok(!eq('300x600', '300') && !eq('1.10', '1.1') && eq('1,1', '1.1') && eq('1.10', '1.10') && !eq('12', '012'));
   assert.ok(eq('1.10', '1.1', { paramNumbers: { P: 1.1 } }), 'a number of the file, not a mark');
+  assert.ok(eq('12.5 m3', '12.5 m³') && eq('12.50 m³', '12,5 m3') && !eq('12.5 m³', '12.5 m²') && !eq('12.5', '12.5 m³') && !eq('12 A', '12 B'), 'its unit written another way');
   assert.ok(testRule({ params: { P: '12A' } }, { name: 'P', op: 'ne', value: '12' }) && !testRule({ params: { P: '12 m' } }, { name: 'P', op: 'ne', value: '12' }));
   // more and less, with the thousands set apart in the value or in the rule
   const is = (v, op, value, more = {}) => testRule({ params: { P: v }, ...more }, { name: 'P', op, value });

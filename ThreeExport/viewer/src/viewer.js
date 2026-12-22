@@ -2149,11 +2149,21 @@ function renderOwn() {
   clearTimeout(ownTimer);
   const el = panel.querySelector('.own');
   if (!el || ownDrawing) return;
-  const focused = el.contains(document.activeElement) ? document.activeElement.id : '';
+  const now = el.contains(document.activeElement) ? document.activeElement : null, focused = now?.id ?? '';
+  // what is typed and not taken yet stays: in the field with the focus, and in + Add's form
+  const row = now?.matches('.own-in') ? now.closest('tr[data-name]')?.dataset.name : null, was = row != null && now.value !== shownIn(now) ? { value: now.value, at: now.selectionStart } : null;
+  const adding = [...el.querySelectorAll('.own-add [name]')].map((f) => [f.name, f.value]);
   ownDrawing = true;
   try { el.outerHTML = ownGroup(); } finally { ownDrawing = false; }
-  if (focused) document.getElementById(focused)?.focus();
+  for (const [name, value] of adding) { const f = panel.querySelector(`.own-add [name="${name}"]`); if (f) f.value = value; }
+  if (adding.length) panel.querySelector('.own-add [name="kind"]')?.dispatchEvent(new Event('change', { bubbles: true }));
+  const field = row != null ? [...panel.querySelectorAll('.own tr[data-name]')].find((tr) => tr.dataset.name === row)?.querySelector('.own-in') : null;
+  if (field && was) field.value = was.value;
+  (field ?? (focused ? document.getElementById(focused) : null))?.focus();
+  if (field && was?.at != null) try { field.setSelectionRange(was.at, was.at); } catch { /* a list or a number's */ }
 }
+/** What a field showed before anything was typed: its value, a line's end left out as a field of one line does. */
+const shownIn = (field) => (field.dataset.orig ?? '').replace(/[\r\n]/g, field.matches('textarea') ? '$&' : '');
 
 /** A field still being typed in, before the panel shows something else: its value goes to the elements it was shown for. */
 function ownBeforePanel() {
@@ -2187,7 +2197,7 @@ function commitOwnInput(t) {
     ownDone(r.step, null, true, r.cleared ? ` It was cleared on ${r.cleared} element${r.cleared === 1 ? '' : 's'}.` : '');
     return;
   }
-  if (t.value === t.dataset.orig) return;
+  if (t.value === shownIn(t)) return;
   if (t.matches('.own-format')) {
     const r = ownParams.update(t.closest('li[data-name]').dataset.name, { format: t.value });
     if (r.error) { t.value = t.dataset.orig; ownNote(`${r.error}.`, null, true); return; }
@@ -2274,8 +2284,9 @@ function ownDone(step, keys = null, defsChanged = false, more = '', say = ownNot
 
 /** Takes an own parameter change back. */
 function undoOwn(step) {
-  ownParams.undo(step);
-  if (step.kind === 'rename') renameEverywhere(step.to, step.from);
+  const names = ownParams.undo(step);
+  if (!names.length) { (stepSay.get(step) ?? ownNote)(`${step.text}: changed again since, so there is nothing to take back.`); return; }
+  if (step.kind === 'rename') renameEverywhere(...names);
   ownChanged(step.kind === 'values' ? step.before.map(([k]) => k) : null, step.kind !== 'values' || step.added != null);
   (stepSay.get(step) ?? ownNote)(`Undone: ${step.text}.`);
 }
@@ -2419,9 +2430,9 @@ $('#oi-input').addEventListener('change', (ev) => {
 // ---------- own parameters to another model: an Excel file (ownfile.js) ----------
 /** The Elements, Parts and Areas in the scene, for the Values sheet. */
 const sceneNow = () => [...elements, ...parts.byKey.values(), ...areaItems.all].map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }));
-/** What a table of values can name: Elements (by key and IDs), Parts, Areas and Zones by key only (a Part's IDs are its Element's). */
+/** What a table of values can name: Elements (by key and IDs), Parts, Areas and Zones by key (a Part's IDs are its Element's), which Quantities writes as their Unique ID. */
 const sceneIndexNow = () => sceneIndex([...elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId })),
-  ...[...parts.byKey.keys(), ...areaItems.byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))].map((key) => ({ key }))]);
+  ...[...parts.byKey.keys(), ...areaItems.byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))].map((key) => ({ key, uniqueId: key }))]);
 /** The Zones for the Zones sheet, and a Zone's key by its name (any case) when a file names it. */
 const zonesNow = () => zones.list.map((z) => ({ key: zoneKey(z.id), name: z.name }));
 const zoneKeyOf = (name) => { const z = zones.list.find((x) => foldName(x.name) === foldName(name)); return z ? zoneKey(z.id) : null; };
@@ -2497,9 +2508,10 @@ async function openImport(file) {
   importCard.hidden = false;
   $('#oi-file').textContent = file.name;
   $('#oi-body').innerHTML = `<p class="note">Reading ${esc(file.name)}…</p>`;
-  let plan, params = null;
+  let plan, params = null, as = '';
   try {
     const book = await readBook(file.name, new Uint8Array(await file.arrayBuffer()));
+    if (book[0].as && !/^UTF/.test(book[0].as)) as = `Read as ${book[0].as}, as Excel writes a plain CSV: look whether the letters are right. `;
     // own parameters exported from a model, or a table of values
     params = readParamsBook(book);
     plan = params ? planParams(params, ownParams, takenByFile) : planImport(book[0].rows, sceneIndexNow(), ownParams, takenByFile);
@@ -2514,7 +2526,7 @@ async function openImport(file) {
   if (params) {
     const values = previewValues(plan, sceneIndexNow(), ownParams, { zoneKeyOf });
     importing = { mode: 'params', name: file.name, plan, take: plan.defs.map((d) => d.action !== 'skip'), values, takeValues: !!(values?.matched || values?.zones?.matched), done: false };
-  } else importing = { name: file.name, plan, choices: plan.columns.map((c) => ({ ...c })), done: false };
+  } else importing = { name: file.name, as, plan, choices: plan.columns.map((c) => ({ ...c })), done: false };
   renderImport();
 }
 
@@ -2522,7 +2534,7 @@ function renderImport() {
   if (importing.mode === 'params') { renderParamsImport(); return; }
   const { plan, choices, done } = importing;
   const m = plan.matched.length;
-  let sum = `${plural(m, 'row')} ${m === 1 ? 'matches an element' : 'match elements'}.`;
+  let sum = `${importing.as}${plural(m, 'row')} ${m === 1 ? 'matches an element' : 'match elements'}.`;
   if (plan.notFound) sum += ` ${plural(plan.notFound, 'row')} ${plan.notFound === 1 ? 'matches' : 'match'} none.`;
   if (plan.unclear) sum += ` ${plural(plan.unclear, 'row')} ${plan.unclear === 1 ? 'has' : 'have'} an Element ID that more than one element has (two files): give ${plan.unclear === 1 ? 'it' : 'them'} a Unique ID.`;
   if (done) {
@@ -2548,7 +2560,7 @@ function renderImport() {
         (c.kind === 'date' ? `<select class="field oi-format" aria-label="Written as">${formatOptions(c.format)}</select>` : '');
     } else if (c.action === 'existing') {
       const d = ownParams.def(c.name);
-      kind = `<span class="oi-why">${esc(KIND_LABELS[d.kind])}${d.unit ? `, ${esc(d.unit)}` : ''}${d.kind === 'date' ? `, ${esc(dateFormat(d.format).label)}` : ''}</span>`;
+      kind = `<span class="oi-why">${esc(KIND_LABELS[d.kind])}${d.unit ? `, ${esc(d.unit)}` : ''}${d.kind === 'date' ? `, ${esc(dateFormat(d.format).label)}` : ''}${d.kind === 'number' && U.unitScale(c.from, d.unit) !== 1 ? ` · ${U.unitScale(c.from, d.unit) == null ? `${esc(c.from)} can't be turned into it` : `turned from ${esc(c.from)}`}` : ''}</span>`;
     } else kind = `<span class="oi-why">${esc(c.reason ?? '')}</span>`;
     const name = c.action === 'new' ? `<input class="field oi-name" value="${esc(c.name)}" maxlength="60" autocomplete="off" aria-label="Name of the new parameter">` : '';
     return `<tr data-i="${i}"><th scope="row">${esc(c.header)}</th><td><div class="oi-f">${into}${name}</div></td><td><div class="oi-f">${kind}</div></td><td class="n"><span class="oi-num">${c.values}</span><span class="oi-vl"> ${c.values === 1 ? 'value' : 'values'}</span></td></tr>`;

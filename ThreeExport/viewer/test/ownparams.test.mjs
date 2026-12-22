@@ -399,3 +399,25 @@ test('dates in other formats and months: Filter compares them in time, Colour by
   assert.deepEqual(buildQto(ds, { groupBy: ['Day'], columns: [] }).rows.map((r) => r.keys[0]), ['28.02.2026', '10.12.2026', '05.01.2027', 'Total']);
   assert.deepEqual(buildQto(ds, { groupBy: ['Month'], columns: [] }).rows.map((r) => r.keys[0]), ['02.2026', '12.2026', '01.2027', 'Total']);
 });
+
+test('Undo of an older change: what was given since stays; a parameter renamed since is found; a list value still in use stays', () => {
+  const own = new OwnParams();
+  own.define({ name: 'Status', kind: 'list', list: ['Planned'] });
+  const all = own.set(['a', 'b', 'c'], 'Status', 'Poured'), one = own.set(['b'], 'Status', 'Planned');
+  assert.equal(all.added, 'Poured');
+  own.rename('Status', 'Status (own)');
+  assert.deepEqual(own.undo(all), ['Status (own)']);
+  assert.deepEqual(['a', 'b', 'c'].map((k) => own.get(k, 'Status (own)')), [null, 'Planned', null]);
+  assert.deepEqual(own.def('Status (own)').list, ['Planned']);
+  // nothing left of it to take back
+  own.set(['b'], 'Status (own)', 'Planned');
+  const again = own.set(['a'], 'Status (own)', 'Planned');
+  own.set(['a'], 'Status (own)', null);
+  assert.deepEqual([own.undo(again), own.get('a', 'Status (own)')], [[], null]);
+  assert.deepEqual([own.undo(one), own.get('b', 'Status (own)')], [['Status (own)'], 'Poured']);
+  // a unit changed, then the name: Undo of the unit leaves the name
+  own.define({ name: 'Pour', kind: 'number', unit: 'm³' });
+  const unit = own.update('Pour', { unit: 'm3' }).step, name = own.rename('Pour', 'Cast').step;
+  own.undo(unit);
+  assert.deepEqual([own.def('Cast').unit, own.undo(name), own.def('Pour').unit], ['m³', ['Cast', 'Pour'], 'm³']);
+});

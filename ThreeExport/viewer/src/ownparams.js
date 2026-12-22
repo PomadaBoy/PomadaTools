@@ -74,6 +74,7 @@ export function parseValue(def, input) {
       if (typeof input === 'number') return Number.isFinite(input) ? { value: input } : { error: 'Not a number' };
       let s = String(input).trim();
       if (def.unit && s.endsWith(def.unit)) s = s.slice(0, -def.unit.length).trim();
+      else if (!def.unit && s.endsWith('%')) s = s.slice(0, -1).trim();
       s = s.replace(/(\d)[\s' ](?=\d)/g, '$1');
       const n = NUMBER.test(s) ? parseNumber(s) : NaN;
       return Number.isFinite(n) ? { value: n } : { error: 'Not a number' };
@@ -244,7 +245,7 @@ export class OwnParams {
     const def = cleanDef(spec);
     if (!def) return { error: 'Choose a kind' };
     this._defs.push(def);
-    return { step: { kind: 'define', name: def.name, text: `Added ${def.name}` } };
+    return { step: { kind: 'define', name: def.name, def, text: `Added ${def.name}` } };
   }
 
   /**
@@ -290,7 +291,7 @@ export class OwnParams {
     }
     this._retext(def);
     const text = to ? `${def.name} written as ${to.label}` : `Changed ${def.name}`;
-    return { step: { kind: 'update', name: def.name, before, cleared, text }, cleared: to ? 0 : cleared.length, dropped };
+    return { step: { kind: 'update', name: def.name, def, before, cleared, text }, cleared: to ? 0 : cleared.length, dropped };
   }
 
   /** Renames name to `to`, keeping its values: { step } or { error, suggest? }. */
@@ -303,7 +304,7 @@ export class OwnParams {
     if (c.error) return c;
     const from = def.name;
     this._renameTo(def, target);
-    return { step: { kind: 'rename', from, to: target, text: `Renamed ${from} to ${target}` } };
+    return { step: { kind: 'rename', def, from, to: target, text: `Renamed ${from} to ${target}` } };
   }
 
   /** Deletes name and its values: { step } (step.count: how many Elements had a value). */
@@ -344,42 +345,52 @@ export class OwnParams {
     }
     if (!before.length && added == null) return null;
     const what = value == null ? `Cleared ${def.name}` : `${def.name} = ${valueText(def, value)}`;
-    return { kind: 'values', name: def.name, before, added, count: before.length,
+    return { kind: 'values', name: def.name, def, before, value, added, count: before.length,
       text: `${what} on ${before.length} element${before.length === 1 ? '' : 's'}` };
   }
 
-  /** Takes a step back. Returns the names whose values or definition changed. */
+  /** The definition a step was of, whatever it is called now. */
+  _of(step) { return this._defs.includes(step.def) ? step.def : this.def(step.name); }
+
+  /** Takes a step back: a value given since stays. Returns the names whose values or definition changed. */
   undo(step) {
     if (!step) return [];
     switch (step.kind) {
       case 'values': {
-        const def = this.def(step.name);
+        const def = this._of(step);
         if (!def) return [];
-        for (const [key, old] of step.before) this._put(key, def.name, old);
-        if (step.added != null) def.list = def.list.filter((x) => x !== step.added);
-        return [def.name];
+        let any = step.added != null;
+        for (const [key, old] of step.before) {
+          if ((this._values.get(key)?.get(def.name) ?? null) !== (step.value ?? null)) continue;
+          this._put(key, def.name, old);
+          any = true;
+        }
+        if (step.added != null && !this._uses(def.name, step.added)) def.list = def.list.filter((x) => x !== step.added);
+        return any ? [def.name] : [];
       }
       case 'define': {
-        const def = this.def(step.name);
+        const def = this._of(step);
         if (!def) return [];
         for (const m of this._values.values()) m.delete(def.name);
         for (const r of this._rows.values()) delete r[def.name];
         this._defs.splice(this._defs.indexOf(def), 1);
-        return [step.name];
+        return [def.name];
       }
       case 'update': {
-        const def = this.def(step.name);
+        const def = this._of(step);
         if (!def) return [];
+        step.before.name = def.name;   // (renamed since, it keeps that name)
         Object.assign(def, copyDef(step.before));
         for (const [key, v] of step.cleared) this._put(key, def.name, v);
         this._retext(def);
         return [def.name];
       }
       case 'rename': {
-        const def = this.def(step.to);
-        if (!def) return [];
+        const def = this._of({ def: step.def, name: step.to });
+        if (!def || (this.def(step.from) && this.def(step.from) !== def)) return [];
+        const now = def.name;
         this._renameTo(def, step.from);
-        return [step.to, step.from];
+        return [now, step.from];
       }
       case 'batch': {
         // several changes as one (an import): the last first
@@ -412,6 +423,8 @@ export class OwnParams {
   }
 
   // ---------- inside ----------
+  _uses(name, value) { for (const m of this._values.values()) if (m.get(name) === value) return true; return false; }
+
   _put(key, name, value) {
     let m = this._values.get(key);
     if (value == null) {

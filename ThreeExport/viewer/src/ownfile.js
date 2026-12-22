@@ -11,6 +11,7 @@
 import { KIND_LABELS, DATE_FORMATS, cleanDef, valueText, formatNumber } from './ownparams.js';
 import { readDate } from './dates.js';
 import { planImport, applyImport } from './ownimport.js';
+import { unitScale } from './units.js';
 
 const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 const cellText = (v) => (v == null ? '' : String(v).trim());
@@ -158,12 +159,10 @@ export function zoneTable(rows, keyOf) {
 }
 
 // ---------- taking them in ----------
-/** Whether a Values column (its header, a number's with its unit) is the parameter named name. */
-function isColumnOf(header, name) {
+/** Whether a Values column (its header, a number's with its unit) is the file's parameter def: "Date (planned)" is not Date. */
+function isColumnOf(header, def) {
   const h = fold(header);
-  if (h === fold(name)) return true;
-  const m = h.match(/^(.+?) \(([^()]+)\)$/);
-  return !!m && m[1] === fold(name);
+  return h === fold(def.name) || (def.kind === 'number' && !!def.unit && h === fold(`${def.name} (${def.unit})`));
 }
 
 /**
@@ -182,7 +181,9 @@ export function planParams(file, own, taken = () => false) {
           return { file: fd, action: 'merge', name: here.name, added, text: `There already: adds ${plural(added.length, 'list value')} (${added.join(', ')})` };
         }
       }
-      const differs = fd.kind === 'number' && (fd.unit ?? '') !== (here.unit ?? '') ? ` (its unit here: ${here.unit || 'none'})`
+      const scale = fd.kind === 'number' ? unitScale(fd.unit, here.unit) : 1;
+      const differs = fd.kind === 'number' && (fd.unit ?? '') !== (here.unit ?? '')
+        ? scale == null ? ` (in ${here.unit} here: its values, in ${fd.unit}, stay out)` : scale !== 1 ? ` (its values turned from ${fd.unit} into ${here.unit})` : ` (its unit here: ${here.unit || 'none'})`
         : fd.kind === 'date' && fd.format !== here.format ? ` (written as ${DATE_FORMATS.find((f) => f.id === here.format)?.label} here)` : '';
       return { file: fd, action: 'same', name: here.name, added: [], text: `There already${differs}` };
     }
@@ -215,7 +216,7 @@ export function previewValues(plan, index, own, { zoneKeyOf = null } = {}) {
   const plans = valuePlans(plan, index, own, zoneKeyOf);
   if (!plans.length) return null;
   const counts = plan.defs.map((d) => plans.reduce((n, { vp }) =>
-    n + vp.columns.filter((c) => isColumnOf(c.header, d.file.name)).reduce((k, c) => k + c.values, 0), 0));
+    n + vp.columns.filter((c) => isColumnOf(c.header, d.file)).reduce((k, c) => k + c.values, 0), 0));
   const values = plans.find((x) => x.what === 'values')?.vp;
   const zones = plans.find((x) => x.what === 'zones')?.vp;
   return {
@@ -248,7 +249,7 @@ export function applyParams(plan, take, { index = null, values = false, zoneKeyO
   if (values && index) {
     for (const { vp } of valuePlans(plan, index, own, zoneKeyOf, taken)) {
       const choices = vp.columns.map((c) => {
-        const i = plan.defs.findIndex((d) => isColumnOf(c.header, d.file.name));
+        const i = plan.defs.findIndex((d) => isColumnOf(c.header, d.file));
         const d = plan.defs[i];
         return d && take[i] && d.action !== 'skip' && own.def(d.name) ? { ...c, action: 'existing', name: d.name } : { ...c, action: 'skip' };
       });

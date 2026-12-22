@@ -151,7 +151,7 @@ test('Parts and Zones: Parts on the Values sheet by key, the Zones on a sheet of
   assert.equal(file.zones.length, 6);
   const q = new OwnParams();
   const plan = planParams(file, q);
-  const here = [{ key: 'm2/a' }, { key: 'm1/a~z1' }, { key: 'zone:z7' }];
+  const here = [{ key: 'm2/other' }, { key: 'm1/a~z1' }, { key: 'zone:z7' }];
   const keyOf = (name) => ({ 'pour 1': 'zone:z7' }[name.toLocaleLowerCase()] ?? null);
   const preview = previewValues(plan, sceneIndex(here), q, { zoneKeyOf: keyOf });
   assert.deepEqual(preview.zones, { matched: 1, notFound: 1 });
@@ -166,4 +166,26 @@ test('Parts and Zones: Parts on the Values sheet by key, the Zones on a sheet of
   assert.equal(q.defs.length, 0);
   // without a way to name Zones, the Zones sheet is left
   assert.equal(previewValues(plan, sceneIndex(here), q).zones, null);
+});
+
+test('Date and Date (planned) are two parameters; values in another unit are turned into the one here, or stay out', async () => {
+  const p = new OwnParams();
+  p.define({ name: 'Date', kind: 'date', format: 'dd.mm.yyyy' });
+  p.define({ name: 'Date (planned)', kind: 'date', format: 'dd.mm.yyyy' });
+  p.define({ name: 'Pour', kind: 'number', unit: 'm³' });
+  p.define({ name: 'Load', kind: 'number', unit: 'kg' });
+  p.set(['m1/a'], 'Date', '2026-12-01');
+  p.set(['m1/a'], 'Date (planned)', '2026-11-20');
+  p.set(['m1/a'], 'Pour', 2.5);
+  p.set(['m1/a'], 'Load', 100);
+  const file = readParamsBook(await book(paramsBook(p, { elements: [{ key: 'm1/a' }], values: true })));
+  const q = new OwnParams();
+  q.define({ name: 'Pour', kind: 'number', unit: 'l' });
+  q.define({ name: 'Load', kind: 'number', unit: 'm' });
+  const plan = planParams(file, q), index = sceneIndex([{ key: 'm1/a' }]);
+  assert.deepEqual(plan.defs.map((d) => d.text), ['New', 'New', 'There already (its values turned from m³ into l)', 'There already (in m here: its values, in kg, stay out)']);
+  assert.deepEqual(previewValues(plan, index, q).counts, [1, 1, 1, 1]);
+  const r = applyParams(plan, plan.defs.map(() => true), { index, values: true }, q);
+  assert.deepEqual([q.get('m1/a', 'Date'), q.get('m1/a', 'Date (planned)'), q.get('m1/a', 'Pour'), q.get('m1/a', 'Load')], ['2026-12-01', '2026-11-20', 2500, null]);
+  assert.deepEqual(r.errors, ['Load (kg): kg can\'t be turned into m']);
 });
