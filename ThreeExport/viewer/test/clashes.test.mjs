@@ -152,6 +152,11 @@ test('saved and read back: the checks, each Element once, points to 0.1 mm; dama
   assert.equal(d.changed(back), false, 'its run is still what it asks');
   assert.equal(d.add({}).check.id, 'c2');
   assert.equal(new Clashes().save(), null);
+  // right through something thin: kept, and no more written than there is
+  run(c, check.id, [{ ...hit('m1/1', 'm2/1', 0.0071), through: true }, hit('m1/1', 'm2/2', 0)]);
+  const thin = JSON.parse(JSON.stringify(c.save()));
+  assert.deepEqual(thin.checks[0].clashes.map((x) => x.length), [7, 10]);
+  assert.deepEqual(new Clashes(thin).shown.items.map((x) => [x.value, x.through ?? false, x.from ?? null]), [[0, false, null], [0.0071, true, null]]);
   assert.equal(new Clashes({ version: 99, checks: data.checks }).list.length, 0);
   const bad = new Clashes({ version: 1, checks: [null, { id: 'c7', clashes: [[0, 9, 1, [0, 0, 0]], [0, 1, 'x', [0, 0, 0]], [0, 1, 1, [0, 0]], 5], elements: [['m1/1', 'W', 'n'], ['m1/2', 'W', 'n']] }] });
   assert.deepEqual([bad.list.length, bad.list[0].items.length, bad.add({}).check.id], [1, 0, 'c8']);

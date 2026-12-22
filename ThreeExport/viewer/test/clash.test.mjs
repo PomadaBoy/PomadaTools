@@ -2,7 +2,7 @@
 // go into each other, how far apart they are, the height between them, and which pairs are looked at.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { apart, crossings, inside, makeBody, nearest, ray } from '../src/body.js';
+import { apart, crossings, inside, leaves, makeBody, nearest, ray } from '../src/body.js';
 import { prism } from './rooms-sample.mjs';
 import { boxesMeet, candidates, crossLines, measure, overlap } from '../src/clash.js';
 
@@ -113,6 +113,103 @@ test('round its bends: a hooked bar cast in a slab is as deep as its hook', () =
   const r = overlap(makeBody([{ positions: hook.positions, index: hook.indices }]), box([-3, -0.6, -3, 3, 0, 3]), 0.01);
   assert.equal(mm(r), 250);
   assert.ok(r.at[1] < -0.249 && r.at[0] > 0.97);
+});
+
+/** A prism's mesh along z, moved by f. */
+const solid = (outline, holes, z0, z1, f = (p) => p) => { const m = prism(outline, holes, z0, z1), p = [...m.positions]; return { positions: Float64Array.from(p.flatMap((_, i) => (i % 3 ? [] : f(p.slice(i, i + 3))))), index: m.indices }; };
+const rect = (x0, y0, x1, y1) => [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
+const round = (r, n = 24) => Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)]);
+/** An I section, h x b, its web and flanges t and f thick. */
+const section = (h, b, t, f) => [[-b / 2, -h / 2], [b / 2, -h / 2], [b / 2, f - h / 2], [t / 2, f - h / 2], [t / 2, h / 2 - f], [b / 2, h / 2 - f], [b / 2, h / 2], [-b / 2, h / 2], [-b / 2, h / 2 - f], [-t / 2, h / 2 - f], [-t / 2, f - h / 2], [-b / 2, f - h / 2]];
+
+test('something thin gone right through counts whatever the limit, and says how thick it is; a bite in it, or a snug fit, does not', () => {
+  for (const turn of [0, 0.4]) {
+    const all = (p) => turnY(turn, p), then = (f) => (p) => all(f(p)), made = (...m) => makeBody(m), about = (a) => (p) => turnY(a, p);
+    const said = (a, b, limit = 0.01) => {
+      const [r, back] = [overlap(a, b, limit), overlap(b, a, limit)];
+      assert.equal(!!r, !!back, 'either order');
+      if (r) assert.ok(inside(a, ...r.at) && (!b.solid || inside(b, ...r.at)), 'the point is in both');
+      return r ? `${r.through ? 'through ' : ''}${Math.round(r.value * 1000)}` : null;
+    };
+    const beam = section(0.3, 0.15, 0.0071, 0.0107), one = made(solid(beam, [], -2, 2, all)), tube = [round(0.05), [round(0.046)]];
+    const plate = (t, z = 0) => made(solid(rect(-1, -1, 1, 1), [], z, z + t, all));
+    assert.equal(said(one, made(solid(beam, [], -2, 2, then(about(Math.PI / 2))))), 'through 11', `two beams that cross, turned ${turn}`);
+    assert.equal(said(one, made(solid(beam, [], -2, 2, then(about(0.5))))), 'through 11', 'askew');
+    assert.equal(said(one, made(solid(beam, [], -2, 2, all))), 'through 11', 'the same beam twice');
+    assert.equal(said(one, made(solid(...tube, -1, 1, then(about(Math.PI / 2))))), 'through 7', 'a pipe through its web');
+    assert.equal(said(one, made(solid(...tube, -1, 1, then(about(0.8))))), 'through 7');
+    for (const a of [0, 1.05, 1.4]) assert.equal(said(plate(0.008), made(solid(round(0.004), [], -0.3, 0.3, then(about(a))))), 'through 8', `a rod through a plate, ${a} aslant`);
+    assert.equal(said(plate(0.008), made(solid(round(0.007), [], -0.3, 0.3, all))), 'through 8', 'a rod thicker than the plate: the plate is what is gone through');
+    assert.equal(said(plate(0.0125), plate(0.0125)), 'through 13', 'the same board twice');
+    assert.equal(said(plate(0.012), made(solid(rect(-0.1, -0.1, 0.1, 0.1), [], 0.003, 0.009, all))), 'through 12', 'a plate all in another');
+    assert.equal(said(plate(0.06), made(solid(round(0.02), [], -1, 1, all)), 0.05), 'through 60', 'a wall is thin too, for a limit of 50 mm');
+    // an open surface: a sheet through a plate, a few mm into it, all in it
+    const sheet = (...p) => makeBody([{ positions: Float64Array.from(p.flatMap(all)), index: [0, 1, 2, 0, 2, 3] }]);
+    assert.equal(said(plate(0.008), sheet([0, -0.5, -1], [0, 0.5, -1], [0, 0.5, 1], [0, -0.5, 1])), 'through 8');
+    assert.equal(said(plate(0.008), sheet([0, -0.5, 0.005], [0, 0.5, 0.005], [0, 0.5, 1], [0, -0.5, 1])), null);
+    assert.equal(said(plate(0.008), sheet([-0.5, -0.5, 0.003], [0.5, -0.5, 0.003], [0.5, 0.5, 0.003], [-0.5, 0.5, 0.003])), null);
+    // less than the limit frees them
+    assert.equal(said(plate(0.008), plate(0.008, 0.007)), null, 'face to face, 1 mm in each other');
+    assert.equal(said(plate(0.01), made(solid(rect(0.994, -0.5, 1.5, 0.5), [], -1, 1, all))), null, '6 mm into its edge');
+    assert.equal(said(plate(0.01), made(solid(rect(0.988, -0.5, 1.5, 0.5), [], -1, 1, all))), '12', '12 mm');
+    assert.equal(said(one, made(solid(rect(0.0005, -0.05, 0.2, 0.05), [], -0.05, -0.04, all))), null, 'a plate 3 mm into the web');
+    assert.equal(said(one, made(solid(beam, [], -2, 2, then(([x, y, z]) => turnY(Math.PI / 2, [x, y + 0.292, z]))))), null, 'a beam on a beam, 8 mm into each other: all of neither');
+    const light = section(0.3, 0.15, 0.0071, 0.008);
+    assert.equal(said(made(solid(light, [], -2, 2, all)), made(solid(light, [], -2, 2, then(([x, y, z]) => turnY(Math.PI / 2, [x, y + 0.292, z]))))), null, 'all of a flange in the other: 8 mm up and it is out');
+    // a nut a hair tighter than its bolt: stuck, but nowhere through
+    assert.equal(said(made(solid(round(0.01), [], -0.2, 0.2, all)), made(solid(round(0.016, 6), [round(0.0094, 24)], 0, 0.02, all))), null);
+  }
+});
+
+test('random thin boxes, turned any way: the same as moving one out of the other along every axis that may free it', () => {
+  let seed = 4;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, limit = 0.01;
+  const dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2], cross = (p, q) => [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+  const unit = (v) => { const l = Math.hypot(...v); return l < 1e-9 ? null : v.map((x) => x / l); };
+  const any = (at) => {   // 2 to 600 mm a side
+    const half = [0, 1, 2].map(() => 0.001 * 300 ** rnd()), u = unit([rnd() - 0.5, rnd() - 0.5, rnd() - 0.5]), v = unit(cross(u, [rnd() - 0.5, rnd() - 0.5, rnd() - 0.5])), axes = rnd() < 0.3 ? [[1, 0, 0], [0, 1, 0], [0, 0, 1]] : [u, v, cross(u, v)];
+    const go = (p) => [0, 1, 2].map((k) => at[k] + p[0] * axes[0][k] + p[1] * axes[1][k] + p[2] * axes[2][k]);
+    const along = (d) => { const c = dot(at, d), r = half.reduce((s, h, k) => s + h * Math.abs(dot(axes[k], d)), 0); return [c - r, c + r]; };
+    return { body: box([...half.map((h) => -h), ...half], go), axes, along };
+  };
+  const n = { clash: 0, none: 0, missed: 0, extra: 0 };
+  for (let k = 0; k < 6000; k++) {
+    const a = any([0, 0, 0]), b = any([0, 0, 0].map(() => 0.25 * (rnd() - 0.5) * rnd()));
+    let slack = Infinity;
+    for (const d of [...a.axes, ...b.axes, ...a.axes.flatMap((p) => b.axes.map((q) => unit(cross(p, q)))).filter(Boolean)]) {
+      const [p0, p1] = a.along(d), [q0, q1] = b.along(d), need = Math.min(limit, 0.95 * (p1 - p0), 0.95 * (q1 - q0));
+      slack = Math.min(slack, (Math.min(p1 - q0, q1 - p0) - need) / need);
+    }
+    if (Math.abs(slack) < 0.1) continue;   // just about: either is right
+    const got = overlap(a.body, b.body, limit);
+    n[slack > 0 ? 'clash' : 'none']++;
+    if (slack > 0 && !got) n.missed++;
+    if (slack < 0 && got) n.extra++;
+    if (slack > 0) assert.ok(boxesMeet(a.body.box, b.body.box, 'overlap', limit), 'never left out by its box');
+  }
+  assert.ok(n.clash > 800 && n.none > 800, JSON.stringify(n));
+  // (ends that stick out by a little less than the limit, and edges against edges)
+  assert.ok(n.missed <= 0.03 * n.clash && n.extra <= 0.014 * n.none, JSON.stringify(n));
+});
+
+test('a line right along the edge two triangles share meets one of them: a rod in a block is not missed', () => {
+  let seed = 11;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647, block = box([-1, -1, -1, 1, 1, 1]);
+  for (let k = 0; k < 300; k++) {
+    const [p, q] = [6 * rnd(), 6 * rnd()], go = (v) => { const [x, y, z] = turnY(p, v); return [Math.cos(q) * x - Math.sin(q) * y, Math.sin(q) * x + Math.cos(q) * y, z]; };
+    const rod = box([0, 0, 0, 0.003, 0.0045, 0.03], go), { T, N } = rod;
+    for (let i = 0; i < rod.count; i++) {   // from the middle of each triangle, across: on the other side's diagonal
+      const c = [0, 1, 2].map((m) => (T[9 * i + m] + T[9 * i + 3 + m] + T[9 * i + 6 + m]) / 3);
+      const into = [-N[3 * i], -N[3 * i + 1], -N[3 * i + 2]];
+      assert.ok(ray(rod, ...c, ...into) < 0.031, `${k}, side ${i}`);
+      assert.ok(leaves(rod, ...c.map((v, m) => v + 0.001 * into[m]), ...into) < 0.03, `${k}, side ${i}, from in it`);
+    }
+    assert.ok(overlap(rod, block, 0.01)?.value > 0.9);
+  }
+  // sides inside an Element, where two bodies of it overlap, are passed
+  const two = makeBody([mesh([0, 0, 0, 1, 1, 1]), mesh([0.6, 0, 0, 2, 1, 1])]);
+  assert.deepEqual([[1, 0, 0], [-1, 0, 0]].map((d) => leaves(two, 0.5, 0.4, 0.3, ...d)), [1.5, 0.5]);
+  assert.equal(leaves(two, 0.8, 0.4, 0.3, 1, 0, 0).toFixed(6), '1.200000');
 });
 
 test('open surfaces: a terrain goes into a pier; over it and under it is none; two terrains that cross have no depth', () => {

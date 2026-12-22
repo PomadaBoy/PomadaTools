@@ -8,10 +8,16 @@
 // A point found is always in both (or a corner of one, in the other), so a depth given is really
 // there; the search may miss a deeper spot, never make one up.
 //
+// Something thin is never deep: a pipe right through a web of 8 mm is 4 mm in its middle. So two
+// that are nowhere as deep as the limit still are a Clash where one would have to be moved
+// further than the limit to be free of the other, whichever way, or where all of the thinner one's
+// thickness is in the other (a board of 6 mm twice). It says `through`, and its value is the
+// thickness gone through. What only bites 6 mm into a plate's edge is none: 6 mm frees it.
+//
 // A surface with no inside (a terrain, a sheet: body.js solid) can go into a solid, not the other
 // way round. Two such that cross have no depth: only that they cross is known.
 // Pure: testable in Node, and used in the check's workers (clashworker.js).
-import { apart, crossings, found, furthest, heightBetween, inside, nearest, PAST, ray } from './body.js';
+import { apart, crossings, extent, facing, found, furthest, heightBetween, inside, leaves, nearest, PAST, ray } from './body.js';
 
 /** What is measured: 'overlap' (more than the limit into each other), 'distance' (nearer than it), 'height' (less height than it between them). */
 export const KINDS = ['overlap', 'distance', 'height'];
@@ -24,15 +30,23 @@ const MOST = 40, MORE = 16;
 const LINES = 6000;
 /** Pieces of an Element that may be inside the other and are looked at, at most. */
 const PIECES = 200;
+/** All of a thickness in the other: this share of it, for two drawn a hair apart. */
+const WHOLE = 0.95;
+/** No thing is thinner than twice this (metres): less is two faces on each other. */
+const THINNEST = 0.0002;
+/** Places looked at for something thin gone through, at most, and ways out of each. */
+const PLACES = 24, WAYS = 40;
 
 // ---------- which may meet ----------
 /** Whether two boxes ([x0, y0, z0, x1, y1, z1]) can be a Clash of that kind and limit. */
 export function boxesMeet(a, b, kind, limit) {
   if (kind === 'overlap') {
-    limit -= ROUNDING;
-    // a point of one at least the limit deep in the other
-    const deep = (p, q) => [0, 1, 2].every((k) => p[k + 3] >= q[k] + limit && p[k] <= q[k + 3] - limit && q[k + 3] - q[k] >= 2 * limit);
-    return deep(a, b) || deep(b, a);
+    // moved out of each other along one axis: less than the limit is none, but for one all in the other that way
+    for (let k = 0; k < 3; k++) {
+      const out = Math.min(a[k + 3] - b[k], b[k + 3] - a[k]);
+      if (!(out >= Math.min(limit, WHOLE * (a[k + 3] - a[k]), WHOLE * (b[k + 3] - b[k])) - ROUNDING)) return false;
+    }
+    return true;
   }
   if (kind === 'height') return a[3] > b[0] && b[3] > a[0] && a[5] > b[2] && b[5] > a[2] && a[1] - b[4] < limit && b[1] - a[4] < limit;
   let d = 0;
@@ -80,7 +94,8 @@ export function candidates(boxes, sideA, sideB, kind, limit) {
 // ---------- two Elements ----------
 /**
  * One pair measured. Returns null when it is no Clash, else { value, at, ... }:
- *   overlap   value: how deep, metres (null: two open surfaces that cross); at: the deepest point
+ *   overlap   value: how deep, metres (null: two open surfaces that cross); at: the deepest point;
+ *             through: true for something thin, value: its thickness
  *   distance  value: how far apart (0: they touch; below 0: how deep they go into each other);
  *             from, to: the two nearest points, at between them
  *   height    value: the height between them (0: they cross); from, to: one straight above the other
@@ -100,12 +115,12 @@ export function measure(a, b, kind, limit) {
 }
 const middleOf = (p, q) => p.map((x, k) => (x + q[k]) / 2);
 
-/** How far two Bodies go into each other, when that is `limit` or more: { value, at } or null. */
+/** How far two Bodies go into each other, when that is `limit` or more: { value, at } or null; through: true where they go right through something thinner. */
 export function overlap(a, b, limit) {
   limit -= ROUNDING;
   const lines = crossings(a, b, LINES), { n, tri, at } = lines;
   if (!a.solid && !b.solid) return sheets(lines, limit);
-  const best = { value: 0, at: null };
+  const best = { value: 0, at: null, spots: [] };   // spots: the deepest points found, one or two from each line looked at
   const step = strideOf(n);
   for (let o = 0, left = Math.min(n, MOST); left > 0; left--, o = (o + step) % n) {
     const i = tri[2 * o], j = tri[2 * o + 1], p = 6 * o;
@@ -118,12 +133,88 @@ export function overlap(a, b, limit) {
   // a piece that crosses nothing is all in the other, or all out of it
   if (best.value < limit && b.solid) within(a, b, lines, 0, limit, best);
   if (best.value < limit && a.solid) within(b, a, lines, 1, limit, best);
-  if (!(best.value >= limit)) return null;
+  if (!(best.value >= limit)) return through(a, b, best.spots, limit);
+  best.spots = null;
   wander(a, b, best);
   corners(a, b, best);
   return { value: Math.round(best.value * 1e5) / 1e5, at: best.at };
 }
 
+// ---------- something thin ----------
+/** Two that are nowhere as deep as the limit: where one still goes right through the other, or lies all in it; the deepest such place. */
+function through(a, b, spots, limit) {
+  const looked = [];
+  spots.sort((p, q) => q.d - p.d);
+  for (const s of spots) {
+    if (looked.length === PLACES) break;
+    // (near one looked at before: the same place)
+    if (looked.some((o) => Math.hypot(o.x - s.x, o.y - s.y, o.z - s.z) < 2 * o.d)) continue;
+    looked.push(s);
+    if (!held(a, b, s, limit)) continue;
+    // how thick the plate of the two is there (a rod through it), the thicker of two; with none, its middle is as deep as half of it is thick
+    const t = Math.max(plate(a, s, limit), plate(b, s, limit)) || 2 * s.d;
+    return { value: Math.round(1e5 * t) / 1e5, at: [s.x, s.y, s.z], through: true };
+  }
+  return null;
+}
+/** How thick a Body is at a point in it, when it is a plate there (its faces near look one way and the other); else 0. */
+function plate(b, { x, y, z }, limit) {
+  const faces = b.solid ? facing(b, x, y, z, limit, WAYS) : [];
+  if (!faces.length) return 0;
+  const [[dx, dy, dz]] = faces;
+  if (faces.some((n) => Math.abs(n[0] * dx + n[1] * dy + n[2] * dz) < 0.7)) return 0;
+  return leaves(b, x, y, z, dx, dy, dz) + leaves(b, x, y, z, -dx, -dy, -dz);
+}
+
+/**
+ * Whether two are held in each other at a point in both: whichever way out one of them is moved,
+ * that is for more than the limit, or all of one's thickness is in the other that way (a nut
+ * whose thread is a hair in its bolt's all round is not: what they share is a part of both). The
+ * ways out are square to the faces near the point: through one of b's, or until one of a's is past.
+ */
+function held(a, b, { x, y, z }, limit) {
+  if (!a.solid || !b.solid) return a.solid ? cutBy(b, a, x, y, z, limit) : cutBy(a, b, x, y, z, limit);
+  const ways = facing(b, x, y, z, limit, WAYS);
+  for (const n of facing(a, x, y, z, limit, WAYS)) ways.push([-n[0], -n[1], -n[2]]);
+  return ways.every((w) => stuck(a, b, x, y, z, w, limit));
+}
+/** One way out, d: a, moved that way from where it goes through the point, is still in b after the limit, or lies all in b (or b in it) along that line. */
+function stuck(a, b, x, y, z, [dx, dy, dz], limit) {
+  for (let n = 0; n < 4; n++) {
+    const b2 = leaves(b, x, y, z, dx, dy, dz), j = 3 * found.tri, a1 = leaves(a, x, y, z, -dx, -dy, -dz), i = 3 * found.tri;
+    if (a1 + b2 >= limit) return true;
+    const a2 = leaves(a, x, y, z, dx, dy, dz), b1 = leaves(b, x, y, z, -dx, -dy, -dz), least = Math.min(a1 + a2, b1 + b2);
+    if (b2 + a1 >= WHOLE * least) {
+      // all in each other here; the two as a whole: a beam's flange in another's is out again when it is moved by its thickness
+      const [p0, p1] = extent(a, dx, dy, dz), [q0, q1] = extent(b, dx, dy, dz);
+      return q1 - p0 >= Math.min(limit, WHOLE * (p1 - p0), WHOLE * (q1 - q0)) - ROUNDING;
+    }
+    // a line beside this one goes through more of both, where the faces it ends at are askew (a rod aslant through a plate)
+    const A = a.N, B = b.N, s = A[i] * dx + A[i + 1] * dy + A[i + 2] * dz, t = B[j] * dx + B[j + 1] * dy + B[j + 2] * dz;
+    if (!(s < -0.01 && t > 0.01)) return false;
+    const gx = A[i] / s - B[j] / t, gy = A[i + 1] / s - B[j + 1] / t, gz = A[i + 2] / s - B[j + 2] / t, g = gx * gx + gy * gy + gz * gz;
+    const go = (1.02 * least - b2 - a1) / g;
+    if (!(g > 0.0025 && go * Math.sqrt(g) < 10 * limit)) return false;
+    x += gx * go; y += gy * go; z += gz * go;
+    if (!inside(a, x, y, z) || !inside(b, x, y, z)) return false;
+  }
+  return false;
+}
+/** The same of an open surface s in a solid b: whichever way out of b, s goes on in it for the limit. */
+function cutBy(s, b, x, y, z, limit) {
+  nearest(s, x, y, z);
+  const o = 3 * found.tri, nx = s.N[o], ny = s.N[o + 1], nz = s.N[o + 2];
+  return [...facing(b, x, y, z, limit, WAYS), [nx, ny, nz], [-nx, -ny, -nz]].every(([dx, dy, dz]) => {
+    if (leaves(b, x, y, z, dx, dy, dz) >= limit) return true;
+    // the other way along it
+    const c = dx * nx + dy * ny + dz * nz, wx = c * nx - dx, wy = c * ny - dy, wz = c * nz - dz, go = limit / (wx * wx + wy * wy + wz * wz);
+    return go < 10 * limit && nearest(s, x + wx * go, y + wy * go, z + wz * go) < 0.1 * go;
+  });
+}
+/** Kept for through(): a point in both, d deep in one of them. */
+function keep(best, into, x, y, z, d) { if (best.spots && d >= THINNEST && d < Infinity) best.spots.push({ into, x, y, z, d }); }
+
+// ---------- the deepest point ----------
 /** A step that goes through n places each once, far apart one after the other: any first few are from all over. */
 function strideOf(n) {
   const common = (a, b) => { while (b) [a, b] = [b, a % b]; return a; };
@@ -185,6 +276,7 @@ function sink(s, b, x, y, z, best) {
     [px, py, pz] = [qx, qy, qz];
     d = e;
   }
+  keep(best, b, px, py, pz, d);
   if (d <= best.value) return false;
   best.value = d;
   best.at = [px, py, pz];
@@ -203,7 +295,8 @@ function within(a, b, { tri }, side, limit, best) {
   for (let id = 0; id < big.length; id++) {
     if (cross.has(id)) continue;
     const i = big[id], o = 9 * i, T = a.T, N = a.N, nx = N[3 * i], ny = N[3 * i + 1], nz = N[3 * i + 2];
-    let x = (T[o] + T[o + 3] + T[o + 6]) / 3, y = (T[o + 1] + T[o + 4] + T[o + 7]) / 3, z = (T[o + 2] + T[o + 5] + T[o + 8]) / 3;
+    // (not its very middle: that lies on the line between the two triangles of a box's face across)
+    let [x, y, z] = [0, 1, 2].map((k) => 0.42 * T[o + k] + 0.33 * T[o + 3 + k] + 0.25 * T[o + 6 + k]);
     if (x < B[0] || y < B[1] || z < B[2] || x > B[3] || y > B[4] || z > B[5]) continue;
     if (!left--) return;
     if (!a.solid) sink(a, b, x, y, z, best);
@@ -277,7 +370,9 @@ function climb(a, b, x, y, z, best) {
       [px, py, pz] = [qx, qy, qz];
       d = e;
     }
-    if (d > best.value && d < Infinity && inside(into, px, py, pz) && inside(from, px, py, pz)) { best.value = d; best.at = [px, py, pz]; }
+    if (!((best.spots || d > best.value) && d < Infinity && inside(into, px, py, pz) && inside(from, px, py, pz))) continue;
+    keep(best, into, px, py, pz, d);
+    if (d > best.value) { best.value = d; best.at = [px, py, pz]; }
   }
 }
 /** From a point on triangle i of b along it, the way d leads, to its edge, a hair inside b; half-way to where `into` is left, when that is before. null when d is square to it. */

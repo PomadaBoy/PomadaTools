@@ -12,7 +12,7 @@
 //   File without its links), or undefined for both; categories: [those taken], or null for all;
 //   keys: [Element keys], of Elements picked by hand, or null; filter: a saved filter
 //   (viewstate.js), or null }
-// A Clash: { a, b: Element keys, value (metres, or null), at, from?, to?, status, note, since,
+// A Clash: { a, b: Element keys, value (metres, or null), at, from?, to?, through?, status, note, since,
 //   names: { a, b: { category, name } }, as they were, for when an Element is gone }
 //   status  'new' found for the first time (or again, after it was resolved), 'active' found
 //           before, 'accepted' it may stay, 'resolved' no longer found
@@ -222,8 +222,12 @@ export class Clashes {
         const r = (p) => p.map((v) => Math.round(v * 1e4) / 1e4);
         return {
           ...c,
-          clashes: items.map((x) => [at(x.a, x.names.a), at(x.b, x.names.b), x.value == null ? null : Math.round(x.value * 1e5) / 1e5, r(x.at), STATUSES.indexOf(x.status), x.since,
-            ...(x.note || x.from ? [x.note] : []), ...(x.from ? [r(x.from), r(x.to)] : [])]),
+          clashes: items.map((x) => {
+            const row = [at(x.a, x.names.a), at(x.b, x.names.b), x.value == null ? null : Math.round(x.value * 1e5) / 1e5, r(x.at), STATUSES.indexOf(x.status), x.since,
+              x.note, x.from ? r(x.from) : 0, x.to ? r(x.to) : 0, x.through ? { through: true } : 0];
+            while (!row.at(-1)) row.pop();   // (what a Clash has not, at the end, is not written)
+            return row;
+          }),
           elements: names,
         };
       }),
@@ -282,9 +286,9 @@ function readCheck(c) {
   const name = (i) => { const e = c.elements?.[i]; return Array.isArray(e) ? { key: String(e[0]), name: { category: String(e[1] ?? ''), name: String(e[2] ?? '') } } : null; };
   for (const x of Array.isArray(c.clashes) ? c.clashes : []) {
     if (!Array.isArray(x)) continue;
-    const [i, j, value, at, status, since, note, from, to] = x, a = name(i), b = name(j);
+    const [i, j, value, at, status, since, note, from, to, more] = x, a = name(i), b = name(j);
     if (!a || !b || !point(at) || !(value === null || Number.isFinite(value))) continue;
-    check.items.push({ a: a.key, b: b.key, value, at, ...(point(from) && point(to) ? { from, to } : {}), status: STATUSES[status] ?? 'new', note: String(note ?? ''), since: String(since ?? ''), names: { a: a.name, b: b.name } });
+    check.items.push({ a: a.key, b: b.key, value, at, ...(point(from) && point(to) ? { from, to } : {}), ...(more?.through ? { through: true } : {}), status: STATUSES[status] ?? 'new', note: String(note ?? ''), since: String(since ?? ''), names: { a: a.name, b: b.name } });
   }
   return check;
 }

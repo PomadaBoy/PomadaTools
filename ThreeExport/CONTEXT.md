@@ -123,7 +123,7 @@ Two Elements that a Clash check found, one for each pair however many places the
 _Avoid_: collision, interference, issue (BCF's word)
 
 **Overlap**:
-What a Clash check measures by default: how far one of the two Elements goes into the other, at the deepest point found. A beam's end 20 mm in a wall is 20 mm; a pipe through a wall is as deep as the middle of the wall. For a pipe and a wall that is not the length of the pipe inside, nor the volume they share.
+What a Clash check measures by default: how far one of the two Elements goes into the other, at the deepest point found. A beam's end 20 mm in a wall is 20 mm; a pipe through a wall is as deep as the middle of the wall. For a pipe and a wall that is not the length of the pipe inside, nor the volume they share. Something too thin to be that deep still overlaps when the other goes right through it, or all of it lies in the other: moving one of them by the limit does not free it. Then its thickness is told ("through 7 mm").
 _Avoid_: hard clash, penetration
 
 **Distance** (of a Clash):

@@ -5,7 +5,9 @@
 //   ray(b, o, d)      how far along a line the surface is first met
 //   nearest(b, q)     the nearest point of the surface
 //   inside(b, q)      whether a point is in it
+//   leaves(b, o, d)   how far along a line from a point in it it is left for good
 //   furthest(b, box, d)   its corners in a box that lie furthest one way
+//   facing(b, q, r)   which ways the surface faces near a point
 //   apart(a, b), heightBetween(a, b)   how far two Bodies are from each other
 // Pure: testable in Node, and used in the clash check's workers (clashworker.js).
 
@@ -185,37 +187,61 @@ function through(B, at, ox, oy, oz, ix, iy, iz, t0, t1) {
   return t0 <= t1 + 1e-9;
 }
 let turned = 0;   // what meets() found: > 0 where the line goes in, < 0 where it comes out
-/** Where a line meets the triangle at T[w] (Möller-Trumbore), or -1. */
-function meets(T, w, ox, oy, oz, dx, dy, dz) {
+/** Where a line meets the triangle at T[w] (Möller-Trumbore), or -1. edge: how far past its edges still counts, as a share of it. */
+function meets(T, w, ox, oy, oz, dx, dy, dz, edge = 0) {
   const ax = T[w], ay = T[w + 1], az = T[w + 2];
   const e1x = T[w + 3] - ax, e1y = T[w + 4] - ay, e1z = T[w + 5] - az, e2x = T[w + 6] - ax, e2y = T[w + 7] - ay, e2z = T[w + 8] - az;
   const px = dy * e2z - dz * e2y, py = dz * e2x - dx * e2z, pz = dx * e2y - dy * e2x, det = e1x * px + e1y * py + e1z * pz;
   if (det > -1e-15 && det < 1e-15) return -1;
   const inv = 1 / det, sx = ox - ax, sy = oy - ay, sz = oz - az, u = (sx * px + sy * py + sz * pz) * inv;
-  if (u < 0 || u > 1) return -1;
+  if (u < -edge || u > 1 + edge) return -1;
   const qx = sy * e1z - sz * e1y, qy = sz * e1x - sx * e1z, qz = sx * e1y - sy * e1x, v = (dx * qx + dy * qy + dz * qz) * inv;
-  if (v < 0 || u + v > 1) return -1;
+  if (v < -edge || u + v > 1 + edge) return -1;
   turned = det;
   return (e2x * qx + e2y * qy + e2z * qz) * inv;
 }
 const over = (d) => (d ? 1 / d : 1e30);
+/** A line right along the edge of two triangles meets one of them, not neither, whatever the rounding. */
+const EDGE = 1e-9;
 
-/** How far along direction d from o the surface is first met, further than `from`; Infinity: not. found.tri: the triangle. */
-export function ray(b, ox, oy, oz, dx, dy, dz, from = 1e-6) {
+/** How far along direction d from o the surface is first met, further than `from` and nearer than `most`; Infinity: not. found.tri: the triangle. */
+export function ray(b, ox, oy, oz, dx, dy, dz, from = 1e-6, most = Infinity) {
   const { bounds: B, next, size, T } = b, ix = over(dx), iy = over(dy), iz = over(dz);
-  let best = Infinity, tri = -1, top = 0;
+  let best = most, tri = -1, top = 0;
   stack[top++] = 0;
   while (top) {
     const at = stack[--top];
     if (!through(B, at, ox, oy, oz, ix, iy, iz, from, best)) continue;
     if (next[at] > 0) { stack[top++] = next[at]; stack[top++] = at + 1; continue; }
     for (let i = -1 - next[at], end = i + size[at]; i < end; i++) {
-      const t = meets(T, 9 * i, ox, oy, oz, dx, dy, dz);
+      const t = meets(T, 9 * i, ox, oy, oz, dx, dy, dz, EDGE);
       if (t > from && t < best) { best = t; tri = i; }
     }
   }
   found.tri = tri;
-  return best;
+  return tri < 0 ? Infinity : best;
+}
+
+const hits = [];
+/** How far along d from a point in a solid it is left for good: sides inside it, where bodies of one Element overlap, are passed. found.tri: the triangle. */
+export function leaves(b, ox, oy, oz, dx, dy, dz) {
+  const { bounds: B, next, size, T } = b, ix = over(dx), iy = over(dy), iz = over(dz);
+  let top = 0, deep = 0;
+  hits.length = 0;
+  stack[top++] = 0;
+  while (top) {
+    const at = stack[--top];
+    if (!through(B, at, ox, oy, oz, ix, iy, iz, 0, Infinity)) continue;
+    if (next[at] > 0) { stack[top++] = next[at]; stack[top++] = at + 1; continue; }
+    for (let i = -1 - next[at], end = i + size[at]; i < end; i++) {
+      const t = meets(T, 9 * i, ox, oy, oz, dx, dy, dz, EDGE);
+      if (t > 0) { hits.push([t, turned > 0 ? 1 : -1, i]); deep -= turned > 0 ? 1 : -1; }
+    }
+  }
+  hits.sort((p, q) => p[0] - q[0]);
+  for (const [t, by, i] of hits) { deep += by; if (deep <= 0) { found.tri = i; return t; } }
+  found.tri = -1;
+  return Infinity;
 }
 
 // directions along no edge or face a building has
@@ -288,6 +314,32 @@ function onTriangle(T, w, x, y, z) {
   if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const v = (d4 - d3) / (d4 - d3 + (d5 - d6)); P[0] = bx + v * (cx - bx); P[1] = by + v * (cy - by); P[2] = bz + v * (cz - bz); return; }
   const k = 1 / (va + vb + vc), v = vb * k, u = vc * k;
   P[0] = ax + abx * v + acx * u; P[1] = ay + aby * v + acy * u; P[2] = az + abz * v + acz * u;
+}
+
+/** The ways the surface faces within r of a point: its normals there, each once: [[x, y, z], ...], at most `most`. */
+export function facing(b, x, y, z, r, most) {
+  const { bounds: B, next, size, T, N } = b, out = [], rr = r * r;
+  let top = 0;
+  stack[top++] = 0;
+  while (top && out.length < most) {
+    const at = stack[--top], o = 6 * at;
+    if (x < B[o] - r || y < B[o + 1] - r || z < B[o + 2] - r || x > B[o + 3] + r || y > B[o + 4] + r || z > B[o + 5] + r) continue;
+    if (next[at] > 0) { stack[top++] = next[at]; stack[top++] = at + 1; continue; }
+    for (let i = -1 - next[at], end = i + size[at]; i < end && out.length < most; i++) {
+      const nx = N[3 * i], ny = N[3 * i + 1], nz = N[3 * i + 2];
+      if (out.some((n) => n[0] * nx + n[1] * ny + n[2] * nz > 0.9999)) continue;
+      onTriangle(T, 9 * i, x, y, z);
+      if ((P[0] - x) ** 2 + (P[1] - y) ** 2 + (P[2] - z) ** 2 < rr) out.push([nx, ny, nz]);
+    }
+  }
+  return out;
+}
+
+/** How far a Body lies along d: [the least, the most]. */
+export function extent({ T }, dx, dy, dz) {
+  let lo = Infinity, hi = -Infinity;
+  for (let k = 0; k < T.length; k += 3) { const s = T[k] * dx + T[k + 1] * dy + T[k + 2] * dz; if (s < lo) lo = s; if (s > hi) hi = s; }
+  return [lo, hi];
 }
 
 /**

@@ -26,7 +26,7 @@ const ROWS = 100;
 const SHORT = 30;
 const ASKS = { overlap: 'Overlap deeper than', distance: 'Nearer to each other than', height: 'Free height less than' };
 const KIND_NOTES = {
-  overlap: 'How far one goes into the other. What only touches is no clash.',
+  overlap: 'How far one goes into the other. What only touches is no clash; what goes right through something thinner always is.',
   distance: 'The shortest way between them. What touches is 0; what overlaps is below 0.',
   height: 'Straight up from one to the other, where they are over each other: a bridge over a road or the terrain.',
 };
@@ -35,7 +35,7 @@ const GROUPS = { categories: 'Categories', types: 'Types', a: 'Element of A', b:
 /** A small length as a clash is read: "20 mm" where the unit is metres, else as the unit has it. */
 export const clashLength = (m) => (U.unitOf('length') === 'm' && Math.abs(m) < 0.9995 ? `${Math.round(m * 1000) || 0} mm` : U.len(m));
 /** What was measured, in words for a row. */
-export const valueText = (x) => (x.value == null ? 'cross' : clashLength(x.value));
+export const valueText = (x) => (x.value == null ? 'cross' : `${x.through ? 'through ' : ''}${clashLength(x.value)}`);
 
 /**
  * v: what the card needs of the viewer: esc, noteIn, overlay, marks, camera, controls, 
@@ -418,6 +418,7 @@ export function clashPanel(v, saved) {
   function labelOf(x) {
     if (x.value == null) return 'They cross';
     const { kind } = checks.shown;
+    if (x.through) return `Right through, ${clashLength(x.value)}`;
     if (kind === 'overlap' || x.value < 0) return `${clashLength(Math.abs(x.value))} deep`;
     return `${clashLength(x.value)} ${kind === 'height' ? 'high' : 'apart'}`;
   }
@@ -500,11 +501,11 @@ export function clashPanel(v, saved) {
     const rows = [
       [{ v: `Clashes – ${name}`, style: 'title' }],
       [{ v: `${ASKS[c.kind]} ${clashLength(c.limit)} · ${plural(list.length, 'clash', 'clashes')} · run ${c.run ? new Date(c.run.at).toLocaleString() : ''}`, style: 'muted' }], [],
-      ['No.', 'Status', 'A: category', 'A: name', 'A: ID', 'A: level', 'A: file', 'B: category', 'B: name', 'B: ID', 'B: level', 'B: file'].map((t) => head(t)).concat([`${KIND_LABELS[c.kind]} (${unit})`, 'X (m)', 'Y (m)', 'Z (m)'].map((t) => head(t, true)), head('Note'), head('Found first')),
+      ['No.', 'Status', 'A: category', 'A: name', 'A: ID', 'A: level', 'A: file', 'B: category', 'B: name', 'B: ID', 'B: level', 'B: file'].map((t) => head(t)).concat([`${KIND_LABELS[c.kind]} (${unit})`, 'X (m)', 'Y (m)', 'Z (m)'].map((t) => head(t, true)), ['Right through', 'Note', 'Found first'].map((t) => head(t))),
       ...list.map((x, i) => [{ v: i + 1, places: 0 }, STATUS_LABELS[x.status], ...cells(x.a, x.names.a), ...cells(x.b, x.names.b),
-        x.value == null ? '' : { v: Math.round((mm ? x.value * 1000 : U.inUnit('length', x.value)) * 1e4) / 1e4, places }, ...v.survey(x.at).map((q) => ({ v: Math.round(q * 1e4) / 1e4, places: 3 })), x.note, x.since.slice(0, 10)]),
+        x.value == null ? '' : { v: Math.round((mm ? x.value * 1000 : U.inUnit('length', x.value)) * 1e4) / 1e4, places }, ...v.survey(x.at).map((q) => ({ v: Math.round(q * 1e4) / 1e4, places: 3 })), x.through ? 'yes' : '', x.note, x.since.slice(0, 10)]),
     ];
-    const widths = [6, 10, 18, 34, 12, 16, 22, 18, 34, 12, 16, 22, 14, 14, 14, 11, 30, 12];
+    const widths = [6, 10, 18, 34, 12, 16, 22, 18, 34, 12, 16, 22, 14, 14, 14, 11, 13, 30, 12];
     v.saveFile(new Blob([xlsx({ name: 'Clashes', rows, widths, freeze: 4 })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${v.fileBase()}_clashes.xlsx`);
   }
 

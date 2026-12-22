@@ -288,6 +288,34 @@ test('a file moved: said, and run again the clash is resolved; Save file, a View
   await again.page.close();
 });
 
+// a plate of 8 mm: a rod right through it, a stud 5 mm into it
+const THIN = [
+  { id: 1, name: 'Plate', category: 'Plates', solid: box(0, 0, 0, 1, 1, 0.008) },
+  { id: 2, name: 'Rod', category: 'Rods', solid: box(0.5, 0.5, -0.5, 0.51, 0.51, 0.5) },
+  { id: 3, name: 'Stud', category: 'Rods', solid: box(0.2, 0.2, 0.003, 0.21, 0.21, 0.5) },
+];
+
+test('something thinner than the limit, gone right through: found and said so, in Excel and in the file too', async () => {
+  const { page, errors } = await open({ files: [glb(THIN, 'Steel')] });
+  await page.click('#tb-clashes');
+  assert.deepEqual(await check(page), [['Plate', 'Rod', 8, 'new']], 'the stud goes in less than the limit');
+  assert.equal(await page.textContent('.cl-go .v'), 'through 8 mm');
+  await page.locator('.cl-go').click();
+  assert.equal(await label(page), 'Right through, 8 mm');
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click('#cl-xlsx')]);
+  const rows = await readXlsx(new Uint8Array(fs.readFileSync(await file.path())));
+  const text = rows.map((r) => Array.from(r, (c) => (c && typeof c === 'object' ? c.v ?? c.text : c) ?? '').map(String)), at = text.find((r) => r.includes('Right through')).indexOf('Right through');
+  assert.equal(text.find((r) => r.includes('Rod'))[at], 'yes');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(out, 'clash-thin.html');
+  await dl.saveAs(saved);
+  assert.deepEqual(errors(), []);
+  await page.close();
+  const again = await open({ file: saved, files: [1] });
+  assert.equal(await label(again.page), 'Right through, 8 mm');
+  assert.deepEqual(again.errors(), []);
+  await again.page.close();
+});
+
 test('where a page may start no worker, it does the work itself; a run stopped keeps what was found', async () => {
   const { page, errors } = await open({ init: () => { window.Worker = class { constructor() { throw new Error('not here'); } }; } });
   await page.click('#tb-clashes');
