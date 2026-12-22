@@ -272,6 +272,14 @@ export class Batches {
     return { pass: passes.join('+') || null, alpha: +s.batch.getColorAt(s.id, _rgba).w.toFixed(3) };
   }
 
+  /** The colour a mesh is drawn in now ('#rrggbb'), for tests; null for one not in a batch. */
+  colourOf(m) {
+    const s = this.slots.get(m);
+    if (!s) return null;
+    s.batch.getColorAt(s.id, _rgba);
+    return `#${_color.setRGB(_rgba.x, _rgba.y, _rgba.z).getHexString()}`;
+  }
+
   /** Takes meshes out (a file removed from the scene); batches left empty are dropped. */
   remove(meshes) {
     const gone = new Set(meshes);

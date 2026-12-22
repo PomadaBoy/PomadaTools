@@ -49,7 +49,7 @@ A whole face of an Element (or of a Part) marked to be measured, for formwork, p
 _Avoid_: surface, region, painted face; Part (for a piece of an Area: a Part is of an Element)
 
 **Area type**:
-What Areas are for: Formwork, Paint, or any other the user adds. It gives its Areas their name and colour, and switches them on and off together. It can have a limit for openings: one smaller than it (each by the size of the whole opening, also where a line or a Zone divides it) is not deducted; without a limit every opening is.
+What Areas are for: Formwork, Paint, or any other the user adds. It gives its Areas their name, colour and transparency, and switches them on and off together. It can have a limit for openings: one smaller than it (each by the size of the whole opening, also where a line or a Zone divides it) is not deducted; without a limit every opening is.
 _Avoid_: area category, layer, paint
 
 **Parts visibility**:

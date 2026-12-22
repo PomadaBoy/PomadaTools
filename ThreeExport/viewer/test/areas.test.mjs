@@ -73,6 +73,26 @@ test('saved and read back; damaged entries left out; only the Files in the page'
   assert.equal(new Areas({ types: 'no', areas: 5 }).types.length, 2);
 });
 
+test('a type’s transparency: with its colour or alone, a step each; while it is picked, none; saved', () => {
+  const s = new Areas();
+  assert.equal(s.paint('t1', { colour: '#123456' }), true);
+  s.paint('t1', { transparency: 60 });
+  assert.deepEqual([s.type('t1').colour, s.type('t1').transparency], ['#123456', 60], 'one keeps the other');
+  assert.equal(s.paint('t9', { transparency: 60 }), false);
+  s.paint('t1', { colour: AREA_COLOURS[0], transparency: 0 });
+  assert.equal(s.save(), null, 'as it was');
+  const see = s.editType('t1', { transparency: 40 }), both = s.editType('t1', { colour: '#abcdef', transparency: 55 }), solid = s.editType('t1', { transparency: 0 });
+  assert.deepEqual([see, both, solid].map((r) => r.step.text), ['Formwork 40 % transparent', 'Another colour for Formwork, 55 % transparent', 'Formwork solid']);
+  assert.equal(s.editType('t1', { transparency: 0, colour: '#abcdef' }).step, null);
+  s.undo(solid.step);
+  assert.deepEqual(new Areas(JSON.parse(JSON.stringify(s.save()))).types, s.types);
+  assert.equal(s.type('t1').transparency, 55);
+  s.undo(both.step);
+  s.undo(see.step);
+  assert.equal(s.save(), null);
+  assert.deepEqual(new Areas({ types: [['x', 200], ['y', -1], ['z', 'none']].map(([name, transparency], i) => ({ id: `t${i + 1}`, name, transparency })) }).types.map((t) => t.transparency), [90, undefined, undefined]);
+});
+
 test('openings smaller than a type’s limit are not deducted: each by its own whole size', () => {
   const face = { area: 15.5, openings: 5.5, opens: [{ area: 1.5, of: 1.5 }, { area: 3, of: 3 }, { area: 1, of: 2 }] };
   assert.deepEqual(measured(face), { net: 15.5, openings: 5.5, kept: 0, gross: 21 });
@@ -247,10 +267,11 @@ test('a face marked: its numbers, its sheet 2 mm in front, one per type; again a
   assert.equal(m.made[0], a, 'the same Area');
   near(a.d.paramNumbers['Net area'], 10.5, 1e-5);
   assert.ok(e.box0.clone().expandByScalar(0.01).containsBox(a.box0));
-  // another colour: drawn again, nothing measured; not shown: absent
+  // another colour: the same one in it, nothing measured or made again; not shown: absent
   store.editType('t1', { colour: '#112233' });
   store.show('t1', false);
-  assert.equal(update(items, store, frames, [e]).made[0].meshes[0].material.color.getHexString(), '112233');
+  assert.equal(update(items, store, frames, [e]).made.length, 0);
+  assert.equal(items.all[0].meshes[0].material.color.getHexString(), '112233');
   assert.equal(a.absent, true);
 });
 

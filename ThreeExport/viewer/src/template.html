@@ -422,7 +422,7 @@
   #c-legend button.sw:hover, #c-legend button.sw:focus-visible, #c-legend button.sw[aria-expanded="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
   @media (pointer: coarse) { #c-legend button.sw { width: 28px; height: 28px; } }
 
-  /* The legend's colour picker: Palette (print-ink colours) and Custom (the browser's own picker) */
+  /* The colour picker, of the legend's rows and the types of Areas: Palette (print-ink colours) and Custom (the browser's own picker) */
   #cpick {
     position: fixed; left: 0; top: 0; z-index: 5; width: min(300px, calc(100vw - 16px)); padding: 10px;
     display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; font-size: 12.5px;   /* its size, whatever the name */
@@ -690,9 +690,9 @@
   #a-types li { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto auto; gap: 2px 4px; align-items: center; padding: 4px 2px; border-bottom: 1px solid var(--line); }
   #a-types li[aria-current="true"] { background: var(--accent-soft); border-radius: 6px; }
   #a-types .a-use { margin: 0 2px 0 4px; accent-color: var(--accent); }
-  #a-types .a-col { width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 5px; background: none; cursor: pointer; }
-  #a-types .a-col::-webkit-color-swatch-wrapper { padding: 0; }
-  #a-types .a-col::-webkit-color-swatch { border: 0; border-radius: 4px; }
+  #a-types .a-col { width: 20px; height: 20px; padding: 0; border: 1px solid var(--line); border-radius: 4px; cursor: pointer; }
+  #a-types .a-col:hover, #a-types .a-col:focus-visible, #a-types .a-col[aria-expanded="true"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+  @media (pointer: coarse) { #a-types .a-col { width: 28px; height: 28px; } }
   #a-types .a-name {
     min-width: 0; padding: 2px 5px; border: 1px solid transparent; border-radius: 6px; background: transparent;
     color: var(--ink); font: 600 12.5px var(--font, inherit);

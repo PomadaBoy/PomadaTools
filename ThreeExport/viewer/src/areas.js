@@ -16,12 +16,14 @@
 //     lines cutting that part; split: true when the Zones divide it (zonecut.js): it is then an
 //     item for each Zone it is in, on that Part of its Element (never with part); not: the Zones
 //     (ids, '' for none) whose piece of it was taken off }
-// A type: { id: 't1', name, colour: '#rrggbb', off: true when its Areas are not shown, min: only
+// A type: { id: 't1', name, colour: '#rrggbb', transparency: only when it is see-through, percent
+// (colour.js cleanTransparency), off: true when its Areas are not shown, min: only
 // when openings smaller than that (m²) are not deducted from its Areas }.
 // Pure: testable in Node.
 import { fileOfKey } from './keys.js';
 import { partKey, NO_ZONE } from './zones.js';
 import { area as areaText, len as lenText } from './units.js';
+import { cleanTransparency } from './colour.js';
 
 /** Colours for types, in the order they are given: none is the Selection's blue or the wall grey. */
 export const AREA_COLOURS = ['#eda100', '#1baf7a', '#e87ba4', '#4a3aa7', '#eb6834', '#008300', '#e34948', '#0f9bb3'];
@@ -40,6 +42,8 @@ const point = (p) => (Array.isArray(p) && p.length === 3 && p.every(finite) ? [.
 const number = (id) => { const m = /^[at](\d+)$/.exec(String(id ?? '')); return m ? Number(m[1]) : 0; };
 const nearOf = (v) => (finite(v) && v >= 0 && v <= NEAR_MOST ? v : null);
 const limit = (v) => (finite(v) && v > 0 ? v : null);
+/** { transparency }, or {} for a solid one. */
+const seen = (v) => { const transparency = cleanTransparency(v); return transparency ? { transparency } : {}; };
 const colour = (c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.toLowerCase() : null);
 
 /** Lines a face is cut by, cleaned; null when there are none. */
@@ -82,7 +86,7 @@ export class Areas {
     for (const t of Array.isArray(saved?.types) ? saved.types : []) {
       const name = String(t?.name ?? '').trim().slice(0, 60);
       if (!name || !number(t.id) || this.type(t.id) || this.types.some((x) => fold(x.name) === fold(name))) continue;
-      this.types.push({ id: t.id, name, colour: colour(t.colour) ?? this._colour(), ...(t.off ? { off: true } : {}), ...(limit(t.min) ? { min: t.min } : {}) });
+      this.types.push({ id: t.id, name, colour: colour(t.colour) ?? this._colour(), ...seen(t.transparency), ...(t.off ? { off: true } : {}), ...(limit(t.min) ? { min: t.min } : {}) });
       this._nextType = Math.max(this._nextType, number(t.id) + 1);
     }
     if (!this.types.length) for (const name of STARTERS) this._newType(name);
@@ -261,8 +265,17 @@ export class Areas {
     return { ...r, type: made };
   }
 
-  /** A type's name, colour, or min: the size (m²) from which openings are deducted from its Areas (null: every one). */
-  editType(id, { name, colour: c, min }) {
+  /** A type drawn in a colour or a transparency (percent) while they are being picked: not a step, editType is, after that. */
+  paint(id, { colour: c, transparency = undefined }) {
+    const t = this.type(id);
+    if (!t) return false;
+    const { transparency: was, ...rest } = t;
+    this.types = this.types.map((x) => (x === t ? { ...rest, colour: colour(c) ?? t.colour, ...seen(transparency === undefined ? was : transparency) } : x));
+    return true;
+  }
+
+  /** A type's name, colour, transparency (percent, 0: solid), or min: the size (m²) from which openings are deducted from its Areas (null: every one). */
+  editType(id, { name, colour: c, transparency, min }) {
     const t = this.type(id);
     if (!t) return { error: 'No such type' };
     const next = { ...t };
@@ -272,9 +285,11 @@ export class Areas {
       if (this.types.some((x) => x !== t && fold(x.name) === fold(next.name))) return { error: 'Another type is called that' };
     }
     if (c !== undefined) next.colour = colour(c) ?? t.colour;
+    if (transparency !== undefined) { delete next.transparency; Object.assign(next, seen(transparency)); }
+    const faded = next.transparency !== t.transparency, how = next.transparency ? `${next.transparency} % transparent` : 'solid';
     if (min !== undefined) { delete next.min; if (limit(min)) next.min = min; }
-    if (next.name === t.name && next.colour === t.colour && next.min === t.min) return { step: null };
-    const text = next.name !== t.name ? `Renamed ${t.name} to ${next.name}` : next.colour !== t.colour ? `Another colour for ${t.name}`
+    if (next.name === t.name && next.colour === t.colour && !faded && next.min === t.min) return { step: null };
+    const text = next.name !== t.name ? `Renamed ${t.name} to ${next.name}` : next.colour !== t.colour ? `Another colour for ${t.name}${faded ? `, ${how}` : ''}` : faded ? `${t.name} ${how}`
       : next.min ? `${t.name}: openings under ${limitText(next)} not deducted` : `${t.name}: every opening deducted`;
     return this._step(text, () => { this.types = this.types.map((x) => (x === t ? next : x)); });
   }
@@ -336,7 +351,7 @@ export class Areas {
   save(present = null, zones = null) {
     const there = (a) => { if (!a.not || !zones) return a; const { not, ...rest } = a; return { ...rest, ...notIn(not.filter((z) => !z || zones.includes(z))) }; };
     const areas = this.list.filter((a) => !present || present.has(fileOfKey(a.on))).map(there);
-    const plain = this.types.length === STARTERS.length && this.types.every((t, i) => t.name === STARTERS[i] && t.colour === AREA_COLOURS[i] && !t.min);
+    const plain = this.types.length === STARTERS.length && this.types.every((t, i) => t.name === STARTERS[i] && t.colour === AREA_COLOURS[i] && !t.transparency && !t.min);
     if (!areas.length && plain && !this.by && !this.split && this.near === NEAR) return null;
     return { version: 1, active: this.active, ...(this.by ? { by: this.by } : {}), ...(this.split ? { split: true } : {}), ...(this.near !== NEAR ? { near: this.near } : {}), types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
   }

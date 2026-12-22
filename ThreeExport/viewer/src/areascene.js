@@ -566,8 +566,8 @@ export class AreaItems {
       for (const f of shown) {
         const key = pieces ? pieceKey(a, f.zone) : areaKey(a);
         const rec = this.byKey.get(key) ?? { area: true, id: a.id, tone: null, colourEntries: null, match: true };
-        const fresh = rec._from !== f || rec._colour !== type.colour;
-        if (rec._from !== f) {
+        const fresh = rec._from !== f;
+        if (fresh) {
           const solid = f === m ? { x: m.on, s: m._s, face: m.face } : f;
           rec._from = f;
           rec._sheet = AreaItems.sheet({ s: solid.s, face: f.face, side: m.side });
@@ -584,7 +584,7 @@ export class AreaItems {
           if (rec.meshes) this._drop(rec, out);
           this._hang(rec, type.colour);
           out.made.push(rec);
-        }
+        } else AreaItems.paint(rec, type.colour);
         rec.obj.userData = rec.d;
         next.set(key, rec);
         m.items.push(rec);
@@ -660,6 +660,13 @@ export class AreaItems {
     rec.box0 = geometry.boundingBox.clone().translate(rec._c);
     rec.center0 = rec.box0.getCenter(new THREE.Vector3());
     this.place(rec);
+  }
+
+  /** An Area in another colour; the Look draws it so when it is asked again. */
+  static paint(rec, colour) {
+    if (rec._colour === colour) return;
+    for (const m of rec.meshes) m.material.color.set(colour);
+    rec._colour = colour;
   }
 
   /** An Area where its Element is drawn now (Explode). */

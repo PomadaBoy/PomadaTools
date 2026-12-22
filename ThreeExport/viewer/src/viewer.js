@@ -1966,8 +1966,8 @@ const colourless = (e) => !!colour.scheme &&
   (colour.byMesh ? pieces(e).every((m) => meshTone.get(m) === 'none') : e.tone === 'none');
 /** Colour by parameter's colour for a mesh, or null when it is off (the mesh's own colour). */
 const colourOf = (e, m) => (colour.scheme ? colour.tones[colour.byMesh ? meshTone.get(m) : e.tone] || '#a0a0a0' : null);
-/** How solid that colour is: 1 - its Transparency (1 when colour by parameter is off, or the colour solid). */
-const alphaOf = (e, m) => (colour.scheme ? colour.alphas[colour.byMesh ? meshTone.get(m) : e.tone] ?? 1 : 1);
+/** How solid that colour is: 1 - its Transparency (1 when it is solid); colour by parameter off: an Area as its type, all else solid. */
+const alphaOf = (e, m) => (colour.scheme ? colour.alphas[colour.byMesh ? meshTone.get(m) : e.tone] ?? 1 : e.area ? 1 - (areas.type(e.type)?.transparency ?? 0) / 100 : 1);
 const look = new Look(elements, {
   draw: (m, l) => (m.isMesh ? batches?.draw(m, l) : lineBatches?.draw(m, l)),
   onDraw: () => invalidate(),
@@ -2031,6 +2031,7 @@ const undoHistory = [];
 look.onStep = () => { undoHistory.push(LOOK_STEP); if (undoHistory.length > 200) undoHistory.shift(); };
 /** Ctrl+Z: the last change, whichever it was. A Hide / Isolate step the Look has dropped is skipped. */
 function undoLast() {
+  if (cpTarget?.done) closeColourPicker();   // what is being picked is the last step
   while (undoHistory.length) {
     const h = undoHistory.pop();
     if (h === LOOK_STEP) { if (look.undo()) { applyVisibility(); return; } continue; }
@@ -3606,7 +3607,7 @@ function pickColour(i, hex) {
   const sw = document.querySelector(`#c-legend button[data-colour="${i}"]`);
   if (sw) sw.style.background = swatchBackground(c, transparencyOf(i));
   // the open picker follows, except the code box being typed in
-  if (cpEntry === i && !cpick.hidden) syncPicker(document.activeElement?.closest?.('#cpick .field') ?? null);
+  if (cpTarget?.entry === i) syncPicker(document.activeElement?.closest?.('#cpick .field') ?? null);
   recolourSoon();
 }
 
@@ -3628,7 +3629,7 @@ function pickTransparency(i, value) {
     sw.setAttribute('aria-label', swatchLabel(en.label, t));
   }
   // the open picker follows, except the slider being dragged
-  if (cpEntry === i && !cpick.hidden) syncPicker(document.activeElement?.closest?.('#cp-alpha') ?? null);
+  if (cpTarget?.entry === i) syncPicker(document.activeElement?.closest?.('#cp-alpha') ?? null);
   recolourSoon();
 }
 
@@ -3695,7 +3696,7 @@ function refreshColourTheme() {
 }
 
 function renderLegend() {
-  closeColourPicker();   // its row may be gone
+  if (cpTarget?.entry != null) closeColourPicker();   // its row may be gone
   const s = colour.scheme;
   const legend = $('#c-legend'), note = $('#c-note');
   const field = colourField();
@@ -3788,8 +3789,8 @@ function setupColour() {
     if (!b) return;
     ev.preventDefault();
     const i = Number(b.dataset.colour);
-    if (!cpick.hidden && cpEntry === i) closeColourPicker(true);
-    else openColourPicker(i, b);
+    if (cpTarget?.entry === i) closeColourPicker(true);
+    else openColourPicker(legendRow(i));
   });
   setupColourPicker();
   $('#c-legend').addEventListener('change', (ev) => {
@@ -3802,20 +3803,30 @@ function setupColour() {
   renderLegend();
 }
 
-// ---------- the legend's colour picker ----------
+// ---------- the colour picker: of the legend's rows and of the types of Areas ----------
 // Two tabs: Palette (print-ink colours, one click) and Custom (the browser's own picker, hex or RGB).
 const cpick = $('#cpick');
-let cpEntry = -1;   // the legend row being coloured
-let cpScroll = 0;   // where the legend was scrolled when the picker opened
+/**
+ * What is being coloured, null while the picker is closed: { label, colour(), transparency(),
+ * pick(hex), fade(percent), opener(): the swatch that opened it, scroller: the card's part that
+ * scrolls it away, entry: the legend's row or type: the Areas' type, done(): after it closes }.
+ */
+let cpTarget = null;
+let cpScroll = 0;   // where the card was scrolled when the picker opened
 const PALETTE_NAME = new Map(PALETTE.map((p) => [p.hex, p.name]));
-const cpColour = () => {
-  const en = colour.scheme?.entries[cpEntry];
-  return (en && cleanHex(colour.tones[en.tone])) || '#a0a0a0';
-};
+const cpColour = () => cpTarget?.colour() ?? '#a0a0a0';
+
+/** Row i of the legend, for the picker. */
+const legendRow = (i) => ({
+  entry: i, label: colour.scheme?.entries[i]?.label ?? '', scroller: $('#colour .f-body'),
+  colour: () => { const en = colour.scheme?.entries[i]; return en ? toneHex(en) : '#a0a0a0'; }, transparency: () => transparencyOf(i),
+  pick: (hex) => pickColour(i, hex), fade: (t) => pickTransparency(i, t),
+  opener: () => document.querySelector(`#c-legend button[data-colour="${i}"]`),
+});
 
 /** The name, swatch and code under the tabs: the colour pointed at, else the row's own. */
 function showCpInfo(hex) {
-  $('#cp-sw').style.background = swatchBackground(hex, transparencyOf(cpEntry));
+  $('#cp-sw').style.background = swatchBackground(hex, cpTarget?.transparency() ?? 0);
   $('#cp-name').textContent = PALETTE_NAME.get(hex) ?? 'Custom colour';
   $('#cp-code').textContent = `${hex}  ·  RGB ${rgbText(hex)}`;
 }
@@ -3823,7 +3834,7 @@ function showCpInfo(hex) {
 /** Everything in the picker shows the row's colour and transparency; the box being typed in (or the slider dragged) is left alone. */
 function syncPicker(typing = null) {
   const c = cpColour();
-  const t = transparencyOf(cpEntry);
+  const t = cpTarget?.transparency() ?? 0;
   const slider = $('#cp-alpha');
   if (slider !== typing) slider.value = String(t);
   slider.setAttribute('aria-valuetext', t ? `${t} % transparent` : 'solid');
@@ -3858,16 +3869,17 @@ function showCpTab(which, openNative = false) {
   if (own && openNative) try { $('#cp-input').showPicker(); } catch { /* click the swatch instead */ }
 }
 
-function openColourPicker(i, opener) {
-  const en = colour.scheme?.entries[i];
-  if (!en) return;
-  cpEntry = i;
-  $('#cp-title').textContent = en.label;
-  $('#cp-title').title = en.label;
-  cpick.setAttribute('aria-label', `Colour of ${en.label}`);
+function openColourPicker(target) {
+  closeColourPicker();   // of another
+  const opener = target.opener();
+  if (!opener) return;
+  cpTarget = target;
+  $('#cp-title').textContent = target.label;
+  $('#cp-title').title = target.label;
+  cpick.setAttribute('aria-label', `Colour of ${target.label}`);
   showCpTab('pal');
   syncPicker();
-  for (const b of document.querySelectorAll('#c-legend button.sw')) b.setAttribute('aria-expanded', String(b === opener));
+  opener.setAttribute('aria-expanded', 'true');
   cpick.hidden = false;
   // beside the swatch: below it, or above when there is no room below
   const r = opener.getBoundingClientRect();
@@ -3875,7 +3887,7 @@ function openColourPicker(i, opener) {
   const left = Math.max(8, Math.min(r.left - 6, W - w - 8));
   const top = r.bottom + 6 + h <= H - 8 ? r.bottom + 6 : Math.max(8, Math.min(r.top - 6 - h, H - h - 8));
   cpick.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
-  cpScroll = $('#colour .f-body').scrollTop;
+  cpScroll = target.scroller.scrollTop;
   $('#cp-grid').querySelector('[tabindex="0"]')?.focus({ preventScroll: true });
   showCpInfo(cpColour());   // the row's colour, not the swatch that took the focus
 }
@@ -3883,10 +3895,11 @@ function openColourPicker(i, opener) {
 function closeColourPicker(refocus = false) {
   if (cpick.hidden) return;
   cpick.hidden = true;
-  const opener = document.querySelector('#c-legend button.sw[aria-expanded="true"]');
-  opener?.setAttribute('aria-expanded', 'false');
-  if (refocus) opener?.focus({ preventScroll: true });
-  cpEntry = -1;
+  const target = cpTarget;
+  cpTarget = null;
+  target.opener()?.setAttribute('aria-expanded', 'false');
+  target.done?.();
+  if (refocus) target.opener()?.focus({ preventScroll: true });
 }
 
 function setupColourPicker() {
@@ -3897,7 +3910,7 @@ function setupColourPicker() {
   grid.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-hex]');
     if (!b) return;
-    pickColour(cpEntry, b.dataset.hex);
+    cpTarget?.pick(b.dataset.hex);
     closeColourPicker(true);
   });
   // the name of the colour pointed at
@@ -3931,33 +3944,35 @@ function setupColourPicker() {
   }
 
   // Custom: the browser's picker follows the drag; the codes apply as soon as they are whole
-  $('#cp-input').addEventListener('input', () => pickColour(cpEntry, $('#cp-input').value));
+  $('#cp-input').addEventListener('input', () => cpTarget?.pick($('#cp-input').value));
   // Transparency, under both tabs: drawn as it is dragged
   $('#cp-alpha').max = String(MAX_TRANSPARENCY);
-  $('#cp-alpha').addEventListener('input', () => pickTransparency(cpEntry, Number($('#cp-alpha').value)));
+  $('#cp-alpha').addEventListener('input', () => cpTarget?.fade(Number($('#cp-alpha').value)));
   for (const [id, only] of [['#cp-hex', 'hex'], ['#cp-rgb', 'rgb']]) {
     const f = $(id);
     f.addEventListener('input', () => {
       const c = parseColour(f.value, only);
       f.toggleAttribute('aria-invalid', !c && f.value.trim() !== '');
-      if (c && c !== cpColour()) pickColour(cpEntry, c);
+      if (c && c !== cpColour()) cpTarget?.pick(c);
     });
     f.addEventListener('change', () => syncPicker());   // leaving the box: show the colour as it is
     f.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); syncPicker(); f.select(); } });
   }
 
-  // Esc closes the picker only; a click elsewhere, the wheel or scrolling the legend closes it too
+  // Esc closes the picker only; a click elsewhere, the wheel or scrolling its card closes it too
   cpick.addEventListener('keydown', (ev) => {
     if (ev.key === 'Escape') { ev.stopPropagation(); closeColourPicker(true); }
   });
   document.addEventListener('pointerdown', (ev) => {
-    if (!cpick.hidden && !cpick.contains(ev.target) && !ev.target.closest('#c-legend button.sw')) closeColourPicker();
+    if (!cpick.hidden && !cpick.contains(ev.target) && !ev.target.closest('#c-legend button.sw, #a-types .a-col')) closeColourPicker();
   });
   renderer.domElement.addEventListener('wheel', () => closeColourPicker(), { passive: true });
-  // a tap may nudge the legend; scrolled further, the swatch has moved away from the picker
-  $('#colour .f-body').addEventListener('scroll', (ev) => {
-    if (Math.abs(ev.currentTarget.scrollTop - cpScroll) > 24) closeColourPicker();
-  }, { passive: true });
+  // a tap may nudge the card; scrolled further, the swatch has moved away from the picker
+  for (const el of [$('#colour .f-body'), $('#areas .f-body')]) {
+    el.addEventListener('scroll', () => {
+      if (cpTarget?.scroller === el && Math.abs(el.scrollTop - cpScroll) > 24) closeColourPicker();
+    }, { passive: true });
+  }
 }
 
 /** "Filter on value" in the inspect panel: one rule, field = value, in place of an earlier one for the field. */
@@ -8031,6 +8046,40 @@ const areaMode = {
   escape: () => clickModes.end(areaMode),
 };
 
+/**
+ * A type of Areas, for the picker: drawn as it is picked, and one step for Undo when it closes,
+ * however much the slider was dragged.
+ */
+let typesKept = false;   // the types' rows are up to date: not made again under a click on its way
+let paintFrame = 0;
+function typeColour(id) {
+  const now = () => { const t = areas.type(id); return { colour: t?.colour ?? '#a0a0a0', transparency: t?.transparency ?? 0 }; }, start = now();
+  const opener = () => document.querySelector(`#a-types li[data-id="${id}"] .a-col`);
+  const put = (paint) => {
+    if (!areas.paint(id, paint)) return;
+    const { colour: c, transparency: t } = now(), b = opener();
+    if (b) { b.style.background = swatchBackground(c, t); b.setAttribute('aria-label', swatchLabel(areas.type(id).name, t)); }
+    syncPicker(document.activeElement?.closest?.('#cpick .field, #cp-alpha') ?? null);
+    paintFrame ||= requestAnimationFrame(() => {
+      paintFrame = 0;
+      for (const a of areaItems.all) AreaItems.paint(a, areas.type(a.type).colour);
+      look.refreshThese(areaItems.all);
+    });
+  };
+  return {
+    type: id, label: areas.type(id).name, scroller: $('#areas .f-body'), opener,
+    colour: () => now().colour, transparency: () => now().transparency,
+    pick: (hex) => put({ colour: hex }), fade: (t) => put({ transparency: t }),
+    done() {
+      const picked = now();
+      if (!areas.paint(id, start)) return;   // as it was, or gone
+      typesKept = true;
+      areaDone(areas.editType(id, picked));
+      typesKept = false;
+    },
+  };
+}
+
 function renderAreas() {
   const on = clickModes.is(areaMode);
   const badge = $('#tb-areas-n');
@@ -8042,11 +8091,12 @@ function renderAreas() {
   const sums = new Map(areas.types.map((t) => [t.id, { n: 0, net: 0 }]));
   for (const m of areaItems.marks) { const x = sums.get(m.type); if (x && m.items.length) { x.n++; for (const a of m.items) x.net += a.m.net; } }
   const list = $('#a-types'), busy = document.activeElement?.closest?.('#a-types li')?.dataset.id, what = document.activeElement?.className;
-  list.innerHTML = areas.types.map((t) => {
+  if (!typesKept) list.innerHTML = areas.types.map((t) => {
     const { n, net } = sums.get(t.id), name = esc(t.name);
     return `<li data-id="${t.id}"${t.id === areas.active ? ' aria-current="true"' : ''}>` +
       `<input type="radio" class="a-use" name="a-use" aria-label="Clicks mark ${name}" title="Clicks mark this type"${t.id === areas.active ? ' checked' : ''}>` +
-      `<input type="color" class="a-col" value="${t.colour}" aria-label="Colour of ${name}" title="Its colour in the model">` +
+      `<button type="button" class="a-col" style="background:${swatchBackground(t.colour, t.transparency)}" title="Change its colour in the model or its transparency"` +
+      ` aria-label="${esc(swatchLabel(t.name, t.transparency))}" aria-haspopup="dialog" aria-expanded="${cpTarget?.type === t.id}"></button>` +
       `<input class="a-name" value="${name}" aria-label="Name of ${name}" maxlength="60" autocomplete="off">` +
       `<button type="button" class="link a-sum" data-aa="select" title="Select them"${n ? '' : ' disabled'}>${n ? `${n} · ${esc(U.area(net))}` : 'none yet'}</button>` +
       `<button type="button" class="icon" data-aa="show" aria-pressed="${!t.off}" title="${t.off ? 'Not shown: show them' : 'Shown: do not show them'}" aria-label="Show ${name}">${t.off ? ICONS.hide : ICONS.eye}</button>` +
@@ -8154,8 +8204,7 @@ function setupAreas() {
     if (t.matches('.a-use')) {
       if (areas.use(id)) areasDirty = true;
       if (!clickModes.is(areaMode)) clickModes.start(areaMode); else renderAreas();
-    } else if (t.matches('.a-col')) areaDone(areas.editType(id, { colour: t.value }));
-    else if (t.matches('.a-name') && !areaDone(areas.editType(id, { name: t.value }))) t.value = areas.type(id).name;
+    } else if (t.matches('.a-name') && !areaDone(areas.editType(id, { name: t.value }))) t.value = areas.type(id).name;
     else if (t.matches('.a-min')) {
       const min = t.value.trim() ? U.readArea(t.value) : null, was = areas.type(id).min;
       if (t.value.trim() && (min == null || min < 0)) areaNote('Type a size such as 2.5, or leave it empty: then every opening is deducted.', null, true);
@@ -8173,6 +8222,12 @@ function setupAreas() {
     }
   });
   list.addEventListener('click', (ev) => {
+    const swatch = ev.target.closest('.a-col');
+    if (swatch) {   // as the legend's: again, and the picker closes
+      const type = idOf(swatch);
+      if (cpTarget?.type === type) closeColourPicker(true); else openColourPicker(typeColour(type));
+      return;
+    }
     const b = ev.target.closest('button[data-aa]'), id = b && idOf(b);
     if (!id) return;
     if (b.dataset.aa === 'remove') areaDone(areas.removeType(id));
@@ -8366,7 +8421,7 @@ window.viewer = {
     key: a.key, id: a.d.id, of: a.of.key, on: a.on.key, type: a.d.type, zone: a.d.zone ?? null, look: look.of(a), selected: selection.has(a),
     net: a.m.net, openings: a.m.openings, kept: a.m.kept, facing: a.face.facing, curved: a.face.curved, piece: !!a.face.piece, by: a.by ?? null, lined: a.lined, shape: a.shape, split: a.split, inZone: a.zoneId,
     outline: (a.outline ?? []).map((m) => ({ ...lineBatches.drawnOf(m), first: lineBatches.firstOf(m) })), at: drawnSpot(a), params: a.d.params, own: { ...(a.d.own ?? {}) },
-    box: (() => { const b = drawnBox(a); return [b.min.toArray(), b.max.toArray()]; })(), drawn: a.meshes.map((m) => batches.drawnOf(m)),
+    box: (() => { const b = drawnBox(a); return [b.min.toArray(), b.max.toArray()]; })(), drawn: a.meshes.map((m) => batches.drawnOf(m)), colour: batches.colourOf(a.meshes[0]),
   })),
   areasLost: () => areaItems.lost.map((a) => a.id),
   areasKept: () => areas.save(),
@@ -8541,6 +8596,7 @@ window.viewer = {
   /** Screen position (client px) of a point in viewer space, and the Revit coordinates of it. */
   project(p) {
     syncSize();
+    camera.updateMatrixWorld();   // before the first frame too
     const v = new THREE.Vector3(...p).project(camera);
     const r = renderer.domElement.getBoundingClientRect();
     return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];

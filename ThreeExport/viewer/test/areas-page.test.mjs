@@ -124,6 +124,96 @@ test('a click marks the whole face, another takes it off; types; Undo in the not
   await page.close();
 });
 
+test('a type’s colour is picked with the Colour window’s picker: palette, custom, transparency; drawn at once, one Undo for each time it is open; Save file', async () => {
+  const { page, errors } = await marked(2);
+  await page.keyboard.press('Escape');
+  const sw = '#a-types li[data-id="t1"] .a-col', first = '#eda100', types = async () => (await page.evaluate(() => window.viewer.areasKept())).types;
+  const drawn = async () => (await areas(page)).map((a) => [a.colour, a.drawn[0].pass, a.drawn[0].alpha]);
+  const shows = (colour, alpha) => until(page, ([c, al]) => window.viewer.areas().every((a) => a.colour === c && a.drawn[0].alpha === al), [colour, alpha]);
+  assert.deepEqual(await drawn(), [[first, 'scene', 1], [first, 'scene', 1]]);
+  await page.click(sw);
+  assert.ok(await page.isVisible('#cpick') && await page.isVisible('#cp-grid'));
+  assert.deepEqual([await page.textContent('#cp-title'), await page.textContent('#cp-code'), await page.inputValue('#cp-alpha')], ['Formwork', `${first}  ·  RGB 237 161 0`, '0']);
+  assert.equal(await page.getAttribute(sw, 'aria-expanded'), 'true');
+  // beside the swatch it was opened from
+  const [box, at] = [await page.locator('#cpick').boundingBox(), await page.locator(sw).boundingBox()];
+  assert.ok(Math.abs(box.x + 6 - at.x) < 2 && (Math.abs(box.y - at.y - at.height - 6) < 2 || box.y < at.y), JSON.stringify([box, at]));
+  // a palette colour: one click, and it closes
+  await page.click('#cp-grid button[aria-label="Teal"]');
+  assert.ok(await page.isHidden('#cpick'));
+  await shows('#079b8b', 1);
+  assert.equal(await note(page), 'Another colour for Formwork. Undo');
+  // the slider: see-through while it is dragged, the colour kept; a step when the picker closes
+  await page.click(sw);
+  await page.waitForTimeout(500);   // what follows a step a moment later draws them too: past that
+  for (const t of ['20', '45', '60']) await page.locator('#cp-alpha').fill(t);
+  await shows('#079b8b', 0.4);
+  assert.deepEqual((await drawn()).map((x) => x[1]), ['see-through', 'see-through']);
+  assert.equal(await page.textContent('#cp-alpha-v'), '60 %');
+  assert.equal(await note(page), 'Another colour for Formwork. Undo', 'no step yet');
+  // closed by a click on another button, which does what it does
+  await page.click('#a-types li[data-id="t1"] [data-aa="show"]');
+  assert.ok(await page.isHidden('#cpick'));
+  assert.equal(await note(page), 'Formwork 60 % transparent. Undo');
+  assert.deepEqual((await areas(page)).map((a) => a.look), ['hidden', 'hidden']);
+  await page.click('#a-types li[data-id="t1"] [data-aa="show"]');
+  assert.equal(await page.getAttribute(sw, 'aria-label'), 'Colour of Formwork, 60 % transparent');
+  assert.match(await page.evaluate((q) => getComputedStyle(document.querySelector(q)).backgroundImage, sw), /^linear-gradient/, 'the swatch shows it');
+  // Custom: any colour, by its code too; another type's swatch: its own
+  await page.click(sw);
+  await page.click('#cp-t-own');
+  await page.locator('#cp-input').fill('#ff00ff');
+  await page.fill('#cp-hex', '#112233');
+  await shows('#112233', 0.4);
+  await page.keyboard.press('Escape');   // the browser's own picker, which Custom opens over it, takes the first
+  if (await page.isVisible('#cpick')) await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#cpick'));
+  assert.equal(await note(page), 'Another colour for Formwork. Undo');
+  await page.click('#a-types li[data-id="t2"] .a-col');
+  assert.deepEqual([await page.textContent('#cp-title'), await page.inputValue('#cp-hex'), await page.inputValue('#cp-alpha')], ['Paint', '#1baf7a', '0']);
+  await page.locator('#cp-alpha').fill('10');
+  await page.click(sw);
+  assert.deepEqual([await page.textContent('#cp-title'), await page.inputValue('#cp-hex'), await page.inputValue('#cp-alpha'), await note(page)], ['Formwork', '#112233', '60', 'Paint 10 % transparent. Undo']);
+  await page.keyboard.press('Escape');
+  assert.ok(await page.isHidden('#cpick') && await page.isVisible('#areas'), 'Esc closes only the picker');
+  assert.equal(await page.evaluate(() => document.activeElement.className), 'a-col', 'back on the swatch');
+  // opened and closed with nothing picked: no step. Each Undo takes back one visit
+  await page.keyboard.press('Control+z');
+  assert.equal(await note(page), 'Undone: Paint 10 % transparent.');
+  await page.keyboard.press('Control+z');
+  await shows('#079b8b', 0.4);
+  await page.keyboard.press('Control+z');
+  await shows('#079b8b', 1);
+  // Ctrl+Z with the picker open: what was picked in it
+  await page.click(sw);
+  await page.locator('#cp-alpha').fill('30');
+  await shows('#079b8b', 0.7);
+  await page.focus('#cp-grid button[aria-label="Teal"]');
+  await page.keyboard.press('Control+z');
+  assert.ok(await page.isHidden('#cpick'));
+  await shows('#079b8b', 1);
+  await page.keyboard.press('Control+z');
+  await shows(first, 1);
+  assert.equal((await types())[0].colour, first);
+  // coloured by a parameter: the legend's colours; off: the type's again
+  await page.click(sw);
+  await page.locator('#cp-alpha').fill('50');
+  await page.keyboard.press('Escape');
+  await page.click('#tb-colour');
+  await page.click('#c-quick [data-field="Category"]');
+  await until(page, () => window.viewer.areas().every((a) => a.drawn[0].alpha === 1));
+  await page.click('#c-off');
+  await shows(first, 0.5);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), file = path.join(out, 'areas-colour-saved.html');
+  await dl.saveAs(file);
+  assert.deepEqual(errors(), []);
+  await page.close();
+  const copy = await open(file);
+  assert.deepEqual((await areas(copy.page)).map((a) => [a.colour, a.drawn[0].alpha]), [[first, 0.5], [first, 0.5]]);
+  assert.deepEqual(copy.errors(), []);
+  await copy.page.close();
+});
+
 test('an Area in the details panel: numbers, type, its element, own parameters, several at once, Delete', async () => {
   const { page, errors, spots: [a, b] } = await marked(2);
   await page.keyboard.press('Escape');
