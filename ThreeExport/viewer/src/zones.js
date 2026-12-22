@@ -330,14 +330,23 @@ export class Zones {
     return { step: { kind: 'remove', zone: z, at: i, text: `Removed ${z.name}` } };
   }
 
+  /** Every Zone removed. */
+  clear() {
+    const before = [...this.list];
+    if (!before.length) return { step: null };
+    this.list = [];
+    return { step: { kind: 'clear', before, text: before.length === 1 ? `Removed ${before[0].name}` : `Removed all ${before.length} zones` } };
+  }
+
   /**
    * A sketch drawn again (Edit Sketch): its Zones take the pieces of the new drawing (specs, as
    * for add; their sketch is `name`). A piece mostly where one of them was (over half of each in
    * the other) keeps that Zone: its id, name, place in the list and Elements, so its Parts keep
    * their names, own values and looks. Another piece is a new Zone after the sketch's last,
-   * dividing the sketch's Elements; a Zone whose piece is gone is removed.
+   * dividing the sketch's Elements; a Zone whose piece is gone is removed. only: the Elements all of
+   * them divide from now on (null: every one they cross); left out: as they do.
    */
-  editSketch(name, specs) {
+  editSketch(name, specs, only = undefined) {
     const old = this.list.filter((z) => z.sketch === name);
     const fresh = specs.map((x) => cleanZone({ ...x, id: null, name: '', sketch: name })).filter(Boolean);
     if (!old.length || !fresh.length) return { step: null };
@@ -347,17 +356,17 @@ export class Zones {
       const i = fresh.findIndex((f) => { const o = pieceOverlap(f, z); return o > f.area / 2 && o > z.area / 2; });
       if (i >= 0) keeps.set(z, i);
     }
-    const kept = new Set(keeps.values());
+    const kept = new Set(keeps.values()), divides = (z) => { const keys = only === undefined ? z.only : only; return keys && [...keys]; };
     const before = [...this.list];
     const at = before.indexOf(old[0]);   // none of the sketch's Zones before it
     this.list = before.flatMap((z) => {
       if (z.sketch !== name) return [z];
-      return keeps.has(z) ? [{ ...fresh[keeps.get(z)], id: z.id, name: z.name, only: z.only && [...z.only] }] : [];
+      return keeps.has(z) ? [{ ...fresh[keeps.get(z)], id: z.id, name: z.name, only: divides(z) }] : [];
     });
     // the new pieces after the sketch's last Zone, or where its first was
     const last = this.list.findLastIndex((z) => z.sketch === name);
     const added = fresh.filter((_, i) => !kept.has(i)).map((f) => {
-      const z = { ...f, only: old[0].only && [...old[0].only] };
+      const z = { ...f, only: divides(old[0]) };
       z.name = this.nextName();
       z.id = `z${this._next++}`;
       return z;
@@ -404,7 +413,7 @@ export class Zones {
       if (i >= 0) { const [z] = this.list.splice(i, 1); this.list.splice(step.from, 0, z); }
     } else if (step.kind === 'only') { const z = this.get(step.id); if (z) z.only = step.before; }
     else if (step.kind === 'remove') this.list.splice(Math.min(step.at, this.list.length), 0, step.zone);
-    else if (step.kind === 'sketch' || step.kind === 'box') this.list = [...step.before];
+    else if (step.kind === 'sketch' || step.kind === 'box' || step.kind === 'clear') this.list = [...step.before];
   }
 
   /** For Save file: { version, show, zones }. */

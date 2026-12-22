@@ -942,13 +942,14 @@ function selectionChanged() {
   highlight();
   const e = selection.current;
   if (e) {
-    showPanel(e.obj);
-    showPick(e);
+    // drawing, the bar over the face would take the clicks; choosing what a sketch cuts, the details too
+    if (zoneForm?.picking) hidePanel(); else showPanel(e.obj);
+    if (clickModes.is(sketchMode)) hidePick(); else showPick(e);
   } else {
     hidePanel();
     hidePick();
   }
-  document.body.classList.toggle('inspecting', !!e);
+  document.body.classList.toggle('inspecting', !!e && !panel.hidden);
   findPivot();
   markListSelection();
   markTreeSelection();
@@ -4927,28 +4928,95 @@ const selectedKeys = () => [...new Set(selection.all.map((x) => (x.of ?? x).key)
 const elementShown = (e) => look.of(e) === 'shown' || !!e.parts?.some((p) => look.of(p) === 'shown');
 
 /**
- * The Elements a new Zone divides (CONTEXT.md, Zone): the Selection's; else, when the filter, Hide,
- * Isolate or a File switched off leaves some out, those shown; else (keys null) all it crosses.
+ * What the Zones of the form that is open can divide (CONTEXT.md, Zone), a row of it to choose from
+ * before Finish: [{ id, label, title, keys: the Elements (null: every one they cross; undefined: as
+ * they are, a sketch edited), what: those in words, or null for every one }].
  */
-function newZoneOnly() {
-  if (selection.size) {
-    const keys = selectedKeys();
-    return { keys, what: `the ${plural(keys.length, 'selected element')}` };
+function cutChoices(f) {
+  const out = [], add = (id, label, keys, what, title) => out.push({ id, label, keys, what, title });
+  const own = f?.edit ? [...new Set(zones.list.filter((z) => z.sketch === f.edit).map((z) => JSON.stringify(z.only)))] : [];
+  if (f?.edit && !['null', JSON.stringify([f.e?.key])].includes(own.join())) {
+    const only = own.length === 1 ? JSON.parse(own[0]) : null;
+    add('kept', only ? `As now (${only.length})` : 'As now', undefined, only ? `their ${plural(only.length, 'element')}` : 'what each does now', 'The elements they divide now');
   }
+  if (f?.kind === 'sketch' && f.e) add('one', 'This element', [f.e.key], 'the element drawn on', 'Only the element drawn on');
+  const keys = selectedKeys();
+  add('sel', `Selected (${keys.length})`, keys, `the ${plural(keys.length, 'selected element')}`,
+    f?.kind === 'sketch' ? 'Only the elements selected: click more of them with + Select more' : 'Only the elements selected: click them in the model, Ctrl+click for more');
   const shown = elements.filter(elementShown);
-  if (shown.length < elements.length) {
-    const keys = shown.map((e) => e.key);
-    return { keys, what: `the ${plural(keys.length, 'element')} shown` };
-  }
-  return { keys: null, what: null };
+  if (shown.length < elements.length) add('shown', `Shown (${shown.length})`, shown.map((e) => e.key), `the ${plural(shown.length, 'element')} shown`, 'Only what the filter, Hide and Isolate leave shown now');
+  add('all', 'All', null, null, 'Every element they cross, in all files');
+  return out;
+}
+
+/** The one chosen; until one is: the Selection's; else, when the filter, Hide, Isolate or a File switched off leaves some out, those shown; else the Element drawn on, or all. A sketch edited: as it is. */
+function cutNow(f, choices = cutChoices(f)) {
+  const is = (id) => choices.find((c) => c.id === id);
+  if (f?.cuts && is(f.cuts)) return is(f.cuts);
+  if (f?.edit) return is('kept') ?? (f.e && zones.list.find((z) => z.sketch === f.edit)?.only ? is('one') : is('all'));
+  return (selection.size ? is('sel') : is('shown') ?? is('one')) ?? is('all');
+}
+
+/** The row of the form that chooses it. */
+function cutRow(f) {
+  const choices = cutChoices(f), now = cutNow(f, choices);
+  return '<div class="ctl-row z-cut"><span>Cuts</span><div class="seg" role="group" aria-label="Which elements are cut">' +
+    choices.map((c) => `<button type="button" data-cut="${c.id}" aria-pressed="${c === now}" title="${esc(c.title)}">${esc(c.label)}</button>`).join('') + '</div>' +
+    (f.kind === 'sketch' && now.id === 'sel' ? `<button type="button" class="ghost" data-za="pick-cut" aria-pressed="${!!f.picking}">${f.picking ? 'Done' : '+ Select more'}</button>` : '') + '</div>' +
+    (f.picking ? '<p class="note">Click elements to add them, or again to take them off. Enter, Esc or Done: back to drawing.</p>'
+      : f.kind !== 'sketch' && now.id === 'sel' && !now.keys.length ? '<p class="note">Click what to cut in the model; Ctrl+click for more.</p>' : '');
+}
+
+/** A choice clicked. Selected with nothing selected yet, in a sketch: the element drawn on, and clicks add more. */
+function chooseCut(id) {
+  const f = zoneForm;
+  f.cuts = id;
+  f.picking = id === 'sel' && f.kind === 'sketch' && !selection.size;
+  if (f.picking && f.e && selection.set(f.e.absent && f.e.parts ? f.e.parts : [f.e])) selectionChanged();
+  pickingChanged();
+}
+
+/** A sketch's + Select more on or off: clicks on the model choose what is cut, then draw again. */
+function pickingChanged() {
+  if (zoneForm?.picking) { hidePanel(); document.body.classList.remove('inspecting'); }   // the model free to click
+  drawSketchAim(null);
+  showAreaTip(null);
+  measure?.preview(null);
+  viewport.classList.remove('on-handle');
+  renderZoneForm();
+}
+/** What a click there would choose: { x: what is there, e: its Element, has: whether it is chosen }, or null. */
+function cutAt(ev) {
+  const x = byObject.get(elementAt(ev)?.obj), e = x?.of ?? x;
+  return e ? { x: x.area ? x.on : x, e, has: selection.all.some((y) => (y.of ?? y) === e) } : null;
+}
+function pickToCut(ev) {
+  const at = cutAt(ev);
+  if (!at) return;
+  if (at.has) { for (const y of selection.all) if ((y.of ?? y) === at.e) selection.drop(y); } else selection.click(at.x, 'toggle');
+  selectionChanged();
+  hoverToCut(ev);
+}
+function hoverToCut(ev) {
+  const at = cutAt(ev);
+  showAreaTip(at ? `${elementName(at.x)}\n${at.has ? 'click to leave it out' : 'click to cut it too'}` : '', ev);
 }
 
 function addZones(specs) {
-  const only = newZoneOnly();
+  const only = cutNow(zoneForm);
+  if (only.id === 'sel' && !only.keys.length) { zoneNote('Nothing is selected to cut: click it in the model, or choose All.', null, true); return; }
   const r = zones.add(specs.map((z) => ({ ...z, only: only.keys })));
   zoneForm = null;
   const one = r.added.length === 1;
   zoneDone(r.step, ` ${one ? 'It divides' : 'They divide'} ${only.what ?? `every element ${one ? 'it crosses' : 'they cross'}`}.`);
+}
+
+/** Clear all: every Zone removed, once the question is answered; one Undo. */
+function clearZones() {
+  const n = zones.list.length, k = areas.list.filter((a) => a.part != null).length;
+  if (!n) return;
+  if (!window.confirm(`Remove ${n === 1 ? 'the zone' : `all ${n} zones`}? The elements are whole again${k ? `, and ${plural(k, 'area')} marked on their parts ${k === 1 ? 'is' : 'are'} no longer counted` : ''}. Undo brings ${n === 1 ? 'it' : 'them'} back.`)) return;
+  zoneDone(zones.clear().step);
 }
 
 // ---------- the card ----------
@@ -5037,6 +5105,8 @@ function renderZones() {
       '</span></span></li>';
   }).join('');
   $('#z-list').hidden = !zones.list.length;
+  $('#z-all-row').hidden = !zones.list.length;
+  $('#z-count').textContent = plural(zones.list.length, 'zone');
   const badge = $('#tb-zones-n');
   badge.hidden = !zones.list.length;
   badge.textContent = String(zones.list.length);
@@ -5053,7 +5123,18 @@ function renderZones() {
   }
 }
 
+/** The form made again, with what was typed in + Heights and + Split (what is selected may change meanwhile). */
 function renderZoneForm() {
+  const form = $('#z-form'), of = zoneForm && zoneForm.kind !== 'sketch' ? `${zoneForm.kind} ${zoneForm.axis?.key ?? ''} ${!!zoneForm.b}` : '';
+  const same = of && form.dataset.of === of, typed = same ? [...form.querySelectorAll('input[data-typed]')].map((x) => [x.id, x.value]) : [];
+  const how = same ? form.querySelector('input[name="z-how"]:checked')?.value : null;
+  makeZoneForm();
+  form.dataset.of = of;
+  for (const [id, value] of typed) { const x = document.getElementById(id); if (x) { x.value = value; x.dataset.typed = '1'; } }
+  if (how) { const r = form.querySelector(`input[name="z-how"][value="${how}"]`); if (r) r.checked = true; }
+}
+
+function makeZoneForm() {
   const form = $('#z-form'), area = !!zoneForm?.area;
   // cutting an Area, the form is in its card, which shows only that
   const home = area ? $('#areas .f-body') : $('#zones .f-body');
@@ -5073,7 +5154,7 @@ function renderZoneForm() {
   if (zoneForm.kind === 'heights') {
     const box = selection.size ? selectionBox() : sceneBox();
     form.innerHTML = '<div class="ctl-row"><label>From <input id="z-from" class="field" inputmode="decimal" autocomplete="off"></label>' +
-      '<label>to <input id="z-to" class="field" inputmode="decimal" autocomplete="off"></label></div>' +
+      '<label>to <input id="z-to" class="field" inputmode="decimal" autocomplete="off"></label></div>' + cutRow(zoneForm) +
       '<div class="ctl-row"><button type="submit" class="ghost">Add zone</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
     $('#z-from').value = heightText(box.min.y);
     $('#z-to').value = heightText(box.max.y);
@@ -5086,7 +5167,7 @@ function renderZoneForm() {
     const lie = ext.extent ? ` ${ext.what} lie from ${stationName(ext.extent.from)} to ${stationName(ext.extent.to)}.` : '';
     form.innerHTML = `<p class="note">Along ${esc(plan.name)}, ${span}, cut square to it.${esc(lie)}</p>` +
       '<div class="ctl-row"><label><input type="radio" name="z-how" value="every" checked> every</label> <input id="z-st-every" class="field" inputmode="decimal" autocomplete="off" aria-label="Every how many metres, on round stations"> m on round stations</div>' +
-      '<div class="ctl-row"><label><input type="radio" name="z-how" value="at"> at stations</label> <input id="z-st-at" class="field wide" autocomplete="off" placeholder="1+260; 1+287.5" aria-label="At these stations"></div>' +
+      '<div class="ctl-row"><label><input type="radio" name="z-how" value="at"> at stations</label> <input id="z-st-at" class="field wide" autocomplete="off" placeholder="1+260; 1+287.5" aria-label="At these stations"></div>' + cutRow(zoneForm) +
       '<div class="ctl-row"><button type="submit" class="ghost">Add zones</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
     const length = ext.extent ? ext.extent.to - ext.extent.from : plan.stations.at(-1) - plan.stations[0];
     $('#z-st-every').value = String([1000, 500, 250, 200, 100, 50, 25, 20, 10, 5, 2].find((x) => x <= length / 4) ?? 1);
@@ -5107,7 +5188,7 @@ function renderZoneForm() {
   const unit = U.unitOf('length'), word = U.lengthWord();
   form.innerHTML = `<p class="note">The line is ${U.len(length)} long in plan.</p>` +
     `<div class="ctl-row"><label><input type="radio" name="z-how" value="every" checked> every</label> <input id="z-every" class="field" inputmode="decimal" autocomplete="off" aria-label="Every how far, in ${word}"> ${unit}</div>` +
-    `<div class="ctl-row"><label><input type="radio" name="z-how" value="at"> at</label> <input id="z-at" class="field wide" autocomplete="off" placeholder="${[12, 24.5, 37].map(U.lenInput).join('; ')}" aria-label="At these distances from the start, in ${word}"> ${unit}</div>` +
+    `<div class="ctl-row"><label><input type="radio" name="z-how" value="at"> at</label> <input id="z-at" class="field wide" autocomplete="off" placeholder="${[12, 24.5, 37].map(U.lenInput).join('; ')}" aria-label="At these distances from the start, in ${word}"> ${unit}</div>` + cutRow(zoneForm) +
     '<div class="ctl-row"><button type="submit" class="ghost">Add zones</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>';
   $('#z-every').value = U.lenInput(Math.max(1, Math.round(length / 4)));
 }
@@ -5362,7 +5443,7 @@ function axisInPlan(it) {
 
 /** Where the Elements a new Zone divides lie along an axis: { extent (stations.js extentOf), what: 'The 3 selected elements' }. */
 function axisExtent(plan) {
-  const only = newZoneOnly();
+  const only = cutNow(zoneForm);
   const list = only.keys ? only.keys.map((k) => byKey.get(k)).filter(Boolean) : elements;
   const extent = extentOf(plan, list.map((e) => ({ min: e.box0.min.toArray(), max: e.box0.max.toArray() })));
   const what = only.what ? only.what[0].toUpperCase() + only.what.slice(1) : 'The elements';
@@ -5396,8 +5477,8 @@ function chooseAxis(key) {
 // offsetText: Pick edge's offset as typed, snapGrid, step: the grid's step (m; [x, y] when typed), ref: the
 // edge or line the pointer passed over last ({ a, b, kind }), aim: the pointer's sketchPoint
 // (Pick edge: its edgeAt), sel: the stretch Modify selected ({ line, k }), dim: its distance
-// shown ({ at, text }), history: the steps for Ctrl+Z and Ctrl+Y ({ states, at }), ask: Finish's
-// question when the zones reach past their own Elements ({ others, missed, n, what, sel }),
+// shown ({ at, text }), history: the steps for Ctrl+Z and Ctrl+Y ({ states, at }), cuts: which of
+// cutChoices was chosen (none: cutNow says), picking: clicks choose what is cut now, not points,
 // joined: its slivers joined to the pieces beside them (Join slivers; result: the pieces as
 // joined, result.joined how many), slivers: how many of the pieces drawn are slivers };
 // area: cutting an Area instead of making Zones ({ whole: its whole face (faces.js), c: the middle
@@ -5590,7 +5671,7 @@ function placeSketchDim() {
 let sketchDrag = null;
 viewport.addEventListener('pointerdown', (ev) => {
   const f = zoneForm;
-  if (ev.button !== 0 || f?.kind !== 'sketch' || !f.face || f.tool !== 'modify' || !clickModes.is(sketchMode)) return;
+  if (ev.button !== 0 || f?.kind !== 'sketch' || !f.face || f.picking || f.tool !== 'modify' || !clickModes.is(sketchMode)) return;
   const m = modifyAt(ev), q = m && planeHit(ev);
   if (!q) return;
   const li = m.point?.line ?? m.stretch.line;
@@ -6152,10 +6233,10 @@ function renderSketchForm(form) {
   // what Finish makes, and Finish, first: in view without scrolling past the tools
   const finish = `<p class="note" id="z-sketch-n">${f.area ? esc(areaCutText(f)) : ok ? (n > 1 ? `${n} pieces: each becomes a zone.` : '1 piece: it becomes a zone.')
       : f.face.free ? 'Draw a closed shape: a rectangle, or a line back to its first point.' : 'Draw a line across the face, or a closed shape on it or past it.'}</p>` +
-    (f.ask ? sketchAskHtml(f) : sliverRow(f) +
+    (sliverRow(f) +
       `<div class="ctl-row z-finish"><button type="button" class="ghost" data-za="finish"${ok ? '' : ' disabled'}>Finish</button>` +
         '<button type="button" class="ghost" data-za="cancel">Cancel</button></div>' +
-      (f.area?.zoned ? `<div class="ctl-row"><label title="Zones divide this face: a shape across them becomes a piece for each zone"><input type="checkbox" id="z-sk-split"${areas.split ? ' checked' : ''}> Split at zones</label></div>` : ''));
+      (f.area ? '' : cutRow(f)) + (f.area?.zoned ? `<div class="ctl-row"><label title="Zones divide this face: a shape across them becomes a piece for each zone"><input type="checkbox" id="z-sk-split"${areas.split ? ' checked' : ''}> Split at zones</label></div>` : ''));
   form.innerHTML = (f.edit ? `<p class="note"><strong>Editing ${esc(f.edit)}</strong>: Finish cuts again; a zone whose piece stays mostly the same keeps its name, values and hidden parts. Esc leaves it as it was.</p>` : '') +
     finish +
     `<div class="ctl-row"><div class="seg" role="group" aria-label="Draw">${tool('line', 'Line')}${tool('rect', 'Rectangle')}${tool('edge', 'Pick edge')}${tool('dwg', 'Pick line')}${tool('modify', 'Modify')}</div>` +
@@ -6179,62 +6260,25 @@ function renderSketchForm(form) {
   if (edge) $('#z-sk-len').value = f.offsetText ?? '';
 }
 
-/**
- * Finish's question: a shape drawn past the face reaches Elements besides its zone's own (the
- * selected, or the one drawn on), or a zone misses them: those zones divide everything they
- * cross, or only their own; Back to draw on.
- */
-function sketchAskHtml(f) {
-  const { others, missed, n, what, sel, wide } = f.ask;
-  const many = wide.filter(Boolean).length > 1;
-  const out = [];
-  if (others.length) {
-    const by = new Map();
-    for (const e of others) { const c = e.d.category || 'Other'; by.set(c, (by.get(c) ?? 0) + 1); }
-    const cats = [...by].sort((a, b) => b[1] - a[1]);
-    const list = cats.slice(0, 3).map(([c, k]) => `${c} ${k}`).join(', ') + (cats.length > 3 ? ', …' : '');
-    const are = others.length === 1 ? 'is' : 'are';
-    const shapes = f.ask.reach.filter(Boolean).length;
-    out.push(`${shapes === 1 ? `The shape ${f.face.free ? 'drawn' : 'drawn past the face'} also crosses` : `The shapes ${f.face.free ? 'drawn' : 'drawn past the face'} also cross`} ${plural(others.length, 'element')} that ${are} not ${sel ? 'selected' : 'the one drawn on'} (${list}).`);
-  }
-  if (missed) out.push(n === 1 ? `It does not cross ${what}.` : `${missed} of them ${missed === 1 ? 'does' : 'do'} not cross ${what}.`);
-  return `<p class="note" id="z-sketch-ask">${esc(out.join(' '))} ${many ? 'They' : 'It'} divide${many ? '' : 's'}:</p>` +
-    `<div class="ctl-row"><button type="button" class="ghost" data-za="finish-all">Everything ${many ? 'they cross' : 'it crosses'}</button>` +
-    `<button type="button" class="ghost" data-za="finish-own">Only ${esc(what)}</button>` +
-    '<button type="button" class="ghost" data-za="back">Back</button></div>';
-}
-
-/**
- * Which Elements new Zones (specs) reach into: { others: the Elements shown, not of own, that one
- * of those marked past reaches into; reach: for each, whether it is one of those; hit: for each,
- * whether it reaches one of own; missed: how many reach none of own }. By each Element's box,
- * then where the box crosses by its triangles (zones.js solidMeets).
- */
-function zoneReach(specs, own, past) {
-  const mine = new Set(own), cells = specs.map(zoneCells), hit = specs.map(() => false), reach = specs.map(() => false), others = [];
+/** For each of new Zones (specs), whether it reaches into one of the Elements with keys: by their boxes, then by their triangles (zones.js solidMeets). */
+function zoneHits(specs, keys) {
+  const mine = new Set(keys), cells = specs.map(zoneCells), hit = specs.map(() => false);
   for (const e of elements) {
-    const isOwn = mine.has(e.key);
-    if (!e.meshes?.length || (!isOwn && !elementShown(e))) continue;
+    if (!mine.has(e.key) || !e.meshes?.length || hit.every(Boolean)) continue;
     const b = e.box0, box = { min: b.min.toArray(), max: b.max.toArray() };
     let solid = null;
-    const meets = (i) => {
+    cells.forEach((c, i) => {
+      if (hit[i]) return;
       if (!solid) { const a = asBuiltSolid(e); solid = { s: a.s, c: a.c.toArray() }; }
-      return solidMeets(cells[i], solid.s, solid.c, box);
-    };
-    if (isOwn) cells.forEach((_, i) => { if (!hit[i] && meets(i)) hit[i] = true; });
-    else {
-      let any = false;
-      cells.forEach((_, i) => { if (past[i] && meets(i)) { reach[i] = true; any = true; } });
-      if (any) others.push(e);
-    }
+      hit[i] = solidMeets(c, solid.s, solid.c, box);
+    });
   }
-  return { others, reach, hit, missed: hit.filter((x) => !x).length };
+  return hit;
 }
 
 /** The lines or the face changed: the pieces again, drawn, the form, and a step for Ctrl+Z (record false: not, as while a drag is on its way). */
 function sketchChanged(record = true) {
   const f = zoneForm;
-  f.ask = null;
   const l = f.sel && f.lines[f.sel.line];
   if (f.sel && !(l && f.sel.k < sketchPairs(l.points, l.closed).length)) f.sel = null;
   const lines = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])];
@@ -6341,19 +6385,21 @@ function rectClick(p) {
   sketchChanged();
 }
 
-/**
- * Finish: each piece a Zone, dividing the selected, else what is shown when some are not, else
- * the Element drawn on; in the open (none drawn on), every Element they cross. When one of them
- * misses the selected (or the Element drawn on), or a shape drawn past the face (or in the open)
- * crosses others, it asks first: choice 'all' (those zones divide everything they cross; the
- * others still their own) or 'own' answers.
- */
-function finishSketch(choice = null) {
+/** Finish: each piece a Zone, dividing what is chosen in the form (cutNow). */
+function finishSketch() {
   const f = zoneForm;
   if (f?.kind !== 'sketch' || !f.face) return;
   if (f.area) { finishAreaCut(); return; }
   const pieces = f.result.pieces;
   if (!sketchOk(f)) { zoneNote(f.face.free ? 'Draw a closed shape first.' : 'Draw a line across the face first.', null, true); return; }
+  const cuts = cutNow(f);
+  if (cuts.id === 'sel' && !cuts.keys.length) {
+    f.cuts = 'sel';
+    f.picking = true;
+    pickingChanged();
+    zoneNote('Nothing is selected to cut: click it in the model, then Finish.', null, true);
+    return;
+  }
   const pl = f.face.plane;
   const plane = { origin: [...pl.origin], u: [...pl.u], v: [...pl.v] };
   // the drawing's lines (the one being drawn too) and the Element drawn on, kept for Edit Sketch
@@ -6362,35 +6408,18 @@ function finishSketch(choice = null) {
   const spec = (x) => ({ kind: 'sketch', plane, outline: x.outline, holes: x.holes, area: x.area, lines, on: f.e?.key ?? null, ...(f.joined ? { joined: true } : {}) });
   if (f.edit) {
     clickModes.end(sketchMode);
-    const r = zones.editSketch(f.edit, pieces.map(spec));
+    const r = zones.editSketch(f.edit, pieces.map(spec), f.cuts ? cuts.keys : undefined);
     if (!r.step) { zoneNote(`${f.edit} is not in the list any more.`, null, true); return; }
-    zoneDone(r.step);
+    zoneDone(r.step, f.cuts && cuts.id !== 'kept' ? ` ${pieces.length === 1 ? 'It divides' : 'They divide'} ${cuts.what ?? `every element ${pieces.length === 1 ? 'it crosses' : 'they cross'}`}.` : '');
     return;
   }
-  const only = newZoneOnly();
-  const own = only.keys ?? (f.e ? [f.e.key] : null);
-  const what = only.what ?? (f.e ? 'the element drawn on' : null);
-  if (own && !choice && (selection.size || !only.keys)) {
-    const past = pieces.map((x) => x.shape && (f.face.free || x.outline.some((q) => !inFace(f.face, q, 0.002))));
-    const r = zoneReach(pieces.map(spec), own, past);
-    if (r.others.length || r.missed) {
-      f.ask = { ...r, n: pieces.length, what, sel: selection.size > 0, wide: r.reach.map((x, i) => x || !r.hit[i]) };
-      renderZoneForm();
-      return;
-    }
-  }
-  const wide = pieces.map((_, i) => choice === 'all' && !!f.ask?.wide[i]);
-  const name = zones.nextSketch();
-  const specs = pieces.map((x, i) => ({ ...spec(x), sketch: name, only: wide[i] || !own ? null : own }));
+  const name = zones.nextSketch(), specs = pieces.map((x) => ({ ...spec(x), sketch: name, only: cuts.keys }));
+  // one that reaches none of what it is to cut is said, not asked about: All in its row makes it cut what it crosses
+  const hit = cuts.keys ? zoneHits(specs, cuts.keys) : specs.map(() => true);
   clickModes.end(sketchMode);
-  const r = zones.add(specs);
-  const one = specs.length === 1, all = (k) => `every element ${k === 1 ? 'it crosses' : 'they cross'}`;
-  const wideNames = r.added.filter((_, i) => wide[i]).map((z) => z.name), restNames = r.added.filter((_, i) => !wide[i]).map((z) => z.name);
-  let text;
-  if (!own || !restNames.length) text = ` ${one ? 'It divides' : 'They divide'} ${all(specs.length)}.`;
-  else if (!wideNames.length) text = ` ${one ? 'It divides' : 'They divide'} ${what}.`;
-  else text = ` ${wideNames.join(', ')} ${wideNames.length === 1 ? 'divides' : 'divide'} ${all(wideNames.length)}; ${restNames.join(', ')} ${what}.`;
-  zoneDone(r.step, text);
+  const r = zones.add(specs), one = specs.length === 1, off = r.added.filter((_, i) => !hit[i]).map((z) => z.name);
+  zoneDone(r.step, ` ${one ? 'It divides' : 'They divide'} ${cuts.what ?? `every element ${one ? 'it crosses' : 'they cross'}`}.` +
+    (off.length ? ` ${off.join(', ')} ${off.length === 1 ? 'does' : 'do'} not cross ${cuts.keys.length === 1 ? 'it' : 'any of them'}: every one, in ${off.length === 1 ? 'its' : 'their'} row, cuts what is there.` : ''));
 }
 
 /**
@@ -6496,11 +6525,15 @@ const sketchMode = {
     drawSketch();
     drawSketchGrid(null);
     drawSketchAim(null);
-    if (selection.current) showPick(selection.current);
+    if (selection.current) {
+      if (panel.hidden) { showPanel(selection.current.obj); document.body.classList.add('inspecting'); }
+      showPick(selection.current);
+    }
   },
   click(ev) {
     const f = zoneForm;
     if (f?.kind !== 'sketch') return;
+    if (f.picking) { pickToCut(ev); return; }
     if (!f.face && f.area) { if (f.area.draw) pickFaceToDraw(ev); else pickAreaToCut(ev); return; }
     if (!f.face) { pickSketchFace(ev); return; }
     if (f.tool === 'edge') { pickEdge(edgeAt(ev)); return; }
@@ -6520,10 +6553,11 @@ const sketchMode = {
     }
     sketchChanged();
   },
-  dblclick() { if (zoneForm?.tool !== 'rect') endSketchLine(); },
+  dblclick() { if (zoneForm?.tool !== 'rect' && !zoneForm?.picking) endSketchLine(); },
   hover(ev, onHandle) {
     const f = zoneForm;
     if (f?.kind !== 'sketch') return;
+    if (f.picking) { hoverToCut(ev); return; }
     if (!f.face && f.area?.draw) areaHover(ev, onHandle);
     else if (!f.face && f.area) {
       const a = onHandle ? null : byObject.get(elementAt(ev)?.obj);
@@ -6561,6 +6595,12 @@ const sketchMode = {
   key(ev) {
     const f = zoneForm;
     if (!f?.face) return false;
+    if (f.picking) {
+      if (ev.key !== 'Enter') return false;
+      f.picking = false;
+      pickingChanged();
+      return true;
+    }
     // a length typed goes into the card's field, as Revit's temporary dimension takes it
     if (/^[0-9.,]$/.test(ev.key) && $('#z-sk-len')) {
       const field = $('#z-sk-len');
@@ -6586,6 +6626,7 @@ const sketchMode = {
   },
   escape() {
     const f = zoneForm;
+    if (f?.picking) { f.picking = false; pickingChanged(); return; }
     if (f?.sel) { f.sel = null; drawSketch(); renderZoneForm(); return; }
     if (f?.face && f.at.length) { f.at = []; sketchChanged(); measure?.preview(null); return; }
     clickModes.end(sketchMode);
@@ -6609,6 +6650,7 @@ function setupZones() {
     renderZones();
   });
   $('#z-qto').addEventListener('click', quantitiesByZone);
+  $('#z-clear').addEventListener('click', clearZones);
   $('#z-labels').addEventListener('change', (ev) => {
     zoneLabelsOn = ev.target.checked;
     ev.target.blur();   // the keys back to the model
@@ -6690,6 +6732,7 @@ function setupZones() {
     }
   });
   $('#z-form').addEventListener('input', (ev) => {
+    if (zoneForm?.kind !== 'sketch') ev.target.dataset.typed = '1';   // kept when the form is made again
     // typing in a field chooses its way of cutting
     const how = { 'z-at': 'at', 'z-every': 'every', 'z-st-at': 'at', 'z-st-every': 'every' }[ev.target.id];
     if (how) {
@@ -6729,6 +6772,7 @@ function setupZones() {
     const t = ev.target.closest('[data-tool]');
     if (t && zoneForm?.kind === 'sketch' && zoneForm.face) {
       zoneForm.tool = t.dataset.tool;
+      zoneForm.picking = false;
       zoneForm.at = [];
       zoneForm.aim = null;
       zoneForm.sel = null;
@@ -6740,9 +6784,9 @@ function setupZones() {
     const sl = ev.target.closest('[data-za="join-slivers"], [data-za="slivers-apart"]');
     if (sl && zoneForm?.kind === 'sketch' && zoneForm.face) { zoneForm.joined = sl.dataset.za === 'join-slivers'; sketchChanged(); }
     if (ev.target.closest('[data-za="finish-box"]')) finishBoxEdit();
-    if (ev.target.closest('[data-za="finish-all"]')) finishSketch('all');
-    if (ev.target.closest('[data-za="finish-own"]')) finishSketch('own');
-    if (ev.target.closest('[data-za="back"]') && zoneForm?.ask) { zoneForm.ask = null; renderZoneForm(); }
+    const c = ev.target.closest('[data-cut]');
+    if (c && zoneForm) { chooseCut(c.dataset.cut); return; }
+    if (ev.target.closest('[data-za="pick-cut"]') && zoneForm?.kind === 'sketch') { zoneForm.cuts = 'sel'; zoneForm.picking = !zoneForm.picking; pickingChanged(); return; }
     if (ev.target.closest('[data-za="cancel"]')) {
       clickModes.end(zonePickMode);
       clickModes.end(sketchMode);
@@ -8465,7 +8509,7 @@ window.viewer = {
     free: !!zoneForm.face?.free, shapes: zoneForm.result?.pieces.map((x) => !!x.shape) ?? [],
     picked: zoneForm.tool === 'dwg' && zoneForm.aim ? { layer: zoneForm.aim.layer, chains: zoneForm.aim.chains.map((c) => [c.points.length, c.closed]) } : null,
     slivers: zoneForm.slivers ?? 0, joined: !!zoneForm.joined, joinedN: zoneForm.result?.joined ?? 0,
-    ask: zoneForm.ask ? { others: zoneForm.ask.others.map((e) => e.key), missed: zoneForm.ask.missed } : null,
+    cuts: zoneForm.area ? null : { id: cutNow(zoneForm).id, keys: cutNow(zoneForm).keys ?? null }, picking: !!zoneForm.picking,
   } : null),
   /** Screen position (client px) of a point [x, y] on the sketch's plane, where it is drawn now. */
   sketchAt(q) {

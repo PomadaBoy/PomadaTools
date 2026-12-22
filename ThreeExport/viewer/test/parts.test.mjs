@@ -792,7 +792,7 @@ test('+ Sketch on a slab\'s top: short ends carried on, a closed shape; each pie
   await page.close();
 });
 
-test('+ Sketch: a rectangle past the face is a zone as drawn; reaching past the selected, or missing it, Finish asks: everything it crosses, or only the selected', async () => {
+test('+ Sketch: a rectangle past the face is a zone as drawn; what it cuts chosen before Finish: this element, the selected, more of them, all; one that misses them is said', async () => {
   const { page, errors } = await open();
   const all = await els(page);
   const key = (id) => all.find((e) => e.id === id).key;
@@ -819,39 +819,59 @@ test('+ Sketch: a rectangle past the face is a zone as drawn; reaching past the 
   assert.deepEqual(k.pieces.map((a) => +a.toFixed(4)), [10, 98], 'the rectangle whole, 5 × 2; the slab\'s top less 1 × 2');
   assert.deepEqual(k.shapes, [true, false]);
   assert.equal(await page.textContent('#z-sketch-n'), '2 pieces: each becomes a zone.');
-  await page.click('#z-form [data-za="finish"]');
+  // the row under Finish: the selected, as it was selected before; this element and all to choose besides
+  const row = () => page.$$eval('#z-form [data-cut]', (l) => l.map((b) => `${b.textContent}${b.getAttribute('aria-pressed') === 'true' ? ' *' : ''}`));
+  const shown = `Shown (${all.length - 1})`;   // the roof is hidden: what is shown is a choice too
+  assert.deepEqual(await row(), ['This element', 'Selected (1) *', shown, 'All']);
+  assert.deepEqual(k.cuts, { id: 'sel', keys: [slab.key] });
+  await page.click('#z-form [data-cut="one"]');
+  assert.deepEqual([await row(), (await sketch(page)).pieces.length], [['This element *', 'Selected (1)', shown, 'All'], 2], 'the drawing stays');
+  assert.ok(await page.isHidden('#z-form [data-za="pick-cut"]'));
+  // + Select more: clicks on the model add an element or take it off, and draw nothing
+  await page.click('#z-form [data-cut="sel"]');
+  await page.click('#z-form [data-za="pick-cut"]');
+  assert.match(await page.textContent('#z-form'), /Click elements to add them/);
+  const beside = all.find((e) => e.id === 100224), spot = await page.evaluate((p) => window.viewer.project(p), [beside.box[1][0] - 2, beside.box[1][1], (beside.box[0][2] + beside.box[1][2]) / 2]);
+  await page.mouse.move(spot[0], spot[1]);
+  await page.waitForFunction(() => /click to cut it too$/.test(document.querySelector('#area-tip')?.textContent ?? ''));
+  await page.mouse.click(spot[0], spot[1]);
   k = await sketch(page);
-  assert.ok(k.on && k.ask, 'still drawing: a question');
-  assert.equal(k.ask.missed, 0);
-  for (const id of [100224, 100151, 100148]) assert.ok(k.ask.others.includes(key(id)), `${id} under or beside it`);
-  assert.ok(!k.ask.others.includes(key(100222)), 'not one beside the slab the other way');
-  assert.match(await page.textContent('#z-sketch-ask'), /^The shape drawn past the face also crosses \d+ elements that are not selected \(Floors \d+.*\)\. It divides:$/);
-  assert.equal(await page.isVisible('#z-form [data-za="finish"]'), false);
-  // Back: drawing on; Finish asks again; Only the selected
-  await page.click('#z-form [data-za="back"]');
-  assert.equal((await sketch(page)).ask, null);
+  assert.equal(k.cuts.keys.length, 2);
+  assert.ok(k.picking && k.cuts.keys.includes(slab.key) && k.at.length === 0 && k.lines.length === 1 && k.pieces.length === 2);
+  assert.ok(await page.isHidden('#panel') && await page.isHidden('#pick'), 'neither the details nor the bar over the model');
+  assert.deepEqual(await row(), ['This element', 'Selected (2) *', shown, 'All']);
+  assert.match(await page.textContent('#area-tip'), /click to leave it out$/);
+  await page.waitForTimeout(400);
+  await page.mouse.click(spot[0], spot[1]);
+  assert.deepEqual((await sketch(page)).cuts.keys, [slab.key]);
+  await page.waitForTimeout(400);
+  await page.mouse.click(spot[0], spot[1]);
+  const added = (await sketch(page)).cuts.keys.find((x) => x !== slab.key);
+  // Esc: back to drawing, nothing lost
+  await page.keyboard.press('Escape');
+  k = await sketch(page);
+  assert.ok(k.on && !k.picking && k.pieces.length === 2 && k.cuts.keys.length === 2);
   await page.click('#z-form [data-za="finish"]');
-  assert.equal(await page.textContent('#z-form [data-za="finish-own"]'), 'Only the 1 selected element');
-  await page.click('#z-form [data-za="finish-own"]');
-  assert.equal(await sketch(page), null);
-  assert.match(await note(page), /^Added Zones 1 to 2 from Sketch 1\. They divide the 1 selected element\./);
-  assert.deepEqual((await zones(page)).zones.map((z) => z.only), [[slab.key], [slab.key]]);
+  assert.equal(await sketch(page), null, 'no question');
+  assert.match(await note(page), /^Added Zones 1 to 2 from Sketch 1\. They divide the 2 selected elements\. Undo$/);
+  assert.ok(await page.isVisible('#panel'), 'the details of the selected back');
+  assert.deepEqual((await zones(page)).zones.map((z) => [...z.only].sort()), [[slab.key, added].sort(), [slab.key, added].sort()]);
+  await page.keyboard.press('Escape');
   await page.keyboard.press('Control+z');
   assert.equal((await zones(page)).zones.length, 0);
 
-  // again, Everything it crosses: the rectangle's zone divides all it crosses, the rest of the top only the slab
+  // again, All: every element they cross
   top = await topAt();   // Zones docked beside the view since
   await page.mouse.click(top[0], top[1]);
   k = await sketchOn(page, 100221);
   await page.click('#z-form [data-tool="rect"]');
   await draw(page, Q(xe - 1, 2.47));
   await draw(page, Q(xe + 4, 4.47));
+  await page.click('#z-form [data-cut="all"]');
   await page.click('#z-form [data-za="finish"]');
-  assert.equal(await page.textContent('#z-form [data-za="finish-all"]'), 'Everything it crosses');
-  await page.click('#z-form [data-za="finish-all"]');
-  assert.match(await note(page), /^Added Zones 3 to 4 from Sketch 1\. Zone 3 divides every element it crosses; Zone 4 the 1 selected element\./);
+  assert.match(await note(page), /^Added Zones 3 to 4 from Sketch 1\. They divide every element they cross\./);
   const zs = (await zones(page)).zones;
-  assert.deepEqual(zs.map((z) => [z.name, z.only, z.on]), [['Zone 3', null, slab.key], ['Zone 4', [slab.key], slab.key]]);
+  assert.deepEqual(zs.map((z) => [z.name, z.only, z.on]), [['Zone 3', null, slab.key], ['Zone 4', null, slab.key]]);
   const ps = await parts(page);
   const vol = (id, z) => ps.filter((p) => p.of === key(id) && p.zone === z).reduce((n, p) => n + p.volume, 0);
   // (points clicked on the screen: within a hair of where they were meant)
@@ -859,9 +879,9 @@ test('+ Sketch: a rectangle past the face is a zone as drawn; reaching past the 
   about(vol(100221, zs[1].id), 98 * 0.3, 1e-3, 'the rest of its top');
   about(vol(100224, zs[0].id), 4 * 2 * 0.3, 1e-3, 'the slab beside it, cut too');
   about(vol(100148, zs[0].id), 1 * 2 * 0.3, 1e-3, 'and the one under');
-  assert.equal(ps.filter((p) => p.of === key(100148) && p.zone && p.zone !== zs[0].id).length, 0, 'not by the rest of the top');
+  assert.ok(ps.some((p) => p.of === key(100148) && p.zone === zs[1].id), 'by the rest of the top too: all is all');
 
-  // a rectangle that misses the selected slab: asked; everything it crosses
+  // a rectangle that misses the selected slab: said after Finish, with how to go on
   // (its corners well clear of the corners of Zone 3's Parts, which a click within 12 px takes)
   top = await topAt();
   await page.mouse.click(top[0], top[1]);
@@ -873,11 +893,9 @@ test('+ Sketch: a rectangle past the face is a zone as drawn; reaching past the 
   assert.deepEqual(k.pieces.map((a) => +a.toFixed(4)), [4], 'the shape only: the top, all of it left, is none');
   assert.equal(await page.textContent('#z-sketch-n'), '1 piece: it becomes a zone.');
   await page.click('#z-form [data-za="finish"]');
-  k = await sketch(page);
-  assert.equal(k.ask.missed, 1);
-  assert.match(await page.textContent('#z-sketch-ask'), /It does not cross the 1 selected element\. It divides:$/);
-  await page.click('#z-form [data-za="finish-all"]');
-  assert.match(await note(page), /^Added Zone 5 from Sketch 2\. It divides every element it crosses\./);
+  assert.match(await note(page), /^Added Zone 5 from Sketch 2\. It divides the 1 selected element\. Zone 5 does not cross it: every one, in its row, cuts what is there\. Undo$/);
+  await page.click('#z-list li[data-id="z5"] [data-za="all"]');
+  assert.equal((await zones(page)).zones[2].only, null);
   assert.deepEqual(errors(), []);
   await page.close();
 });
@@ -903,6 +921,7 @@ test('+ Sketch in the open: a click on no element draws on the level of the grid
   let k = await sketch(page);
   assert.equal(k.free, true);
   assert.equal(k.element, null);
+  assert.deepEqual(await page.$$eval('#z-form [data-cut]', (l) => l.map((b) => [b.dataset.cut, b.getAttribute('aria-pressed')])), [['sel', 'false'], ['all', 'true']], 'no element drawn on');
   about(k.plane.origin[1], gridY, 1e-6, 'on the grid\'s level');
   assert.deepEqual(k.plane.u.map((x) => +x.toFixed(9)), [1, 0, 0]);
   assert.deepEqual(k.pieces, []);
@@ -921,7 +940,7 @@ test('+ Sketch in the open: a click on no element draws on the level of the grid
   k = await sketch(page);
   assert.deepEqual(k.pieces.map((a) => +a.toFixed(4)), [4]);
   await page.click('#z-form [data-za="finish"]');
-  assert.equal(await sketch(page), null, 'nothing selected: no question');
+  assert.equal(await sketch(page), null);
   assert.match(await note(page), /^Added Zone 1 from Sketch 1\. It divides every element it crosses\./);
   const z = (await zones(page)).zones[0];
   assert.deepEqual([z.only, z.on, z.lines.length], [null, null, 2]);
@@ -937,6 +956,85 @@ test('+ Sketch in the open: a click on no element draws on the level of the grid
   assert.deepEqual([k.free, k.edit, k.lines.length], [true, 'Sketch 1', 2]);
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('what + Heights cuts is chosen in its form, what is typed staying; Edit sketch changes it for its zones; Clear all asks, and is one Undo', async () => {
+  const { page, errors } = await open();
+  const all = await els(page), slab = all.find((e) => e.id === 100221);
+  await frame(page, [slab]);
+  if (!(await page.isVisible('#zones'))) await page.click('#tb-zones');
+  assert.ok(await page.isHidden('#z-clear'), 'nothing to clear');
+  await page.click('#z-heights');
+  const row = () => page.$$eval('#z-form [data-cut]', (l) => l.map((b) => `${b.textContent}${b.getAttribute('aria-pressed') === 'true' ? ' *' : ''}`));
+  assert.deepEqual(await row(), ['Selected (0)', 'All *']);
+  await page.fill('#z-from', '98.5');
+  await page.fill('#z-to', '99');
+  // Selected with nothing selected: said; a click on the model selects as always, the heights typed stay
+  await page.click('#z-form [data-cut="sel"]');
+  assert.match(await page.textContent('#z-form'), /Click what to cut in the model; Ctrl\+click for more\./);
+  await page.click('#z-form [type="submit"]');
+  assert.match(await note(page), /^Nothing is selected to cut/);
+  assert.equal((await zones(page)).zones.length, 0);
+  const top = await page.evaluate((p) => window.viewer.project(p), [(slab.box[0][0] + slab.box[1][0]) / 2, slab.box[1][1], (slab.box[0][2] + slab.box[1][2]) / 2]);
+  await page.mouse.click(top[0], top[1]);
+  const [picked] = (await state(page)).selection, pickedKey = all.find((e) => e.id === picked).key;
+  assert.deepEqual([await row(), await page.inputValue('#z-from'), await page.inputValue('#z-to')], [['Selected (1) *', 'All'], '98.5', '99']);
+  await page.click('#z-form [type="submit"]');
+  assert.match(await note(page), /^Added Zone 1\. It divides the 1 selected element\. Undo$/);
+  assert.deepEqual((await zones(page)).zones[0].only, [pickedKey]);
+  // Selected though something is selected, but All chosen
+  await page.click('#z-heights');
+  await page.click('#z-form [data-cut="all"]');
+  await page.fill('#z-from', '99');
+  await page.fill('#z-to', '99.5');
+  await page.click('#z-form [type="submit"]');
+  assert.match(await note(page), /^Added Zone 2\. It divides every element it crosses\./);
+  assert.equal((await zones(page)).zones[1].only, null);
+  await page.keyboard.press('Escape');
+  await page.evaluate(() => window.viewer.recut());
+
+  // a sketch on the element drawn on; edited, only what it cuts changed: the same zones, for all
+  const on = (await sketchOn(page, picked)).element;
+  await draw(page, [-7, 0]);
+  await draw(page, [7, 0]);
+  await page.keyboard.press('Enter');
+  assert.deepEqual(await row(), ['This element *', 'Selected (0)', 'All']);
+  await page.click('#z-form [data-za="finish"]');
+  const before = (await zones(page)).zones.slice(2);
+  assert.deepEqual(before.map((z) => z.only), [[on], [on]]);
+  await page.click(`#z-list li[data-id="${before[0].id}"] [data-za="edit"]`);
+  assert.deepEqual(await row(), ['This element *', 'Selected (0)', 'All']);
+  // Selected: the element drawn on to begin with, and clicks add to it
+  await page.click('#z-form [data-cut="sel"]');
+  let k = await sketch(page);
+  assert.deepEqual([k.picking, k.cuts.keys], [true, [on]]);
+  await page.click('#z-form [data-cut="all"]');
+  assert.equal((await sketch(page)).picking, false);
+  await page.click('#z-form [data-za="finish"]');
+  assert.match(await note(page), /^Edited Sketch 1: Zone 3, Zone 4 kept\. They divide every element they cross\. Undo$/);
+  assert.deepEqual((await zones(page)).zones.slice(2).map((z) => [z.id, z.only]), before.map((z) => [z.id, null]));
+  await page.click('#z-list li[data-id="z4"] [data-za="edit"]');
+  assert.deepEqual((await row()).slice(-1), ['All *']);
+  await page.keyboard.press('Escape');
+
+  // Clear all: No leaves them; Yes takes all away in one step
+  assert.equal(await page.textContent('#z-count'), '4 zones');
+  const asked = [];
+  page.once('dialog', (d) => { asked.push(d.message()); d.dismiss(); });
+  await page.click('#z-clear');
+  assert.equal((await zones(page)).zones.length, 4);
+  page.once('dialog', (d) => { asked.push(d.message()); d.accept(); });
+  await page.click('#z-clear');
+  assert.deepEqual(asked, Array(2).fill('Remove all 4 zones? The elements are whole again. Undo brings them back.'));
+  assert.equal(await note(page), 'Removed all 4 zones. Undo');
+  await page.evaluate(() => window.viewer.recut());
+  assert.deepEqual([(await zones(page)).zones, await parts(page), await page.isHidden('#z-clear')], [[], [], true]);
+  await page.keyboard.press('Control+z');
+  await page.evaluate(() => window.viewer.recut());
+  assert.deepEqual((await zones(page)).zones.map((z) => z.name), ['Zone 1', 'Zone 2', 'Zone 3', 'Zone 4']);
+  assert.ok((await parts(page)).length > 0);
   assert.deepEqual(errors(), []);
   await page.close();
 });

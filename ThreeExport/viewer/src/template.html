@@ -659,7 +659,10 @@
   #z-totals-pick label { display: flex; gap: 6px; align-items: center; }
   #zones .z-add { flex-wrap: wrap; }
   /* drawing a sketch or editing a box: only its commands and, editing, its own zones, their names (not moved, removed or shown meanwhile) */
-  #zones.sketching .z-add, #zones.sketching #z-show, #zones.sketching #z-labels-row, #zones.sketching #z-totals-row { display: none; }
+  #zones.sketching .z-add, #zones.sketching #z-show, #zones.sketching #z-labels-row, #zones.sketching #z-totals-row, #zones.sketching #z-all-row { display: none; }
+  #z-all-row { justify-content: space-between; }
+  .z-cut { flex-wrap: wrap; }
+  .z-cut [data-za="pick-cut"][aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
   #zones.sketching #z-list li:not(.of-sketch), #zones.sketching:not(.sketch-edit) #z-list { display: none; }
   #zones.sketching #z-list :is([data-za="up"], [data-za="down"], [data-za="remove"], [data-za="show"], .z-what [data-za]) { display: none; }
   .z-form { display: grid; gap: 6px; font-size: 12.5px; }
@@ -1044,7 +1047,7 @@
       </div>
       <form id="z-form" class="z-form" hidden></form>
       <p id="z-busy" class="note" role="status" hidden></p>
-      <p id="z-note" class="note" role="status">New zones divide the selected elements, else those shown when some are hidden, else every element they cross.</p>
+      <p id="z-note" class="note" role="status">New zones cut the selected elements, else those shown when some are hidden, else all they cross; their form lets you choose.</p>
       <div id="z-show" class="seg" role="group" aria-label="Parts visibility" hidden>
         <button type="button" data-show="parts" aria-pressed="true" title="Cut elements as their parts">Show Parts</button>
         <button type="button" data-show="original" aria-pressed="false" title="The elements as they are, not cut">Show Original</button>
@@ -1058,6 +1061,7 @@
         <details id="z-totals"><summary title="Which totals each zone shows: what is in it added up, in the units of Settings">Totals: <span id="z-totals-what"></span></summary><div id="z-totals-pick" role="group" aria-label="Totals each zone shows"></div></details>
         <button id="z-qto" class="link" type="button" title="The Quantities table grouped by zone, with these totals (and its Excel export)">Quantities by zone</button>
       </div>
+      <div id="z-all-row" class="ctl-row" hidden><span id="z-count" class="note"></span><button id="z-clear" class="link" type="button" title="Remove every zone; it asks first">Clear all</button></div>
       <ol id="z-list" aria-label="Zones: the first wins where they overlap" hidden></ol>
     </div>
   </section>

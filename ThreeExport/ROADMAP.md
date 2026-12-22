@@ -221,7 +221,9 @@ Decided (grilling, December 10, 2026), built in this order, each step tested and
    1. Which Elements a new Zone divides, for every kind: the selected; else, when the filter,
       Hide, Isolate or a File switched off leaves some out, those shown (not the Hidden ones,
       not the Ghosts); else the Element drawn on (a sketch) or every Element it crosses (a box,
-      heights, a split). Done.
+      heights, a split). Done. Since December 22, 2026 the form shows which it is and it is chosen
+      there before Finish (this element, the selected and more by clicking, those shown, all),
+      instead of Finish asking when a shape reached past them.
    2. Seeing the plane and drawing to it: a faint grid on the face while sketching (1 m, 0.1 m
       or 10 m by zoom; snapping to it only when switched on in the sketch card) and the face's
       edge drawn sharp; a line's direction snapping (within about 3°) parallel or square to the

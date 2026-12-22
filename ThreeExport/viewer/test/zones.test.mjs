@@ -264,6 +264,28 @@ test('a sketch drawn again (Edit Sketch): a piece mostly where a Zone was keeps 
   assert.equal(one({ joined: true, lines: 'x' }).joined, undefined);
 });
 
+test('all removed at once, one Undo; a sketch drawn again can divide other Elements from then on', () => {
+  const s = new Zones(), piece = (x) => ({ kind: 'sketch', plane: { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, 1] }, outline: [[x, 0], [x + 2, 0], [x + 2, 2], [x, 2]], holes: [], lines: [{ points: [[0, 0], [1, 1]], closed: false }] });
+  assert.equal(s.clear().step, null);
+  s.add([{ kind: 'heights', from: 0, to: 1 }, { ...piece(0), sketch: 'Sketch 1', only: ['m1/a'] }, { ...piece(3), sketch: 'Sketch 1', only: ['m1/a', 'm1/b'] }]);
+  const list = s.list.map((z) => z.id), only = () => s.list.map((z) => z.only);
+  assert.deepEqual([s.editSketch('Sketch 1', [piece(0), piece(3), piece(6)]) && only()], [[null, ['m1/a'], ['m1/a', 'm1/b'], ['m1/a']]], 'left out: as they do');
+  const keys = ['m1/c'], step = s.editSketch('Sketch 1', [piece(0), piece(3)], keys).step;
+  assert.deepEqual(only(), [null, ['m1/c'], ['m1/c']]);
+  keys.push('m1/d');
+  assert.deepEqual(only()[1], ['m1/c'], 'a list of its own');
+  s.editSketch('Sketch 1', [piece(0), piece(3)], null);
+  assert.deepEqual(only(), [null, null, null]);
+  const all = s.clear();
+  assert.deepEqual([all.step.text, s.list.length], ['Removed all 3 zones', 0]);
+  s.undo(all.step);
+  assert.deepEqual(s.list.map((z) => z.id).slice(0, 3), list);
+  assert.ok(step);
+  s.remove(list[1]);
+  s.remove(list[2]);
+  assert.equal(s.clear().step.text, 'Removed Zone 1');
+});
+
 test('a box Zone edited (Edit box): its box and turn change, the same Zone (id, name, place, Elements); nothing changed: no step; not a box: none; one Undo', () => {
   const zones = new Zones();
   zones.add([{ kind: 'heights', from: 0, to: 1 }]);
