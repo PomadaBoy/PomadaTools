@@ -680,8 +680,10 @@
   #areas .a-add { flex-wrap: wrap; }
   #a-mark[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
   #areas .a-how { flex-wrap: wrap; font-size: 12px; }
-  #a-near-row { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
-  #a-near-row[hidden] { display: none; }
+  #a-near-row, #a-split-row { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); }
+  #a-split-row { color: inherit; }
+  :is(#a-near-row, #a-split-row)[hidden] { display: none; }
+  :is(#a-split-row, .a-props label) input[type="checkbox"] { margin: 0; vertical-align: middle; }
   #a-near { width: 52px; padding: 2px 5px; font-size: 12px; text-align: right; }
   #tb-areas-n.news { background: var(--warn, #eb6834); color: #fff; }
   #a-types { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; font-size: 12.5px; }
@@ -1076,6 +1078,7 @@
           <button type="button" data-by="" aria-pressed="true" title="Clicks mark all of a face, also where other elements stand against it">Full face</button>
           <button type="button" data-by="elements" aria-pressed="false" title="Clicks mark the part of a face up to the elements that stand against it or cross it: walls, slabs, beams, columns. Doors, windows, furniture, railings, pipes and ducts do not cut">Cut by elements</button>
         </div>
+        <label id="a-split-row" title="An area that zones cross is divided into a piece for each zone, with its own m²; the pieces follow the zones when those change. For what you mark or draw from now on: for areas marked already, select them and use the switch in their details" hidden><input type="checkbox" id="a-split"> Split at zones</label>
         <label id="a-near-row" title="Elements this near to a face or nearer cut it. For every area cut by elements" hidden>up to <input class="field" id="a-near" inputmode="decimal" autocomplete="off" aria-label="How far from a face an element may stand and still cut it"> <span id="a-near-u"></span></label>
       </div>
       <p id="a-note" class="note" role="status"></p>

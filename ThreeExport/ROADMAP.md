@@ -6,24 +6,23 @@ As of December 22, 2026. Each line links to the details and the decisions below.
 
 **Next**
 
-- [ ] Areas: draw a shape on a face, for a piece of it only
-  ([details](#areas-on-faces-formwork-paint-being-built))
+- [ ] [Clash check](#1-clash-check) between files and inside one file
 
 **To test more, on real models**
 
 - [ ] Areas: openings under a limit not deducted (looked right in a first try): small and large
   openings, doors, openings divided by a line or a wall, the totals in Quantities and Excel
 - [ ] Areas: cut by elements: rooms along a long wall, slabs with beams and columns, walls that cross
-- [ ] Areas: the pointer on big models while faces are picked, after it was made faster
+- [ ] Areas: shapes drawn on a face: walls, slabs, moved and changed later
+- [ ] Areas: split at zones: pours of walls, decks and round columns, the m² of each zone in
+  Quantities and Excel, zones changed afterwards
 
-**Then, in this order**
+**Then**
 
-- [ ] [Clash check](#1-clash-check) between files and inside one file
 - [ ] [BCF issues](#2-bcf-issues), to and from Revit, Solibri, BIMcollab and others
 
 **Later, or when needed**
 
-- [ ] Areas cut at Zones, and curved faces by levels
 - [ ] Civil 3D [corridor solids](#5-dwg-and-dxf-files-from-civil-3d-built): waits for a sample drawing
 - [ ] Own parameter values written back into the Revit model
 - [ ] Compare versions: what is new, gone or changed after a Replace
@@ -40,8 +39,9 @@ As of December 22, 2026. Each line links to the details and the decisions below.
 - [x] [Own parameters](#done-own-parameters), with Excel import and export
 - [x] [Zones and Parts](#3-zones-and-parts-like-revit-parts-built), with sketches and splits along an axis
 - [x] [DWG and DXF files](#5-dwg-and-dxf-files-from-civil-3d-built)
-- [x] [Areas](#areas-on-faces-formwork-paint-being-built): faces measured for formwork and paint, cut by
-  lines or by the elements against them, with a limit for small openings
+- [x] [Areas](#areas-on-faces-formwork-paint-built): faces, or shapes drawn on them, measured for
+  formwork and paint, cut by lines or by the elements against them, split at zones, with a limit for
+  small openings
 
 ## The first version
 
@@ -313,18 +313,19 @@ As first written:
   coloured on its own, and has its own quantity parameters. A switch chooses Show Parts, Show
   Original or Show Both, and Show Parts is the default.
 
-## Areas on faces (formwork, paint): being built
+## Areas on faces (formwork, paint): built
 
 Asked for on December 22, 2026: click faces of elements, each becoming an item for Quantities with
 its own parameters. In three steps, each published on its own:
 
 1. Clicking whole faces. Done.
-2. Cutting an Area by lines drawn on it. Done, for flat faces. Maybe later: at Zones, and a curved
-   face by levels.
+2. Cutting an Area by lines drawn on it. Done, for flat faces.
    - Openings smaller than a limit of the Area type not deducted. Done.
    - A switch between the full face and the part of it the elements against it leave. Done, for flat
      faces.
-3. Drawing a shape on a face, for a piece of it only. Next.
+3. Drawing a shape on a face, for a piece of it only. Done, for flat faces.
+4. Splitting an Area at the Zones it crosses, a shape too. Done, for curved faces as well: a round
+   column by pours is one split at zones between heights.
 
 Decided:
 
@@ -340,10 +341,15 @@ Decided:
   windows, furniture, railings, pipes and the like, Hidden or not, in any file. A small covered spot
   (a beam's end) is an opening, with the same limit.
 - Where two faces share a corner in one plane, the area marked first keeps it. Two full faces both do.
+- A shape marks only what is inside it; the rest of the face stays unmarked. On a face with an Area of
+  that type already, the shape cuts that one, so nothing is counted twice.
+- Split at zones is a switch for what is marked from then on, and one in the details for Areas marked
+  before. The pieces are worked out from the Zones each time, so they follow them; what is in no Zone
+  is a piece too. An opening divided by a Zone counts by its whole size for the limit.
 - When a file changes the cut is worked out again, and the card says which areas changed.
 - Areas are counted with the elements in Quantities, with a switch: Elements, Areas or Both.
 - An Area does not repeat its element's own parameter values: numbers would be added up twice.
-  By pour, group by Zone.
+  By pour: Split at zones, or group by Zone.
 
 ## 4. Converter .exe, only if needed
 
@@ -493,6 +499,10 @@ Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so
 - Own parameters: after a value is changed, text typed at once in the next field can be lost when
   the group is drawn again (on a big model, or by a test now and then). Keep what is typed
   (`renderOwn`; noted December 22, 2026).
+- Cut by elements on a face where a zone cuts through a big slab, with hundreds of elements against
+  it, takes about a second when the pointer rests there (December 22, 2026).
+- In a zone's sketch the pointer can snap to a corner of something far in front of the face, and the
+  point lands elsewhere on it. Drawing on an Area no longer does (December 22, 2026).
 - Feet and inches in Settings > Units (metric only for now, December 14, 2026).
 
 - Selecting with a dragged rectangle, as in Revit: dragging turns the view now, so it needs a

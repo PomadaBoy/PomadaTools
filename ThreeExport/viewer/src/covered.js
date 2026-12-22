@@ -34,7 +34,7 @@ const NOT = [
 export const coversFaces = (category) => !NOT.some((x) => x.test(String(category ?? '').trim()));
 
 /** Lines ([[a, b], ...]) by where they are: near(q): the numbers of those that may come within gap of q. */
-class Cells {
+export class Cells {
   constructor(lines, gap) {
     const xs = lines.flatMap((l) => [l[0][0], l[1][0]]), ys = lines.flatMap((l) => [l[0][1], l[1][1]]), least = (v) => v.reduce((a, b) => Math.min(a, b), Infinity), most = (v) => v.reduce((a, b) => Math.max(a, b), -Infinity);
     this.x0 = least(xs) - gap;
@@ -134,7 +134,7 @@ const lazy = (o, name, make) => Object.defineProperty(o, name, { enumerable: tru
 } });
 
 /** Points of covers within CRACK of the face's corners and edges (outline, and cells: Cells of it) put on them. */
-function snapped(lines, outline, cells) {
+export function snapped(lines, outline, cells) {
   const put = (q) => {
     const at = cells.near(q);
     let best = null, d = CRACK;

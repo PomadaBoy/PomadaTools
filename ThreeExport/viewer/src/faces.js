@@ -226,6 +226,7 @@ function seedAt(s, m, point, N, reach) {
  *              curved face the holes, no doors
  *     opens    each of them: [{ area, of }], of: the size of the whole opening (a piece of the face
  *              has a part of one its edge goes through: facecut.js)
+ *     rings    a curved one's holes, each as its outline in the solid's frame, in the order of opens
  *     facing   'Up', 'Down', 'Side' (within 45° of level), or 'Mixed' }
  */
 export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) {
@@ -236,12 +237,30 @@ export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) 
   if (!seed) return null;
   const curve = curvedAt(s, m, seed.f) ? smoothCurve(s, m, seed.f) : stripCurve(s, m, seed.f);
   const face = curve && curve.length > 1 ? null : faceOf(s, seed.q, m.normal[seed.f]);
-  if (!curve && !face) return null;
+  if (!curve && !face?.ids.length) return null;
   const ids = (face ? face.ids : curve).sort((a, b) => a - b);
-  const out = { ids, id: ids[0], curved: !face, flat: face };
+  if (!face) return curvedFace(s, ids, up);
+  const out = { ids, id: ids[0], curved: false, flat: face, facing: waysOf(m, ids, up).facing }, opens = [];
+  out.normal = normalOf(face.plane);
+  out.border = face.edges.map((e) => [to3(face.plane, [e[0], e[1]]), to3(face.plane, [e[2], e[3]])]);
+  const rings = ringsOf(face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]), (q) => `${q[0]},${q[1]}`);
+  const wall = Math.abs(dot(out.normal, up)) < 0.1;
+  const o = face.plane.origin, top = wall ? to2(face.plane, [o[0] + up[0], o[1] + up[1], o[2] + up[2]]) : null;
+  out.gaps = [];
+  for (const r of rings) {
+    const a = ringArea(r);
+    if (a < -TINY) out.gaps.push([...r].reverse());
+    else if (a > 0 && wall) out.gaps.push(...doorRings(r, top).map((d) => (ringArea(d) < 0 ? [...d].reverse() : d)));
+  }
+  for (const g of out.gaps) opens.push(ringArea(g));
+  return Object.assign(out, { area: face.area }, sizesOf(opens));
+}
 
+const sizesOf = (opens) => ({ openings: opens.reduce((t, a) => t + a, 0), opens: opens.map((a) => ({ area: a, of: a })) });
+
+/** Which way triangles face, their area and the sum of their normals: { facing, area, sum }. */
+function waysOf(m, ids, up) {
   let area = 0;
-  const opens = [];
   const sum = [0, 0, 0], ways = { Up: 0, Down: 0, Side: 0 };
   for (const f of ids) {
     const n = m.normal[f], c = dot(n, up), a = m.area[f];
@@ -250,48 +269,89 @@ export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) 
     ways[c > Math.SQRT1_2 ? 'Up' : c < -Math.SQRT1_2 ? 'Down' : 'Side'] += a;
   }
   const [way, most] = Object.entries(ways).reduce((a, b) => (b[1] > a[1] ? b : a));
-  out.facing = most >= 0.9 * area ? way : 'Mixed';
+  return { facing: most >= 0.9 * area ? way : 'Mixed', area, sum };
+}
 
-  if (face) {
-    area = face.area;
-    out.normal = normalOf(face.plane);
-    out.border = face.edges.map((e) => [to3(face.plane, [e[0], e[1]]), to3(face.plane, [e[2], e[3]])]);
-    const rings = ringsOf(face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]), (q) => `${q[0]},${q[1]}`);
-    const wall = Math.abs(dot(out.normal, up)) < 0.1;
-    const o = face.plane.origin, top = wall ? to2(face.plane, [o[0] + up[0], o[1] + up[1], o[2] + up[2]]) : null;
-    out.gaps = [];
-    for (const r of rings) {
-      const a = ringArea(r);
-      if (a < -TINY) out.gaps.push([...r].reverse());
-      else if (a > 0 && wall) out.gaps.push(...doorRings(r, top).map((d) => (ringArea(d) < 0 ? [...d].reverse() : d)));
-    }
-    for (const g of out.gaps) opens.push(ringArea(g));
-  } else {
-    // its border: the edges only one of its triangles has, the face on the left of each
-    const mine = new Set(ids), edges = edgesOf(s, m), pairs = [];
-    for (const f of ids) for (let k = 0; k < 3; k++) {
-      const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)];
-      if ((edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []).some((g) => g !== f && mine.has(g))) continue;
-      pairs.push(Object.assign([a, b], { n: m.normal[f] }));
-    }
-    out.border = pairs.map(([a, b]) => [m.P(a), m.P(b)]);
-    const L = len(sum);
-    out.normal = L > 0.2 * area ? [sum[0] / L, sum[1] / L, sum[2] / L] : [0, 0, 0];
-    // a hole goes round the other way, seen from in front of the face there; the round ends of a
-    // column lie across it and are none
-    const near = new Map(pairs.map((e) => [e[0], e.n]));
-    for (const r of ringsOf(pairs, (v) => v)) {
-      const v = [0, 0, 0], n = [0, 0, 0], a0 = m.P(r[0]);
-      for (let i = 0; i < r.length; i++) {
-        const c = cross(sub(m.P(r[i]), a0), sub(m.P(r[(i + 1) % r.length]), a0)), w = near.get(r[i]);
-        for (let k = 0; k < 3; k++) { v[k] += c[k] / 2; n[k] += w[k]; }
-      }
-      const size = len(v), nl = len(n);
-      if (size > TINY && nl > 0 && dot(v, n) < -0.5 * size * nl) opens.push(size);
-    }
+/** Triangles of a solid (split.js) as a curved face: what wholeFace returns. */
+export function curvedFace(s, ids, up = [0, 1, 0]) {
+  const m = meshOf(s), { facing, area, sum } = waysOf(m, ids, up), rings = [], opens = [];
+  // its border: the edges only one of its triangles has, the face on the left of each; n: the way it faces there
+  const mine = new Set(ids), edges = edgesOf(s, m), pairs = [];
+  for (const f of ids) for (let k = 0; k < 3; k++) {
+    const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)];
+    if ((edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []).some((g) => g !== f && mine.has(g))) continue;
+    pairs.push(Object.assign([a, b], { n: m.normal[f] }));
   }
-  out.area = area;
-  out.openings = opens.reduce((t, a) => t + a, 0);
-  out.opens = opens.map((a) => ({ area: a, of: a }));
+  const L = len(sum), normal = L > 0.2 * area ? [sum[0] / L, sum[1] / L, sum[2] / L] : [0, 0, 0];
+  // a hole goes round the other way, seen from in front of the face there; the round ends of a
+  // column lie across it and are none
+  const near = new Map(pairs.map((e) => [e[0], e.n]));
+  for (const r of ringsOf(pairs, (v) => v)) {
+    const v = [0, 0, 0], n = [0, 0, 0], a0 = m.P(r[0]);
+    for (let i = 0; i < r.length; i++) {
+      const c = cross(sub(m.P(r[i]), a0), sub(m.P(r[(i + 1) % r.length]), a0)), w = near.get(r[i]);
+      for (let k = 0; k < 3; k++) { v[k] += c[k] / 2; n[k] += w[k]; }
+    }
+    const size = len(v), nl = len(n);
+    if (size > TINY && nl > 0 && dot(v, n) < -0.5 * size * nl) { opens.push(size); rings.push(r.map((i) => m.P(i))); }
+  }
+  return { ids, id: ids[0], curved: true, flat: null, facing, normal, border: pairs.map((e) => Object.assign([m.P(e[0]), m.P(e[1])], { n: e.n })), area, ...sizesOf(opens), rings };
+}
+
+/** Whether q is on triangle f of a solid, within tol of it (m); n: only when that faces along n too (null: whichever way). */
+export function onTriangle({ p, t }, f, q, n = null, tol = 1e-3) {
+  const a = 3 * t[3 * f], b = 3 * t[3 * f + 1], c = 3 * t[3 * f + 2];
+  const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+  const Nx = uy * vz - uz * vy, Ny = uz * vx - ux * vz, Nz = ux * vy - uy * vx, l2 = Nx * Nx + Ny * Ny + Nz * Nz, l = Math.sqrt(l2);
+  const wx = q[0] - p[a], wy = q[1] - p[a + 1], wz = q[2] - p[a + 2];
+  if (!(l > 0) || (n && Nx * n[0] + Ny * n[1] + Nz * n[2] < 0.99 * l) || Math.abs(wx * Nx + wy * Ny + wz * Nz) > tol * l) return false;
+  // its share of each corner
+  const g = ((uy * wz - uz * wy) * Nx + (uz * wx - ux * wz) * Ny + (ux * wy - uy * wx) * Nz) / l2;
+  const h = ((wy * vz - wz * vy) * Nx + (wz * vx - wx * vz) * Ny + (wx * vy - wy * vx) * Nz) / l2;
+  return g >= -1e-6 && h >= -1e-6 && g + h <= 1 + 1e-6;
+}
+
+/**
+ * Which triangles of solid k lie on the face with triangles ids of solid s, facing as it does; d:
+ * from k's frame to s's. Right on it: a cut that grazes a round column is a millimetre inside it.
+ */
+export function trianglesOn(s, ids, k, d) {
+  const box = (S, f, by) => {
+    const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+    for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) { const v = S.p[3 * S.t[3 * f + j] + i] + by[i]; if (v < lo[i]) lo[i] = v; if (v > hi[i]) hi[i] = v; }
+    return [lo, hi];
+  };
+  // the face's triangles by where they are, in cells of a grid
+  const boxes = ids.map((f) => box(s, f, [0, 0, 0])), lo = [0, 1, 2].map((i) => boxes.reduce((t, b) => Math.min(t, b[0][i]), Infinity) - 0.002), hi = [0, 1, 2].map((i) => boxes.reduce((t, b) => Math.max(t, b[1][i]), -Infinity) + 0.002);
+  const n = Math.max(1, Math.min(40, Math.ceil(Math.sqrt(ids.length)))), w = [0, 1, 2].map((i) => (hi[i] - lo[i]) / n), cell = (x, i) => Math.max(0, Math.min(n - 1, Math.floor((x - lo[i]) / w[i]))), grid = new Map();
+  boxes.forEach((b, j) => {
+    const [a, c] = [b[0].map((x, i) => cell(x - 0.001, i)), b[1].map((x, i) => cell(x + 0.001, i))];
+    for (let x = a[0]; x <= c[0]; x++) for (let y = a[1]; y <= c[1]; y++) for (let z = a[2]; z <= c[2]; z++) {
+      const key = (x * n + y) * n + z, list = grid.get(key);
+      if (list) list.push(ids[j]); else grid.set(key, [ids[j]]);
+    }
+  });
+  const out = [], { normal, area, count } = meshOf(k);
+  for (let f = 0; f < count; f++) {
+    if (!(area[f] > 0)) continue;
+    const q = [0, 1, 2].map((i) => (k.p[3 * k.t[3 * f] + i] + k.p[3 * k.t[3 * f + 1] + i] + k.p[3 * k.t[3 * f + 2] + i]) / 3 + d[i]);
+    if (q.some((x, i) => x < lo[i] || x > hi[i])) continue;
+    if ((grid.get((cell(q[0], 0) * n + cell(q[1], 1)) * n + cell(q[2], 2)) ?? []).some((g) => onTriangle(s, g, q, normal[f], 1e-4))) out.push(f);
+  }
   return out;
+}
+
+/** Only some triangles of a solid, moved by d, as a solid. */
+export function pickTriangles(k, ids, d) {
+  const at = new Map(), p = [], t = [], n = [], src = [];
+  for (const f of ids) {
+    for (let j = 0; j < 3; j++) {
+      const v = k.t[3 * f + j];
+      if (!at.has(v)) { at.set(v, p.length / 3); p.push(k.p[3 * v] + d[0], k.p[3 * v + 1] + d[1], k.p[3 * v + 2] + d[2]); }
+      t.push(at.get(v));
+      n.push(k.n[9 * f + 3 * j], k.n[9 * f + 3 * j + 1], k.n[9 * f + 3 * j + 2]);
+    }
+    src.push(k.src[f]);
+  }
+  return { p: Float64Array.from(p), t: Uint32Array.from(t), n: Float32Array.from(n), src: Uint16Array.from(src), cut: new Uint8Array(ids.length) };
 }

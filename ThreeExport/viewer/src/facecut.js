@@ -6,8 +6,8 @@ import { sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, n
 import { CRACK } from './split.js';
 import { inRing, sides } from './regions.js';
 
-/** Whether q ([x, y]) is in a piece ({ outline, holes }). */
-export const inPiece = (piece, q) => inRing(q, piece.outline) && !piece.holes.some((h) => inRing(q, h));
+/** Whether q ([x, y]) is in a piece ({ outline, holes, also: more of it apart from that, when there is }). */
+export const inPiece = (piece, q) => (inRing(q, piece.outline) && !piece.holes.some((h) => inRing(q, h))) || !!piece.also?.some((x) => inPiece(x, q));
 
 /** Whether q is inside a closed shape among the lines. */
 export const inShape = (lines, q) => lines.some((l) => l.closed && inRing(q, l.points));
@@ -27,15 +27,15 @@ export function pieceAt(pieces, q, near = 0.005) {
 }
 
 /** [x0, y0, x1, y1] around points. */
-function boxOf(points) {
+export function boxOf(points) {
   const b = [Infinity, Infinity, -Infinity, -Infinity];
   for (const [x, y] of points) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
   return b;
 }
 const apart = (a, b, gap = CRACK) => a[0] > b[2] + gap || b[0] > a[2] + gap || a[1] > b[3] + gap || b[1] > a[3] + gap;
 
-/** How long the edges of ring run along sides ({ e: [c, d], box }; m). */
-function sharedEdge(ring, list) {
+/** How long the edges of ring run along sides ({ e: [c, d], box: boxOf(e) }; m). */
+export function sharedEdge(ring, list) {
   let sum = 0;
   const box = boxOf(ring), others = list.filter((x) => !apart(x.box, box)).map((x) => x.e);
   for (const [a, b] of sides(ring)) {
@@ -57,7 +57,7 @@ function intoGaps(lines) {
   return lines.map((l) => (l.closed || l.points.length < 2 ? l : { closed: false, points: [...on(l.points[0], l.points[1]), ...l.points, ...on(l.points.at(-1), l.points.at(-2))] }));
 }
 
-/** The openings each piece has (faces.js opens): one the lines cross or stop at is divided by them too, each part going to the piece it borders most. */
+/** The openings each piece has (faces.js opens, each with its outline: ring, holes): one the lines cross or stop at is divided by them too, each part going to the piece it borders most. */
 function openingsOf(face, pieces, lines) {
   const out = pieces.map(() => []), plane = face.flat.plane;
   const edges = pieces.map((x) => [x.outline, ...x.holes, ...x.own].flatMap(sides).map((e) => ({ e, box: boxOf(e) })));
@@ -66,7 +66,7 @@ function openingsOf(face, pieces, lines) {
     const box = boxOf(gap), over = cuts.filter((x) => !apart(x.box, box)).map((x) => x.l);
     // a part of a face (covered.js) may have only a part of an opening: of says how big all of it is; and one with holes
     const rings = [gap, ...(gap.holes ?? [])], area = pieceArea(gap, gap.holes), of = gap.of ?? area;
-    let parts = [{ outline: gap, area }];
+    let parts = [{ outline: gap, holes: gap.holes ?? [], own: [], area }];
     if (over.length) {
       const { all, tris } = triangles(gap, gap.holes);
       parts = sketchPieces({ plane, tris: tris.map((t) => t.flatMap((i) => all[i])), edges: rings.flatMap(sides).map(([a, b]) => [...a, ...b]) }, over, { within: true }).pieces;
@@ -74,7 +74,7 @@ function openingsOf(face, pieces, lines) {
     for (const part of parts) {
       let best = 0, most = -1;
       edges.forEach((r, i) => { const n = sharedEdge(part.outline, r); if (n > most) { most = n; best = i; } });
-      out[best].push({ area: part.area, of });
+      out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own] });
     }
   }
   return out;
@@ -111,7 +111,8 @@ export function cutFace(face, lines) {
   const pieces = r.pieces.map((x, i) => {
     const holes = [...x.holes, ...x.own], at = middle(face, x);
     return {
-      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i], whole: face, at, inside: inShape(r.lines, at), piece: { outline: x.outline, holes },
+      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i].map(({ area, of }) => ({ area, of })),
+      gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes })), whole: face, at, inside: inShape(r.lines, at), piece: { outline: x.outline, holes },
       border: [x.outline, ...holes].flatMap(sides).map(([a, b]) => [to3(plane, a), to3(plane, b)]),
     };
   });

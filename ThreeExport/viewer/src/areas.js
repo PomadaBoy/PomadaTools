@@ -13,12 +13,14 @@
 //     Area is the piece of the face that p is in (facecut.js); shape: true when those lines are
 //     shapes drawn on the face, of which only what is inside one was marked; by: 'elements' only when what
 //     stands against the face cuts it (covered.js): the Area is then the part of it p is in,
-//     lines cutting that part }
+//     lines cutting that part; split: true when the Zones divide it (zonecut.js): it is then an
+//     item for each Zone it is in, on that Part of its Element (never with part); not: the Zones
+//     (ids, '' for none) whose piece of it was taken off }
 // A type: { id: 't1', name, colour: '#rrggbb', off: true when its Areas are not shown, min: only
 // when openings smaller than that (m²) are not deducted from its Areas }.
 // Pure: testable in Node.
 import { fileOfKey } from './keys.js';
-import { partKey } from './zones.js';
+import { partKey, NO_ZONE } from './zones.js';
 import { area as areaText, len as lenText } from './units.js';
 
 /** Colours for types, in the order they are given: none is the Selection's blue or the wall grey. */
@@ -55,14 +57,19 @@ function cleanArea(a) {
   return {
     id: number(a.id) && String(a.id)[0] === 'a' ? a.id : null, type: String(a.type ?? ''), on: a.on, part: typeof a.part === 'string' ? a.part : null,
     p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}), ...(cut && a.shape === true ? { shape: true } : {}), ...(a.by === 'elements' ? { by: 'elements' } : {}),
+    ...(a.split === true && typeof a.part !== 'string' ? { split: true, ...notIn(a.not) } : {}),
   };
 }
+/** The Zones an Area's pieces were taken off in, cleaned: { not }, or {} for none. */
+const notIn = (list) => { const not = [...new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string' && /^(z\d+)?$/.test(x)))]; return not.length ? { not } : {}; };
 /** "A1", "A1 and A4", "A1, A4 and A5"; many: how many. */
 const namesOf = (list) => (list.length > 4 ? plural(list.length, 'area')
   : [list.slice(0, -1).map(areaName).join(', '), areaName(list.at(-1))].filter(Boolean).join(' and '));
 
 /** An Area's key: its Element's (or Part's) with its id, so own values and Views follow it as they follow an Element. */
 export const areaKey = (a) => `${a.part == null ? a.on : partKey(a.on, a.part)}#${a.id}`;
+/** The key of the piece of a split one in a Zone ('': in none). */
+export const pieceKey = (a, zone) => `${partKey(a.on, zone)}#${a.id}`;
 /** How an Area is named: "A12". */
 export const areaName = (a) => a.id.toUpperCase();
 
@@ -88,6 +95,7 @@ export class Areas {
     }
     this.active = this.type(saved?.active)?.id ?? this.types[0].id;   // the type clicks mark
     this.by = saved?.by === 'elements' ? 'elements' : null;           // what a click marks: the part of the face the Elements against it leave, or (null) all of it
+    this.split = saved?.split === true;                               // whether the Zones divide what a click marks
     this.near = nearOf(saved?.near) ?? NEAR;                          // how far from the face those Elements may stand
   }
 
@@ -140,6 +148,48 @@ export class Areas {
     if (!gone.length) return { step: null };
     const what = gone.length === 1 ? `${areaName(gone[0])}, ${this.type(gone[0].type).name}` : plural(gone.length, 'area');
     return this._step(`Removed ${what}`, () => { this.list = this.list.filter((a) => !gone.includes(a)); });
+  }
+
+  /**
+   * Pieces of split Areas taken off, and other Areas: [{ id, zone: the Zone's id, '' in none, null:
+   * all of the Area, all: the Zones it has pieces in now }]. One with no piece left is gone.
+   */
+  takeOff(list) {
+    const off = new Map();
+    for (const x of list) {
+      const a = this.get(x.id);
+      if (!a) continue;
+      const o = off.get(a) ?? { a, zones: new Set(), names: [], whole: false };
+      if (x.zone == null || !a.split) o.whole = true; else { o.zones.add(x.zone); o.names.push(x.name ?? x.zone); }
+      if (x.zone != null && (x.all ?? []).every((z) => o.zones.has(z))) o.whole = true;
+      off.set(a, o);
+    }
+    const all = [...off.values()], some = all.filter((o) => !o.whole);
+    if (!some.length) return this.remove(all.map((o) => o.a.id));
+    const gone = all.filter((o) => o.whole).map((o) => o.a);
+    const text = all.length === 1 ? `Removed ${areaName(some[0].a)} in ${some[0].names.join(' and ')}, ${this.type(some[0].a.type).name}`
+      : `Removed ${plural(some.reduce((t, o) => t + o.zones.size, 0) + gone.length, 'area')}`;
+    return this._step(text, () => {
+      this.list = this.list.filter((a) => !gone.includes(a)).map((a) => { const o = off.get(a); return o ? { ...a, ...notIn([...(a.not ?? []), ...o.zones]) } : a; });
+    });
+  }
+
+  /** A piece taken off, there again; name: its Zone's. */
+  putBack(id, zone, name = '') {
+    const a = this.get(id);
+    if (!a?.not?.includes(zone)) return { step: null };
+    return this._step(`Marked ${areaName(a)}${name ? ` in ${name}` : ''} again, ${this.type(a.type).name}`, () => {
+      this.list = this.list.map((x) => { if (x !== a) return x; const { not, ...rest } = x; return { ...rest, ...notIn(not.filter((z) => z !== zone)) }; });
+    });
+  }
+
+  /** Areas divided by the Zones they cross, or whole again. (One on a Part is in one Zone: it stays.) */
+  setSplit(ids, on) {
+    const of = this.list.filter((a) => ids.includes(a.id) && !!a.split !== on && a.part == null);
+    if (!of.length) return { step: null };
+    return this._step(`${namesOf(of)} ${on ? 'split at the zones' : `${of.length === 1 ? 'is' : 'are'} whole again`}`, () => {
+      this.list = this.list.map((a) => { if (!of.includes(a)) return a; const { split: _, not: __, ...rest } = a; return on ? { ...rest, split: true } : rest; });
+    });
   }
 
   /**
@@ -249,6 +299,13 @@ export class Areas {
     return true;
   }
 
+  /** Whether the Zones divide what a click marks, or a shape drawn. Not a step. */
+  splitBy(on) {
+    if (this.split === !!on) return false;
+    this.split = !!on;
+    return true;
+  }
+
   /** Which type clicks mark. Not a step. */
   use(id) {
     if (!this.type(id) || this.active === id) return false;
@@ -275,12 +332,13 @@ export class Areas {
     this.near = step.before.near;
   }
 
-  /** For Save file: { version, active, by, near, types, areas }, the Areas on the Files in `present` (their keys); null when there is nothing to keep. */
-  save(present = null) {
-    const areas = this.list.filter((a) => !present || present.has(fileOfKey(a.on)));
+  /** For Save file: { version, active, by, split, near, types, areas }, the Areas on the Files in `present` (their keys); zones: the ids of the Zones there are, others are forgotten (a new Zone may get such an id); null when there is nothing to keep. */
+  save(present = null, zones = null) {
+    const there = (a) => { if (!a.not || !zones) return a; const { not, ...rest } = a; return { ...rest, ...notIn(not.filter((z) => !z || zones.includes(z))) }; };
+    const areas = this.list.filter((a) => !present || present.has(fileOfKey(a.on))).map(there);
     const plain = this.types.length === STARTERS.length && this.types.every((t, i) => t.name === STARTERS[i] && t.colour === AREA_COLOURS[i] && !t.min);
-    if (!areas.length && plain && !this.by && this.near === NEAR) return null;
-    return { version: 1, active: this.active, ...(this.by ? { by: this.by } : {}), ...(this.near !== NEAR ? { near: this.near } : {}), types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
+    if (!areas.length && plain && !this.by && !this.split && this.near === NEAR) return null;
+    return { version: 1, active: this.active, ...(this.by ? { by: this.by } : {}), ...(this.split ? { split: true } : {}), ...(this.near !== NEAR ? { near: this.near } : {}), types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
   }
 }
 
@@ -303,9 +361,10 @@ const m2 = (v) => `${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)} m²`;
 /**
  * What an Area carries for the details panel, Filter, Colour by and Quantities, as an Element's
  * data. a: the Area; type: its type; face: faces.js wholeFace; host: its Element's data; key: its
- * own; zone: the Zone it is in, by name; material: the name of the face's material.
+ * own; zone: the Zone it is in, by name; piece: whether it is the piece of a split one there, by
+ * that name (then item: how a list of single ones names it); material: the name of the face's material.
  */
-export function areaData(a, { type, face, host, key, zone = '', material = null }) {
+export function areaData(a, { type, face, host, key, zone = '', piece = false, material = null }) {
   const perimeter = face.border.reduce((n, [p, q]) => n + Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), 0);
   const m = measured(face, type);
   const own = {
@@ -321,6 +380,6 @@ export function areaData(a, { type, face, host, key, zone = '', material = null 
   if (hostType) params['Host type'] = hostType;
   return {
     id: areaName(a), uniqueId: key, category: AREA_CATEGORY, type: type.name, level: host.level, file: host.file,
-    materials: material ? [material] : [], params, paramNumbers, ...(zone ? { zone } : {}),
+    materials: material ? [material] : [], params, paramNumbers, ...(zone ? { zone } : {}), ...(piece ? { item: `${areaName(a)} · ${zone || NO_ZONE}` } : {}),
   };
 }
