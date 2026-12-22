@@ -2,8 +2,8 @@
 // it faces; curved faces drawn smooth (Revit) and as flat strips (IFC).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { wholeFace, doorsIn } from '../src/faces.js';
-import { triangles } from '../src/sketch.js';
+import { wholeFace, doorRings } from '../src/faces.js';
+import { ringArea, triangles } from '../src/sketch.js';
 import { solidOf } from '../src/split.js';
 
 const near = (a, b, tol = 1e-6, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} is not ${b}`);
@@ -68,6 +68,9 @@ test('a wall with a window and a door: the area without them, the openings, the 
   assert.equal(wholeFace(s, [2, 2, 0.1], [0, -1, 0]).facing, 'Down');
   assert.equal(wholeFace(s, [3, 3.4, 0.1], [0, 1, 0]), null, 'no face there');
 });
+
+/** The doors in a wall's face, m² together. */
+const doorsIn = (ring, up) => doorRings(ring, up).reduce((t, r) => t + Math.abs(ringArea(r)), 0);
 
 test('doors: bites out of the bottom edge only, one with a step in its head once', () => {
   const up = [0, 1];

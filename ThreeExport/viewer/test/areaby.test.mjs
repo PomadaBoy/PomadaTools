@@ -43,7 +43,7 @@ function setup(first = scene()) {
   const store = new Areas(), items = new AreaItems();
   const o = { store, items, s: first, n: 0 };
   items.around = { list: () => o.s.els, now: () => String(o.n) };
-  o.update = () => items.update(store, { element: (k) => o.s.els.find((e) => e.key === k), toScene: (m, p, n) => o.s.frames.fromOwn(m, p, n) });
+  o.update = () => items.update(store, { element: (k) => o.s.els.find((e) => e.key === k), toScene: (m, p, n) => o.s.frames.fromOwn(m, p, n), toOwn: (m, p, n) => o.s.frames.toOwn(m, p, n) });
   o.swap = (s) => { o.s = s; o.n++; return o.update(); };
   o.found = (name, at, n) => { const e = o.s.els.find((x) => x.d.type === name); return items.target(items.faceAt(e, at, n), store.active, at, store); };
   o.click = (name, at, n) => {
@@ -72,7 +72,7 @@ test('the store: which a click marks, how near, one or all of a face; steps, Und
   const near = s.setNear(0.05);
   assert.match(near.step.text, /^Elements up to 0[.,]05 m away cut a face$/);
   assert.equal(s.setNear(0.05).step, null);
-  for (const bad of [-1, 5, NaN, null]) assert.match(s.setNear(bad).error, /^Type a distance up to 0[.,]5 m$/);
+  for (const bad of [-1, 5.1, NaN, null]) assert.match(s.setNear(bad).error, /^Type a distance up to 5 m$/);
   assert.deepEqual(new Areas(JSON.parse(JSON.stringify(s.save()))).save(), s.save());
   assert.equal(new Areas({ ...s.save(), near: 40, by: 'x' }).near, NEAR);
   s.undo(near.step);
@@ -123,10 +123,10 @@ both('a click marks the part of the wall it is in, or all of it; both m² known 
   o.store.editType('t1', { min: 2.5 });
   o.update();
   assert.deepEqual(o.now().map((x) => x[1]), [15, 3.9, 12.6], 'the small window and the beam’s end not deducted');
-  // that part again: off; the face goes on in parts although a click now marks full faces
+  // that part again: off; with the switch back all of the face, which takes the place of the parts there
   assert.equal(o.click(...wall(4.9)).mark.id, 'a1');
   o.store.cutBy(null);
-  assert.equal(round(o.found(...wall(0.5)).face.area), 13.65);
+  assert.deepEqual([round(o.found(...wall(0.5)).face.area), o.found(...wall(0.5)).instead], [31.8, ['a2', 'a3']]);
   o.store.use('t2');
   assert.equal(round(o.found(...wall(0.5)).face.area), 31.8, 'the other type: as chosen');
   // on the strip behind the partition (it is hidden): nothing to mark, and what covers it

@@ -7724,6 +7724,7 @@ function placeAreas() {
   const r = areaItems.update(areas, {
     element: (k) => { const e = byKey.get(k); return e && !e.of ? e : undefined; },
     toScene: (m, p, n) => frames.fromOwn(m, p, n),
+    toOwn: (m, p, n) => frames.toOwn(m, p, n),
     zoneName: (id) => zones.get(id)?.name ?? '',
     fileHere: (k) => here.has(fileOfKey(k)),
   });
@@ -7855,7 +7856,7 @@ function markArea(f, t, instead = t.instead) {
   const { x, face } = t, type = areas.type(areas.active);
   areas.show(type.id, true);
   // a part is kept by a point well inside it: what stands against the face may move a little
-  const at = t.by && !t.cut && face.at ? new THREE.Vector3(...to3(face.flat.plane, face.at)).add(f.found.c) : f.at;
+  const at = !t.cut && face.at ? new THREE.Vector3(...to3(face.flat.plane, face.at)).add(f.found.c) : f.at;
   const r = areas.add({ ...areaSpec(x, at, f.normal), cut: t.cut, shape: !!t.like?.shape, by: t.by, split: areas.split }, instead);
   if (r.area?.split) for (const a of r.step.before.list) if (instead.includes(a.id) && a.part != null) ownParams.copy(areaKey(a), pieceKey(r.area, a.part));
   const m = measured(face, type), openings = openingsText(m, type);
@@ -7956,7 +7957,7 @@ function areaHover(ev, onHandle, rested = false) {
   clearTimeout(areaRest);
   const f = onHandle ? null : areaFaceAt(ev, true, !rested);
   if (f === 'heavy') { showAreaFace(null, ev, true); return; }
-  const t = f && f !== 'wait' ? areaItems.target(f.found, areas.active, f.at, areas, !rested) : null;
+  const t = f && f !== 'wait' ? areaItems.target(f.found, areas.active, f.at, { by: areas.by, near: areas.near, toDraw: !!zoneForm?.area?.draw }, !rested) : null;
   const parts = zonesThere(t, !rested);
   showAreaFace(t, ev, false, parts ?? null);
   if (f && (!t || t.later || parts === undefined) && !rested) areaRest = setTimeout(() => { if ((clickModes.is(areaMode) || zoneForm?.area?.draw) && !down) areaHover(ev, false, true); }, AREA_REST);
@@ -7994,7 +7995,7 @@ function pickFaceToDraw(ev) {
   const f = areaFaceAt(ev);
   if (!f) { areaNote('No face there: click a flat face of an element.', null, true); return; }
   if (!f.found.face.flat) { areaNote('That face is curved: shapes go on flat faces only.', null, true); return; }
-  const t = areaItems.target(f.found, areas.active, f.at, areas), there = t.mark ?? t.like;
+  const t = areaItems.target(f.found, areas.active, f.at, { by: areas.by, near: areas.near, toDraw: true }), there = t.mark ?? t.like;
   if (!there && !t.face) {
     areaNote(`${coverName(t.covered)} covers the face there.`, { label: 'Draw on the full face', run: () => { if (zoneForm?.area?.draw) drawOnFace(f, { ...t, face: t.whole, by: null }); } }, true);
     return;
@@ -8063,6 +8064,14 @@ function setAreaBy(list, by) {
   const left = none.length ? `${none.map((a) => areaName(a)).join(', ')} ${none.length === 1 ? 'is' : 'are'} covered all over: left as ${none.length === 1 ? 'it is' : 'they are'}` : '';
   const r = areas.setBy(ids, by, { at, drop });
   if (r.step) areaDone(r, left && `. ${left}`); else if (left) areaNote(`${left}.`, null, true);
+}
+
+/** Areas given another type, a split one with all its pieces; those on a face that one of that type has already stay as they are: it would count twice. */
+function setAreaType(list, type) {
+  const { free, taken } = areaItems.freeFor([...new Set(list.map((a) => a.mark))], type), names = (marks) => [...new Set(marks.map((m) => areaName(m)))].join(', ');
+  const left = taken.length ? `${names(taken.map((x) => x.m))} ${taken.length === 1 ? 'stays as it is: its face is' : 'stay as they are: their faces are'} ${areas.type(type).name} already (${names(taken.map((x) => x.by))})` : '';
+  const more = list.some((a) => a.split && free.includes(a.id) && a.mark.items.some((x) => !list.includes(x))) ? ', with all its pieces' : '';
+  if (!areaDone(areas.setType(free, type), `${more}${left && `. ${left}`}`) && left) areaNote(`${left}.`, null, true);
 }
 
 /** Areas divided by the Zones, or whole again; the same ones stay selected, as they are then. */
@@ -8248,6 +8257,15 @@ function quantitiesOfAreas() {
   renderQto();
 }
 
+/** The first limit for openings typed: Quantities with the Areas' Openings in it also gets what is not deducted. */
+function addKeptColumn() {
+  const list = qto.spec.columns, at = list.findIndex((c) => c.name === 'Openings' && c.formula == null);
+  if (at < 0 || list.some((c) => c.name === 'Openings not deducted')) return;
+  list.splice(at + 1, 0, { name: 'Openings not deducted', agg: 'sum' });
+  saveQto();
+  if (!qtoEl.hidden) renderQto();
+}
+
 function setupAreas() {
   $('#a-close').addEventListener('click', () => togglePanel($('#tb-areas'), $('#areas'), false));
   $('#a-mark').addEventListener('click', () => { if (!clickModes.end(areaMode)) clickModes.start(areaMode); });
@@ -8294,7 +8312,10 @@ function setupAreas() {
     else if (t.matches('.a-min')) {
       const min = t.value.trim() ? U.readArea(t.value) : null, was = areas.type(id).min;
       if (t.value.trim() && (min == null || min < 0)) areaNote('Type a size such as 2.5, or leave it empty: then every opening is deducted.', null, true);
-      else areaDone(areas.editType(id, { min }));
+      else {
+        const first = !areas.types.some((x) => x.min);
+        if (areaDone(areas.editType(id, { min })) && first) addKeptColumn();
+      }
       if (areas.type(id).min === was) t.value = was ? U.areaInput(was) : '';
     }
   });
@@ -8336,7 +8357,11 @@ function setupAreas() {
   panel.addEventListener('change', (ev) => {
     const list = selectedAreas();
     // of a split one: all of its pieces
-    if (ev.target.id === 'a-type' && ev.target.value) areaDone(areas.setType(list.map((a) => a.id), ev.target.value), list.some((a) => a.split && a.mark.items.some((x) => !list.includes(x))) ? ', with all its pieces' : '');
+    if (ev.target.id === 'a-type' && ev.target.value) {
+      setAreaType(list, ev.target.value);
+      const now = new Set(selectedAreas().map((a) => a.type)), box = $('#a-type');   // those that stayed
+      if (box) box.value = now.size === 1 ? [...now][0] : '';
+    }
     else if (ev.target.id === 'a-split-these') setAreaSplit(list, ev.target.checked);
   });
   panel.addEventListener('click', (ev) => {

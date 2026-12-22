@@ -10,7 +10,8 @@
 //     there, c: the middle of the Element's box then; all in the File's own coordinates (metres,
 //     Z up: frames.js), so moving the File takes its Areas along; cut: only when the face was cut
 //     by lines, those lines ([{ points: [[x, y, z], ...], closed }], File's coordinates too): the
-//     Area is the piece of the face that p is in (facecut.js); shape: true when those lines are
+//     Area is the piece of the face that p is in (facecut.js); p moves to another point of the Area
+//     when the model changed and the one clicked is covered or cut out (settle); shape: true when those lines are
 //     shapes drawn on the face, of which only what is inside one was marked; by: 'elements' only when what
 //     stands against the face cuts it (covered.js): the Area is then the part of it p is in,
 //     lines cutting that part; split: true when the Zones divide it (zonecut.js): it is then an
@@ -29,7 +30,7 @@ import { cleanTransparency } from './colour.js';
 export const AREA_COLOURS = ['#eda100', '#1baf7a', '#e87ba4', '#4a3aa7', '#eb6834', '#008300', '#e34948', '#0f9bb3'];
 const STARTERS = ['Formwork', 'Paint'];
 /** How far from a face an Element may stand and still cut it (metres), until another is typed; and the most. */
-export const NEAR = 0.01, NEAR_MOST = 0.5;
+export const NEAR = 0.01, NEAR_MOST = 5;
 /** The category of every Area, as Filter, Colour by and Quantities read it. */
 export const AREA_CATEGORY = 'Areas';
 /** An Area's own numbers, as Quantities and Filter name them. Not "Area": that is Revit's, on the Elements. */
@@ -116,13 +117,13 @@ export class Areas {
     return t;
   }
 
-  /** Runs change(), and gives the step that takes it back: the lists as they were (their records are replaced, never changed). */
+  /** Runs change(), and gives the step that takes it back: the lists as they were (their records are replaced, never changed), and which type it left picked. */
   _step(text, change) {
     const before = { list: this.list, types: this.types, active: this.active, near: this.near };
     this.list = [...before.list];
     this.types = [...before.types];
     change();
-    return { step: { kind: 'areas', before, text } };
+    return { step: { kind: 'areas', before, text, active: this.active } };
   }
 
   /**
@@ -239,6 +240,9 @@ export class Areas {
     });
   }
 
+  /** Areas found by another point of theirs from now on (areascene.js update: the model changed, and their own is covered or cut out). at: Map id -> { p, n }. Not a step. */
+  settle(at) { this.list = this.list.map((a) => (at.has(a.id) ? { ...a, ...at.get(a.id) } : a)); }
+
   /** How far from a face an Element may stand and still cut it (metres), for every Area cut by Elements. */
   setNear(m) {
     if (nearOf(m) == null) return { error: `Type a distance up to ${lenText(NEAR_MOST, { trim: true })}` };
@@ -337,13 +341,13 @@ export class Areas {
     return true;
   }
 
-  /** Takes the last step back (steps are taken back in order); types shown or not stay so. */
+  /** Takes the last step back (steps are taken back in order); types shown or not stay so, and the type picked since. */
   undo(step) {
     if (step?.kind !== 'areas') return;
     const off = new Set(this.types.filter((t) => t.off).map((t) => t.id));
     this.list = step.before.list;
     this.types = step.before.types.map(({ off: _, ...t }) => (off.has(t.id) ? { ...t, off: true } : t));
-    this.active = this.type(this.active) ? this.active : step.before.active;
+    if (this.active === step.active || !this.type(this.active)) this.active = step.before.active;
     this.near = step.before.near;
   }
 
@@ -364,11 +368,12 @@ export const limitText = (type) => areaText(type.min, { trim: true, decimals: 6 
  * A face (faces.js wholeFace, or a piece of one) measured for a type (areas.js; null: none):
  * { net, openings: those deducted, kept: those too small for the type to be, covered: the spots in it
  * that Elements cover (cut by Elements: a column, a beam's end), coveredKept: those too small, gross },
- * m². One that two pieces share is as big as the whole of it. Net, openings and covered always make the gross.
+ * m². One that two pieces share is as big as the whole of it. A spot that an Area before has (held)
+ * is never too small: it would count twice. Net, openings and covered always make the gross.
  */
 export function measured(face, type = null) {
   // a hair under: 2.5 m² in a File's single precision is 2.4999999
-  const small = (o) => !!type?.min && o.of < type.min - 1e-5, sum = (is) => face.opens.reduce((t, o) => (is(o) ? t + o.area : t), 0);
+  const small = (o) => !!type?.min && !o.held && o.of < type.min - 1e-5, sum = (is) => face.opens.reduce((t, o) => (is(o) ? t + o.area : t), 0);
   const kept = sum((o) => !o.covered && small(o)), coveredKept = sum((o) => o.covered && small(o)), covered = sum((o) => o.covered && !small(o));
   return { net: face.area + kept + coveredKept, openings: Math.max(0, face.openings - kept - coveredKept - covered), kept, covered, coveredKept, gross: face.area + face.openings };
 }

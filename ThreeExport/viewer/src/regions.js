@@ -2,7 +2,7 @@
 // they are: for a face cut by what stands against it (covered.js). Lines may cross, end on each
 // other, lie on each other or come twice; loose ends divide nothing.
 // Pure: testable in Node.
-import { ringArea } from './sketch.js';
+import { inRing, ringArea } from './sketch.js';
 
 /** Points closer than this (metres) are one: two Files' numbers for one corner differ by less. */
 const SAME = 2e-5;
@@ -11,15 +11,6 @@ const NOTHING = 1e-7;
 
 const cross2 = (ax, ay, bx, by) => ax * by - ay * bx;
 
-/** Whether q is inside the ring (even-odd). */
-export function inRing(q, ring) {
-  let r = false;
-  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
-    const a = ring[i], b = ring[j];
-    if ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < ((b[0] - a[0]) * (q[1] - a[1])) / (b[1] - a[1]) + a[0]) r = !r;
-  }
-  return r;
-}
 /** A ring's sides: [[a, b], ...]. */
 export const sides = (ring) => ring.map((a, i) => [a, ring[(i + 1) % ring.length]]);
 

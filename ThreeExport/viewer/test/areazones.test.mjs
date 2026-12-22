@@ -76,7 +76,7 @@ async function scene(specs, extra = []) {
   items.zonesOf = (e, c) => o.zones.list.filter((z) => !z.only || z.only.includes(e.key)).map((z) => ({ id: z.id, cells: zoneCells(z).map((cell) => cell.map(({ n, d }) => ({ n, d: d - n[0] * c.x - n[1] * c.y - n[2] * c.z }))) }));
   o.of = (name) => els.find((e) => e.d.type === name);
   o.part = (name, zone) => o.of(name).parts.find((p) => (p.zone ?? '') === zone);
-  o.update = () => items.update(store, { element: (k) => els.find((e) => e.key === k), toScene: (m, p, n) => frames.fromOwn(m, p, n), zoneName: (id) => o.zones.get(id)?.name ?? '' });
+  o.update = () => items.update(store, { element: (k) => els.find((e) => e.key === k), toScene: (m, p, n) => frames.fromOwn(m, p, n), toOwn: (m, p, n) => frames.toOwn(m, p, n), zoneName: (id) => o.zones.get(id)?.name ?? '' });
   o.cut = async (list) => { o.zones = new Zones(); o.zones.add(list); await parts.update(o.zones.list, els); return o.update(); };
   o.at = (x, p, n = FRONT, host = store.split) => { const f = items.faceAt(x, p, n); return items.target(host ? items.hostFace(f, p, n) : f, store.active, p, store); };
   o.click = (x, p, n = FRONT, more = {}) => {
@@ -282,10 +282,10 @@ test('a curved face: a round column in three pours; a hole in it divided too', a
   const w = await scene([heights(0, 1)], [{ name: 'Round', category: 'Structural Columns', solid: column(24, 0.5, 4, { from: 6, to: 10, y0: 0.5, y1: 2 }) }]);
   w.store.splitBy(true);
   w.click(w.of('Round'), on(3), n);
-  // a hole in a curve is as big as it is seen from in front
-  const across = 2 * 0.5 * Math.sin((4 * Math.PI) / 24), s = strip(24, 0.5);
+  // a hole in a curve is as big as the curve there would be: with it the face has all of its round
+  const s = strip(24, 0.5), across = 4 * s;
   assert.deepEqual(w.now(), [['a1', 'Zone 1', round(24 * s - 4 * s * 0.5), round(across * 0.5), 0], ['a1', '', round(3 * 24 * s - 4 * s), round(across), 0]]);
-  w.store.editType('t1', { min: 0.8 });   // the whole hole is 0.75 m²
+  w.store.editType('t1', { min: 0.8 });   // the whole hole is 0.78 m²
   w.update();
   assert.deepEqual(w.now().map((x) => x[4]), [round(across * 0.5), round(across)]);
   w.store.editType('t1', { min: 0.7 });

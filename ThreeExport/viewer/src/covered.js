@@ -6,15 +6,20 @@
 // A cover says what it covers: { lines: [[[x, y], [x, y]], ...] on the face's plane, among them
 // all its edges, has(q): whether it covers q }.
 // Pure: testable in Node.
-import { inFace, nearestOn, ringArea, to3, triangles } from './sketch.js';
+import { inFace, inRing, nearestOn, ringArea, to3, triangles } from './sketch.js';
 import { CRACK } from './split.js';
-import { Regions, inRing, sides } from './regions.js';
-import { inPiece, middle } from './facecut.js';
+import { kindOf } from './faces.js';
+import { Regions, sides } from './regions.js';
+import { edgesOf, isOnFace, middle } from './facecut.js';
 
 /** What is in front of a face starts here (metres): what lies nearer to its plane is in it. */
 export const FRONT = 0.001;
 /** A side of a body stands near a face when it looks at it, within 45°: the slanted side of a beam at an angle only leads away from it. */
 const LOOKS = Math.SQRT1_2;
+/** A File's numbers are as good as this (metres): an Element exactly as far away as was typed still cuts. */
+const EVEN = 1e-4;
+/** How far in front of a face what is within near of it may begin. */
+export const reachOf = (near) => Math.max(near, FRONT) + EVEN;
 /** What is left of a face, or a spot covered in it, smaller than this (m²) is none. */
 const TINY = 1e-4;
 /** A slit left between two covers, or a cover and an edge (a partition not quite up to its slab), is closed up to near, and to this at most (metres). */
@@ -69,7 +74,7 @@ export class Cells {
  * of one bigger than the face only those near it are there.)
  */
 export function coverOf(tris, near, { column = null, from = 0, box = null } = {}) {
-  const far = Math.max(near, FRONT), lines = [], open = new Map(), list = [];
+  const far = reachOf(near), lines = [], open = new Map(), list = [];
   const key = (q) => `${Math.round(q[0] * 1e5)},${Math.round(q[1] * 1e5)}`;
   for (let i = 0; i < tris.length; i += 9) {
     const [ax, ay, at, bx, by, bt, cx, cy, ct] = tris.subarray(i, i + 9);
@@ -192,15 +197,19 @@ function bitesOf(ring) {
 }
 
 /**
- * A flat face (faces.js wholeFace) cut by covers, near: how near they were asked for. Returns { parts, coverAt(q): which cover hides q
+ * A flat face (faces.js wholeFace) cut by covers, near: how near they were asked for. Of a cover
+ * held says that it is an Area marked before, own that this one is on the same Element: what it
+ * has is no spot in a part, just not the part's. Returns { parts, coverAt(q): which cover hides q
  * (its place in covers), -1 for none }; each part, the biggest first, a face like the whole one,
  * with a flat, area, openings, opens, gaps and border of its own, and
  *   piece  { outline, holes, mesh: them as sketch.js triangles() } on the plane
  *   at     a point in it, [x, y]
  *   whole  the face it is of
- * Openings are the face's, and (covered: true in opens, and on their ring in gaps) the spots covered inside a part or in its edge, the part going on
- * at both sides of it (a beam's end); a strip along a whole edge, or one that divides the face, is
- * none. When nothing is covered, the one part is the face itself.
+ * Openings are the face's, and (kindOf in opens, and on their ring in gaps) the spots covered
+ * inside a part or in its edge, the part going on at both sides of it (a beam's end); a strip along
+ * a whole edge, or one that divides the face, is none. An opening with covered spots all round it
+ * (a door in its frame) is the part's they are in. When nothing is covered, the one part is the
+ * face itself.
  */
 export function cutByCovers(face, covers, near = 0) {
   const { flat, gaps } = face, plane = flat.plane;
@@ -225,32 +234,37 @@ export function cutByCovers(face, covers, near = 0) {
   const opens = parts.map(() => []);
   // the openings of the face, as far as nothing covers them: to the part each borders most
   const sets = parts.map((x) => new Set(x.regions)), mine = parts.map(() => new Set());
+  const taken = (held) => new Set(list.flatMap((r, i) => (r.by >= 0 && !!covers[r.by].held === held ? [i] : []))), byElements = taken(false), byAreas = taken(true);
+  const framed = new Set();
   gaps.forEach((_, k) => {
     for (const x of all.join((r) => r.gap === k && r.by < 0)) {
       const own = new Set(x.regions);
       let best = -1, most = 0;
       sets.forEach((s, i) => { const l = all.shared(own, s); if (l > most) { most = l; best = i; } });
       if (best >= 0) for (const r of x.regions) mine[best].add(list[r]);
+      else if (all.shared(own, byElements) > all.shared(own, byAreas)) for (const r of x.regions) framed.add(list[r]);
     }
   });
-  // the spots covered in a part, and in its edges
-  parts.forEach((part, i) => {
-    const inside = (ring) => list.filter((r) => inRing(r.mid, ring));
-    const spots = new Set();
-    for (const h of part.holes) for (const r of inside(h)) if (r.by >= 0) spots.add(r);
+  // the spots covered in a part, and in its edges, with the openings they frame; the small parts first: one may stand in a hole of a big one
+  for (let i = parts.length - 1; i >= 0; i--) {
+    const part = parts[i], inside = (ring) => list.filter((r) => inRing(r.mid, ring));
+    const spots = new Set(), take = (r) => { if (r.by >= 0 && !covers[r.by].own) spots.add(r); else if (framed.delete(r)) mine[i].add(r); };
+    for (const h of part.holes) inside(h).forEach(take);
     for (const b of bitesOf(part.outline)) {
       const in_ = inside(b);
       // all of it known: nothing past the face's own edge
       if (Math.abs(in_.reduce((t, r) => t + (r.on || r.gap >= 0 ? r.area : 0), 0) - ringArea(b)) > Math.max(TINY, 1e-3 * ringArea(b))) continue;
-      for (const r of in_) if (r.by >= 0) spots.add(r);
+      in_.forEach(take);
     }
     // what stands in an opening is in it, not a spot beside it
     for (const r of spots) if (r.gap >= 0) mine[i].add(r);
     for (const k of new Set([...mine[i]].map((r) => r.gap))) {
       for (const x of all.join((r) => r.gap === k && mine[i].has(r))) opens[i].push({ area: x.area, of: Math.abs(ringArea(gaps[k])), ring: x.outline, holes: x.holes });
     }
-    for (const x of all.join((r) => spots.has(r) && r.gap < 0)) if (x.area > TINY) opens[i].push({ area: x.area, of: x.area, ring: x.outline, holes: x.holes, covered: true });
-  });
+    for (const held of [false, true]) for (const x of all.join((r) => spots.has(r) && r.gap < 0 && !!covers[r.by].held === held)) {
+      if (x.area > TINY) opens[i].push({ area: x.area, of: x.area, ring: x.outline, holes: x.holes, covered: true, held });
+    }
+  }
   return {
     coverAt,
     parts: parts.map((x, i) => {
@@ -259,17 +273,21 @@ export function cutByCovers(face, covers, near = 0) {
       const own = lazy({ plane, area, edges: edges.map(([a, b]) => [...a, ...b]) }, 'tris', () => piece.mesh.tris.map((t) => t.flatMap((k) => piece.mesh.all[k])));
       return lazy({
         ...face, flat: own, area, whole: face, piece,
-        opens: opens[i].map(({ area: a, of, covered }) => ({ area: a, of, ...(covered ? { covered } : {}) })), openings: opens[i].reduce((t, o) => t + o.area, 0),
+        opens: opens[i].map((o) => ({ area: o.area, of: o.of, ...kindOf(o) })), openings: opens[i].reduce((t, o) => t + o.area, 0),
         // (with holes: walls standing in a ring, a room inside)
-        gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...(o.covered ? { covered: true } : {}) })),
+        gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...kindOf(o) })),
         border: edges.map(([a, b]) => [to3(plane, a), to3(plane, b)]),
       }, 'at', () => middle({ flat: own }, { outline: ring, holes, own: [] }));
     }),
   };
 }
 
-/** What a face marked already covers of another in its plane: at(q): a point on this plane, on that one's; back(q) the other way. */
-export function coverOfFace(face, at, back) {
-  const { flat, piece } = face, rings = piece ? [piece.outline, ...piece.holes].flatMap(sides) : flat.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]);
-  return { lines: rings.map(([a, b]) => [back(a), back(b)]), has: (q) => (piece ? inPiece(piece, at(q)) : inFace(flat, at(q))) };
-}
+/** What faces marked already (one's, or the pieces of a split one there are) cover of another in their plane: at(q): a point on this plane, on theirs; back(q) the other way. */
+export const coverOfFaces = (faces, at, back) => ({
+  held: true,
+  lines: faces.flatMap(edgesOf).map(([a, b]) => [back(a), back(b)]),
+  has: (q) => { const p = at(q); return faces.some((f) => isOnFace(f, p)); },
+});
+
+/** How much of a flat face (m²) a cover has. */
+export const coveredArea = (face, cover) => new Regions([...edgesOf(face), ...cover.lines]).list.reduce((t, r) => (isOnFace(face, r.mid) && cover.has(r.mid) ? t + r.area : t), 0);

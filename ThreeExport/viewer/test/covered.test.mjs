@@ -7,7 +7,7 @@ import { cutFace, pieceAt } from '../src/facecut.js';
 import { solidOf } from '../src/split.js';
 import { normalOf, pieceArea, ringArea, to2, to3 } from '../src/sketch.js';
 import { Regions } from '../src/regions.js';
-import { coverOf, coverOfFace, coversFaces, cutByCovers } from '../src/covered.js';
+import { coverOf, coverOfFaces, coversFaces, cutByCovers } from '../src/covered.js';
 import { ROOMS, box, prism, rect } from './rooms-sample.mjs';
 
 const near = (a, b, tol = 1e-4, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} is not ${b}`);
@@ -167,11 +167,11 @@ test('two walls that cross, their tops in one plane: the one marked first keeps 
   const along = faceAt(room('Wall along'), [15, 3, 0.1], [0, 1, 0]), across = faceAt(room('Wall across'), [17.1, 3, 1], [0, 1, 0]);
   near(across.area, 1.2);
   const A = along.flat.plane, B = across.flat.plane;
-  const other = coverOfFace(along, (q) => to2(A, to3(B, q)), (q) => to2(B, to3(A, q)));
+  const other = coverOfFaces([along], (q) => to2(A, to3(B, q)), (q) => to2(B, to3(A, q)));
   const r = cutByCovers(across, [other]);
   assert.deepEqual(told(r), [[0.6, []], [0.51, []]]);
   // and one that is a part itself
-  const part = coverOfFace(r.parts[0], (q) => q, (q) => q);
+  const part = coverOfFaces([r.parts[0]], (q) => q, (q) => q);
   assert.deepEqual([part.has(r.parts[0].at), part.has(r.parts[1].at)], [true, false]);
   near(cutByCovers(across, [part]).parts[0].area, 0.6);
 });

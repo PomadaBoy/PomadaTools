@@ -184,7 +184,7 @@ function mark(items, store, frames, e, p, n) {
   return store.add({ on: host.key, part: e.part ? e.zone ?? '' : null, ...frames.toOwn(e.model, p, n), c: frames.toOwn(e.model, host.box0.getCenter(V()), n).p, face: f, _: c });
 }
 const update = (items, store, frames, elements) => items.update(store, {
-  element: (k) => elements.find((e) => e.key === k), toScene: (m, p, n) => frames.fromOwn(m, p, n), zoneName: (id) => `Zone ${id}`,
+  element: (k) => elements.find((e) => e.key === k), toScene: (m, p, n) => frames.fromOwn(m, p, n), toOwn: (m, p, n) => frames.toOwn(m, p, n), zoneName: (id) => `Zone ${id}`,
 });
 
 test('shapes drawn on a face: each an Area, in one step; drawn again with one more; saved', () => {
@@ -331,7 +331,8 @@ test('on the Part of a cut Element, and the Zone it is in', async () => {
   mark(items, store, frames, e, V(0.5, 2, 0.2), V(0, 0, 1));
   update(items, store, frames, [e]);
   assert.deepEqual(items.all.map((a) => [a.key, a.d.zone ?? '', +a.d.paramNumbers['Net area'].toFixed(4)]),
-    [['m1/wall~z1#a1', 'North', 4], ['m1/wall~#a2', '', 8], ['m1/wall#a3', '', 12]]);
+    [['m1/wall~z1#a1', 'North', 4], ['m1/wall~#a2', '', 8]]);
+  assert.deepEqual(items.lost.map((a) => a.id), ['a3'], 'all of the wall is marked already, on its Parts');
   // the zone taken away: the Areas of its Parts have no Part
   await parts.update([], [e]);
   update(items, store, frames, [e]);

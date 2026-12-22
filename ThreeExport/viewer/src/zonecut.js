@@ -7,10 +7,11 @@
 // A Zone here is { id, cells }: zones.js zoneCells about the solid's middle, as the face is; the
 // first one wins where two overlap. '' is the id of what is in none.
 // Pure: testable in Node.
-import { inFace, ringArea, to3, triangles } from './sketch.js';
+import { inRing, ringArea, to3, triangles } from './sketch.js';
 import { CRACK, SLIVER } from './split.js';
-import { Regions, inRing, sides } from './regions.js';
-import { boxOf, inPiece, sharedEdge } from './facecut.js';
+import { kindOf } from './faces.js';
+import { Regions, sides } from './regions.js';
+import { boxOf, edgesOf, inPiece, isOnFace, sharedEdge } from './facecut.js';
 import { Cells, snapped } from './covered.js';
 
 /** What of a face is in a Zone, or of an opening, smaller than this (m²) goes with what is beside it. */
@@ -19,10 +20,6 @@ const TINY = 1e-4;
 const LEVEL = 1e-3;
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-
-/** A flat face's edges: [[a, b], ...] on its plane. */
-const edgesOf = (face) => (face.piece ? [face.piece.outline, ...face.piece.holes].flatMap(sides) : face.flat.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]));
-const isIn = (face, q) => (face.piece ? inPiece(face.piece, q) : inFace(face.flat, q));
 
 /** A polygon clipped to where a·x + b·y <= e. */
 function clipped(ring, a, b, e) {
@@ -56,8 +53,8 @@ function onPlane(cells, plane, [x0, y0, x1, y1]) {
 
 /**
  * The openings of a flat face (its gaps) in the Zones: [{ gap: which, id: the Zone's, area, ring:
- * its outline as one of a face's gaps: with holes, of: the size of the whole opening, and
- * covered: true for a spot Elements cover (covered.js) }].
+ * its outline as one of a face's gaps: with holes, of: the size of the whole opening, and what
+ * else it is (faces.js kindOf) }].
  */
 export function gapsIn(face, zones) {
   const gaps = face.gaps ?? [];
@@ -71,7 +68,7 @@ export function gapsIn(face, zones) {
   return gaps.flatMap((g, k) => {
     const of = g.of ?? Math.abs(ringArea(g)), mine = [];
     for (let z = -1; z < zones.length; z++) {
-      for (const x of all.join((r) => r.gap === k && r.zone === z)) mine.push({ gap: k, id: zones[z]?.id ?? '', area: x.area, ring: Object.assign(x.outline, { of, holes: x.holes, ...(g.covered ? { covered: true } : {}) }) });
+      for (const x of all.join((r) => r.gap === k && r.zone === z)) mine.push({ gap: k, id: zones[z]?.id ?? '', area: x.area, ring: Object.assign(x.outline, { of, holes: x.holes, ...kindOf(g) }) });
     }
     if (!mine.length) return [];
     const big = mine.reduce((a, b) => (b.area > a.area ? b : a)), kept = mine.filter((x) => x === big || x.area > TINY);
@@ -81,7 +78,7 @@ export function gapsIn(face, zones) {
 }
 
 /** Openings as a face has them: { openings, opens, gaps }. */
-const openingsOf = (list) => ({ openings: list.reduce((t, x) => t + x.area, 0), opens: list.map((x) => ({ area: x.area, of: x.ring.of, ...(x.ring.covered ? { covered: true } : {}) })), gaps: list.map((x) => x.ring) });
+const openingsOf = (list) => ({ openings: list.reduce((t, x) => t + x.area, 0), opens: list.map((x) => ({ area: x.area, of: x.ring.of, ...kindOf(x.ring) })), gaps: list.map((x) => x.ring) });
 
 /**
  * A flat face divided among its Element's Parts. parts: [{ id: its Zone's, lines: the edges of its
@@ -96,7 +93,7 @@ export function splitFlat(face, parts, zones) {
   // where the Zones end too: triangles thin as a hair may leave the edges of a Part open, and those divide nothing
   const ends = zones.filter((z) => ids.includes(z.id)).flatMap((z) => onPlane(z.cells, plane, boxAround(outline.flat()))).flatMap(sides);
   const all = new Regions([...outline, ...snapped([...parts.flatMap((p) => p.lines), ...ends], outline, cells)]), { list } = all;
-  const on = list.map((r) => isIn(face, r.mid)), of = list.map((r, i) => (on[i] ? parts.findIndex((p) => p.has(r.mid)) : -1));
+  const on = list.map((r) => isOnFace(face, r.mid)), of = list.map((r, i) => (on[i] ? parts.findIndex((p) => p.has(r.mid)) : -1));
   const total = (k) => list.reduce((t, r, i) => (on[i] && of[i] === k ? t + r.area : t), 0);
   const set = (k) => new Set(of.flatMap((x, i) => (on[i] && x === k ? [i] : [])));
   const sizes = parts.map((_, k) => total(k)), big = sizes.indexOf(Math.max(...sizes));
@@ -154,7 +151,7 @@ function meshOf(list) {
  * Zone) goes to the one it borders most, so they never count it twice.
  */
 export function openingsAt(face, q) {
-  const own = face.gaps.map((g, i) => ({ area: face.opens[i].area, ring: Object.assign([...g], { of: face.opens[i].of, holes: g.holes ?? [] }) }));
+  const own = face.gaps.map((g, i) => ({ area: face.opens[i].area, ring: Object.assign([...g], { of: face.opens[i].of, holes: g.holes ?? [], ...kindOf(face.opens[i]) }) }));
   const lots = face.piece ? [face.piece, ...(face.piece.also ?? [])].map(({ outline, holes }) => ({ outline, holes })) : [];
   if (lots.length < 2) return openingsOf(own);
   const at = lots.findIndex((l) => inPiece(l, q)), edges = lots.map((l) => [l.outline, ...l.holes].flatMap(sides).map((e) => ({ e, box: boxOf(e) })));

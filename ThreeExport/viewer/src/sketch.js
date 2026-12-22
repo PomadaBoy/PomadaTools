@@ -189,6 +189,8 @@ export function faceOf(s, point, normal) {
 /** Whether q ([x, y]) is on the face: in one of its triangles, or within tol of one. */
 export function inFace(face, q, tol = SAME) {
   for (const tr of face.tris) {
+    // (in its box too: one with no area would hold all of the line it lies on)
+    if (q[0] < Math.min(tr[0], tr[2], tr[4]) - tol || q[0] > Math.max(tr[0], tr[2], tr[4]) + tol || q[1] < Math.min(tr[1], tr[3], tr[5]) - tol || q[1] > Math.max(tr[1], tr[3], tr[5]) + tol) continue;
     let ok = true;
     for (let j = 0; j < 3 && ok; j++) {
       const x1 = tr[2 * j], y1 = tr[2 * j + 1], x2 = tr[(2 * j + 2) % 6], y2 = tr[(2 * j + 3) % 6];
@@ -308,7 +310,7 @@ function carryOn(face, outline, lines, inShape) {
 }
 
 /** Whether q is inside the ring (even-odd). */
-function inRing(q, ring) {
+export function inRing(q, ring) {
   let r = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
     const a = ring[i], b = ring[j];

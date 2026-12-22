@@ -158,17 +158,16 @@ function ringsOf(pairs, key) {
   return rings;
 }
 
-/** The doors in a wall's face (doorRings), m² together. */
-export const doorsIn = (ring, up) => doorRings(ring, up).reduce((t, r) => t + Math.abs(ringArea(r)), 0);
-
 /**
  * The doors in a wall's face: bites up out of its bottom edge, which goes on in the same line on
- * the other side. ring: the face's outline, anticlockwise; up: the way up on its plane. Each as
- * its outline, [[x, y], ...].
+ * the other side. ring: the face's outline, anticlockwise; up: the way up on its plane; lap: how
+ * far along once round it comes (the bottom edge of a whole round, laid flat). Each as its
+ * outline, [[x, y], ...], with at: which of the ring's points those are.
  */
-export function doorRings(ring, up) {
-  const n = ring.length, at = (i) => ring[((i % n) + n) % n];
+export function doorRings(ring, up, lap = 0) {
+  const n = ring.length;
   const side = [up[1], -up[0]];   // along the bottom, the face above it
+  const at = (i) => { const q = ring[i % n], l = i < n ? 0 : lap * Math.floor(i / n); return l ? [q[0] + l * side[0], q[1] + l * side[1]] : q; };
   const h = (q) => q[0] * up[0] + q[1] * up[1], x = (q) => q[0] * side[0] + q[1] * side[1];
   const bottom = (i) => { const a = at(i), b = at(i + 1), d = x(b) - x(a); return d > 1e-9 && Math.abs(h(b) - h(a)) <= Math.max(0.02 * d, 1e-6); };
   const bites = [];
@@ -187,8 +186,11 @@ export function doorRings(ring, up) {
   }
   // one inside another (a step in a door's head) is part of it already
   const inside = (a, b) => a !== b && [0, n].some((k) => a.from + k >= b.from && a.to + k <= b.to) && a.to - a.from < b.to - b.from;
-  return bites.filter((a) => a.area > TINY && !bites.some((b) => inside(a, b))).map((a) => a.pts);
+  return bites.filter((a) => a.area > TINY && !bites.some((b) => inside(a, b))).map((a) => Object.assign(a.pts, { at: a.pts.map((_, i) => (a.from + 1 + i) % n) }));
 }
+
+/** What an opening is besides its size. covered: a spot that Elements cover in a part of a face (covered.js), no opening of the face itself; held: one that an Area marked before has, taken off whatever its size. */
+export const kindOf = ({ covered, held }) => ({ ...(covered ? { covered: true } : {}), ...(held ? { held: true } : {}) });
 
 /** The nearest triangle facing along normal: at point (within CRACK), else the nearest straight in front of or behind it within reach. */
 function seedAt(s, m, point, N, reach) {
@@ -222,12 +224,10 @@ function seedAt(s, m, point, N, reach) {
  *     gaps     a flat one's openings, each as its outline on flat's plane (anticlockwise)
  *     border   its outline, holes too: [[a, b], ...] in the solid's frame
  *     area     without the openings, m²
- *     openings the holes in it and, on a wall, the doors (bites out of its bottom edge), m²; on a
- *              curved face the holes, no doors
+ *     openings the holes in it and, on a wall, the doors (bites out of its bottom edge), m²
  *     opens    each of them: [{ area, of }], of: the size of the whole opening (a piece of the face
- *              has a part of one its edge goes through: facecut.js); covered: true for a spot that
- *              Elements cover in a part of a face (covered.js): no opening of the face itself
- *     rings    a curved one's holes, each as its outline in the solid's frame, in the order of opens
+ *              has a part of one its edge goes through: facecut.js), and what else it is: kindOf
+ *     rings    a curved one's openings, each as its outline in the solid's frame, in the order of opens
  *     facing   'Up', 'Down', 'Side' (within 45° of level), or 'Mixed' }
  */
 export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) {
@@ -284,19 +284,48 @@ export function curvedFace(s, ids, up = [0, 1, 0]) {
     pairs.push(Object.assign([a, b], { n: m.normal[f] }));
   }
   const L = len(sum), normal = L > 0.2 * area ? [sum[0] / L, sum[1] / L, sum[2] / L] : [0, 0, 0];
-  // a hole goes round the other way, seen from in front of the face there; the round ends of a
-  // column lie across it and are none
+  const take = (size, r) => { opens.push(size); rings.push(r); }, borders = ringsOf(pairs, (v) => v);
+  // one that stands, as a wall does, is laid flat: along it, and up. Its doors are found so, and every opening has its real size
+  const stands = ids.every((f) => Math.abs(dot(m.normal[f], up)) < 0.1), ways = stands && new Map(pairs.map((e) => [`${e[0]},${e[1]}`, e.n]));
+  if (stands) for (const r of borders) {
+    let along = 0;
+    const laid = r.map((v, i) => {
+      const w = r[(i + 1) % r.length], t = cross(up, ways.get(`${v},${w}`) ?? up), q = [along, dot(m.P(v), up)];
+      along += dot(sub(m.P(w), m.P(v)), t) / (len(t) || 1);
+      return q;
+    });
+    const lap = Math.abs(along) > CRACK ? along : 0, size = lap ? 0 : ringArea(laid);   // lap: an end of a whole round, which goes round no hole
+    if (size < -TINY) take(-size, r.map((i) => m.P(i)));
+    else for (const d of doorRings(laid, [0, 1], lap)) {
+      const p = d.at.map((i) => m.P(r[i])), low = dot(p[0], up);   // back along its foot, which is curved as its head is
+      take(Math.abs(ringArea(d)), [...p, ...p.slice(1, -1).reverse().map((q) => { const h = dot(q, up) - low; return q.map((v, k) => v - h * up[k]); })]);
+    }
+  }
+  // of another, a hole goes round the other way, seen from in front of the face there; the round
+  // ends of a column lie across it and are none
   const near = new Map(pairs.map((e) => [e[0], e.n]));
-  for (const r of ringsOf(pairs, (v) => v)) {
+  if (!stands) for (const r of borders) {
     const v = [0, 0, 0], n = [0, 0, 0], a0 = m.P(r[0]);
     for (let i = 0; i < r.length; i++) {
       const c = cross(sub(m.P(r[i]), a0), sub(m.P(r[(i + 1) % r.length]), a0)), w = near.get(r[i]);
       for (let k = 0; k < 3; k++) { v[k] += c[k] / 2; n[k] += w[k]; }
     }
     const size = len(v), nl = len(n);
-    if (size > TINY && nl > 0 && dot(v, n) < -0.5 * size * nl) { opens.push(size); rings.push(r.map((i) => m.P(i))); }
+    if (size > TINY && nl > 0 && dot(v, n) < -0.5 * size * nl) take(size, r.map((i) => m.P(i)));
   }
   return { ids, id: ids[0], curved: true, flat: null, facing, normal, border: pairs.map((e) => Object.assign([m.P(e[0]), m.P(e[1])], { n: e.n })), area, ...sizesOf(opens), rings };
+}
+
+/** The triangles of a face (ids) that hang together, lot by lot: [[f, ...], ...]. */
+export function lotsOf(s, ids) {
+  const m = meshOf(s), mine = new Set(ids), out = [], seen = new Set();
+  for (const f of ids) {
+    if (seen.has(f)) continue;
+    const lot = grow(s, m, f, (_, g) => mine.has(g));
+    for (const g of lot) seen.add(g);
+    out.push(lot);
+  }
+  return out;
 }
 
 /** Whether q is on triangle f of a solid, within tol of it (m); n: only when that faces along n too (null: whichever way). */

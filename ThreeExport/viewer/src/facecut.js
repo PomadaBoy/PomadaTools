@@ -2,12 +2,18 @@
 // face for Zones (sketch.js sketchPieces): each piece as a face of its own, measured without the
 // openings in it, and what becomes of the Areas on the face when its lines change.
 // Pure: testable in Node.
-import { sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, nearestOn, to3 } from './sketch.js';
+import { sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, inRing, nearestOn, to3 } from './sketch.js';
 import { CRACK } from './split.js';
-import { inRing, sides } from './regions.js';
+import { kindOf } from './faces.js';
+import { sides } from './regions.js';
 
 /** Whether q ([x, y]) is in a piece ({ outline, holes, also: more of it apart from that, when there is }). */
 export const inPiece = (piece, q) => (inRing(q, piece.outline) && !piece.holes.some((h) => inRing(q, h))) || !!piece.also?.some((x) => inPiece(x, q));
+
+/** The edges of a flat face, or of the piece of one it is: [[a, b], ...] on its plane. */
+export const edgesOf = (face) => (face.piece ? [face.piece.outline, ...face.piece.holes, ...(face.piece.also ?? []).flatMap((x) => [x.outline, ...x.holes])].flatMap(sides) : face.flat.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]));
+/** Whether q is on it. */
+export const isOnFace = (face, q) => (face.piece ? inPiece(face.piece, q) : inFace(face.flat, q));
 
 /** Whether q is inside a closed shape among the lines. */
 export const inShape = (lines, q) => lines.some((l) => l.closed && inRing(q, l.points));
@@ -74,7 +80,7 @@ function openingsOf(face, pieces, lines) {
     for (const part of parts) {
       let best = 0, most = -1;
       edges.forEach((r, i) => { const n = sharedEdge(part.outline, r); if (n > most) { most = n; best = i; } });
-      out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own], ...(gap.covered ? { covered: true } : {}) });
+      out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own], ...kindOf(gap) });
     }
   }
   return out;
@@ -111,8 +117,8 @@ export function cutFace(face, lines) {
   const pieces = r.pieces.map((x, i) => {
     const holes = [...x.holes, ...x.own], at = middle(face, x);
     return {
-      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i].map(({ area, of, covered }) => ({ area, of, ...(covered ? { covered } : {}) })),
-      gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...(o.covered ? { covered: true } : {}) })), whole: face, at, inside: inShape(r.lines, at), piece: { outline: x.outline, holes },
+      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i].map((o) => ({ area: o.area, of: o.of, ...kindOf(o) })),
+      gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...kindOf(o) })), whole: face, at, inside: inShape(r.lines, at), piece: { outline: x.outline, holes },
       border: [x.outline, ...holes].flatMap(sides).map(([a, b]) => [to3(plane, a), to3(plane, b)]),
     };
   });

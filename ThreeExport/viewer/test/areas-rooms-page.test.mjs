@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { box, roomsGlb } from './rooms-sample.mjs';
+import { ROOMS, box, roomsGlb } from './rooms-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -147,9 +147,9 @@ test('Cut by elements: both m² by the pointer, the part clicked marked; a corne
   await page.press('#a-near', 'Enter');
   assert.match(await note(page), /^Elements up to 0\.005 m away cut a face\. Undo$/);
   assert.deepEqual((await numbers(page))[1], ['A2', 17.4, 3, 0]);
-  await page.fill('#a-near', '3');
+  await page.fill('#a-near', '30');
   await page.press('#a-near', 'Enter');
-  assert.match(await note(page), /^Type a distance up to 0\.5 m/);
+  assert.match(await note(page), /^Type a distance up to 5 m/);
   assert.equal(await page.inputValue('#a-near'), '0.005');
   await page.evaluate(() => document.activeElement?.blur());
   await page.keyboard.press('Control+z');
@@ -415,6 +415,70 @@ test('a file added, taken out or replaced: cut again, and the card and the note 
   assert.equal(await page.locator('#tb-areas-n.news').count(), 0);
   assert.deepEqual(errors(), []);
   await page.close();
+});
+
+test('a type the face has already is not given twice; a first limit brings its column to the open Quantities; Full face takes the place of a part', async () => {
+  const { page, click, errors } = await open();
+  await page.click('#tb-areas');
+  await click(0.5, 0.5, 0);
+  await page.check('#a-types li[data-id="t2"] .a-use');
+  await click(0.5, 0.5, 0);
+  await page.keyboard.press('Escape');
+  await click(0.5, 0.5, 0);
+  assert.equal(await page.textContent('#panel h2'), 'Paint · 31.80 m²');
+  await page.selectOption('#a-type', 't1');
+  assert.equal(await note(page), 'A2 stays as it is: its face is Formwork already (A1).');
+  assert.deepEqual([await page.inputValue('#a-type'), (await areas(page)).map((a) => a.type)], ['t2', ['Formwork', 'Paint']]);
+  // another type is free
+  await page.click('#a-new');
+  await page.keyboard.press('Escape');
+  await click(0.5, 0.5, 0);
+  await page.selectOption('#a-type', { label: 'Type 3' });
+  assert.match(await note(page), /^A2 now Type 3\. Undo$/);
+  // the table open: the column comes with the first limit, beside Openings
+  await page.click('#a-qto');
+  await page.waitForFunction(() => window.viewer.qto().rows.length > 0);
+  const head = () => page.evaluate(() => window.viewer.qto().head);
+  assert.deepEqual(await head(), ['Type', 'Count', 'Net area (m²)', 'Openings (m²)', 'Gross area (m²)']);
+  await page.check('#a-types li[data-id="t1"] .a-use');
+  await limit(page, 't1', '2.5');
+  await page.waitForFunction(() => window.viewer.qto().rows.some((r) => r.cells.includes('33.000') || r.cells.map(Number).includes(33)));
+  assert.deepEqual(await head(), ['Type', 'Count', 'Net area (m²)', 'Openings (m²)', 'Openings not deducted (m²)', 'Gross area (m²)']);
+  await page.click('#q-close');
+  // a part by elements, then the switch back: a click beside it marks all of the face instead
+  await page.check('#a-types li[data-id="t2"] .a-use');
+  await page.click('#a-by [data-by="elements"]');
+  await click(0.5, 0.5, 0);
+  assert.match(await note(page), /^Marked A3, Paint: 13\.65 m² \(full face 31\.80 m²\)/);
+  await page.click('#a-by button:not([data-by="elements"])');
+  await click(11.5, 0.5, 0);
+  assert.match(await note(page), /^Marked A4, Paint, instead of A3: 31\.80 m²/);
+  assert.deepEqual((await numbers(page)).map((x) => x.slice(0, 2)), [['A1', 33], ['A2', 31.8], ['A4', 31.8]]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('an area whose middle a newer version covers goes on as what is left of it, and is told as changed', async () => {
+  const { page, click, errors } = await open();
+  await page.click('#tb-areas');
+  await page.click('#a-by [data-by="elements"]');
+  await click(0.5, 0.5, 0);
+  assert.deepEqual((await numbers(page))[0].slice(0, 2), ['A1', 13.65]);
+  await page.click('#tb-files');
+  const wide = { name: 'Wide column', category: 'Structural Columns', solid: box(2.4, 0, 0, 4.8, 2.4, 0.4) }, file = page.locator('#fl-list li', { hasText: 'Rooms' });
+  await Promise.all([page.waitForEvent('filechooser').then((c) => c.setFiles({ name: 'Rooms v2.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements: [...ROOMS, wide] })) })), file.locator('[data-a="replace"]').click()]);
+  await page.waitForFunction(() => /^Replaced/.test(document.querySelector('#fl-note').textContent));
+  await page.click('#tb-areas');
+  assert.equal(await page.textContent('#a-changed'), 'Changed with the model: A1 13.65 → 7.89 m². Select OK');
+  assert.ok(await page.isHidden('#a-lost'));
+  // saved now, it opens so
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(out, 'areas-covered-saved.html');
+  await dl.saveAs(saved);
+  assert.deepEqual(errors(), []);
+  await page.close();
+  const again = await open({ file: saved });
+  assert.deepEqual((await numbers(again.page)).map((x) => x.slice(0, 2)), [['A1', 7.89]]);
+  await again.page.close();
 });
 
 test('a face with much against it: a moving pointer does not wait for the cut, a resting one gets it; so does a click', async () => {
