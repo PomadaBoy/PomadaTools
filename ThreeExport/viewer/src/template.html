@@ -726,6 +726,67 @@
   #viewport.on-axis canvas { cursor: pointer; }
   #viewport.dragging canvas { cursor: grabbing; }
 
+  /* Clashes */
+  #clashes { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; --cl-a: #eb6834; --cl-b: #7a5cf0; }
+  #cl-pick { flex: 1; min-width: 0; }
+  .cl-form { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+  .cl-side { display: grid; gap: 5px 8px; grid-template-columns: auto minmax(0, 1fr); align-items: center; }
+  .cl-side > :is(details, .note) { grid-column: 2; }
+  .cl-side select { width: 100%; }
+  .cl-ab { display: inline-flex; gap: 5px; align-items: center; font-weight: 600; }
+  .cl-sw { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--cl-a); flex: none; }
+  .cl-sw.b { background: var(--cl-b); }
+  .cl-ticks { max-height: 34vh; overflow-y: auto; padding: 2px 9px 8px; display: grid; gap: 3px; }
+  .cl-ticks label { display: flex; gap: 6px; align-items: center; min-width: 0; }
+  .cl-ticks input { margin: 0; accent-color: var(--accent); }
+  :is(.cl-ticks, #cl-list) .nm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; text-align: left; }
+  :is(.cl-ticks, .cl-gh) .n { color: var(--muted); font-variant-numeric: tabular-nums; }
+  .cl-ask select { flex: 1; min-width: 0; }
+  #cl-limit { width: 78px; flex: none; text-align: right; }
+  .cl-usual { display: flex; gap: 6px; align-items: flex-start; line-height: 1.35; }
+  .cl-usual input { margin: 1px 0 0; accent-color: var(--accent); }
+  .cl-skips { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+  .cl-skips button { white-space: normal; text-align: left; }
+  #cl-busy progress { width: 100%; height: 6px; accent-color: var(--accent); }
+  #cl-busy .ctl-row { justify-content: space-between; }
+  #cl-res { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
+  #cl-res[hidden] { display: none; }
+  .cl-acts .link { margin-left: auto; }
+  .cl-old { color: var(--ink); border-left: 3px solid #eda100; padding-left: 8px; }
+  .cl-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .cl-chips button { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 2px 9px 2px 7px; font-size: 12px; display: inline-flex; gap: 5px; align-items: center; color: var(--muted); }
+  .cl-chips button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); color: var(--ink); }
+  .cl-chips button[hidden] { display: none; }
+  .cl-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; box-sizing: border-box; background: #e34948; }
+  .cl-dot.active { background: #eda100; border-radius: 2px; }
+  .cl-dot.accepted { background: transparent; border: 2px solid #1baf7a; }
+  .cl-dot.resolved { background: transparent; border: 2px dashed var(--muted); }
+  #cl-by { width: auto; }
+  #cl-list { display: grid; gap: 2px; grid-template-columns: minmax(0, 1fr); }
+  #cl-list button { min-width: 0; }
+  .cl-gh { width: 100%; border: 0; border-bottom: 1px solid var(--line); background: transparent; display: flex; gap: 6px; align-items: center; padding: 6px 4px; font-weight: 600; font-size: 12.5px; }
+  .cl-gh::before { content: "▸"; color: var(--muted); font-size: 10px; width: 10px; }
+  .cl-gh[aria-expanded="true"]::before { content: "▾"; }
+  .cl-gh .n { font-weight: 500; }
+  :is(.cl-gh, .cl-go):hover { background: var(--well); }
+  .cl-gacts { display: flex; gap: 12px; padding: 4px 4px 2px 20px; font-size: 12px; }
+  #cl-list ol { list-style: none; margin: 0; padding: 0; }
+  #cl-list li { border-radius: 6px; }
+  #cl-list li[aria-current="true"] { background: var(--accent-soft); }
+  .cl-go { width: 100%; border: 0; background: transparent; border-radius: 6px; display: flex; gap: 7px; align-items: center; padding: 4px 6px 4px 20px; font-size: 12.5px; }
+  #cl-list .cl-go .nm { flex: 0 1 auto; }
+  .cl-go .v { font-variant-numeric: tabular-nums; white-space: nowrap; margin-left: auto; }
+  #cl-list li[aria-current="true"] .cl-go .v { font-weight: 600; }
+  .cl-more { display: grid; gap: 5px; padding: 2px 8px 8px 20px; grid-template-columns: minmax(0, 1fr); }
+  .cl-more select { flex: 1; min-width: 0; }
+  .cl-el { border: 0; background: transparent; padding: 2px 0; display: flex; gap: 6px; align-items: center; font-size: 12.5px; }
+  .cl-el:hover:not(:disabled) .nm { text-decoration: underline; }
+  .cl-el:disabled { color: var(--muted); cursor: default; }
+  .cl-el code { font: 11px var(--font-mono); color: var(--muted); }
+  .cl-nt { margin: 0; padding: 0 6px 4px 36px; color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+  .cl-mark { --mc: #e01b24; }
+  @media (max-width: 640px) { #clashes .field { font-size: 16px; } }
+
   /* Measurement dots and labels, drawn over the model */
   #marks { position: fixed; inset: 0; pointer-events: none; overflow: hidden; }   /* under the cards */
   #marks > div { position: absolute; left: 0; top: 0; }
@@ -957,6 +1018,7 @@
       <span id="vis-text" role="status"></span>
       <button id="vis-undo" class="ghost" type="button" data-icon="undo" title="Undo the last hide or isolate (Ctrl+Z)">Undo</button>
       <button id="vis-all" class="ghost" type="button" data-icon="eye" title="Show all hidden elements (HR)">Show all</button>
+      <button id="vis-clash" class="ghost" type="button" data-icon="clash" title="Stop looking at the clash: the model as it was (Esc)" hidden>Leave clash</button>
       <button id="vis-cuts" class="ghost" type="button" data-icon="cut" title="Remove all the cuts: the section box and the cut planes" hidden>Remove cuts</button>
     </div>
     <div id="head-acts">
@@ -997,6 +1059,7 @@
     <button id="tb-measure" class="tool" type="button" aria-expanded="false" aria-controls="measure" data-icon="measure" title="Measure distances and positions"><span class="tl">Measure</span></button>
     <button id="tb-zones" class="tool" type="button" aria-expanded="false" aria-controls="zones" data-icon="zones" title="Zones: divide elements into parts, like Revit's Parts, for quantities by zone"><span class="tl">Zones</span><span id="tb-zones-n" class="badge" hidden></span></button>
     <button id="tb-areas" class="tool" type="button" aria-expanded="false" aria-controls="areas" data-icon="areas" title="Areas: click faces of elements to measure them for formwork, paint, tiles; each counts in Quantities and has its own parameters"><span class="tl">Areas</span><span id="tb-areas-n" class="badge" hidden></span></button>
+    <button id="tb-clashes" class="tool" type="button" aria-expanded="false" aria-controls="clashes" data-icon="clash" title="Clashes: elements that go into each other, come too close, or leave too little height"><span class="tl">Clashes</span><span id="tb-clashes-n" class="badge" hidden></span></button>
     <button id="tb-views" class="tool" type="button" aria-expanded="false" aria-controls="views" data-icon="bookmark" title="Views: save the view, filter, colours and cuts, and save the file with them"><span class="tl">Views</span><span id="tb-views-n" class="badge" hidden></span></button>
   </div>
   <section id="files" class="card" aria-label="Files" hidden>
@@ -1092,6 +1155,7 @@
       <div class="ctl-row"><button id="a-new" class="link" type="button" title="Another type of area: tiles, insulation…">+ Type</button><button id="a-qto" class="link" type="button" title="The Quantities table of the areas alone, a row for each type (and its Excel export)" hidden>Quantities of the areas</button></div>
     </div>
   </section>
+  <section id="clashes" class="card" aria-label="Clashes" hidden></section>
   <section id="views" class="card" aria-label="Views" hidden>
     <header class="f-head">
       <h2>Views</h2>

@@ -36,16 +36,17 @@ export const modelsTag = (meta) => `<script id="pb-models" type="application/jso
 export const paramsTag = (data) => `<script id="pb-params" type="application/json">${jsonForScript(data)}</script>`;
 export const zonesTag = (data) => `<script id="pb-zones" type="application/json">${jsonForScript(data)}</script>`;
 export const areasTag = (data) => `<script id="pb-areas" type="application/json">${jsonForScript(data)}</script>`;
+export const clashesTag = (data) => `<script id="pb-clashes" type="application/json">${jsonForScript(data)}</script>`;
 
 /**
  * The page's source with the saved views and the models put back where the first model was.
  * source: the page without them (MARK where the models were); models: the gzipped .glb as
- * base64 (one model), or [{ base64, key }] in scene order. opts: { mark, meta, params, zones, areas }
- * (meta: the files' block; params: the Own parameters' block, zones: the Zones' block, areas: the Areas', or null), or the mark alone. Returns Blob parts, so the models' text is not copied into
+ * base64 (one model), or [{ base64, key }] in scene order. opts: { mark, meta, params, zones, areas, clashes }
+ * (meta: the files' block; params: the Own parameters' block, zones: the Zones' block, areas: the Areas', clashes: the clash checks', or null), or the mark alone. Returns Blob parts, so the models' text is not copied into
  * one more big string.
  */
 export function pageParts(source, data, models, opts = {}) {
-  const { mark = MARK, meta = null, params = null, zones = null, areas = null } = typeof opts === 'string' ? { mark: opts } : opts;
+  const { mark = MARK, meta = null, params = null, zones = null, areas = null, clashes = null } = typeof opts === 'string' ? { mark: opts } : opts;
   const at = source.indexOf(mark);
   if (at < 0) throw new Error('the page has no place for the model');
   const list = typeof models === 'string' ? [{ base64: models }] : models;
@@ -54,6 +55,7 @@ export function pageParts(source, data, models, opts = {}) {
   if (params) parts.push(paramsTag(params));
   if (zones) parts.push(zonesTag(zones));
   if (areas) parts.push(areasTag(areas));
+  if (clashes) parts.push(clashesTag(clashes));
   list.forEach((m, i) => {
     const key = m.key ? ` data-key="${String(m.key).replace(/[^\w-]/g, '')}"` : '';
     parts.push(`<script${i === 0 ? ' id="model-glb"' : ' data-model'} type="application/octet-stream" data-encoding="gzip-base64"${key}>`,
@@ -88,6 +90,9 @@ export const savedZones = takeBlock('pb-zones');
 
 /** The Areas saved in this file, or null. */
 export const savedAreas = takeBlock('pb-areas');
+
+/** The clash checks saved in this file, or null. */
+export const savedClashes = takeBlock('pb-clashes');
 
 /** The page's model elements, in scene order: the first is #model-glb. */
 export const modelTags = () => (typeof document === 'undefined' ? []

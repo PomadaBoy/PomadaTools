@@ -1,0 +1,287 @@
+// The Clashes card (src/clashpanel.js) in the page: two files and one file in itself, what is
+// shown for a clash, statuses, Undo, a run again, distances and heights, Excel, Views and Save
+// file. Opens dist/pb-viewer in headless Chromium, with workers, as a page has them.
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { chromium } from 'playwright';
+import { readXlsx } from '../src/ownimport.js';
+import { box, roomsGlb } from './rooms-sample.mjs';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const out = path.join(here, '..', '..', 'tests', 'out');
+const app = path.join(here, '..', 'dist', 'pb-viewer', 'index.html');
+const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
+
+// metres, y up. In the structure: a beam's end 20 mm in the wall, the slab only on it, a bar in
+// the slab, a wall modelled twice. The services: a pipe through the wall, a duct 30 mm before it.
+const STRUCTURE = [
+  { id: 1, name: 'Wall', category: 'Walls', solid: box(0, 0, -0.3, 6, 3, 0) },
+  { id: 2, name: 'Slab', category: 'Floors', solid: box(-1, 3, -3, 7, 3.2, 1) },
+  { id: 3, name: 'Beam', category: 'Structural Framing', solid: box(2, 2, -0.02, 2.3, 2.5, 3) },
+  { id: 4, name: 'Bar', category: 'Structural Rebar', solid: box(0, 3.08, -2, 0.02, 3.1, 0.5) },
+  { id: 5, name: 'Twin 1', category: 'Walls', solid: box(10, 0, 0, 14, 3, 0.2) },
+  { id: 6, name: 'Twin 2', category: 'Walls', solid: box(10, 0, 0, 14, 3, 0.2) },
+];
+const SERVICES = [
+  { id: 11, name: 'Pipe', category: 'Pipes', solid: box(4, 1, -1, 4.1, 1.1, 1) },
+  { id: 12, name: 'Duct', category: 'Ducts', solid: box(0.2, 0.5, 0.03, 0.6, 0.9, 2) },
+  { id: 13, name: 'Road', category: 'Roads', solid: box(-5, -4, -5, 16, -3.9, 5) },
+];
+const glb = (elements, name, more = {}) => ({ name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements, name, ...more })) });
+
+let browser;
+before(async () => { browser = await chromium.launch({ args }); });
+after(async () => { await browser?.close(); });
+
+async function open({ file = app, files = [glb(STRUCTURE, 'Structure'), glb(SERVICES, 'Services')], init = null } = {}) {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce', acceptDownloads: true });
+  const errors = [];
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  page.setDefaultTimeout(10000);
+  await page.addInitScript(() => { window.showSaveFilePicker = undefined; });
+  if (init) await page.addInitScript(init);
+  await page.route(/^https?:/, (route) => route.abort());
+  await page.goto(pathToFileURL(file).href);
+  if (file === app) await page.setInputFiles('#start-input', files);
+  await page.waitForFunction((n) => window.viewer.models().length >= n, files.length, { timeout: 30000 });
+  await page.waitForSelector('#status', { state: 'hidden' });
+  return { page, errors: () => errors.filter((e) => !/fonts\.googleapis|ERR_FAILED|net::/.test(e)) };
+}
+const state = (page) => page.evaluate(() => window.viewer.clashes());
+/** Check pressed (or Run again), and its end awaited: what the check shown has, [[A, B, millimetres, status], ...] by name. */
+async function check(page, button = '#cl-go') {
+  await page.click(button);
+  await page.waitForFunction(() => { const c = window.viewer.clashes(); return !c.running && !c.form; });
+  return found(page);
+}
+async function found(page) {
+  const c = await state(page), names = await page.evaluate(() => Object.fromEntries(window.viewer.elements().map((e) => [e.key, e.type])));
+  return c.checks.find((x) => x.id === c.current).items.map((x) => [names[x.a] ?? x.a, names[x.b] ?? x.b, x.value == null ? null : Math.round(x.value * 1000), x.status]);
+}
+const looks = (page) => page.evaluate(() => Object.fromEntries(window.viewer.elements().map((e) => [e.type, e.ghost ? 'ghost' : e.shown ? 'shown' : 'hidden'])));
+/** The label at the clash looked at, once a frame has put it there. */
+const label = async (page) => { await page.waitForFunction(() => window.viewer.clashes().label); return (await state(page)).label; };
+const row = (page, text) => page.locator('#cl-list .cl-go', { hasText: text });
+
+test('two files: asked in one click; a clash in the model: two in colour, the rest ghosts, how deep; Escape; accepted, noted, Undo; run again', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-clashes');
+  // with no check yet, the card opens on the form: the first file against the second, 10 mm
+  const { form } = await state(page);
+  assert.deepEqual([form.a.file, form.b.file, form.kind, form.limit], ['m1', 'm2', 'overlap', 0.01]);
+  assert.equal(await page.getAttribute('#cl-name', 'placeholder'), 'Structure × Services');
+  assert.deepEqual(await check(page), [['Wall', 'Pipe', 150, 'new']]);
+  assert.match((await state(page)).note, /^\d+ pairs? checked in [\d.]+ s\.$/);
+  assert.equal(await page.textContent('#tb-clashes-n'), '1');
+  assert.equal((await page.textContent('.cl-gh')).replace(/\s+/g, ' '), 'Walls × Pipes1');
+
+  // in the model
+  const before = await page.evaluate(() => window.viewer.camera());
+  await row(page, 'Pipe').click();
+  assert.deepEqual(await looks(page), { Wall: 'shown', Pipe: 'shown', Slab: 'ghost', Beam: 'ghost', Bar: 'ghost', 'Twin 1': 'ghost', 'Twin 2': 'ghost', Duct: 'ghost', Road: 'ghost' });
+  assert.equal(await label(page), '150 mm deep');
+  const seen = await state(page);
+  assert.ok(seen.lines > 0);
+  assert.deepEqual(seen.colours, { Wall: '#eb6834', Pipe: '#7a5cf0' });
+  const at = await page.evaluate(() => window.viewer.camera());
+  assert.notDeepEqual(at.position, before.position);
+  assert.ok(Math.hypot(at.target[0] - 4.05, at.target[1] - 1.05, at.target[2] + 0.15) < 0.1, `looks at ${at.target}`);
+  // the wall, the bigger one, see-through
+  assert.deepEqual(await page.evaluate(() => window.viewer.elements().filter((e) => ['Wall', 'Pipe'].includes(e.type)).map((e) => e.drawn[0].alpha)), [0.45, 1]);
+  assert.equal(await page.textContent('#vis-text'), 'Clash: the rest transparent');
+  // one of them selected for its properties: the clash stays; Escape first ends that, then the clash
+  await page.click('.cl-el[data-el="b"]');
+  assert.equal(await page.evaluate(() => window.viewer.state().selected), 11);
+  await page.keyboard.press('Escape');
+  assert.equal((await state(page)).looked !== null, true);
+  await page.keyboard.press('Escape');
+  assert.equal((await state(page)).looked, null);
+  assert.ok(!Object.values(await looks(page)).includes('ghost'));
+
+  // accepted: off the list, not off the check
+  await row(page, 'Pipe').click();
+  await page.selectOption('.cl-more [data-set]', 'accepted');
+  await page.fill('.cl-more [data-note]', 'sleeve agreed');
+  await page.press('.cl-more [data-note]', 'Enter');
+  assert.deepEqual((await state(page)).checks[0].items.map((x) => [x.status, x.note]), [['accepted', 'sleeve agreed']]);
+  assert.equal(await page.isHidden('#tb-clashes-n'), true);
+  await page.click('#vis-clash');
+  assert.equal(await page.locator('#cl-list .cl-go').count(), 0);
+  await page.click('[data-st="accepted"]');
+  assert.equal(await page.locator('#cl-list .cl-go').count(), 1);
+  assert.equal(await page.textContent('.cl-nt'), 'sleeve agreed');
+  await page.click('#cl-pick', { trial: true });
+  await page.evaluate(() => document.activeElement.blur());
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual((await state(page)).checks[0].items.map((x) => [x.status, x.note]), [['new', '']]);
+  assert.deepEqual(await check(page, '#cl-run'), [['Wall', 'Pipe', 150, 'active']]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('one file in itself: the beam and the twin wall, not the slab on the wall; bars by the switch; categories ticked, left out; the arrow keys', async () => {
+  const { page, errors } = await open({ files: [glb(STRUCTURE, 'Structure')] });
+  // exploded: checked as built, and put together again to look at a clash
+  await page.click('#tb-explode');
+  await page.fill('#explode-amount', '80');
+  await page.click('#tb-clashes');
+  assert.equal(await page.getAttribute('#cl-name', 'placeholder'), 'Structure, in itself');
+  assert.deepEqual(await check(page), [['Twin 1', 'Twin 2', 100, 'new'], ['Wall', 'Beam', 20, 'new']]);
+  // bars in concrete too
+  await page.click('#cl-edit');
+  await page.uncheck('#cl-usual');
+  assert.deepEqual(await check(page), [['Twin 1', 'Twin 2', 100, 'active'], ['Slab', 'Bar', 100, 'new'], ['Wall', 'Beam', 20, 'active']]);
+  // a short list is open; the next one with the arrow keys, its group opened on the way
+  assert.equal(await page.locator('#cl-list .cl-go').count(), 3);
+  for (const g of await page.locator('.cl-gh').all()) await g.click();
+  assert.equal(await page.locator('#cl-list .cl-go').count(), 0);
+  await page.locator('.cl-gh').first().click();
+  assert.equal(await page.evaluate(() => window.viewer.state().explode.amount), 0.8);
+  await page.locator('.cl-go').first().click();
+  assert.equal(await page.evaluate(() => window.viewer.state().explode.amount), 0);
+  const was = (await state(page)).looked;
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await page.locator('#cl-list li[aria-current]').count(), 1);
+  assert.equal(await page.locator('#cl-list .cl-go').count(), 3);
+  assert.notDeepEqual((await state(page)).looked, was);
+  await page.keyboard.press('ArrowUp');
+  await page.keyboard.press('ArrowUp');
+  assert.deepEqual((await state(page)).looked, was);
+  // two categories left out, for good
+  await page.selectOption('#cl-by', 'categories');
+  await page.keyboard.press('Escape');
+  const floors = page.locator('.cl-g', { hasText: 'Floors × Structural Rebar' });
+  if (await floors.locator('.cl-gh').getAttribute('aria-expanded') === 'false') await floors.locator('.cl-gh').click();
+  await floors.locator('[data-ga="skip"]').click();
+  assert.match((await state(page)).note, /^Floors × Structural Rebar left out, 1 clash\. Undo$/);
+  assert.deepEqual((await check(page, '#cl-run')).map((x) => x[0]), ['Twin 1', 'Wall']);
+  // only the walls ticked on one side
+  await page.click('#cl-edit');
+  assert.equal(await page.locator('.cl-skips button').count(), 1);
+  await page.click('[data-side="b"] summary');
+  await page.click('[data-side="b"] [data-ticks="none"]');
+  await page.click('#cl-go');
+  assert.equal((await state(page)).note, 'Nothing is on side B.');
+  await page.check('[data-side="b"] [data-cat="Walls"]');
+  await page.click('[data-side="a"] summary');
+  await page.uncheck('[data-side="a"] [data-cat="Walls"]');
+  assert.deepEqual((await state(page)).form.a.categories, ['Floors', 'Structural Framing', 'Structural Rebar']);
+  // found the other way round, it is the same clash; the twin is not looked at any more
+  assert.deepEqual(await check(page), [['Beam', 'Wall', 20, 'active']]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('distance and free height; a limit that is none; sides picked by hand and by the filter; units', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-clashes');
+  await page.selectOption('#cl-kind', 'distance');
+  assert.equal(await page.inputValue('#cl-limit'), '50 mm');
+  // the pipe goes through the wall: nearer than near
+  assert.deepEqual(await check(page), [['Wall', 'Pipe', -150, 'new'], ['Wall', 'Duct', 30, 'new']]);
+  await row(page, 'Duct').click();
+  assert.equal(await label(page), '30 mm apart');
+  // the lowest beam over the road; the walls stand 3.9 m over it
+  await page.click('#cl-new');
+  assert.equal((await state(page)).looked, null, 'the form for another: no clash looked at');
+  await page.selectOption('#cl-kind', 'height');
+  await page.fill('#cl-limit', 'four');
+  await page.click('#cl-go');
+  assert.equal((await state(page)).note, 'Type a length such as 10 mm, or 4.5 m.');
+  await page.fill('#cl-limit', '5.95');
+  await page.click('[data-side="b"] summary');
+  await page.click('[data-side="b"] [data-ticks="none"]');
+  await page.check('[data-side="b"] [data-cat="Roads"]');
+  assert.deepEqual(await check(page), [['Wall', 'Road', 3900, 'new'], ['Twin 1', 'Road', 3900, 'new'], ['Twin 2', 'Road', 3900, 'new'], ['Beam', 'Road', 5900, 'new']]);
+  assert.equal(await page.locator('#cl-pick option').count(), 2);
+  await row(page, 'Beam').click();
+  assert.equal(await label(page), '5.900 m high');
+  await page.click('#settings-toggle');
+  await page.selectOption('#set-units select >> nth=0', 'mm');
+  assert.equal((await label(page)).replace(/\s/g, ''), '5,900mmhigh');
+  await page.keyboard.press('Escape');
+
+  // side A: the elements selected; side B: what the filter shows
+  await page.click('#tb-filter');
+  await page.fill('#f-search', 'Pipe');
+  await page.press('#f-search', 'Enter');
+  await page.click('#tb-clashes');
+  await page.click('#cl-new');
+  await page.selectOption('[data-side="b"] [data-src]', 'shown');
+  assert.equal((await state(page)).form.b.filter.search, 'Pipe');
+  assert.deepEqual(await check(page), [['Wall', 'Pipe', 150, 'new']]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('a file moved: said, and run again the clash is resolved; Save file, a View and Excel keep it all', async () => {
+  const { page, errors } = await open();
+  await page.click('#tb-clashes');
+  await check(page);
+  await row(page, 'Pipe').click();
+  // a View keeps the clash looked at
+  await page.click('#tb-views');
+  assert.equal((await state(page)).looked !== null, true, 'another card: the clash stays');
+  await page.fill('#v-name', 'The pipe');
+  await page.press('#v-name', 'Enter');
+  assert.match(await page.textContent('#v-list .v-sum'), /clash/);
+  await page.click('#vis-clash');
+  await page.click('#v-list [data-a="go"]');
+  assert.equal(await label(page), '150 mm deep');
+  assert.equal(await page.isVisible('#clashes'), true);
+  const [file] = await Promise.all([page.waitForEvent('download'), page.click('#cl-xlsx')]);
+  const rows = await readXlsx(new Uint8Array(fs.readFileSync(await file.path())));
+  const text = rows.map((r) => Array.from(r, (c) => (c && typeof c === 'object' ? c.v ?? c.text : c) ?? '').map(String));
+  const line = text.find((r) => r.includes('Wall'));
+  assert.ok(line, JSON.stringify(text));
+  assert.deepEqual(line.slice(0, 6), ['1', 'New', 'Walls', 'Wall', '1', 'L1']);
+  assert.deepEqual(line.slice(6, 13), ['Structure', 'Pipes', 'Pipe', '11', 'L1', 'Services', '150']);
+  assert.ok(line[13] >= 4 && line[13] <= 4.1 && line[14] >= 0 && line[14] <= 0.3 && line[15] >= 1 && line[15] <= 1.1, `the point, z up: ${line.slice(13, 16)}`);
+
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(out, 'clash-saved.html');
+  await dl.saveAs(saved);
+  assert.deepEqual(errors(), []);
+  await page.close();
+
+  const again = await open({ file: saved, files: [1, 2] });
+  const shown = await label(again.page), s = await state(again.page);
+  assert.deepEqual([s.checks[0].name, s.checks[0].counts.new, shown], ['Structure × Services', 1, '150 mm deep'], 'opened on the clash, as it was left');
+  assert.equal(s.colours.Pipe, '#7a5cf0');
+  assert.equal(await again.page.isVisible('#cl-old'), false, 'nothing has changed since it ran');
+  // the services moved out of the wall
+  await again.page.click('#tb-files');
+  await again.page.click('#fl-list li[data-key="m2"] [data-a="move"]');
+  await again.page.fill('#fl-list .fl-move input[data-axis="1"]', '5');
+  await again.page.click('#fl-list .fl-move [data-a="apply"]');
+  assert.equal((await state(again.page)).looked, null, 'where it was is not where it is');
+  await again.page.click('#tb-clashes');
+  assert.match(await again.page.textContent('#cl-old'), /^Moved or replaced since it ran: Services\. Run it again\.$/);
+  assert.deepEqual(await check(again.page, '#cl-run'), [['Wall', 'Pipe', 150, 'resolved']]);
+  assert.match((await state(again.page)).note, /1 resolved/);
+  assert.equal(await again.page.isVisible('#cl-old'), false);
+  await again.page.click('#cl-del');
+  assert.equal((await state(again.page)).checks.length, 0);
+  assert.notEqual((await state(again.page)).form, null, 'none left: the form for one');
+  await again.page.click('#cl-note .link');
+  assert.equal((await state(again.page)).checks.length, 1);
+  assert.deepEqual(again.errors(), []);
+  await again.page.close();
+});
+
+test('where a page may start no worker, it does the work itself; a run stopped keeps what was found', async () => {
+  const { page, errors } = await open({ init: () => { window.Worker = class { constructor() { throw new Error('not here'); } }; } });
+  await page.click('#tb-clashes');
+  assert.deepEqual(await check(page), [['Wall', 'Pipe', 150, 'new']]);
+  await page.evaluate(() => { document.querySelector('#cl-run').click(); document.querySelector('#cl-stop').click(); });
+  await page.waitForFunction(() => !window.viewer.clashes().running);
+  assert.match((await state(page)).note, /^Stopped\. What was found before stays\./);
+  assert.deepEqual(await found(page), [['Wall', 'Pipe', 150, 'new']]);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

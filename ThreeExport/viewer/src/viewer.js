@@ -25,7 +25,7 @@ import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
 import { LineBatches, pickThreshold } from './lines.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
-import { savedViews, savedModels, savedParams, savedZones, savedAreas, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
+import { savedViews, savedModels, savedParams, savedZones, savedAreas, savedClashes, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
@@ -35,6 +35,7 @@ import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline
 import { Parts, asBuiltSolid } from './partscene.js';
 import { Areas, areaKey, areaName, limitText, measured, pieceKey } from './areas.js';
 import { AreaItems } from './areascene.js';
+import { clashPanel } from './clashpanel.js';
 import { cutFace, matchPieces, matchShapes, pieceAt } from './facecut.js';
 import {
   faceOf, planeFace, sketchPlane, inFace, chainsOf, reachesFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
@@ -372,6 +373,7 @@ function sceneChanged() {
   const cells = Math.ceil((span * 1.4) / step);
   gridSpec = { size: cells * step, cells, y: box.min.y - 0.01 };
   applyTheme();
+  if (started) clash.refresh();
   if (started && zones.list.length) recut();
   else if (started) updateAreas({ data: false });   // what the callers do after
 }
@@ -622,6 +624,7 @@ function unitsChanged() {
   renderZones();
   renderAreas();
   renderFiles();
+  clash.redraw();
   measure?.relabel();
   renderMeasures();
   if (selection.current) showPanel(selection.current.obj);
@@ -1450,7 +1453,7 @@ window.addEventListener('keydown', (ev) => {
   if (k === 'Escape') {
     if (!cpick.hidden) closeColourPicker(true);
     else if (!pickMenu.hidden) closePickMenu(true);
-    else clickModes.escape();
+    else if (!(clickModes.is(selectMode) && !selection.size && clash.leave())) clickModes.escape();
   }
   if (k === 'f' && model) fit(selection.size ? selectionBox() : model);
   if (k === 'Delete' && selectedAreas().length) { ev.preventDefault(); removeAreas(selectedAreas()); }
@@ -2019,6 +2022,7 @@ function revealElements(list) {
   applyVisibility();
 }
 function showAll() {
+  clash.leave();
   if (look.showAll()) applyVisibility();
 }
 /** The visibility bar's Undo: the last Hide / Isolate step (Ctrl+Z takes back the last change of any kind). */
@@ -2040,6 +2044,7 @@ function undoLast() {
     if (h === LOOK_STEP) { if (look.undo()) { applyVisibility(); return; } continue; }
     if (zoneSteps.has(h)) { undoZone(h); return; }
     if (areaSteps.has(h)) { undoArea(h); return; }
+    if (clash.undo(h)) return;
     undoOwn(h);
     return;
   }
@@ -2701,9 +2706,10 @@ function renderVisibility() {
   const n = (k) => `${k} element${k === 1 ? '' : 's'}`;
   const handMade = v.hidden + v.off > 0 || v.isolated != null;
   const active = filterActive(filter);
-  $('#vis').hidden = !handMade && !active && !colour.scheme && !cuts.count;
+  $('#vis').hidden = !handMade && !active && !colour.scheme && !cuts.count && !look.focused;
   const filtered = active ? [...elements, ...areaItems.all] : [];
   $('#vis-text').textContent = [
+    look.focused && 'Clash: the rest transparent',
     active && `Filter: ${filtered.filter((e) => e.match).length} of ${filtered.length}`,
     colour.scheme && `Colour: ${resolveName(colour.field.trim())}`,
     v.isolated != null && `Isolated: ${n(v.isolated)}`,
@@ -2712,6 +2718,7 @@ function renderVisibility() {
     cuts.count && `Cuts: ${cuts.count}`,
   ].filter(Boolean).join(' · ');
   $('#vis-cuts').hidden = !cuts.count;
+  $('#vis-clash').hidden = !look.focused;
   $('#vis-ghost').setAttribute('aria-pressed', String(look.ghostCube));
   $('#vis-all').hidden = !handMade;
   $('#vis-undo').hidden = !handMade && !v.undo;
@@ -3104,6 +3111,7 @@ function setupFilter() {
 // opening the Measure panel starts measuring; closing it stops
 const PANEL_HOOKS = {
   files: (open) => { if (open) markTreeSelection(); },
+  clashes: (open) => clash.opened(open),
   measure: (open) => (open ? clickModes.start(measureMode) : clickModes.end(measureMode)),
   areas: (open) => {
     if (open) { clickModes.start(areaMode); return; }
@@ -3279,6 +3287,7 @@ function setupCuts() {
   });
   $('#cut-clear').addEventListener('click', () => cuts.clear());
   $('#vis-cuts').addEventListener('click', () => cuts.clear());
+  $('#vis-clash').addEventListener('click', () => clash.leave());
   $('#cut-close').addEventListener('click', () => togglePanel($('#tb-cuts'), $('#cuts'), false));
 }
 
@@ -4512,7 +4521,7 @@ const VIEW_VERSION = 2;
 const views = { list: [], current: -1, dirty: false, savedAt: null, saving: false };
 
 // What a view remembers, and how each feature saves and takes back its state: viewstate.js.
-const viewState = new ViewState(viewFeatures({
+const viewState = new ViewState([{ name: 'clash', save: () => clash.feature.save(), set: (s) => clash.feature.set(s), show: (s) => clash.feature.show(s), describe: (s) => clash.feature.describe(s) }, ...viewFeatures({
   camera, controls, explode, filter, facets: FACETS, look, colour, cuts, qto, models, axes, byKey,
   fly: flyTo,
   fitAll: (animate) => fit(model, animate),
@@ -4530,7 +4539,7 @@ const viewState = new ViewState(viewFeatures({
     get: () => (selection.current ? [...selection.all.filter((e) => e !== selection.current), selection.current] : []),
     set: (list) => { if (selection.set(list)) selectionChanged(); },
   },
-}), { draw: drawView });
+})], { draw: drawView });
 
 /** The measurements were replaced: a half-made one ends, the list shows them. */
 function measuresShown() {
@@ -4580,6 +4589,7 @@ function renderViews() {
   else if (ownDirty) note.textContent = 'The own parameters\' values are not in the file yet: Save file writes a copy of this page with them.';
   else if (zonesDirty) note.textContent = 'The zones are not in the file yet: Save file writes a copy of this page with them.';
   else if (areasDirty) note.textContent = 'The areas are not in the file yet: Save file writes a copy of this page with them.';
+  else if (clashesDirty) note.textContent = 'The clash checks are not in the file yet: Save file writes a copy of this page with them.';
   else if (views.savedAt) note.textContent = `Saved at ${views.savedAt}. The file opens as you left it, with these views.`;
   else note.textContent = 'Save file writes a copy of this page that opens as you leave it now: the same view, filter, colours, cuts and measurements, with the views listed here.';
   $('#v-file').disabled = views.saving;
@@ -4629,7 +4639,7 @@ async function saveWithViews() {
     const meta = modelsMeta();
     // own parameters: the values of the elements in the scene
     const params = ownParams.save(new Set([...byKey.keys(), ...zones.list.map((z) => zoneKey(z.id)), ...areas.list.flatMap(areaKeys)]));
-    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save() : null, areas: areas.save(present, zones.list.map((z) => z.id)) }), { type: 'text/html' });
+    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save() : null, areas: areas.save(present, zones.list.map((z) => z.id)), clashes: clash.save() }), { type: 'text/html' });
     if (handle) {
       const w = await handle.createWritable();
       await w.write(blob);
@@ -4641,6 +4651,7 @@ async function saveWithViews() {
     ownDirty = false;
     zonesDirty = false;
     areasDirty = false;
+    clashesDirty = false;
     views.savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   } catch (err) {
     console.error(err);
@@ -4686,7 +4697,7 @@ function setupViews() {
   $('#v-close').addEventListener('click', () => togglePanel($('#tb-views'), $('#views'), false));
   // the views live in the page until the file is saved
   window.addEventListener('beforeunload', (ev) => {
-    if (!views.dirty && !ownDirty && !zonesDirty && !areasDirty) return;
+    if (!views.dirty && !ownDirty && !zonesDirty && !areasDirty && !clashesDirty) return;
     ev.preventDefault();
     ev.returnValue = '';
   });
@@ -4711,7 +4722,32 @@ areaItems.around = { list: () => elements, now: () => models.map((r) => `${r.roo
 areaItems.zonesOf = (e, c) => zones.list.filter((z) => !z.only || z.only.includes(e.key))
   .map((z) => ({ id: z.id, cells: zoneCells(z).map((cell) => cell.map(({ n, d }) => ({ n, d: d - n[0] * c.x - n[1] * c.y - n[2] * c.z }))) }));
 const areaSteps = new WeakSet();
+// the Clashes card (clashpanel.js; CONTEXT.md: Clash check, Clash): what it needs of the rest
+const clash = clashPanel({
+  esc, noteIn, overlay, marks, camera, controls, elements, models, byKey, look, selection, nameOf: elementName, resolveName, isPhone,
+  select: (e) => select(e.obj),
+  unselect: () => { if (selection.clear()) selectionChanged(); },
+  filterNow: () => (filterActive(filter) ? viewState.features.find((f) => f.name === 'filter').save().filter : null),
+  handHidden: () => { const v = look.summary(); return v.hidden + v.off > 0 || v.isolated != null || models.some((r) => r.hidden); },
+  survey: (at) => { const own = frames.own(new THREE.Vector3(...at)); return frames.surveyOf(own) ?? own; },
+  fly: flyTo,
+  apply: () => applyVisibility(),
+  unexplode: () => {
+    if (!(explode.f > 0)) return;
+    explode.f = 0;
+    $('#explode-amount').value = '0';
+    $('#explode-value').textContent = '0%';
+    updateExplode(false);
+  },
+  invalidate,
+  changed: () => { clashesDirty = true; renderViews(); },
+  step: (s) => { undoHistory.push(s); },
+  dropStep: (s) => { const at = undoHistory.indexOf(s); if (at >= 0) undoHistory.splice(at, 1); },
+  saveFile, fileBase,
+  card: (open) => togglePanel($('#tb-clashes'), $('#clashes'), open),
+}, savedClashes);
 let areasDirty = false;                  // Areas changed since the page was opened or saved
+let clashesDirty = false;                // clash checks changed since the page was opened or saved
 let cutting = false;                     // the Elements are being cut into Parts now (recut)
 let zonesDirty = false;              // Zones changed since the page was opened or saved
 let recutting = Promise.resolve();   // the cutting under way
@@ -8404,6 +8440,7 @@ renderer.setAnimationLoop((t) => {
   placePick();
   placeSketchDim();
   placeZoneLabels();
+  clash.place(viewport.clientWidth, viewport.clientHeight);
   if (measure) {
     if (moved) measure.refresh();
     measure.place(camera, viewport.clientWidth, viewport.clientHeight);
@@ -8467,6 +8504,8 @@ window.viewer = {
     box: (() => { const b = drawnBox(a); return [b.min.toArray(), b.max.toArray()]; })(), drawn: a.meshes.map((m) => batches.drawnOf(m)), colour: batches.colourOf(a.meshes[0]),
   })),
   areasLost: () => areaItems.lost.map((a) => a.id),
+  /** The Clashes card: the form, the checks with what they found, the Clash looked at (clashpanel.js hook), and the colours what shows is drawn in while one is. */
+  clashes: () => ({ ...clash.hook(), colours: Object.fromEntries(look.focused ? elements.filter((e) => e.meshes.length && look.of(e) === 'shown').map((e) => [e.d.type, batches.colourOf(e.meshes[0])]) : []) }),
   areasKept: () => areas.save(),
   areasChanged: () => [...areaItems.changed].map(([id, x]) => [id, x.was, x.now]),
   /** The Parts in the scene: key, Element key, Zone (id, name), volume, share, Look, meshes. */

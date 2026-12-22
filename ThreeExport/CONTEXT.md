@@ -110,7 +110,32 @@ Tinted blue over whatever colour the Element has, and see-through, so what is be
 _Avoid_: marked
 
 **Look order**:
-When several things decide an Element's Look, the first one in this list wins: Hidden, Ghost, Highlighted, clash or issue colour, colour by parameter (with its Transparency), own colour.
+When several things decide an Element's Look, the first one in this list wins: Hidden, Ghost, Highlighted, clash or issue colour, colour by parameter (with its Transparency), own colour. While a Clash is looked at, its two Elements show whatever hid them or left them out, and everything else that shows is a Ghost, whether the Ghost cube is on or not.
+
+### Clashes
+
+**Clash check**:
+A question asked of the scene and kept under a name: the Elements of side A against those of side B, what counts, and from what limit. A side is a File (or a linked model in it, or all Files) with all of its categories or some; or Elements selected; or what the filter shows. The same File on both sides checks it in itself. It can be run again, after a File is replaced or moved.
+_Avoid_: test (Navisworks' word), rule
+
+**Clash**:
+Two Elements that a Clash check found, one for each pair however many places they meet at. It has the worst of what was measured, the point where that is, a status and a note. What only touches is no Clash.
+_Avoid_: collision, interference, issue (BCF's word)
+
+**Overlap**:
+What a Clash check measures by default: how far one of the two Elements goes into the other, at the deepest point found. A beam's end 20 mm in a wall is 20 mm; a pipe through a wall is as deep as the middle of the wall. For a pipe and a wall that is not the length of the pipe inside, nor the volume they share.
+_Avoid_: hard clash, penetration
+
+**Distance** (of a Clash):
+The shortest way between the two Elements, for those nearer than the limit: 0 when they touch, below 0 when they overlap.
+_Avoid_: soft clash, clearance
+
+**Free height**:
+The least height between two Elements straight up from one to the other, where one is over the other in plan: a bridge over a road or the terrain. Elements beside each other have none.
+_Avoid_: headroom, vertical distance
+
+**Status** (of a Clash):
+New (found for the first time, or again after it was resolved), Active (found before too), Accepted (it may stay: set by hand, kept from run to run), Resolved (no longer found). A Clash of a File taken out keeps its status until the File is back.
 
 ### Clicking on the model
 

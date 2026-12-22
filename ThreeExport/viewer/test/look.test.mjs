@@ -346,3 +346,38 @@ test('Parts have a Look of their own; Parts visibility leaves out the cut Elemen
   look.refresh();
   assert.deepEqual([...looks(look, els), ...looks(look, parts)], ['hidden', 'ghost', 'shown', 'shown']);
 });
+
+test('a Clash looked at: its two Elements show in their colours whatever hid them, the rest that shows is a Ghost, what is hidden stays so; and back', () => {
+  const { els, look, drawn } = scene(6, { colourOf: () => '#123456', alphaOf: () => 0.5 });
+  els[1].model = { hidden: true };
+  look.hide([els[0], els[2]]);
+  look.leaveOut([els[3]]);
+  look.refresh();
+  assert.deepEqual(looks(look, els), ['hidden', 'hidden', 'hidden', 'hidden', 'shown', 'shown']);
+  look.setFocus(new Map([[els[0], { colour: '#ff0000', alpha: 1 }], [els[1], { colour: '#00ff00', alpha: 0.4 }]]));
+  look.refresh();
+  assert.equal(look.focused, true);
+  assert.deepEqual(looks(look, els), ['shown', 'shown', 'hidden', 'hidden', 'ghost', 'ghost']);
+  assert.deepEqual(drawn.get(els[0].meshes[0]), { visible: true, ghost: false, colour: '#ff0000', alpha: 1, highlighted: false });
+  assert.deepEqual([drawn.get(els[1].meshes[0]).colour, drawn.get(els[1].meshes[0]).alpha, drawn.get(els[4].meshes[0]).colour], ['#00ff00', 0.4, null]);
+  // selected, it is tinted as any other
+  look.setHighlighted([els[0]]);
+  assert.equal(drawn.get(els[0].meshes[0]).highlighted, true);
+  look.setFocus(null);
+  look.refresh();
+  assert.deepEqual(looks(look, els), ['hidden', 'hidden', 'hidden', 'hidden', 'shown', 'shown']);
+  assert.equal(drawn.get(els[4].meshes[0]).colour, '#123456');
+});
+
+test('a Clash looked at: the Parts of a cut Element have its colour, Areas are out of the way; an Element that goes ends it', () => {
+  const { els, look, drawn } = scene(3);
+  const part = { part: true, of: els[0], model: els[0].model, meshes: [{ name: 'p' }] }, area = { area: true, of: els[0], on: els[0], model: els[0].model, meshes: [{ name: 'a' }] };
+  els[0].absent = true;   // Show Parts
+  look.setParts([part, area]);
+  look.setFocus(new Map([[els[0], { colour: '#ff0000', alpha: 1 }], [els[1], { colour: '#00ff00', alpha: 1 }]]));
+  look.refresh();
+  assert.deepEqual([look.of(els[0]), look.of(part), look.of(area), look.of(els[2])], ['hidden', 'shown', 'hidden', 'ghost']);
+  assert.equal(drawn.get(part.meshes[0]).colour, '#ff0000');
+  look.remove([els[1]]);
+  assert.equal(look.focused, false);
+});

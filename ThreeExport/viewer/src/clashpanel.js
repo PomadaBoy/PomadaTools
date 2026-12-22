@@ -1,0 +1,543 @@
+// The Clashes card (CONTEXT.md: Clash check, Clash): the checks, the form that asks one, its run,
+// and the list of what it found. A Clash clicked is shown in the model: its two Elements in
+// colour, the rest Ghosts (look.js setFocus), the lines where they cross and how deep, and the
+// camera there. The checks themselves are clashes.js, the run clashrun.js.
+import * as THREE from 'three';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { makeBody } from './body.js';
+import { crossLines } from './clash.js';
+import { Clashes, checkName, grouped, hasBody, KIND_LABELS, LIMITS, MOST, newSide, onSide, seen, STATUSES, STATUS_LABELS } from './clashes.js';
+import { runCheck, workersFor } from './clashrun.js';
+import { emptyFilter, FACETS, filterActive, matches } from './filter.js';
+import { numbers } from './partscene.js';
+import * as U from './units.js';
+import { xlsx } from './xlsx.js';
+
+/** The two Elements' colours: apart from each other for every reader, from a Ghost's grey and the blue of what is selected. */
+export const CLASH_COLOURS = { a: '#eb6834', b: '#7a5cf0' };
+const LINE = '#e01b24';
+/** The bigger of the two is this solid, so what is in it shows. */
+const THROUGH = 0.45;
+/** Rows of a group drawn at once. */
+const ROWS = 100;
+/** A list no longer than this has all its groups open. */
+const SHORT = 30;
+const ASKS = { overlap: 'Overlap deeper than', distance: 'Nearer to each other than', height: 'Free height less than' };
+const KIND_NOTES = {
+  overlap: 'How far one goes into the other. What only touches is no clash.',
+  distance: 'The shortest way between them. What touches is 0; what overlaps is below 0.',
+  height: 'Straight up from one to the other, where they are over each other: a bridge over a road or the terrain.',
+};
+const GROUPS = { categories: 'Categories', types: 'Types', a: 'Element of A', b: 'Element of B', level: 'Level', status: 'Status' };
+
+/** A small length as a clash is read: "20 mm" where the unit is metres, else as the unit has it. */
+export const clashLength = (m) => (U.unitOf('length') === 'm' && Math.abs(m) < 0.9995 ? `${Math.round(m * 1000) || 0} mm` : U.len(m));
+/** What was measured, in words for a row. */
+export const valueText = (x) => (x.value == null ? 'cross' : clashLength(x.value));
+
+/**
+ * v: what the card needs of the viewer: esc, noteIn, overlay, marks, camera, controls, 
+ *   elements, models (the lists), byKey, look, selection, nameOf(e), select(e),
+ *   unselect(), filterNow(): the filter as a View saves it, null when it is off; resolveName,
+ *   handHidden(): something hidden or isolated by hand, card(open): this card,
+ *   survey(p): [x, y, z] for a point of the scene, fly(position, target, animate), apply(): the Look drawn again,
+ *   unexplode(), invalidate(), changed(): the checks are not in the file yet, step(step): into the Undo history,
+ *   dropStep(step), saveFile(blob, name), fileBase(), isPhone()
+ */
+export function clashPanel(v, saved) {
+  const { esc } = v, root = document.querySelector('#clashes'), $ = (s) => root.querySelector(s);
+  const checks = new Clashes(saved);
+  const steps = new WeakSet();
+  let form = null;            // the check being asked: { id or null for a new one, a, b, kind, limit, usual, name }
+  let running = null;         // { abort, id, text }
+  let now = null;             // the Clash looked at: { id: its check's, x }
+  let by = 'categories';
+  const on = new Set(['new', 'active']);   // the statuses listed
+  const open = new Set(), more = new Map();   // groups open, and how many rows each shows
+  let anew = true;            // another list: its groups closed, or all open when it is short
+  let groups = [];
+
+  const files = () => new Map(v.models.map((r) => [r.key, r.name]));
+  const filesNow = () => new Map(v.models.map((r) => [r.key, seen(r)]));
+  const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
+  const note = (text, button = null, error = false) => v.noteIn($('#cl-note'), text, button, error);
+
+  // ---------- the card ----------
+  root.innerHTML = `
+    <header class="f-head">
+      <h2>Clashes</h2>
+      <span style="margin-right: auto"></span>
+      <button id="cl-close" class="icon" type="button" title="Close" aria-label="Close clashes">×</button>
+    </header>
+    <div class="f-body">
+      <div id="cl-bar" class="ctl-row">
+        <select id="cl-pick" class="field" aria-label="Clash check"></select>
+        <button id="cl-new" class="ghost" type="button" title="Another check">+ New</button>
+      </div>
+      <form id="cl-form" class="cl-form" hidden></form>
+      <div id="cl-busy" hidden><progress id="cl-prog" max="1" value="0" aria-label="Progress"></progress><div class="ctl-row"><span id="cl-busy-text" class="note" role="status"></span><button id="cl-stop" class="ghost" type="button">Stop</button></div></div>
+      <p id="cl-note" class="note" role="status"></p>
+      <div id="cl-res" hidden>
+        <div class="ctl-row cl-acts"><button id="cl-run" class="ghost" type="button"></button><button id="cl-edit" class="ghost" type="button">Edit</button><button id="cl-xlsx" class="ghost" type="button" title="The clashes listed below, with the elements' IDs and the coordinates">Excel</button><button id="cl-del" class="link" type="button">Delete check</button></div>
+        <p id="cl-old" class="note cl-old" role="status" hidden></p>
+        <div id="cl-status" class="cl-chips" role="group" aria-label="Statuses listed"></div>
+        <label class="ctl-row" id="cl-by-row">Group by <select id="cl-by" class="field">${Object.entries(GROUPS).map(([k, t]) => `<option value="${k}">${t}</option>`).join('')}</select></label>
+        <div id="cl-list"></div>
+      </div>
+    </div>`;
+
+  // ---------- the form ----------
+  const sideOf = (s) => (s.keys ? 'keys' : s.filter ? 'filter' : !s.file ? 'all' : s.link === undefined ? `f:${s.file}` : `l:${s.file}:${s.link}`);
+  const linksOf = (rec) => [...new Set(v.elements.slice(rec.first, rec.first + rec.count).map((e) => e.d.link ?? ''))].filter(Boolean).sort();
+  function sources(side) {
+    const at = sideOf(side), out = [];
+    const opt = (value, text) => out.push(`<option value="${esc(value)}"${value === at ? ' selected' : ''}>${esc(text)}</option>`);
+    if (v.models.length !== 1) opt('all', 'All files');
+    for (const r of v.models) {
+      opt(`f:${r.key}`, r.name);
+      const links = linksOf(r);
+      if (links.length) { opt(`l:${r.key}:`, `${r.name}, without its links`); for (const l of links) opt(`l:${r.key}:${l}`, `Link: ${l}`); }
+    }
+    if (side.keys) opt('keys', `${plural(side.keys.length, 'element')} picked before`);
+    if (side.filter) opt('filter', 'By the filter it was made with');
+    const n = v.selection.all.filter((e) => !e.area).length;
+    if (n) opt('selected', `Selected (${n.toLocaleString()})`);
+    opt('shown', 'Shown now (your filter)');
+    return out.join('');
+  }
+  const passes = (s) => {
+    const f = emptyFilter();
+    f.search = String(s.search ?? '');
+    f.combine = s.combine === 'or' ? 'or' : 'and';
+    f.rules = Array.isArray(s.rules) ? s.rules : [];
+    for (const x of FACETS) f.excluded[x.key] = new Set(s.excluded?.[x.key] ?? []);
+    return (e) => !filterActive(f) || matches(e, f, v.resolveName) !== (s.mode === 'hide');
+  };
+  const members = (side) => onSide(side, v.elements, passes).filter((e) => e.meshes.length);
+
+  function sideHtml(k) {
+    const s = form[k], picked = !!s.keys, inAll = members({ ...s, categories: null }), counts = new Map();
+    for (const e of inAll) counts.set(String(e.d.category), (counts.get(String(e.d.category)) ?? 0) + 1);
+    // those asked for that are not here now stay on the list, to be unticked
+    for (const c of s.categories ?? []) if (!counts.has(c)) counts.set(c, 0);
+    const list = [...counts].sort(([x], [y]) => x.localeCompare(y)), taken = s.categories && new Set(s.categories);
+    const n = members(s).length, ticked = taken ? list.filter(([c]) => taken.has(c)).length : list.length;
+    return `<div class="cl-side" role="group" aria-label="Side ${k.toUpperCase()}" data-side="${k}"><span class="cl-ab"><i class="cl-sw ${k}"></i>${k.toUpperCase()}</span>
+      <select class="field" data-src aria-label="Side ${k.toUpperCase()}: which elements">${sources(s)}</select>
+      ${picked ? `<p class="note">${plural(n, 'element')}</p>` : `<details class="facet cl-cats"${form.open === k ? ' open' : ''}><summary>${ticked === list.length ? 'All categories' : `${ticked} of ${list.length} categories`} <span class="off">${plural(n, 'element')}</span></summary>
+        <div class="cl-ticks"><div class="ctl-row"><button type="button" class="link" data-ticks="all">All</button><button type="button" class="link" data-ticks="none">None</button></div>
+        ${list.map(([c, m]) => `<label><input type="checkbox" data-cat="${esc(c)}"${!taken || taken.has(c) ? ' checked' : ''}> <span class="nm">${esc(c)}</span> <span class="n">${m.toLocaleString()}</span></label>`).join('')}</div></details>`}</div>`;
+  }
+  function renderForm() {
+    const el = $('#cl-form');
+    el.hidden = !form;
+    if (!form) { el.innerHTML = ''; return; }
+    const at = el.querySelector('.cl-ticks')?.scrollTop ?? 0;
+    const ghost = checkName({ ...form, name: '' }, files());
+    el.innerHTML = `${sideHtml('a')}${sideHtml('b')}
+      <div class="ctl-row cl-ask"><select id="cl-kind" class="field" aria-label="What is a clash">${Object.entries(ASKS).map(([k, t]) => `<option value="${k}"${k === form.kind ? ' selected' : ''}>${t}</option>`).join('')}</select>
+        <input id="cl-limit" class="field" autocomplete="off" aria-label="Limit" value="${esc(form.typed ?? clashLength(form.limit))}"></div>
+      <p class="note">${KIND_NOTES[form.kind]}</p>
+      <label class="cl-usual" title="Reinforcement and what is not reinforcement; insulation and the pipe or duct it is on"><input type="checkbox" id="cl-usual"${form.usual ? ' checked' : ''}> Leave out bars in concrete and insulation on pipes</label>
+      ${form.skip?.length ? `<div class="cl-skips"><span class="note">Left out:</span>${form.skip.map(([a, b], i) => `<button type="button" class="ghost" data-skip="${i}" title="Check these again">${esc(a)} × ${esc(b)} ×</button>`).join('')}</div>` : ''}
+      <input id="cl-name" class="field" autocomplete="off" aria-label="Name of the check" placeholder="${esc(ghost)}" value="${esc(form.name)}">
+      <div class="ctl-row"><button id="cl-go" class="primary" type="submit">Check</button>${checks.list.length ? '<button id="cl-cancel" class="ghost" type="button">Cancel</button>' : ''}</div>`;
+    const ticks = el.querySelector('.cl-cats[open] .cl-ticks');
+    if (ticks) ticks.scrollTop = at;
+  }
+  /** The form open: for a new check, or one there is. */
+  function ask(c = null) {
+    leave();
+    if (c) form = JSON.parse(JSON.stringify({ id: c.id, name: c.name, a: c.a, b: c.b, kind: c.kind, limit: c.limit, usual: c.usual, skip: c.skip }));
+    else {
+      const [first, second] = v.models;
+      form = { id: null, name: '', a: newSide({ file: first?.key ?? null }), b: newSide({ file: (second ?? first)?.key ?? null }), kind: 'overlap', limit: LIMITS.overlap, usual: true, skip: [] };
+      // JSON has no undefined: a Side read back has none either
+    }
+    note('');
+    render();
+  }
+  function setSource(k, value) {
+    const s = form[k], was = s.categories;
+    form.open = null;
+    if (value === 'keys' || value === 'filter') return;
+    if (value === 'selected') form[k] = newSide({ keys: v.selection.all.filter((e) => !e.area).map((e) => (e.part ? e.of : e).key).filter((x, i, all) => all.indexOf(x) === i) });
+    else if (value === 'shown') {
+      // the filter alone decides: kept as a filter, so a newer version's elements are found by it too
+      const f = v.filterNow();
+      form[k] = f && !v.handHidden() ? newSide({ filter: f }) : newSide({ keys: v.elements.filter((e) => (e.parts?.length ? e.parts.some((p) => v.look.of(p) === 'shown') : v.look.of(e) === 'shown') && hasBody(e.d.category)).map((e) => e.key) });
+    } else if (value === 'all') form[k] = newSide({ categories: was });
+    else {
+      const [, how, file, link] = /^([fl]):([^:]*):?(.*)$/s.exec(value);
+      form[k] = newSide({ file, ...(how === 'l' ? { link } : {}) });
+      const have = new Set(members({ ...form[k], categories: null }).map((e) => String(e.d.category)));
+      if (was?.some((c) => have.has(c))) form[k].categories = was.filter((c) => have.has(c));
+    }
+  }
+  function readLimit() {
+    const t = $('#cl-limit').value, m = U.readLength(t);
+    if (m > 0) { form.limit = m; form.typed = null; return true; }
+    form.typed = t;
+    return false;
+  }
+  $('#cl-form').addEventListener('change', (ev) => {
+    const t = ev.target, k = t.closest('[data-side]')?.dataset.side;
+    if (t.matches('[data-src]')) setSource(k, t.value);
+    else if (t.dataset.cat !== undefined) {
+      const boxes = [...t.closest('.cl-ticks').querySelectorAll('[data-cat]')], ticked = boxes.filter((b) => b.checked).map((b) => b.dataset.cat);
+      form[k].categories = ticked.length === boxes.length ? null : ticked;
+      form.open = k;
+    } else if (t.id === 'cl-kind') { form.kind = t.value; form.limit = LIMITS[t.value]; form.typed = null; } else if (t.id === 'cl-usual') { form.usual = t.checked; return; } else if (t.id === 'cl-name') { form.name = t.value.trim(); return; } else if (t.id === 'cl-limit') { readLimit(); return; } else return;
+    const id = t.id, cat = t.dataset.cat;
+    renderForm();
+    (cat !== undefined ? [...root.querySelectorAll(`[data-side="${k}"] [data-cat]`)].find((b) => b.dataset.cat === cat) : id ? $(`#${id}`) : $(`[data-side="${k}"] [data-src]`))?.focus({ preventScroll: true });
+  });
+  $('#cl-form').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    const k = b.closest('[data-side]')?.dataset.side;
+    if (b.dataset.ticks) { form[k].categories = b.dataset.ticks === 'all' ? null : []; form.open = k; renderForm(); } else if (b.dataset.skip) { form.skip.splice(Number(b.dataset.skip), 1); renderForm(); } else if (b.id === 'cl-cancel') { form = null; note(''); render(); }
+  });
+  $('#cl-form').addEventListener('toggle', (ev) => {
+    if (!ev.target.matches?.('.cl-cats') || !form) return;
+    const k = ev.target.closest('[data-side]').dataset.side;
+    if (ev.target.open) form.open = k; else if (form.open === k) form.open = null;
+  }, true);
+  $('#cl-form').addEventListener('submit', (ev) => {
+    ev.preventDefault();
+    form.name = $('#cl-name').value.trim();
+    if (!readLimit()) { note('Type a length such as 10 mm, or 4.5 m.', null, true); $('#cl-limit').focus(); return; }
+    for (const k of ['a', 'b']) if (!members(form[k]).length) { note(`Nothing is on side ${k.toUpperCase()}.`, null, true); return; }
+    const { id, open: _, typed, skip, ...spec } = form;
+    let c = id && checks.get(id);
+    if (c) {
+      const was = c.skip, r = checks.edit(id, spec), changed = JSON.stringify(was) !== JSON.stringify(skip);
+      if (changed) c.skip = skip;
+      if (r.step || changed) done({ text: 'Check changed', undo: () => { r.step?.undo(); if (changed) c.skip = was; } }, '');
+    } else {
+      const r = checks.add(spec);
+      c = r.check;
+      done(r.step, '');
+    }
+    form = null;
+    run(c);
+  });
+
+  // ---------- a run ----------
+  const shapes = new WeakMap();   // geometry -> its positions in order
+  /** An Element's meshes for body.js, as built. */
+  function meshesOf(e) {
+    const back = new THREE.Matrix4().makeTranslation(-e.offset.x, -e.offset.y, -e.offset.z);
+    return e.meshes.map((m) => {
+      const attr = m.geometry.getAttribute('position');
+      let positions = shapes.get(m.geometry);
+      if (!positions) shapes.set(m.geometry, positions = numbers(attr));
+      return { positions, index: m.geometry.index?.array ?? null, matrix: new THREE.Matrix4().multiplyMatrices(back, m.matrixWorld).elements };
+    });
+  }
+  const sizeOf = (e) => e.meshes.reduce((n, m) => n + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
+  async function run(c) {
+    if (running) return;
+    leave();
+    const list = v.elements, no = new Map(list.map((e, i) => [e, i])), where = filesNow(), abort = new AbortController();
+    const [sideA, sideB] = [c.a, c.b].map((s) => members(s).map((e) => no.get(e)));
+    running = { abort, id: c.id };
+    checks.current = c.id;
+    $('#cl-prog').removeAttribute('value');
+    $('#cl-busy-text').textContent = 'Finding what may meet…';
+    note('');
+    render();
+    const t0 = performance.now();
+    let r = null, error = null;
+    try {
+      const skips = checks.skips(c);
+      let hits = 0;
+      r = await runCheck({
+        boxes: list.map((e) => [...e.box0.min.toArray(), ...e.box0.max.toArray()]), sideA, sideB, kind: c.kind, limit: c.limit,
+        meshes: (n) => meshesOf(list[n]), triangles: (n) => sizeOf(list[n]), skip: (a, b) => skips(list[a].d.category, list[b].d.category),
+        workers: workersFor(navigator.hardwareConcurrency, v.isPhone()), signal: abort.signal,
+        progress: (n, of, found) => {
+          hits = found ?? hits;
+          $('#cl-prog').value = of ? n / of : 1;
+          $('#cl-busy-text').textContent = `${n.toLocaleString()} of ${plural(of, 'pair')}, ${plural(hits, 'clash', 'clashes')}`;
+        },
+      });
+    } catch (err) { console.error(err); error = err; }
+    running = null;
+    if (!checks.get(c.id)) { render(); return; }
+    if (error) { note(`The check stopped: ${error.message}.`, { label: 'Try again', run: () => run(c) }, true); render(); return; }
+    if (!r) { note('Stopped. What was found before stays.', { label: 'Run it', run: () => run(c) }); render(); return; }
+    // (Elements taken out of the scene meanwhile are none)
+    const found = r.found.map(([i, j, m]) => ({ a: list[i], b: list[j], m })).filter(({ a, b }) => a && b)
+      .map(({ a, b, m }) => ({ a: a.key, b: b.key, ...m, names: { a: named(a), b: named(b) } }));
+    const ran = c.run, told = checks.take(c.id, found, { at: new Date().toISOString(), files: where });
+    anew = true;
+    v.changed();
+    const s = (performance.now() - t0) / 1000, bits = [];
+    if (told.fresh && ran) bits.push(`${told.fresh.toLocaleString()} new`);
+    if (told.back) bits.push(`${told.back.toLocaleString()} back`);
+    if (told.resolved) bits.push(`${told.resolved.toLocaleString()} resolved`);
+    if (told.more) bits.push(`the ${told.more.toLocaleString()} least are not kept (${MOST.toLocaleString()} at most)`);
+    note(`${plural(r.pairs, 'pair')} checked in ${s < 9.95 ? s.toFixed(1) : Math.round(s)} s${told.found ? '' : ': no clash'}${bits.length ? `: ${bits.join(', ')}` : ''}.`);
+    render();
+  }
+  const named = (e) => ({ category: String(e.d.category ?? ''), name: String(v.nameOf(e)) });
+  $('#cl-stop').addEventListener('click', () => running?.abort.abort());
+
+  // ---------- what was found ----------
+  const listed = (c) => c.items.filter((x) => on.has(x.status) || x === now?.x);
+  function render() {
+    const c = checks.shown, busy = !!running;
+    $('#cl-bar').hidden = !checks.list.length || !!form;
+    $('#cl-pick').innerHTML = checks.list.map((x) => `<option value="${x.id}"${x === c ? ' selected' : ''}>${esc(checkName(x, files()))}</option>`).join('');
+    $('#cl-pick').disabled = $('#cl-new').disabled = busy;
+    renderForm();
+    $('#cl-busy').hidden = !busy;
+    $('#cl-res').hidden = !c || !!form || busy;
+    const left = checks.list.reduce((n, x) => { const k = checks.counts(x); return n + k.new + k.active; }, 0), badge = document.querySelector('#tb-clashes-n');
+    badge.hidden = !left;
+    badge.textContent = left > 999 ? '999+' : String(left);
+    if (!c || form || busy) { groups = []; $('#cl-list').innerHTML = ''; return; }
+    $('#cl-run').textContent = c.run ? 'Run again' : 'Run';
+    $('#cl-edit').title = `${ASKS[c.kind]} ${clashLength(c.limit)}`;
+    const old = checks.changed(c) ? 'The check was changed since it ran.' : checks.outOfDate(c, filesNow()).map((k) => files().get(k)).join(', ');
+    $('#cl-old').hidden = !old;
+    $('#cl-old').textContent = !old ? '' : checks.changed(c) ? `${old} Run it again.` : `Moved or replaced since it ran: ${old}. Run it again.`;
+    const n = checks.counts(c);
+    $('#cl-status').innerHTML = STATUSES.map((s) => `<button type="button" data-st="${s}" aria-pressed="${on.has(s)}"${n[s] ? '' : ' hidden'}><i class="cl-dot ${s}"></i>${STATUS_LABELS[s]} <b>${n[s].toLocaleString()}</b></button>`).join('');
+    $('#cl-by-row').hidden = !c.items.length;
+    $('#cl-by').value = by;
+    renderList(c);
+  }
+  function renderList(c = checks.shown) {
+    const list = listed(c), el = $('#cl-list'), at = root.querySelector('.f-body').scrollTop;
+    groups = grouped(list, by, (k) => v.byKey.get(k));
+    if (anew) { open.clear(); more.clear(); if (groups.length === 1 || list.length <= SHORT) for (const g of groups) open.add(g.key); }
+    anew = false;
+    el.innerHTML = groups.map((g, i) => `<section class="cl-g" data-g="${i}"><button type="button" class="cl-gh" aria-expanded="${open.has(g.key)}"><span class="nm">${esc(g.label)}</span><span class="n">${g.items.length.toLocaleString()}</span></button>${open.has(g.key) ? rowsOf(g, c) : ''}</section>`).join('')
+      || (c.items.length ? '<p class="note">None with these statuses.</p>' : c.run ? '<p class="note">No clash.</p>' : '');
+    root.querySelector('.f-body').scrollTop = at;
+  }
+  function rowsOf(g, c) {
+    const most = more.get(g.key) ?? ROWS, rows = g.items.slice(0, most), at = now ? g.items.indexOf(now.x) : -1;
+    if (at >= most) rows.push(g.items[at]);
+    const cat = by === 'categories' && g.items[0].names;
+    return `<div class="cl-gacts"><button type="button" class="link" data-ga="accept">Accept all</button>${cat ? '<button type="button" class="link" data-ga="skip" title="These two categories are not checked against each other any more">Leave out of the check</button>' : ''}</div><ol>${rows.map((x) => row(x, c)).join('')}</ol>` +
+      (g.items.length > most ? `<button type="button" class="link" data-ga="more">Show ${Math.min(ROWS, g.items.length - most)} more of ${(g.items.length - most).toLocaleString()}</button>` : '');
+  }
+  function row(x, c) {
+    const here = now?.x === x, n = c.items.indexOf(x);
+    const one = (k) => { const e = v.byKey.get(x[k]); return `<button type="button" class="cl-el" data-el="${k}"${e ? ' title="Select it: its properties"' : ' disabled title="Not in the scene"'}><i class="cl-sw ${k}"></i><span class="nm">${esc(x.names[k].name)}</span><code>${esc(e?.d.id ?? '')}</code></button>`; };
+    return `<li data-n="${n}"${here ? ' aria-current="true"' : ''}><button type="button" class="cl-go"><i class="cl-dot ${x.status}" title="${STATUS_LABELS[x.status]}"></i><span class="nm">${esc(x.names.a.name)}</span><span>×</span><span class="nm">${esc(x.names.b.name)}</span><span class="v">${esc(valueText(x))}</span></button>` +
+      (here ? `<div class="cl-more">${one('a')}${one('b')}<div class="ctl-row"><select class="field" data-set aria-label="Status">${STATUSES.map((s) => `<option value="${s}"${s === x.status ? ' selected' : ''}>${STATUS_LABELS[s]}</option>`).join('')}</select><button type="button" class="ghost" data-step="-1" title="The one before (↑)" aria-label="The one before">↑</button><button type="button" class="ghost" data-step="1" title="The next one (↓)" aria-label="The next one">↓</button></div>
+        <input class="field" data-note placeholder="Note" aria-label="Note" autocomplete="off" value="${esc(x.note)}"></div>` : x.note ? `<p class="cl-nt">${esc(x.note)}</p>` : '') + '</li>';
+  }
+  const itemAt = (el) => checks.shown?.items[Number(el.closest('li[data-n]')?.dataset.n)];
+  /** The Clashes in the order listed: opens the groups they are in on the way. */
+  const inOrder = () => groups.flatMap((g) => g.items);
+  function step(d) {
+    const list = inOrder(), at = list.indexOf(now?.x), next = list[at < 0 ? 0 : at + d];
+    if (next) show(next, { open: true });
+  }
+
+  $('#cl-close').addEventListener('click', () => { leave(); v.card(false); });
+  $('#cl-new').addEventListener('click', () => ask());
+  $('#cl-edit').addEventListener('click', () => ask(checks.shown));
+  $('#cl-run').addEventListener('click', () => run(checks.shown));
+  $('#cl-pick').addEventListener('change', (ev) => { leave(); checks.current = ev.target.value; anew = true; note(''); render(); });
+  $('#cl-by').addEventListener('change', (ev) => { by = ev.target.value; anew = true; render(); if (now) { openGroupOf(now.x); renderList(); } });
+  $('#cl-del').addEventListener('click', () => { leave(); const { step: s } = checks.remove(checks.current); if (!checks.list.length) ask(); done(s); });
+  $('#cl-xlsx').addEventListener('click', toExcel);
+  $('#cl-status').addEventListener('click', (ev) => {
+    const s = ev.target.closest('button[data-st]')?.dataset.st;
+    if (!s) return;
+    if (!on.delete(s)) on.add(s);
+    render();
+    $(`#cl-status [data-st="${s}"]`)?.focus();
+  });
+  $('#cl-list').addEventListener('click', (ev) => {
+    const b = ev.target.closest('button');
+    if (!b) return;
+    const g = groups[Number(b.closest('.cl-g')?.dataset.g)], c = checks.shown;
+    if (b.matches('.cl-gh')) { if (!open.delete(g.key)) open.add(g.key); renderList(); $(`.cl-g[data-g="${groups.indexOf(groups.find((y) => y.key === g.key))}"] .cl-gh`)?.focus({ preventScroll: true }); } else if (b.dataset.ga === 'more') { more.set(g.key, (more.get(g.key) ?? ROWS) + ROWS); renderList(); } else if (b.dataset.ga === 'accept') done(checks.set(c.id, g.items, { status: 'accepted' }).step); else if (b.dataset.ga === 'skip') {
+      const { a, b: d } = g.items[0].names;
+      if (now && g.items.includes(now.x)) leave();
+      done(checks.leaveOut(c.id, a.category, d.category).step);
+    } else if (b.matches('.cl-go')) { const x = itemAt(b); if (now?.x === x) leave(); else show(x, { focus: true }); } else if (b.dataset.step) step(Number(b.dataset.step)); else if (b.dataset.el) { const e = v.byKey.get(itemAt(b)[b.dataset.el]); if (e) v.select(e); }
+  });
+  $('#cl-list').addEventListener('change', (ev) => {
+    const t = ev.target, x = itemAt(t);
+    if (!x) return;
+    if (t.matches('[data-set]')) done(checks.set(checks.current, [x], { status: t.value }).step);
+    else if (t.matches('[data-note]')) done(checks.set(checks.current, [x], { note: t.value.trim() }).step);
+  });
+  $('#cl-list').addEventListener('keydown', (ev) => {
+    if (ev.target.closest('input, select')) { if (ev.key === 'Enter') ev.target.blur(); return; }
+    if ((ev.key === 'ArrowDown' || ev.key === 'ArrowUp') && now) { ev.preventDefault(); step(ev.key === 'ArrowDown' ? 1 : -1); }
+  });
+
+  // ---------- a change, and Undo ----------
+  function done(s, say = `${s?.text}.`) {
+    if (!s) return;
+    steps.add(s);
+    v.step(s);
+    v.changed();
+    if (say) note(say, { label: 'Undo', run: () => { v.dropStep(s); undo(s); } });
+    render();
+  }
+  function undo(s) {
+    if (!steps.has(s)) return false;
+    s.undo();
+    v.changed();
+    if (now && !checks.get(now.id)?.items.includes(now.x)) leave();
+    form = null;
+    note(`Undone: ${s.text}.`);
+    render();
+    return true;
+  }
+
+  // ---------- one looked at ----------
+  const material = new LineMaterial({ color: LINE, linewidth: 2.5, depthTest: false, transparent: true });
+  const label = document.createElement('div');
+  label.className = 'mlabel cl-mark';
+  label.hidden = true;
+  v.marks.appendChild(label);
+  let lines = null;
+  const spot = new THREE.Vector3(), ndc = new THREE.Vector3();
+  function openGroupOf(x) { const g = grouped([x], by, (k) => v.byKey.get(k))[0]; if (g) open.add(g.key); }
+  function undraw() {
+    if (lines) { v.overlay.remove(lines); lines.geometry.dispose(); lines = null; }
+    label.hidden = true;
+  }
+
+  /** What the label at a Clash says. */
+  function labelOf(x) {
+    if (x.value == null) return 'They cross';
+    const { kind } = checks.shown;
+    if (kind === 'overlap' || x.value < 0) return `${clashLength(Math.abs(x.value))} deep`;
+    return `${clashLength(x.value)} ${kind === 'height' ? 'high' : 'apart'}`;
+  }
+
+  /** Shows a Clash of the check listed in the model. fly: the camera goes there. */
+  function show(x, { fly = true, open: expand = false, focus: keys = expand } = {}) {
+    const c = checks.shown, a = v.byKey.get(x.a), b = v.byKey.get(x.b);
+    undraw();
+    now = { id: c.id, x };
+    if (expand) openGroupOf(x);
+    note(a && b ? '' : `${[!a && x.names.a.name, !b && x.names.b.name].filter(Boolean).join(' and ')}: not in the scene.`);
+    v.unexplode();
+    // the bigger one see-through, so what is in it shows
+    const size = (e) => { const s = e.box0.getSize(new THREE.Vector3()); return s.x * s.y * s.z; };
+    const through = a && b && size(a) > size(b) ? a : b, focus = new Map();
+    if (a) focus.set(a, { colour: CLASH_COLOURS.a, alpha: a === through && b ? THROUGH : 1 });
+    if (b) focus.set(b, { colour: CLASH_COLOURS.b, alpha: b === through && a ? THROUGH : 1 });
+    v.look.setFocus(focus);
+    v.unselect();
+    v.apply();
+    if (a && b) {
+      const at = x.from ? [...x.from, ...x.to] : crossLines(makeBody(meshesOf(a)), makeBody(meshesOf(b)));
+      if (at.length) {
+        // from the first point, for float32's sake
+        const o = at.slice(0, 3);
+        lines = new LineSegments2(new LineSegmentsGeometry().setPositions(at.map((q, i) => q - o[i % 3])), material);
+        lines.position.fromArray(o);
+        lines.renderOrder = 11;
+        v.overlay.add(lines);
+      }
+    }
+    spot.fromArray(x.at);
+    label.textContent = labelOf(x);
+    if (fly) goTo(a, b, x);
+    render();
+    const li = $('#cl-list li[aria-current]');
+    li?.scrollIntoView({ block: 'nearest' });
+    if (keys) li?.querySelector('.cl-go').focus({ preventScroll: true });
+    v.invalidate(2);
+  }
+  /** The camera to where the two are in each other: near enough to see it, far enough to know where it is. */
+  function goTo(a, b, x) {
+    const box = new THREE.Box3().setFromPoints([spot, ...(x.from ? [new THREE.Vector3(...x.from), new THREE.Vector3(...x.to)] : [])]);
+    if (a && b && !x.from) { const both = a.box0.clone().intersect(b.box0); if (!both.isEmpty()) box.union(both); }
+    const r = THREE.MathUtils.clamp(box.getSize(ndc).length() / 2, 0.6, 6) * 1.6, { camera, controls } = v;
+    const half = Math.min(THREE.MathUtils.degToRad(camera.fov / 2), Math.atan(Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect));
+    const dir = camera.position.clone().sub(controls.target);
+    if (dir.lengthSq() < 1e-6) dir.set(-0.9, 0.75, 1.1);
+    v.fly(spot.clone().add(dir.normalize().multiplyScalar(r / Math.sin(half))), spot.clone());
+  }
+  /** The Clash no longer looked at: the scene as it was. False when none was. */
+  function leave({ draw = true } = {}) {
+    if (!now) return false;
+    now = null;
+    undraw();
+    v.look.setFocus(null);
+    if (draw) { v.apply(); render(); v.invalidate(2); }
+    return true;
+  }
+  /** The label put where its point is drawn now; each frame. */
+  function place(w, h) {
+    material.resolution.set(w, h);
+    if (!now) return;
+    ndc.copy(spot).project(v.camera);
+    label.hidden = !(ndc.z < 1 && Math.abs(ndc.x) <= 1.05 && Math.abs(ndc.y) <= 1.05);
+    if (!label.hidden) label.style.transform = `translate(${Math.round(((ndc.x + 1) / 2) * w)}px, ${Math.round(((1 - ndc.y) / 2) * h)}px) translate(12px, -50%)`;
+  }
+
+  // ---------- Excel ----------
+  function toExcel() {
+    const c = checks.shown, head = (t, right = false) => ({ v: t, style: 'head', ...(right ? { align: 'right' } : {}) });
+    const mm = U.unitOf('length') === 'm', unit = mm ? 'mm' : U.unitOf('length'), places = mm ? 0 : U.units.length.decimals;
+    const name = checkName(c, files()), fileOf = files(), e = (k) => v.byKey.get(k), list = inOrder();
+    const cells = (k, n) => { const x = e(k); return [n.category, n.name, x?.d.id == null ? '' : String(x.d.id), x?.d.level ?? '', fileOf.get(k.slice(0, k.indexOf('/'))) ?? '']; };
+    const rows = [
+      [{ v: `Clashes – ${name}`, style: 'title' }],
+      [{ v: `${ASKS[c.kind]} ${clashLength(c.limit)} · ${plural(list.length, 'clash', 'clashes')} · run ${c.run ? new Date(c.run.at).toLocaleString() : ''}`, style: 'muted' }], [],
+      ['No.', 'Status', 'A: category', 'A: name', 'A: ID', 'A: level', 'A: file', 'B: category', 'B: name', 'B: ID', 'B: level', 'B: file'].map((t) => head(t)).concat([`${KIND_LABELS[c.kind]} (${unit})`, 'X (m)', 'Y (m)', 'Z (m)'].map((t) => head(t, true)), head('Note'), head('Found first')),
+      ...list.map((x, i) => [{ v: i + 1, places: 0 }, STATUS_LABELS[x.status], ...cells(x.a, x.names.a), ...cells(x.b, x.names.b),
+        x.value == null ? '' : { v: Math.round((mm ? x.value * 1000 : U.inUnit('length', x.value)) * 1e4) / 1e4, places }, ...v.survey(x.at).map((q) => ({ v: Math.round(q * 1e4) / 1e4, places: 3 })), x.note, x.since.slice(0, 10)]),
+    ];
+    const widths = [6, 10, 18, 34, 12, 16, 22, 18, 34, 12, 16, 22, 14, 14, 14, 11, 30, 12];
+    v.saveFile(new Blob([xlsx({ name: 'Clashes', rows, widths, freeze: 4 })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${v.fileBase()}_clashes.xlsx`);
+  }
+
+  render();
+  return {
+    checks,
+    /** The card opened: with no check yet, on the form for one. Closed for another card, the Clash looked at stays: it can be measured, cut. */
+    opened(isOpen) { if (!isOpen) return; if (!checks.list.length && !form && v.models.length) ask(); else render(); },
+    /** Files came, went or moved: a run under way is of what was, and so is the Clash looked at. */
+    refresh() {
+      running?.abort.abort();
+      if (leave({ draw: false })) queueMicrotask(() => v.apply());
+      if (form) form = null;
+      render();
+    },
+    /** The units changed. */
+    redraw() { render(); if (now) label.textContent = labelOf(now.x); },
+    leave, place, undo,
+    save: (present) => checks.save(present),
+    /** What a View keeps of it: the Clash looked at. */
+    feature: {
+      name: 'clash',
+      save: () => (now ? { clash: { check: now.id, a: now.x.a, b: now.x.b } } : {}),
+      set(s) {
+        const c = s.clash && checks.get(s.clash.check), x = c?.items.find((y) => y.a === s.clash.a && y.b === s.clash.b);
+        if (!x) return leave({ draw: false });
+        checks.current = c.id;
+        return true;
+      },
+      show(s) {
+        const x = s.clash && checks.get(s.clash.check)?.items.find((y) => y.a === s.clash.a && y.b === s.clash.b);
+        if (x) { v.card(true); show(x, { fly: false, open: true, focus: false }); }
+      },
+      describe: (s) => (s.clash ? ['clash'] : []),
+    },
+    /** For the tests. */
+    hook: () => ({
+      form: form && JSON.parse(JSON.stringify(form)), running: !!running, current: checks.current, looked: now ? { a: now.x.a, b: now.x.b } : null,
+      note: $('#cl-note').textContent, label: label.hidden ? null : label.textContent, lines: lines ? lines.geometry.instanceCount : 0,
+      checks: checks.list.map((c) => ({ id: c.id, name: checkName(c, files()), kind: c.kind, limit: c.limit, run: !!c.run, counts: checks.counts(c), items: c.items.map((x) => ({ a: x.a, b: x.b, value: x.value, at: x.at, status: x.status, note: x.note })) })),
+    }),
+  };
+}

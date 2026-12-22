@@ -4,7 +4,11 @@
 // an unticked colour legend row. A Left out Element is Hidden, or a Ghost when the Ghost cube is
 // on. Last, an Element with no value for the colour is drawn grey, or a Ghost with the cube on.
 //
-// The colour comes next in the Look order: colour by parameter, or the Element's own colour.
+// While a Clash is looked at (setFocus), its two Elements show whatever hid them or left them out,
+// each in its clash colour, and everything else that shows is a Ghost.
+//
+// The colour comes next in the Look order: the clash colour, colour by parameter, or the
+// Element's own colour.
 // A colour by parameter can be see-through (its Transparency, picked in the legend with the
 // colour). Highlighted (the selected Element, the take-off row clicked last) tints it blue and
 // draws it as see-through as every Highlighted one; a Ghost is never Highlighted.
@@ -50,6 +54,7 @@ export class Look {
     this._hidden = new Set();      // hidden by hand
     this._off = new Set();         // unticked in the colour legend
     this._isolated = null;         // when set, only these can show
+    this._focus = null;            // the Clash looked at: Element -> { colour, alpha }
     this._undo = [];
     this.onStep = null;            // called for each step to undo (the viewer's one Undo history)
     this._looks = new Map();       // Element -> 'hidden' | 'ghost' | 'shown', from the last refresh()
@@ -86,6 +91,12 @@ export class Look {
     if (drawn) this._onDraw();
   }
 
+  /** The Clash looked at: its Elements, a Map of Element -> { colour: '#rrggbb', alpha }; null ends it. Call refresh() afterwards. */
+  setFocus(map) { this._focus = map?.size ? map : null; }
+  get focused() { return !!this._focus; }
+  /** An Element's clash colour; a Part has its Element's. */
+  _clash(e) { return this._focus ? this._focus.get(e) ?? (e.part ? this._focus.get(e.of) : undefined) : undefined; }
+
   /** Colour by parameter changed its colours (a colour picked, the theme): draws every Element again. */
   recolour() {
     for (const e of this._all()) this._drawElement(e);
@@ -121,6 +132,14 @@ export class Look {
 
   /** The Look order: Hidden, then Left out, then no value for the colour. */
   _decide(e) {
+    if (this._focus) {
+      if (this._clash(e)) return e.absent ? 'hidden' : 'shown';
+      if (e.area) return 'hidden';   // (on the face of one of the two it would cover its colour)
+      return this._own(e) === 'hidden' ? 'hidden' : 'ghost';
+    }
+    return this._own(e);
+  }
+  _own(e) {
     if (this._hiddenOnPurpose(e)) return 'hidden';
     if (this._leftOut(e)) return this._ghostCube ? 'ghost' : 'hidden';
     if (this._ghostCube && this._noColour(e)) return 'ghost';
@@ -133,9 +152,10 @@ export class Look {
     d.visible = look !== 'hidden';
     d.ghost = look === 'ghost';
     d.highlighted = !d.ghost && highlighted;
+    const clash = d.ghost ? undefined : this._clash(e);
     for (const m of e.meshes) {
-      d.colour = d.ghost ? null : this._colourOf(e, m);
-      d.alpha = d.ghost ? 1 : this._alphaOf(e, m);
+      d.colour = d.ghost ? null : clash ? clash.colour : this._colourOf(e, m);
+      d.alpha = d.ghost ? 1 : clash ? clash.alpha : this._alphaOf(e, m);
       this._draw(m, d);
     }
     if (e.lines) {
@@ -279,6 +299,7 @@ export class Look {
    * When only removed Elements were isolated, Isolate ends. The steps to undo are dropped.
    */
   remove(gone) {
+    for (const e of gone) if (this._focus?.has(e)) this._focus = null;
     const wasIsolated = this._isolated?.size > 0;
     for (const e of gone) {
       this._looks.delete(e);

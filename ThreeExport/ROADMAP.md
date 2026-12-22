@@ -6,20 +6,18 @@ As of December 22, 2026. Each line links to the details and the decisions below.
 
 **Next**
 
-- [ ] [Clash check](#1-clash-check) between files and inside one file
+- [ ] [BCF issues](#2-bcf-issues), to and from Revit, Solibri, BIMcollab and others
 
 **To test more, on real models**
 
+- [ ] [Clash check](#1-clash-check-built): structure against architecture, one file in itself,
+  pipes and ducts, a bridge over terrain and roads; run again on a newer version of a file
 - [ ] Areas: openings under a limit not deducted (looked right in a first try): small and large
   openings, doors, openings divided by a line or a wall, the totals in Quantities and Excel
 - [ ] Areas: cut by elements: rooms along a long wall, slabs with beams and columns, walls that cross
 - [ ] Areas: shapes drawn on a face: walls, slabs, moved and changed later
 - [ ] Areas: split at zones: pours of walls, decks and round columns, the m² of each zone in
   Quantities and Excel, zones changed afterwards
-
-**Then**
-
-- [ ] [BCF issues](#2-bcf-issues), to and from Revit, Solibri, BIMcollab and others
 
 **Later, or when needed**
 
@@ -42,6 +40,8 @@ As of December 22, 2026. Each line links to the details and the decisions below.
 - [x] [Areas](#areas-on-faces-formwork-paint-built): faces, or shapes drawn on them, measured for
   formwork and paint, cut by lines or by the elements against them, split at zones, with a limit for
   small openings
+- [x] [Clash check](#1-clash-check-built) between files and inside one file: overlaps, distances,
+  free height, with statuses kept from run to run
 
 ## The first version
 
@@ -148,15 +148,19 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   element export; taking values from another copy of the file (two people filling in their
   own copies), with BCF; setting a value on a Quantities row (its group).
 
-## 1. Clash check
+## 1. Clash check: built
 
 - Between two files (structure against architecture, a bridge against the terrain or a road),
   and inside one file.
-- Hard clashes (solids that overlap by more than a tolerance) and clearance clashes (closer
-  than a distance). The spatial index the viewer already builds for picking finds the
-  candidate pairs; exact triangle tests decide.
-- A list of clashes grouped by element pair or by element, each zooming to and isolating the
-  two elements; status (new, active, resolved) kept in Save file.
+- Decided (December 22, 2026): each side is a file and its categories, or what is selected, or
+  what the filter shows, and a check keeps its name and is run again on a newer version; a clash
+  clicked shows its two elements in colour and the rest as ghosts.
+- Overlaps deeper than a limit (10 mm to start with), distances shorter than one, and free height
+  lower than one. Exact on the triangles, terrain included, in several workers at once.
+- The list grouped by categories, types, element, level or status; new, active, accepted and
+  resolved, with notes, kept in Save file and Views; Excel.
+- Not yet: the volume two elements share (for what is counted twice in quantities); two elements'
+  parts apart, by zone; a clash as an issue (with [BCF](#2-bcf-issues)).
 
 ## 2. BCF issues
 

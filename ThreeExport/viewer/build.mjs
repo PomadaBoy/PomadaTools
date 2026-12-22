@@ -45,8 +45,14 @@ const earcutVersion = /copy of mapbox\/earcut version ([\d.]+)/.exec(
 if (earcutVersion !== '3.0.2') throw new Error(`three's earcut is ${earcutVersion}, not 3.0.2: check its licence (licences/earcut-LICENSE.txt)`);
 const earcutLicence = fs.readFileSync(path.join(here, 'licences', 'earcut-LICENSE.txt'), 'utf8').replace(/\r\n/g, '\n').trim();
 const earcutNotice = `/*! earcut ${earcutVersion} (mapbox/earcut, the copy inside three.js), used unchanged:\n${earcutLicence.replace(/\*\//g, '* /')}\n*/`;
+// the clash check's worker travels in the page's own script, as text (src/clashrun.js)
+const clashWorker = await esbuild.build({
+  entryPoints: [path.join(here, 'src', 'clashworker.js')], bundle: true, minify: true, platform: 'browser',
+  target: 'es2020', write: false, logLevel: 'error', format: 'iife',
+});
 const r = await esbuild.build({
   entryPoints: [path.join(here, 'src', 'viewer.js')], bundle: true, minify: true,
+  define: { CLASH_WORKER: JSON.stringify(clashWorker.outputFiles[0].text) },
   target: 'es2020', write: false, legalComments: 'eof', logLevel: 'warning', format: 'iife',
   footer: { js: `${notices}\n${earcutNotice}` },
 });

@@ -18,6 +18,8 @@ export const ICONS = {
   zones: svg('<path d="M3 9.5 9 6.5h12l-6 3z"/><path d="M3 9.5v7h12v-7M15 16.5l6-3v-7"/><path d="M7 9.5v7M11 9.5v7M7 9.5l6-3M11 9.5l6-3"/>'),
   // a wall with a window, one of its faces hatched
   areas: svg('<path d="M4 7.5 14 4v13L4 20.5z"/><path d="M14 4l6 2.5v13L14 17"/><path d="M4 12.5 9 6M4 17.5 14 5.5M7.5 19 14 11"/>'),
+  // two blocks, one into the other, and a spark where they meet
+  clash: svg('<path d="M3.5 13.5v7h9.5v-4"/><path d="M3.5 13.5v-3H8"/><path d="M20.5 10.5v-7H11v4"/><path d="M20.5 10.5v3H16"/><path d="m12 8.6 1.1 2.3 2.3 1.1-2.3 1.1L12 15.4l-1.1-2.3L8.6 12l2.3-1.1z"/>'),
   // a table with a header row
   table: svg('<rect x="3.5" y="4.5" width="17" height="15" rx="1.5"/><path d="M3.5 9.5h17M3.5 14.5h17M9.5 9.5v10"/>'),
   // a floppy disk: save the page
