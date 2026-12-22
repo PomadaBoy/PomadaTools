@@ -7,6 +7,7 @@ As of December 22, 2026. Each line links to the details and the decisions below.
 **Next**
 
 - [ ] [BCF issues](#2-bcf-issues), to and from Revit, Solibri, BIMcollab and others
+- [ ] [Selection sets](#7-selection-sets), as in Navisworks: elements kept under a name, to use again
 
 **To test more, on real models**
 
@@ -510,6 +511,19 @@ Tested on December 21, 2026, and fixed the same day:
    the prompt has Fit to an element (the side to where the element clicked ends). Done.
 
 Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so ask first).
+
+## 7. Selection sets
+
+Asked for on December 22, 2026: selection sets like in Navisworks. Nothing is decided yet; to go
+through before building:
+
+- Navisworks has two kinds: a selection set keeps the elements that were selected; a search set
+  keeps what was searched for, so elements that come with a newer version are in it too. Here that
+  would be the Selection, and the filter, each kept under a name.
+- Where a set would be used: selected, hidden, isolated or coloured with one click; a side of a
+  [clash check](#1-clash-check-built), or what a check leaves out; what a zone divides; a filter
+  value in Quantities.
+- Kept in Save file, followed by element keys through a Replace, and in folders if there are many.
 
 ## Smaller things noted on the way
 
