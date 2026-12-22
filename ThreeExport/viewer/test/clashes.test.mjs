@@ -3,7 +3,7 @@
 // as the page does it where there are no workers.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { checkName, Clashes, grouped, hasBody, MOST, newSide, onSide, sideText, usual } from '../src/clashes.js';
+import { checkName, Clashes, grouped, hasBody, madeFrom, MOST, newSide, onSide, sideText, usual } from '../src/clashes.js';
 import { runCheck, workersFor } from '../src/clashrun.js';
 
 const el = (file, id, category, more = {}) => ({ key: `${file}/${id}`, d: { id, category, ...more }, model: { key: file } });
@@ -41,6 +41,18 @@ test('what always is in each other: bars in concrete, insulation on its pipe', (
   assert.equal(usual('Pipe Insulations', 'Pipes') && usual('Ducts', 'Duct Insulations'), true);
   assert.equal(usual('Structural Rebar', 'Structural Rebar'), false, 'bars in bars are a clash');
   assert.equal(usual('Pipe Insulations', 'Walls') || usual('Pipes', 'Walls') || usual('IfcCovering', 'IfcPipeSegment'), false);
+});
+
+test('a Revit Part and the Element it was made from, when both are there: left out with the usual ones', () => {
+  const model = { key: 'm1' }, of = (category, more = {}, m = model) => ({ ...el('m1', category, category, more), model: m });
+  const part = of('Parts', { params: { 'Original Category': 'Walls', 'Original Family': 'Basic Wall', 'Original Type': 'W200' } });
+  const wall = (more, m) => of('Walls', { family: 'Basic Wall', type: 'W200', ...more }, m);
+  assert.equal(madeFrom(part, wall()), true);
+  assert.equal(madeFrom(part, wall({ type: 'W300' })) || madeFrom(part, of('Floors')) || madeFrom(part, wall({}, { key: 'm2' })) || madeFrom(part, wall({ link: 'x.rvt' })) || madeFrom(wall(), wall()), false);
+  const c = new Clashes(), { check } = c.add({});
+  assert.deepEqual([c.skips(check)(wall(), part), c.skips(check)(part, wall()), c.skips(check)(part, part)], [true, true, false]);
+  c.edit(check.id, { usual: false });
+  assert.equal(c.skips(check)(wall(), part), false);
 });
 
 test('a run again: new, then active; accepted stays, with its note; gone is resolved, back is new; the worst first', () => {
@@ -92,7 +104,7 @@ test('two categories left out: now and in later runs; back in; bars in concrete 
   const { n, step } = c.leaveOut(id, 'Floors', 'Walls');
   assert.deepEqual([n, step.text, check.items.length], [2, 'Floors × Walls left out, 2 clashes', 1]);
   assert.equal(c.changed(check), false, 'the run is still what it asks');
-  const skips = c.skips(check);
+  const skips = (a, b) => c.skips(check)(el('m1', 1, a), el('m1', 2, b));
   assert.deepEqual([skips('Walls', 'Floors'), skips('Floors', 'Walls'), skips('Walls', 'Walls'), skips('Structural Rebar', 'Walls')], [true, true, false, true]);
   step.undo();
   assert.deepEqual([check.items.length, check.skip.length], [3, 0]);
@@ -100,7 +112,7 @@ test('two categories left out: now and in later runs; back in; bars in concrete 
   c.takeIn(id, 0);
   assert.deepEqual([check.skip, c.changed(check)], [[], true]);
   c.edit(id, { usual: false });
-  assert.equal(c.skips(check)('Structural Rebar', 'Walls'), false);
+  assert.equal(skips('Structural Rebar', 'Walls'), false);
 });
 
 test('Undo of each change; nothing changed is no step', () => {

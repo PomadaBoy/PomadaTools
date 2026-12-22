@@ -4,7 +4,8 @@
 //
 // A check: { id, name ('' : made from its sides), a, b: its Sides, kind, limit (metres), usual,
 //   skip: [[category, category], ...], run: null or { at (ISO time), files, asked }, items }
-//   usual  leaves out what always is in each other: bars in concrete, insulation on its pipe
+//   usual  leaves out what always is in each other: bars in concrete, insulation on its pipe, a
+//          Revit Part in the Element it was made from (an export of a view that shows both)
 //   run    files: what each File was then (seen()), so a run that is out of date is said;
 //          asked: what was asked then, so a check changed since is known
 // A Side: { file: a File's entry, or null for all; link: a linked model in that File ('' for the
@@ -41,6 +42,12 @@ export function usual(a, b) {
   const x = String(a ?? ''), y = String(b ?? '');
   if (BAR.test(x) !== BAR.test(y)) return true;
   return (INSULATION.test(x) && PIPE.test(y) && !INSULATION.test(y)) || (INSULATION.test(y) && PIPE.test(x) && !INSULATION.test(x));
+}
+/** Whether Element p is a Revit Part made from Element e, as far as its parameters say: of that category, family and type, in the same model. */
+export function madeFrom(p, e) {
+  const from = p.d.params;
+  return !!from?.['Original Category'] && from['Original Category'] === e.d.category && p.model === e.model && (p.d.link ?? '') === (e.d.link ?? '')
+    && [['Original Family', 'family'], ['Original Type', 'type']].every(([name, k]) => !from[name] || !e.d[k] || from[name] === e.d[k]);
 }
 const pairOf = (a, b) => (String(a) <= String(b) ? [a, b] : [b, a]).join('\n');
 
@@ -122,14 +129,14 @@ export class Clashes {
   /** The Files (entries) that are not as they were in its last run, moved or replaced, of those in `files` (entry -> seen()). */
   outOfDate(c, files) { return c.run ? Object.keys(c.run.files).filter((k) => files.has(k) && files.get(k) !== c.run.files[k]) : []; }
 
-  /** Whether a pair is left out: by the usual ones, or by hand. */
+  /** A test for two Elements: whether that pair is left out, by the usual ones or by hand. */
   skips(c) {
     const pairs = new Set(c.skip.map(([a, b]) => pairOf(a, b))), told = new Map();
     return (a, b) => {
-      const key = pairOf(a, b);
+      const key = pairOf(a.d.category, b.d.category);
       let out = told.get(key);
-      if (out === undefined) { out = pairs.has(key) || (c.usual && usual(a, b)); told.set(key, out); }
-      return out;
+      if (out === undefined) { out = pairs.has(key) || (c.usual && usual(a.d.category, b.d.category)); told.set(key, out); }
+      return out || (c.usual && (madeFrom(a, b) || madeFrom(b, a)));
     };
   }
 

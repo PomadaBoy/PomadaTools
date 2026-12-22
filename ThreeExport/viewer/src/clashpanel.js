@@ -141,7 +141,7 @@ export function clashPanel(v, saved) {
       <div class="ctl-row cl-ask"><select id="cl-kind" class="field" aria-label="What is a clash">${Object.entries(ASKS).map(([k, t]) => `<option value="${k}"${k === form.kind ? ' selected' : ''}>${t}</option>`).join('')}</select>
         <input id="cl-limit" class="field" autocomplete="off" aria-label="Limit" value="${esc(form.typed ?? clashLength(form.limit))}"></div>
       <p class="note">${KIND_NOTES[form.kind]}</p>
-      <label class="cl-usual" title="Reinforcement and what is not reinforcement; insulation and the pipe or duct it is on"><input type="checkbox" id="cl-usual"${form.usual ? ' checked' : ''}> Leave out bars in concrete and insulation on pipes</label>
+      <label class="cl-usual" title="Reinforcement and what is not reinforcement; insulation and the pipe or duct it is on; a Revit Part and the element it was made from, when the view exported shows both"><input type="checkbox" id="cl-usual"${form.usual ? ' checked' : ''}> Leave out what belongs in each other: bars in concrete, insulation on pipes, Revit Parts in their element</label>
       ${form.skip?.length ? `<div class="cl-skips"><span class="note">Left out:</span>${form.skip.map(([a, b], i) => `<button type="button" class="ghost" data-skip="${i}" title="Check these again">${esc(a)} × ${esc(b)} ×</button>`).join('')}</div>` : ''}
       <input id="cl-name" class="field" autocomplete="off" aria-label="Name of the check" placeholder="${esc(ghost)}" value="${esc(form.name)}">
       <div class="ctl-row"><button id="cl-go" class="primary" type="submit">Check</button>${checks.list.length ? '<button id="cl-cancel" class="ghost" type="button">Cancel</button>' : ''}</div>`;
@@ -257,7 +257,7 @@ export function clashPanel(v, saved) {
       let hits = 0;
       r = await runCheck({
         boxes: list.map((e) => [...e.box0.min.toArray(), ...e.box0.max.toArray()]), sideA, sideB, kind: c.kind, limit: c.limit,
-        meshes: (n) => meshesOf(list[n]), triangles: (n) => sizeOf(list[n]), skip: (a, b) => skips(list[a].d.category, list[b].d.category),
+        meshes: (n) => meshesOf(list[n]), triangles: (n) => sizeOf(list[n]), skip: (a, b) => skips(list[a], list[b]),
         workers: workersFor(navigator.hardwareConcurrency, v.isPhone()), signal: abort.signal,
         progress: (n, of, found) => {
           hits = found ?? hits;
