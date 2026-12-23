@@ -553,7 +553,7 @@ zones along them. The user wants both ways in: IFC 4.3, and the Civil 3D drawing
 - **Civil 3D drawing (.dwg)**: missing. Looked at in four real drawings (December 23, 2026): one saved
   with its shapes (PROXYGRAPHICS 1) has an alignment's lines and arcs exactly, with the arcs'
   radii, in plan at height 0. Its stations are not with it, but where station labels were shown
-  their texts are saved with their places ("1+50", "PC: 1+49.47"), so the stations can be read off
+  their texts are saved with their places ("1+20", "PC: 1+23.45"), so the stations can be read off
   them. Without labels the start station and the direction would have to be typed.
 
 To go through before building:
