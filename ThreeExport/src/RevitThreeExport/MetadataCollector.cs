@@ -12,7 +12,7 @@ namespace RevitThreeExport
     /// type_names). Keys: id, uniqueId, category, family, type, level, mark, comments,
     /// volume_m3, materials, materialVolumes (<see cref="MaterialVolumes"/>, when they say more
     /// than materials), params, paramNumbers, typeRef, and link / linkInstanceId for elements
-    /// from linked models. paramNumbers: the unrounded value of each number
+    /// from linked models (linkPath too for a link inside a link). paramNumbers: the unrounded value of each number
     /// parameter, in the unit its display text uses (params has "86 m²", paramNumbers
     /// 86.3712), so quantity totals match Revit's schedules. typeRef names the element's type
     /// in <see cref="Types"/> (the root node's "types"), which holds each type's parameters
@@ -86,6 +86,7 @@ namespace RevitThreeExport
             {
                 o["link"] = rec.Frame.LinkName;
                 o["linkInstanceId"] = rec.Frame.LinkInstanceId;
+                if (rec.Frame.LinkPath != null) o["linkPath"] = rec.Frame.LinkPath;
             }
             return o;
         }

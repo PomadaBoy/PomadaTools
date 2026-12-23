@@ -40,6 +40,22 @@ namespace RevitThreeExport.Core
     public static class MeshMath
     {
         /// <summary>
+        /// Whether a mesh can be written: every coordinate a number a float32 holds, every corner
+        /// one of its points. One that can't is left out, not the whole export with it.
+        /// </summary>
+        /// <param name="points">x, y, z per point</param>
+        /// <param name="corners">three point numbers per triangle</param>
+        public static bool IsSound(double[] points, IEnumerable<int> corners)
+        {
+            foreach (var v in points)
+                if (double.IsNaN(v) || Math.Abs(v) > float.MaxValue) return false;
+            var n = points.Length / 3;
+            foreach (var c in corners)
+                if (c < 0 || c >= n) return false;
+            return true;
+        }
+
+        /// <summary>
         /// Smooth normals for the vertices [firstVertex, end) from the triangles in
         /// indices [firstIndex, end), as the prototype computed them for one Revit face:
         /// area-weighted face normals summed per vertex. Appends one normal per vertex.

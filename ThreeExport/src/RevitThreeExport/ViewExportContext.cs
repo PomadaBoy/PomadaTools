@@ -14,6 +14,8 @@ namespace RevitThreeExport
         public string Key = "";
         public string LinkName;
         public long LinkInstanceId = -1;
+        /// <summary>A link inside a link: every instance on the way to it, the outer one first ("901/902"); null for one right in the host.</summary>
+        public string LinkPath => Key.IndexOf('/') >= 0 ? Key : null;
         public bool IsLink => LinkName != null;
     }
 
@@ -397,9 +399,15 @@ namespace RevitThreeExport
             var nPoints = mesh.NumberOfPoints;
             if (nFacets == 0 || nPoints == 0) return;
 
-            var prim = rec.PrimitiveFor(MaterialFor(rec));
             var t = _transforms.Peek();
             var pts = mesh.GetPoints();
+            var facets = mesh.GetFacets();
+            if (!MeshMath.IsSound(Coordinates(pts), Corners(facets)))
+            {
+                Warn("element " + rec.Key + ": a face with a damaged point was left out");
+                return;
+            }
+            var prim = rec.PrimitiveFor(MaterialFor(rec));
             EnsureFrame(rec, t, pts[0]);
             // from these points to the element's frame: nothing to do for its instance's own
             // geometry, which then stays exactly as Revit gives it
@@ -427,6 +435,7 @@ namespace RevitThreeExport
                 {
                     var v = isIdentity ? normals[i] : m.OfVector(normals[i]);
                     var l = Math.Sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z);
+                    if (double.IsNaN(l) || double.IsInfinity(l)) { v = XYZ.BasisZ; l = 1; }   // damaged: lit from above
                     if (l <= 0) l = 1;
                     nrm[i * 3] = v.X / l;
                     nrm[i * 3 + 1] = v.Y / l;
@@ -434,7 +443,6 @@ namespace RevitThreeExport
                 }
             }
 
-            var facets = mesh.GetFacets();
             var baseVertex = prim.VertexCount;
             var baseIndex = prim.Indices.Count;
             const double ox = 0, oy = 0, oz = 0;   // positions are relative to the element's frame
@@ -496,6 +504,18 @@ namespace RevitThreeExport
                 MeshMath.AppendSmoothNormals(prim, baseVertex, baseIndex);
             }
             rec.Triangles += nFacets;
+        }
+
+        private static double[] Coordinates(IList<XYZ> pts)
+        {
+            var a = new double[pts.Count * 3];
+            for (var i = 0; i < pts.Count; i++) { a[i * 3] = pts[i].X; a[i * 3 + 1] = pts[i].Y; a[i * 3 + 2] = pts[i].Z; }
+            return a;
+        }
+
+        private static IEnumerable<int> Corners(IList<PolymeshFacet> facets)
+        {
+            foreach (var f in facets) { yield return f.V1; yield return f.V2; yield return f.V3; }
         }
 
         /// <summary>True when the triangle's winding faces away from the given normal.</summary>

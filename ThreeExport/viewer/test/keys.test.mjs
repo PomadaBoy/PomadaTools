@@ -14,6 +14,14 @@ test('a Revit element is named by its File and UniqueId; a linked one by its lin
   assert.deepEqual(keys, [`m1/${UID}`, `m1/L500/${UID}`, `m1/L501/${UID}`], 'the same link placed twice: two keys');
 });
 
+test('a link in a link: every instance on the way, so the same one in two placements of the outer link', () => {
+  assert.deepEqual(elementKeys('m1', [
+    { id: 1, uniqueId: UID, linkInstanceId: 500, linkPath: '900/500' },
+    { id: 1, uniqueId: UID, linkInstanceId: 500, linkPath: '901/500' },
+  ]), [`m1/L900/500/${UID}`, `m1/L901/500/${UID}`]);
+  assert.equal(fileOfKey(`m1/L900/500/${UID}`), 'm1');
+});
+
 test('an IFC element is named by its GlobalId', () => {
   assert.deepEqual(elementKeys('m2', [{ id: 77, uniqueId: '2O2Fr$t4X7Zf8NOew3FLOH' }]), ['m2/2O2Fr$t4X7Zf8NOew3FLOH']);
 });
