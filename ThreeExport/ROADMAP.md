@@ -8,8 +8,8 @@ As of December 23, 2026. Each line links to the details and the decisions below.
 
 - [ ] [BCF issues](#2-bcf-issues), to and from Revit, Solibri, BIMcollab and others
 - [ ] [Selection sets](#7-selection-sets), as in Navisworks: elements kept under a name, to use again
-- [ ] [Alignments with stations](#8-alignments-with-stations) from Civil 3D, opened as files and used
-  to split elements into zones
+- [ ] [Alignments with stations](#8-alignments-with-stations) from a Civil 3D drawing, used to split
+  elements into zones as an IFC 4.3 alignment is today; that one to test on a real alignment
 - [ ] [More from an IFC](#9-more-from-an-ifc-wall-layers-openings-surfaces): wall, floor and roof
   layers as elements, sizes of openings, top, bottom and side surfaces
 
@@ -545,21 +545,28 @@ through before building:
 ## 8. Alignments with stations
 
 Asked for on December 23, 2026: to open alignments with their stations, and to split elements into
-zones along them. There already, for an IFC 4.3 alignment only: the axis drawn with its stations,
-and **+ Split** along it, every N m or at typed stations ([Zones](#3-zones-and-parts-like-revit-parts-built),
-step 6). Missing: a way for the alignments of Civil 3D 2022, which writes no IFC 4.3. Nothing is
-decided yet; to go through before building:
+zones along them. The user wants both ways in: IFC 4.3, and the Civil 3D drawing itself.
 
-- Which file they come from. LandXML, which Civil 3D exports, has the exact lines, arcs and spirals,
-  the start station and the profile. A DWG has only the shapes Civil 3D saved with an alignment, if
-  any (PROXYGRAPHICS), at height 0 and without stations, so a start station and the direction
-  would have to be given.
+- **IFC 4.3**: there already. The axis is drawn with its stations, and **+ Split** cuts along it,
+  every N m or at typed stations ([Zones](#3-zones-and-parts-like-revit-parts-built), step 6). To
+  test on a real alignment; Civil 3D 2022 itself writes no IFC 4.3.
+- **Civil 3D drawing (.dwg)**: missing. Looked at in four real drawings (December 23, 2026): one saved
+  with its shapes (PROXYGRAPHICS 1) has an alignment's lines and arcs exactly, with the arcs'
+  radii, in plan at height 0. Its stations are not with it, but where station labels were shown
+  their texts are saved with their places ("1+50", "PC: 1+49.47"), so the stations can be read off
+  them. Without labels the start station and the direction would have to be typed.
+
+To go through before building:
+
+- How the lines and arcs of an alignment are told from what its style adds (ticks, arrows, tangent
+  extensions), and joined into one axis; labels that disagree with the lengths along it are said,
+  never guessed over.
+- Spirals: whether they are saved exactly or as short lines, and the cuts square to the axis on them.
+- Station equations (a jump in the stations along the way), and stations in feet or in metres.
+- The height: from the profile, if a drawing has it readable, or typed; today's cuts are vertical and
+  need none.
+- LandXML as a third way: exact lines, arcs, spirals, stations and profile, if the drawing falls short.
 - A polyline of a drawing, or an edge of the model, taken as an axis with a start station.
-- Spirals: the cuts square to the axis on them as exact as on straights and arcs.
-- Station equations (a jump in the stations along the way).
-- The profile: only to draw the axis at its height, or also for cuts square to the slope (today
-  the cuts are vertical).
-- Placing: by survey coordinates, as drawings and other files are.
 - The axis kept in Save file, and what happens to its zones when a newer version of it comes.
 - The station and the offset of a point picked on the model, for reading and for own parameters.
 
