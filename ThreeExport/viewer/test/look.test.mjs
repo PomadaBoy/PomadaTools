@@ -578,3 +578,46 @@ test('the steps to undo dropped are told, for the page\'s one history', () => {
   look.admit({ hidden: [els[1]] });
   assert.deepEqual([told, look.undo()], [1, false]);
 });
+
+test('a File switched off or on by hand is a step in its order with Hide; one that is so already is none', () => {
+  const { els, look } = scene(2);
+  const model = els[0].model;
+  let told = 0;
+  look.onStep = () => { told++; };
+  look.hide([els[0]]);
+  assert.equal(look.switchFile(model, true), true);
+  assert.equal(look.switchFile(model, true), false, 'off already');
+  assert.deepEqual([model.hidden, told, look.summary().undo], [true, 2, 2]);
+  look.refresh();
+  assert.deepEqual(looks(look, els), ['hidden', 'hidden']);
+  assert.equal(look.undo(), true);
+  look.refresh();
+  assert.deepEqual([model.hidden, ...looks(look, els)], [false, 'hidden', 'shown'], 'the File first, what is hidden stays');
+  assert.equal(look.undo(), true);
+  look.refresh();
+  assert.deepEqual(looks(look, els), ['shown', 'shown']);
+});
+
+test('Isolate switching a File on with it is one step; Undo switches it off again', () => {
+  const { els, look } = scene(2);
+  const model = els[0].model;
+  model.hidden = true;
+  look.isolate([els[0]], [model]);
+  look.refresh();
+  assert.deepEqual([model.hidden, ...looks(look, els)], [false, 'shown', 'hidden']);
+  assert.equal(look.undo(), true);
+  assert.deepEqual([model.hidden, look.snapshot().isolated, look.undo()], [true, null, false]);
+});
+
+test('a File switched back elsewhere since: its step has nothing to undo, one that also isolated still has', () => {
+  const { els, look } = scene(2);
+  const model = els[0].model;
+  look.switchFile(model, true);
+  model.hidden = false;   // its eye in Files
+  assert.equal(look.undo(), false);
+  model.hidden = true;
+  look.isolate([els[0]], [model]);
+  model.hidden = true;
+  assert.equal(look.undo(), true);
+  assert.deepEqual([model.hidden, look.snapshot().isolated], [true, null]);
+});

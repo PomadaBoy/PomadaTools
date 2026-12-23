@@ -16,8 +16,9 @@
 // The Look keeps what was hidden by hand (Hide, Isolate, unticked legend rows) and the steps to
 // undo it. Other parts of the viewer tell it what they decide: the filter (which Elements match,
 // on e.match, and whether it isolates or hides them), whether each File is switched off (on
-// e.model.hidden), colour by parameter (each mesh's colour, and which Elements have no value for
-// it), and what is Highlighted. The Look draws the result through its draw adapter (batches.js).
+// e.model.hidden; switched in the Tree, the Look sets it, as a step to undo), colour by parameter
+// (each mesh's colour, and which Elements have no value for it), and what is Highlighted. The Look
+// draws the result through its draw adapter (batches.js).
 //
 // Parts (CONTEXT.md, Part) have a Look of their own, as in Revit: setPartsAndAreas() gives them, and the
 // Look takes each one as it takes an Element. An Element hidden by Hide hides its Parts with it, so
@@ -231,11 +232,20 @@ export class Look {
     for (const e of list) this._off.add(e);
   }
 
-  /** Only these can show; any of them hidden by Hide show again. */
-  isolate(list) {
-    this._remember();
+  /** Only these can show; any of them hidden by Hide show again. files: those switched off that it switches on with it. */
+  isolate(list, files = []) {
+    this._remember(files);
+    for (const f of files) f.hidden = false;
     this._isolated = new Set(list);
     this._unhide(list);
+  }
+
+  /** Switches a File ({ hidden }) off or on; what is hidden by hand in it stays so. False, and no step to undo, when it is so already. */
+  switchFile(file, off) {
+    if (!!file.hidden === off) return false;
+    this._remember([file]);
+    file.hidden = off;
+    return true;
   }
 
   /** Shows these again: not hidden, not left out, and among the isolated when Isolate is on. */
@@ -311,19 +321,28 @@ export class Look {
     return true;
   }
 
-  /** Takes back the last step. False when there is none, or it was only about Parts that are gone: nothing to see. */
+  /**
+   * Takes back the last step. False when there is none, or nothing to see: it was only about Parts that are
+   * gone, or Files switched back since (by the eye in Files, a View).
+   */
   undo() {
     const last = this._undo.pop();
     if (!last) return false;
+    const files = last.files.filter(([f, off]) => !!f.hidden !== off);
+    for (const [f, off] of files) f.hidden = off;
     const was = this.snapshot(), any = [this._hidden, this._off, this._isolated ?? []].some((set) => [...set].some((e) => e.gone));
     this._hidden = last.hidden;
     this._off = last.off;
     this._isolated = last.isolated;
-    return !any || !sameView(was, this.snapshot());
+    return files.length > 0 || !(any || last.files.length) || !sameView(was, this.snapshot());
   }
 
-  _remember() {
-    this._undo.push({ hidden: new Set(this._hidden), off: new Set(this._off), isolated: this._isolated && new Set(this._isolated) });
+  /** The step to undo what comes next. files: the Files it switches; the others are not the step's. */
+  _remember(files = []) {
+    this._undo.push({
+      hidden: new Set(this._hidden), off: new Set(this._off), isolated: this._isolated && new Set(this._isolated),
+      files: files.map((f) => [f, !!f.hidden]),
+    });
     if (this._undo.length > UNDO_STEPS) this._undo.shift();
     this.onStep?.();
   }

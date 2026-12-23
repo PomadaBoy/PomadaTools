@@ -279,3 +279,270 @@ test('numbers typed with a comma, or with their unit: a file\'s move and rotatio
   assert.equal(await page.evaluate(() => Math.round(window.viewer.boxEdit().angle * 1000) / 1000), -7.5);
   await s.close();
 });
+
+/** The element at a point hidden, by the bubble's button (no keys in a hurry, as HH needs). */
+async function hideAt(s, p) {
+  await s.clickAt(p);
+  await s.page.click('#pick .pk-main[data-act="hide"]');
+}
+/** The Tree open in Files; tick(name): a click on a file's tick there. */
+async function openTree(s) {
+  await s.card('files');
+  await s.page.click('#fl-tab-tree');
+  return (name) => s.page.click(`#tree li.t-file input[aria-label="Show ${name}"]`);
+}
+/** Which files are switched on, and how many elements are hidden by hand. */
+const onNow = (page) => page.evaluate(() => [window.viewer.models().map((m) => !m.hidden), window.viewer.state().hidden]);
+
+test('a file ticked off or on in the Tree is one step: Ctrl+Z, and Undo in the top bar, take it back in its order with Hide and own values', async () => {
+  const s = await open([boxes('Tick', WALLS), boxes('Tick2', OTHER)]), { page } = s;
+  const tick = await openTree(s);
+  await hideAt(s, [5, 2, 5]);
+  await tick('Tick2');
+  assert.deepEqual(await onNow(page), [[true, false], 1]);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await onNow(page), [[true, true], 1], 'the file first: it was the last change');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await onNow(page), [[true, true], 0]);
+  // off, a value typed, on again, an element hidden: back one by one
+  await tick('Tick2');
+  await s.clickAt([20.5, 4, 5]);
+  await s.own('Pour', 'P7');
+  await tick('Tick2');
+  await hideAt(s, [5, 2, 5]);
+  assert.deepEqual(await onNow(page), [[true, true], 1]);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await onNow(page), [[true, true], 0]);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual([await onNow(page), await s.values()], [[[true, false], 0], { 'm1/u-2': { Pour: 'P7' } }]);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual([await onNow(page), await s.values()], [[[true, false], 0], {}]);
+  await page.keyboard.press('Control+z');   // the parameter
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await onNow(page), [[true, true], 0]);
+  // the top bar's Undo, and the eye in Files
+  await hideAt(s, [5, 2, 5]);
+  await tick('Tick2');
+  await page.click('#fl-tab-files');
+  const eye = () => page.getAttribute('#fl-list li[data-key="m2"] [data-a="eye"]', 'aria-pressed');
+  assert.equal(await eye(), 'false');
+  await page.click('#vis-undo');
+  assert.deepEqual([await onNow(page), await eye()], [[[true, true], 1], 'true']);
+  await page.click('#vis-undo');
+  assert.deepEqual(await onNow(page), [[true, true], 0]);
+  await s.close();
+});
+
+test('Isolate in the Tree on a file that is off: Undo switches it off again; on a file that is on, it stays on', async () => {
+  const s = await open([boxes('Iso', WALLS), boxes('Iso2', OTHER)]), { page } = s;
+  const tick = await openTree(s);
+  const isolate = async (name) => { const row = `#tree li.t-file:has(input[aria-label="Show ${name}"])`; await page.hover(row); await page.click(`${row} [data-a="isolate"]`); };
+  const now = async () => [(await onNow(page))[0], await page.evaluate(() => window.viewer.state().isolated)];
+  await tick('Iso2');
+  await isolate('Iso2');
+  assert.deepEqual(await now(), [[true, true], 1]);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await now(), [[true, false], null]);
+  await page.keyboard.press('Control+z');   // the tick
+  assert.deepEqual(await now(), [[true, true], null]);
+  await isolate('Iso2');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await now(), [[true, true], null]);
+  await s.close();
+});
+
+test('a file ticked off in the Tree and switched on by its eye in Files: that step has nothing left to do, Undo takes the one before', async () => {
+  const s = await open([boxes('Eye', WALLS), boxes('Eye2', OTHER)]), { page } = s;
+  const tick = await openTree(s);
+  const eye = async () => { await page.click('#fl-tab-files'); await page.click('#fl-list li[data-key="m2"] [data-a="eye"]'); await page.click('#fl-tab-tree'); };
+  for (const undo of [() => page.keyboard.press('Control+z'), () => page.click('#vis-undo')]) {
+    await hideAt(s, [5, 2, 5]);
+    await tick('Eye2');
+    await eye();
+    assert.deepEqual(await onNow(page), [[true, true], 1]);
+    await undo();
+    assert.deepEqual(await onNow(page), [[true, true], 0]);
+  }
+  await s.close();
+});
+
+test('Ctrl+Shift+Z changes nothing outside a sketch; in a sketch, and in Edit box, it steps on as before', async () => {
+  const s = await open([boxes('Shift', WALLS)]), { page } = s;
+  const hidden = () => page.evaluate(() => window.viewer.state().hidden);
+  const zones = () => page.evaluate(() => window.viewer.zones().zones.length);
+  await s.heights(1, 5);
+  await s.clickAt([20.5, 4, 5]);
+  await s.own('Pour', 'P7');
+  await hideAt(s, [5, 2, 5]);
+  const was = [await hidden(), await s.values(), await zones()];
+  assert.deepEqual([was[0], was[2]], [1, 1]);
+  for (let i = 0; i < 4; i++) await page.keyboard.press('Control+Shift+z');
+  await s.settled();
+  assert.deepEqual([await hidden(), await s.values(), await zones()], was);
+  await page.keyboard.press('Control+z');   // the hide is still the last change
+  assert.deepEqual([await hidden(), await s.values(), await zones()], [0, was[1], 1]);
+  await page.keyboard.press('Control+Shift+z');   // nor does it bring it back
+  assert.equal(await hidden(), 0);
+  // in a sketch: a step on
+  await sketch(s, 3);
+  assert.equal((await drawing(page)).lines, 1);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual([(await drawing(page)).lines, (await drawing(page)).at], [0, 2]);
+  await page.keyboard.press('Control+Shift+z');
+  assert.deepEqual([(await drawing(page)).lines, (await drawing(page)).at], [1, 0]);
+  await page.keyboard.press('Control+Shift+z');   // none further: nothing
+  assert.deepEqual([(await drawing(page)).lines, await zones()], [1, 1]);
+  await page.click('#z-form [data-za="cancel"]');
+  // in Edit box as well
+  await page.click('#z-list li [data-za="remove"]');
+  await s.settled();
+  await s.look([0, 0, 0], [21, 4, 10]);
+  await s.clickAt([5, 2, 5]);
+  await page.click('.pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  await s.card('zones');
+  await page.click('#z-box');
+  await page.click('#z-form button[type="submit"]');
+  await s.settled();
+  await page.click('#z-list [data-za="edit-box"]');
+  const turn = () => page.evaluate(() => Math.round(window.viewer.boxEdit().angle * 1000) / 1000);
+  const first = await turn();
+  await page.click('#z-box-turn', { clickCount: 3 });
+  await page.keyboard.type('12.5');
+  await page.keyboard.press('Enter');
+  await page.evaluate(() => document.activeElement.blur());
+  assert.equal(await turn(), 12.5);
+  await page.keyboard.press('Control+z');
+  assert.equal(await turn(), first);
+  await page.keyboard.press('Control+Shift+z');
+  assert.equal(await turn(), 12.5);
+  await s.close();
+});
+
+/** Edit sketch by the first zone, the Line tool on. */
+async function editSketch(s) {
+  await s.card('zones');
+  await s.page.click('#z-list li:first-child [data-za="edit"]');
+  await s.look([0, 0, 0], [10, 2, 10]);
+  await s.page.click('#z-form [data-tool="line"]');
+}
+const areasOf = (page) => page.evaluate(() => window.viewer.zones().zones.map((z) => Math.round(z.area)).sort((a, b) => a - b));
+
+test('Edit sketch left with Esc: Ctrl+Z opens it again with the lines changed, the zones untouched; its own steps go on, Finish cuts', async () => {
+  const s = await open([boxes('Left', WALLS)]), { page } = s;
+  await sketch(s, 3);
+  await page.click('#z-form [data-za="finish"]');
+  await s.settled();
+  assert.deepEqual(await areasOf(page), [30, 70]);
+  await editSketch(s);
+  await line(s, 6);
+  assert.deepEqual((await drawing(page)).pieces, [30, 30, 40]);
+  await page.keyboard.press('Escape');
+  assert.equal(await drawing(page), null);
+  // the Zones card closed meanwhile: it opens, Finish is there
+  await page.click('#z-close');
+  await page.keyboard.press('Control+z');
+  await s.settled();
+  assert.deepEqual([(await drawing(page)).lines, (await drawing(page)).pieces, await areasOf(page)], [2, [30, 30, 40], [30, 70]]);
+  assert.equal(await page.isVisible('#z-form [data-za="finish"]'), true);
+  assert.match(await page.textContent('#z-form'), /Editing Sketch 1/);
+  assert.equal(await page.textContent('#z-note'), 'Undone: Sketch 1 left with Esc. Finish keeps its lines.');
+  // its own steps are there, back and on
+  await page.keyboard.press('Control+z');
+  assert.deepEqual((await drawing(page)).at, 2);
+  await page.keyboard.press('Control+y');
+  assert.equal((await drawing(page)).lines, 2);
+  // left once more: the same again
+  await page.keyboard.press('Escape');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual((await drawing(page)).pieces, [30, 30, 40]);
+  await page.click('#z-form [data-za="finish"]');
+  await s.settled();
+  assert.deepEqual(await areasOf(page), [30, 30, 40]);
+  // now the edit, then the sketch: nothing of what was left is in the way
+  await page.keyboard.press('Control+z');
+  await s.settled();
+  assert.deepEqual([await areasOf(page), await drawing(page)], [[30, 70], null]);
+  await page.keyboard.press('Control+z');
+  await s.settled();
+  assert.deepEqual([await areasOf(page), await drawing(page)], [[], null]);
+  await s.close();
+});
+
+test('Edit sketch left with Esc: a line of two clicks, dropped by the first Esc, comes back too; nothing changed in it, or stepped back to the start, is no step', async () => {
+  const s = await open([boxes('Left2', WALLS)]), { page } = s;
+  const esc = () => page.keyboard.press('Escape');
+  const undone = async () => { await page.keyboard.press('Control+z'); await s.settled(); return [await drawing(page), await areasOf(page)]; };
+  await sketch(s, 3);
+  await page.click('#z-form [data-za="finish"]');
+  await s.settled();
+  await editSketch(s);
+  await line(s, 6, false);
+  await esc();
+  assert.deepEqual([(await drawing(page)).lines, (await drawing(page)).at], [1, 0], 'the line dropped');
+  await esc();
+  assert.equal(await drawing(page), null);
+  const [back, areas] = await undone();
+  assert.deepEqual([back, areas], [{ lines: 1, at: 2, tool: 'line', pieces: [30, 30, 40] }, [30, 70]]);
+  // stepped back to the start in it: nothing is left to bring back, so the sketch's own step is next
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.deepEqual([(await drawing(page)).lines, (await drawing(page)).at], [1, 0]);
+  await esc();
+  assert.equal(await drawing(page), null);
+  assert.deepEqual(await undone(), [null, []]);
+  // only one point clicked, or a line drawn and taken out again: the same
+  const point = async () => { await s.clickAt([6, 2, 5]); await esc(); };
+  const drawnAndOut = async () => { await line(s, 6); await page.keyboard.press('Backspace'); };
+  for (const what of [point, drawnAndOut]) {
+    await sketch(s, 4);
+    await page.click('#z-form [data-za="finish"]');
+    await s.settled();
+    await editSketch(s);
+    await what();
+    assert.deepEqual([(await drawing(page)).lines, (await drawing(page)).at], [1, 0]);
+    await esc();
+    assert.deepEqual([await drawing(page), await areasOf(page)], [null, [40, 60]]);
+    assert.deepEqual(await undone(), [null, []]);
+  }
+  await s.close();
+});
+
+test('Edit sketch left with Esc and brought back from a field of Properties with nothing typed in it: the next Ctrl+Z is the sketch\'s, not the zones\'', async () => {
+  const s = await open([boxes('Left4', WALLS)]), { page } = s;
+  await s.clickAt([20.5, 4, 5]);
+  await s.own('Pour', null);
+  await page.keyboard.press('Escape');   // Properties closed: it would cover the slab's corner
+  await sketch(s, 3);
+  await page.click('#z-form [data-za="finish"]');
+  await s.settled();
+  await editSketch(s);
+  await line(s, 6);
+  await page.keyboard.press('Escape');
+  await s.look([0, 0, 0], [21, 4, 10]);
+  await s.clickAt([20.5, 4, 5]);
+  await page.click('.own tr[data-name="Pour"] .own-in');
+  await page.keyboard.press('Control+z');
+  assert.equal((await drawing(page)).lines, 2);
+  await page.keyboard.press('Control+z');
+  await s.settled();
+  assert.deepEqual([(await drawing(page)).lines, (await drawing(page)).at, await areasOf(page)], [1, 2, [30, 70]]);
+  await s.close();
+});
+
+test('Edit sketch left with Esc, then its zones taken away by the Undo in their note: Ctrl+Z goes on to the step before', async () => {
+  const s = await open([boxes('Left3', WALLS)]), { page } = s;
+  await hideAt(s, [20.5, 4, 5]);
+  await sketch(s, 3);
+  await page.click('#z-form [data-za="finish"]');
+  await s.settled();
+  await editSketch(s);
+  await line(s, 6);
+  await page.keyboard.press('Escape');
+  await page.click('#z-note button');
+  await s.settled();
+  assert.deepEqual(await areasOf(page), []);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual([await drawing(page), await page.evaluate(() => window.viewer.state().hidden)], [null, 0]);
+  await s.close();
+});

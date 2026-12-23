@@ -1581,7 +1581,8 @@ window.addEventListener('keydown', (ev) => {
     // while sketching or editing a box, Ctrl+Z and Ctrl+Y (or Ctrl+Shift+Z) step through that
     const by = k === 'y' || ev.shiftKey ? 1 : -1;
     if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && (k === 'z' || k === 'y') && (sketchStep(by) || boxStep(by))) { ev.preventDefault(); return; }
-    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && k === 'z' && model) { ev.preventDefault(); undoLast(); }
+    // (Ctrl+Shift+Z: nothing outside of those, not one more step back)
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && k === 'z' && model) { ev.preventDefault(); if (!ev.shiftKey) undoLast(); }
     return;
   }
   if (chord && performance.now() - chord.t < 1500) {
@@ -2161,9 +2162,17 @@ function leaveOut(list) {
   look.leaveOut(list);
   applyVisibility();
 }
-function isolateElements(list) {
-  look.isolate(list);
+/** files: those switched off that are switched on with it (one step). */
+function isolateElements(list, files = []) {
+  look.isolate(list, files);
   applyVisibility();
+  if (files.length) renderFiles();
+}
+/** A file ticked off or on in the Tree. */
+function switchFile(rec, off) {
+  look.switchFile(rec, off);
+  applyVisibility();
+  renderFiles();
 }
 /** Makes hand-hidden elements visible again (the filter still applies). */
 function revealElements(list) {
@@ -2194,14 +2203,25 @@ function giveLater(done) {
   if (Object.values(here).some((list) => list.length)) look.admit(here);
   lookLater = done ? null : Object.fromEntries(Object.entries(lookLater).map(([k, list]) => [k, list.filter((x) => !there(x))]));
 }
-/** The visibility bar's Undo: the last Hide / Isolate step (Ctrl+Z takes back the last change of any kind). */
+/** The Look's last step taken back and drawn, the eyes in Files with it when it switched a file. False when there was nothing to see. */
+function undoLook() {
+  const eyes = () => models.map((r) => !!r.hidden).join(), were = eyes();
+  if (!look.undo()) return false;
+  applyVisibility();
+  if (eyes() !== were) renderFiles();
+  return true;
+}
+/** The visibility bar's Undo: the last step of Hide, Isolate or a file's tick, one with nothing to see skipped (Ctrl+Z takes back the last change of any kind). */
 function undoVisibility() {
-  const at = undoHistory.lastIndexOf(LOOK_STEP);
-  if (at >= 0) undoHistory.splice(at, 1);
-  if (look.undo()) applyVisibility();
+  let done = false;
+  while (!done && look.summary().undo) {
+    const at = undoHistory.lastIndexOf(LOOK_STEP);
+    if (at >= 0) undoHistory.splice(at, 1);
+    done = undoLook();
+  }
 }
 
-// ---------- one Undo history: Hide / Isolate (the Look's steps), own parameters, Zones, Areas, clashes and files ----------
+// ---------- one Undo history: Hide / Isolate and a file's tick (the Look's steps), own parameters, Zones, a sketch left, Areas, clashes and files ----------
 const LOOK_STEP = 'look';
 const undoHistory = [];
 look.onStep = () => { undoHistory.push(LOOK_STEP); if (undoHistory.length > 200) undoHistory.shift(); };
@@ -2233,13 +2253,14 @@ function sayUndone(note) {
   el.textContent = text;
   hintTimer = setTimeout(() => { el.innerHTML = hintText; hintText = null; }, 6000);
 }
-/** Ctrl+Z: the last change, whichever it was. A Hide / Isolate step the Look has dropped, or with nothing to see (on Parts that are gone), is skipped. */
+/** Ctrl+Z: the last change, whichever it was. A step of the Look it has dropped, or with nothing to see (on Parts that are gone), is skipped; so is a sketch left whose Zones are gone. */
 function undoLast() {
   if (cpTarget?.done) closeColourPicker();   // what is being picked is the last step
   while (undoHistory.length && !fileUndo) {
     const h = undoHistory.pop();
-    if (h === LOOK_STEP) { if (look.undo()) { applyVisibility(); return; } continue; }
+    if (h === LOOK_STEP) { if (undoLook()) return; continue; }
     if (h.file) { if (h.kind === 'out' ? removedFiles.some((f) => f.key === h.file) : fileOf(h.file)?.previous) { undoFile(h); return; } continue; }
+    if (h.sketch) { if (reopenSketch(h)) return; continue; }
     if (zoneSteps.has(h)) { undoZone(h); sayUndone($('#z-note')); return; }
     if (areaCard.undo(h)) { sayUndone($('#a-note')); return; }
     if (clash.undo(h)) { sayUndone($('#cl-note')); return; }
@@ -6288,7 +6309,7 @@ function sketchRecord(f) {
   h.at = h.states.length - 1;
 }
 
-/** Ctrl+Z (by -1) or Ctrl+Y (by 1) while sketching: the sketch a step back or on. true when the key is the sketch's. */
+/** Ctrl+Z (by -1) or Ctrl+Y (by 1) while sketching: the sketch a step back or on (0: as its step now has it). true when the key is the sketch's. */
 function sketchStep(by) {
   const f = zoneForm;
   if (f?.kind !== 'sketch' || !f.face || !clickModes.is(sketchMode)) return false;
@@ -7048,7 +7069,8 @@ function finishZones(f) {
 
 /**
  * Edit Sketch: the drawing a sketched Zone came from, open again on its face with its lines
- * (Modify on, to move them); Finish cuts again (zones.js editSketch), Esc leaves it as it was.
+ * (Modify on, to move them); Finish cuts again (zones.js editSketch), Esc leaves it as it was. True
+ * when it is open; a note says why not.
  */
 function editSketchOf(name) {
   const z0 = zones.list.find((z) => z.sketch === name && z.lines);
@@ -7070,6 +7092,30 @@ function editSketchOf(name) {
   };
   clickModes.start(sketchMode);
   sketchChanged();
+  return true;
+}
+
+/**
+ * Edit sketch about to be left with Esc: the step for Ctrl+Z to open it again with the lines changed, or
+ * null when it is as it was opened. A line half drawn, which the Esc before took away, counts: when that is
+ * all there was, the step is to where it was still there. (One point alone is no line yet.)
+ */
+function sketchLeftStep(f) {
+  if (!f?.edit || !f.history) return null;
+  const { states, at } = f.history, same = states[at] === states[0];
+  if (same && !(at > 0 && JSON.parse(states[at - 1]).at.length > 1)) return null;
+  return { sketch: f.edit, history: { states, at: same ? at - 1 : at }, cuts: f.cuts };
+}
+/** Ctrl+Z after that: Edit sketch open again with those lines and its own steps, the Zones as they are. False when they are not in the list any more. */
+function reopenSketch(step) {
+  if (!zones.list.some((z) => z.sketch === step.sketch)) return false;
+  togglePanel($('#tb-zones'), $('#zones'), true);
+  if (!editSketchOf(step.sketch)) return true;   // its face is gone: said under the list
+  document.activeElement?.blur();   // a field of Properties: the keys are the sketch's now
+  Object.assign(zoneForm, { history: step.history, cuts: step.cuts });
+  sketchStep(0);
+  zoneNote(`Undone: ${step.sketch} left with Esc. Finish keeps its lines.`);
+  return true;
 }
 
 // ---------- Edit box: a box Zone's box moved, resized and turned with the Box cut's arrows ----------
@@ -7296,7 +7342,9 @@ const sketchMode = {
     if (f?.picking) { f.picking = false; pickingChanged(); return; }
     if (f?.sel) { f.sel = null; drawSketch(); renderZoneForm(); return; }
     if (f?.face && f.at.length) { f.at = []; sketchChanged(); measure?.preview(null); return; }
+    const left = sketchLeftStep(f);
     clickModes.end(sketchMode);
+    if (left) undoHistory.push(left);
   },
 };
 
@@ -8135,8 +8183,8 @@ function zoomToElements(list) {
 // ---------- model tree: the Files card's second tab ----------
 // Each file, then its IFC spatial structure, or its levels and categories, down to the elements
 // (tree.js). A tick hides by hand like Hide (Undo and Show all work on it); a file's tick is its
-// eye in Files. A branch can be isolated or zoomed to; picking an element in the model opens
-// its branch here.
+// eye in Files, and a step of Undo. A branch can be isolated or zoomed to; picking an element in
+// the model opens its branch here.
 const treeEl = $('#tree');
 let tree = [];
 let treeIdx = indexTree([]);
@@ -8272,9 +8320,7 @@ function setupTree() {
       else if (look.of(n.e) === 'shown') select(n.e.obj, null, null, clickHow(ev));
       else filesNote.textContent = `${n.label} is hidden. Tick it to show it.`;
     } else if (a === 'isolate') {
-      for (const r of new Set(n.els.map((e) => e.model))) r.hidden = false;
-      isolateElements(n.els);
-      renderFiles();
+      isolateElements(n.els, [...new Set(n.els.map((e) => e.model))].filter((r) => r.hidden));
     } else if (a === 'zoom') zoomToElements(n.els);
   });
   treeEl.addEventListener('dblclick', (ev) => {
@@ -8290,11 +8336,8 @@ function setupTree() {
       if (a) a.on = cb.checked;
       views.dirty = true;
       applyVisibility();
-    } else if (n.kind === 'file') {
-      n.rec.hidden = !cb.checked;
-      applyVisibility();
-      renderFiles();
-    } else if (cb.checked) revealElements(n.els);
+    } else if (n.kind === 'file') switchFile(n.rec, !cb.checked);
+    else if (cb.checked) revealElements(n.els);
     else hideElements(n.els);
   });
   // arrows move between rows; right and left open and close a branch
