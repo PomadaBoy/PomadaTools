@@ -198,6 +198,7 @@ test('a Revit slab with layers: its materials with how much of each, those insid
   assert.equal(await weight(), '75,000 kg (2,500 kg/m³)');
   await page.click('#settings-toggle');
   await page.click('#densities summary');
+  await page.waitForSelector('#dens-list li');   // the browser says it is open a moment after the click
   assert.deepEqual(await page.$$eval('#dens-list li', (l) => l.map((x) => x.dataset.m)), ['Beton C25/30', 'Concrete']);
   await page.locator('#dens-list li[data-m="Concrete"] input').fill('2000');
   await page.locator('#dens-list li[data-m="Concrete"] input').press('Enter');
