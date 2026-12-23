@@ -344,3 +344,37 @@ test('right-click on the model: the element under it selected, a menu at the poi
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+test('a phone held sideways, a low window: the tools are under the top bar, and those there is no room for are scrolled to', async () => {
+  for (const viewport of [{ width: 812, height: 375 }, { width: 1280, height: 480 }]) {
+    const { page, errors } = await open(viewport);
+    const head = await page.locator('#head').boundingBox(), rail = await page.locator('#tools').boundingBox();
+    assert.ok(rail.y >= head.y + head.height && rail.y + rail.height <= viewport.height, `${JSON.stringify(viewport)}: ${JSON.stringify(rail)}`);
+    for (const id of ['files', 'areas', 'clashes', 'views']) {
+      await page.click(`#tb-${id}`);   // (scrolled into view when it is not)
+      assert.equal(await page.isVisible(`#${id}`), true, id);
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  // with room for all of them it is as tall as they are
+  const { page } = await open({ width: 1280, height: 800 });
+  assert.ok((await page.locator('#tools').boundingBox()).height < 600);
+  await page.close();
+});
+
+test('a network that lets the request for the typefaces hang holds nothing up', async () => {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } }), asked = [];
+  let let_go = null;
+  const held = new Promise((r) => { let_go = r; });
+  await page.route(/^https?:/, async (route) => { asked.push(new URL(route.request().url()).host); await held; await route.abort().catch(() => {}); });
+  await page.goto(pathToFileURL(html).href, { waitUntil: 'commit' });
+  await page.waitForFunction(() => window.viewer?.models().length > 0, null, { timeout: 15000 });
+  await page.waitForSelector('#status', { state: 'hidden' });
+  await page.click('#tb-files');
+  assert.equal(await page.isVisible('#files'), true);
+  await page.waitForFunction(() => document.querySelector('link[href*="fonts.googleapis.com"]'));
+  assert.deepEqual(asked, ['fonts.googleapis.com']);
+  let_go();
+  await page.close();
+});

@@ -60,11 +60,13 @@ export class Look {
     this._highlighted = new Set();
     this._hidden = new Set();      // hidden by hand
     this._off = new Set();         // unticked in the colour legend
+    this._rowsGone = new Set();    // the legend's rows that were unticked when they went, by name (follow)
     this._isolated = null;         // when set, only these can show
     this._only = null;             // the same, as the last refresh() took it (_isolatedHere)
     this._focus = null;            // the Clash looked at: Element -> { colour, alpha }
     this._undo = [];
     this.onStep = null;            // called for each step to undo (the viewer's one Undo history)
+    this.onDrop = null;            // called when the steps to undo are dropped
     this._looks = new Map();       // Element -> 'hidden' | 'ghost' | 'shown', from the last refresh()
     this._drawn = { visible: true, ghost: false, colour: null, alpha: 1, highlighted: false };
     this.partsAndAreas = [];
@@ -266,6 +268,37 @@ export class Look {
     for (const off of [this._off, ...this._undo.map((u) => u.off)]) for (const p of list) if (off.has(p.of)) off.add(p);
   }
 
+  /** Whether it was in the scene at the last refresh(). */
+  knows(e) { return this._looks.has(e); }
+
+  /**
+   * The rows of the colour legend some are in changed (coloured by Zone, the Zones cut elsewhere): what is
+   * in another row now is left out when that row was unticked, all of it. rows: Element or Part -> the
+   * rows' names it was in, of those in the scene before; now(x): those it is in; made: Parts
+   * new to the scene: one in a row its Element was in is left out as that was. A row that went unticked
+   * is so again when it is back (a Zone removed, and Undo). Not a step to undo: the steps kept have
+   * it as well.
+   */
+  follow(rows, now, made) {
+    const still = [...rows].filter(([x]) => !x.gone).map(([x, was]) => [x, was, now(x)]), changed = still.filter(([, was, is]) => !is.some((r) => was.includes(r)));
+    const fresh = made.map((p) => [p, now(p), rows.get(p.of) ?? []]);
+    const before = new Set([...rows].flatMap(([x, was]) => (x.absent ? [] : was))), after = new Set([...still, ...fresh.map(([p, is]) => [p, is, is])].flatMap(([, , is]) => is));
+    for (const off of [this._off, ...this._undo.map((u) => u.off)]) {
+      if (!off.size && !(off === this._off && this._rowsGone.size)) continue;
+      const on = new Set(), out = new Set();   // rows with something not left out; with something left out
+      for (const [x, was] of rows) if (!x.absent) for (const r of was) { if (off.has(x)) out.add(r); else if (!this._byHide(x)) on.add(r); }
+      const live = off === this._off, untickedRow = (r) => (before.has(r) ? out.has(r) && !on.has(r) : live && this._rowsGone.has(r));
+      const unticked = (is) => is.length > 0 && is.every(untickedRow);
+      const set = [
+        ...fresh.map(([p, is, host]) => [p, is.some((r) => host.includes(r)) ? off.has(p.of) : unticked(is)]),
+        ...changed.map(([x, , is]) => [x, unticked(is)]),
+      ];
+      for (const [x, o] of set) if (o) off.add(x); else off.delete(x);
+      if (live) for (const r of before) if (!after.has(r) && untickedRow(r)) this._rowsGone.add(r);
+    }
+    for (const r of after) this._rowsGone.delete(r);
+  }
+
   /** Clears everything hidden by hand. False, and no step to undo, when there is nothing to clear. */
   showAll() {
     const { hidden, off, isolated } = this.snapshot();
@@ -273,6 +306,7 @@ export class Look {
     this._remember();
     this._hidden.clear();
     this._off.clear();
+    this._rowsGone.clear();
     this._isolated = null;
     return true;
   }
@@ -292,6 +326,12 @@ export class Look {
     this._undo.push({ hidden: new Set(this._hidden), off: new Set(this._off), isolated: this._isolated && new Set(this._isolated) });
     if (this._undo.length > UNDO_STEPS) this._undo.shift();
     this.onStep?.();
+  }
+
+  /** No step back any more: onDrop is told, for the one Undo history of the page. */
+  _dropSteps() {
+    this._undo.length = 0;
+    this.onDrop?.();
   }
 
   /**
@@ -346,7 +386,7 @@ export class Look {
       this._isolated?.delete(e);
     }
     if (wasIsolated && !this._isolated.size) this._isolated = null;
-    this._undo.length = 0;
+    this._dropSteps();
   }
 
   /**
@@ -389,6 +429,6 @@ export class Look {
       this._isolated ??= new Set();
       for (const e of isolated) this._isolated.add(e);
     }
-    this._undo.length = 0;
+    this._dropSteps();
   }
 }

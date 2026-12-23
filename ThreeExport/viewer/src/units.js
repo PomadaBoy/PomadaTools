@@ -143,12 +143,38 @@ export function readLength(text) {
   return own ? v * LENGTH_IN[own] : fromUnit('length', v);
 }
 
-/** Several lengths typed, in metres: "12; 24,5 37" or "12 m; 2500 mm" -> [12, 24.5, 37]; null when one is no length or none is typed. */
+const UNIT_NEXT = /(\d|[.,])\s+(?=(?:km|dm|cm|mm|m)\b)/gi;
+/** "1 200", "12 500 mm": a number with its thousands set apart, or two numbers: nobody can tell. */
+const ONE_OR_TWO = /(?:^|\s)[-+−]?\d{1,3}[ \u00a0\u202f]\d{3}(?!\d)/;
+/**
+ * Several lengths typed, in metres: "12; 24,5 37" or "12 m; 2500 mm" -> [12, 24.5, 37]. Between ";" each
+ * may have its thousands set apart ("1 200; 2 400": two); without one, "1 200" could be one length
+ * or two, and is none. null when one is no length or none is typed.
+ */
 export function readLengths(text) {
-  const t = String(text ?? '').trim().replace(/(\d|[.,])\s+(?=(?:km|dm|cm|mm|m)\b)/gi, '$1');
-  const parts = t.split(/\s*;\s*|\s+/).filter(Boolean);
-  const out = parts.map(readLength);
+  const parts = String(text ?? '').trim().split(/\s*;\s*/).filter(Boolean);
+  if (parts.length === 1 && ONE_OR_TWO.test(parts[0])) return null;
+  const out = parts.flatMap((p) => { const one = readLength(p); return one != null ? [one] : p.replace(UNIT_NEXT, '$1').split(/\s+/).map(readLength); });
   return out.length && out.every((x) => x != null) ? out : null;
+}
+
+/**
+ * A rectangle's size typed, in metres: "3 × 2", "3000 2000", "3 x 2 m" (both in metres), or one side
+ * of a square: [3, 2] or [3]; null when it is none ("1 200": one length or two).
+ */
+export function readSize(text) {
+  const sides = String(text ?? '').trim().split(/\s*[x×*]\s*/i);
+  if (sides.length === 1) { const n = readLengths(sides[0]); return n && n.length <= 2 ? n : null; }
+  const unit = /(?:km|dm|cm|mm|m)$/i.exec(sides[1])?.[0];
+  if (unit && !/[a-z]$/i.test(sides[0])) sides[0] += unit;
+  const out = sides.map(readLength);
+  return out.length === 2 && out.every((x) => x != null) ? out : null;
+}
+
+/** An angle typed, in degrees: "12.5", "12,5", "-30°"; null when it is none. */
+export function readAngle(text) {
+  const v = typedNumber(String(text ?? '').trim().replace(/\s*°$/, ''), false);
+  return Number.isFinite(v) ? v : null;
 }
 
 /** A density typed, in kg/m³: "2500", "2 500", "2.500" (nobody types thousandths of it), "2500 kg/m3"; null when it is none. */

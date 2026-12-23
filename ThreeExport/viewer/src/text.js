@@ -11,6 +11,12 @@ export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many
  */
 export const nameOf = (d, source) => String((/^ifc$/i.test(source ?? '') ? d.name || d.type : /^dwg$/i.test(source ?? '') ? d.block || d.type : d.type || d.family) || '');
 
+// a number as Revit writes one, with digit grouping: the unit is what follows it
+// ("13.8000" is not 13 800 and a 0: a group is exactly three digits)
+export const LEADING_NUMBER = /^\s*[-+−]?(?:\d{1,3}(?:[,.\u00a0\u202f '’]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[.,]\d+)/;
+/** What follows the number in a text: "13.80 m³" -> "m³". */
+export const unitOf = (text) => text.replace(LEADING_NUMBER, '').trim();
+
 /** A text that starts with a number, its thousands set apart with spaces or apostrophes ("1 234.5 m³", "12'500"): without those. */
 export const ungrouped = (s) => s.replace(/^([-+]?\d{1,3})((?:[ \u00a0\u202f'’]\d{3})+)(?!\d)/, (_, first, rest) => first + rest.replace(/\D/g, ''));
 

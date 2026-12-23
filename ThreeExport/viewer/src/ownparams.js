@@ -371,8 +371,7 @@ export class OwnParams {
       }
       case 'define': {
         const def = this._of(step);
-        if (!def) return [];
-        for (const m of this._values.values()) m.delete(def.name);
+        if (!def || this.count(def.name)) return [];   // it has values given since: they stay, and it with them (Delete asks)
         for (const r of this._rows.values()) delete r[def.name];
         this._defs.splice(this._defs.indexOf(def), 1);
         return [def.name];

@@ -4,9 +4,10 @@
 // the one that was on; the pointer and Escape go to the one that is on; when a mode ends,
 // Select is on again. Dragging a cut arrow is not a mode: it works in every one.
 //
-// A mode is { name, start?(...args), end?(), click?(ev), dblclick?(ev), hover?(ev, onHandle),
+// A mode is { name, start?(...args), end?(), mayEnd?(), click?(ev), dblclick?(ev), hover?(ev, onHandle),
 // leave?(), key?(ev), escape?() }. start and end set up and clear what the mode shows (its notes,
-// the preview line). key: a key pressed outside a field, true when the mode took it.
+// the preview line). mayEnd: false when the reader keeps it on, asked before another mode takes its
+// place (a drawing that would be lost). key: a key pressed outside a field, true when the mode took it.
 
 export class ClickModes {
   /** select: the default mode, on at first and whenever another ends. */
@@ -21,12 +22,24 @@ export class ClickModes {
   /** Whether `mode` is on. */
   is(mode) { return this.current === mode; }
 
-  /** Turns `mode` on (args: for its start); the one that was on ends first. On already: nothing. */
-  start(mode, ...args) {
-    if (this.current === mode) return;
+  /**
+   * Makes room for `mode` (null: for whatever else would end the one that is on): the one that is
+   * on ends, unless it may not (mayEnd). Whether there is room.
+   */
+  makeRoom(mode = null) {
+    if (this.current === mode) return true;
+    if (this.current.mayEnd?.() === false) return false;
     this.end(this.current);
+    return true;
+  }
+
+  /** Turns `mode` on (args: for its start); the one that was on ends first. On already: nothing. False when that one stays on. */
+  start(mode, ...args) {
+    if (this.current === mode) return true;
+    if (!this.makeRoom(mode)) return false;
     this.current = mode;
     mode.start?.(...args);
+    return true;
   }
 
   /**

@@ -77,3 +77,31 @@ test('an IFC beside a Revit export: the volume to start with has both; the file\
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+test('months and days in a file\'s own parameter are dates, as the filter takes them: never added up, coloured in time; a number with a file\'s exact one beside it is one', async () => {
+  const pour = (id, text, day, x) => ({ id, name: `W${id}`, category: 'Walls', solid: box(x, 0, 0, x + 1, 1, 1), params: { Pour: text, Day: day, Load: '12.2026' }, numbers: { Load: 12.2026 }, more: { volume_m3: 1 } });
+  const { page, errors } = await open(glb([pour(1, '03.2027', '05.01.2027', 0), pour(2, '12.2026', '10.12.2026', 2), pour(3, '01.2027', '20.01.2026', 4)], 'Dates'));
+  await page.click('#tb-qto');
+  for (const name of ['Pour', 'Load']) { await page.fill('#q-col-add', name); await page.press('#q-col-add', 'Enter'); }
+  const t = await table(page), at = (n) => t.head.findIndex((h) => h.startsWith(n));
+  assert.deepEqual([t.rows.at(-1).cells[at('Pour')], Number(t.rows.at(-1).cells[at('Load')].toFixed(4))], ['varies', 36.6078]);
+  // from the details, Add to Quantities: a grouping, not a sum
+  await page.evaluate(() => { document.querySelector('#q-close').click(); });
+  const [x, y] = await page.evaluate(() => window.viewer.screenPoint(2));
+  await page.mouse.click(x, y);
+  await page.click('#panel details:has(tr[data-f="Day"]) summary');
+  await page.hover('#panel tr[data-f="Day"]');
+  await page.click('#panel tr[data-f="Day"] [data-a="qto"]');
+  assert.ok((await table(page)).spec.groupBy.includes('Day'));
+  // the legend: in time
+  await page.click('#tb-colour');
+  await page.fill('#c-field', 'Day');
+  await page.press('#c-field', 'Enter');
+  const legend = () => page.evaluate(() => window.viewer.state().colour.entries.map((e) => e.label));
+  const day = (d) => page.evaluate((s) => new Date(s).toLocaleDateString(undefined, { timeZone: 'UTC' }), d);
+  assert.deepEqual(await legend(), [await day('2026-01-20'), await day('2026-12-10'), await day('2027-01-05')]);
+  await page.click('#c-kind [data-kind="values"]');
+  assert.deepEqual(await legend(), ['20.01.2026', '10.12.2026', '05.01.2027']);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});

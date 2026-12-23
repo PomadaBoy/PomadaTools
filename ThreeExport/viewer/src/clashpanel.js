@@ -160,7 +160,9 @@ export function clashPanel(v, saved) {
   const passes = (s) => {
     const f = readFilter(s);
     if (s.files) f.excluded.file = new Set(v.models.filter((r) => s.files.includes(r.key)).map((r) => r.name));
-    return (e) => !filterActive(f) || matches(e, f, v.resolveName) !== (s.mode === 'hide');
+    const on = (x) => !filterActive(f) || matches(x, f, v.resolveName) !== (s.mode === 'hide');
+    // one cut by the Zones is on it when any of its Parts is: they have the Zone, and values of their own
+    return (e) => [e, ...(e.parts ?? [])].some((x) => !x.absent && on(x));
   };
   const members = (side) => onSide(side, v.elements, passes).filter((e) => e.meshes.length);
   /** The Elements on a Side of a check (or the form), without those it leaves out by hand. */

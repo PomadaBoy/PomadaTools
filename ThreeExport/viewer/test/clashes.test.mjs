@@ -357,3 +357,13 @@ test('a run: every pair once, an Element made ready once, progress, pairs left o
   assert.equal(await runCheck({ ...ask, signal: abort.signal, progress: (n) => { if (n) abort.abort(); } }), null);
   assert.deepEqual([workersFor(1), workersFor(4), workersFor(24), workersFor(24, true)], [1, 3, 12, 2]);
 });
+
+test('the files the checks name, there or not: a saved page gives a file added none of their entries', () => {
+  const checks = new Clashes({ version: 1, current: 'c1', checks: [
+    { id: 'c1', a: { file: 'm1' }, b: { file: 'm4', filter: { files: ['m5'] }, without: { keys: ['m6/x'], files: ['m7'] } }, kind: 'overlap', limit: 0.01, out: [{ key: 'm8/y' }],
+      run: { at: '', files: { m1: '', m2: '' }, names: {}, asked: '' }, elements: [['m1/a', 'Walls', 'W'], ['m3/b', 'Pipes', 'P']], clashes: [[0, 1, 0.1, [0, 0, 0], 2, '']] },
+    { id: 'c2', a: { keys: ['m9/z'] }, b: {}, kind: 'overlap', limit: 0.01 },
+  ] });
+  assert.deepEqual([...checks.files()].sort(), ['m1', 'm2', 'm3', 'm4', 'm5', 'm6', 'm7', 'm8', 'm9']);
+  assert.deepEqual([...new Clashes().files()], []);
+});

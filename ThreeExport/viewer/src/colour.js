@@ -8,6 +8,8 @@
 //   ramp, light (low) to dark (high). Equal-width steps would put nearly everything in
 //   the first step whenever one element is much bigger than the rest.
 import { parseNumber, NONE } from './filter.js';
+import { unitOf } from './text.js';
+import { unitScale } from './units.js';
 import { readDate, dayNumber } from './dates.js';
 
 export const SLOTS = 8;
@@ -17,7 +19,6 @@ export const OTHER = 'Other';
 export const NOT_A_NUMBER = 'Not a number';
 
 const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
-const LEADING_NUMBER = /^\s*[-+−]?(?:\d[\d.,]*|[.,]\d+)/;
 // A number as Revit writes one: "8.53 m³", "1,5", "1 234,5", "-3", "25.0280". Codes such as
 // "5.1.3" and sizes such as "25 x 40" are text: after the number comes no digit
 // but a unit's own ("12 m3", "2400 kg/m3").
@@ -43,15 +44,17 @@ export function valueKey(v) {
   return s === '' ? NONE : s;
 }
 
-/** The unit written after the numbers ("8.53 m³" -> "m³") when every value has the same one. */
-function commonUnit(keys) {
-  let unit = null;
-  for (const k of keys) {
-    const rest = k.replace(LEADING_NUMBER, '').trim();
-    if (unit == null) unit = rest;
-    else if (rest !== unit) return '';
-  }
-  return unit ?? '';
+/**
+ * The unit written after the numbers ("8.53 m³" -> "m³"): the one most elements have (counts), when
+ * all of them can be turned into it ("3000 mm" beside "4 m"). { unit, scale(key): what a value's number
+ * is multiplied by }; unit '' when they can't be, or some have none: the numbers as they are.
+ */
+function commonUnit(keys, counts) {
+  const units = new Map();
+  for (const k of keys) units.set(unitOf(k), (units.get(unitOf(k)) ?? 0) + counts.get(k));
+  const unit = [...units].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
+  const scales = new Map([...units.keys()].map((u) => [u, u && unit ? unitScale(u, unit) : u === unit ? 1 : null]));
+  return [...scales.values()].includes(null) ? { unit: '', scale: () => 1 } : { unit, scale: (key) => scales.get(unitOf(key)) };
 }
 
 /** Items that have at least one of the keys. */
@@ -126,8 +129,9 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined, { orde
       add({ label: OTHER, tone: 'other', count: n, keys: rest.map((k) => ({ label: k, count: counts.get(k) })) }, rest);
     }
   } else {
-    const unit = commonUnit([...nums.keys()]);
+    const { unit, scale: turn } = scale ? { unit: '', scale: () => 1 } : commonUnit([...nums.keys()], counts);
     const suffix = unit ? ` ${unit}` : '';
+    for (const [k, n] of nums) nums.set(k, n * turn(k));
     // one number per element, sorted: the steps start at the quartiles
     const sorted = [];
     for (const [k, n] of nums) for (let c = counts.get(k); c > 0; c--) sorted.push(n);

@@ -184,7 +184,8 @@ export function kindOf(e) {
  * Walks model space. Returns { items, skipped: { kind: count }, notes: [text], layers, units:
  * { insUnits, name } }. Each item: { handle, key, kind, name, layer, family, block?, hidden,
  * parts: [{ rgb, fg, tri, seg, pts }], length, elevation?, attributes?, propertySets? ([{ name,
- * values: [[property, text or number]] }]), volume? (closed solids' only, in drawing units) }. options: { unitlessMetres }: a unit's metres, without units.
+ * values: [[property, text or number]] }]), volume? (closed solids' only, in drawing units), meshed?
+ * (faces that are no ACIS solid's: meshes, which may close) }. options: { unitlessMetres }: a unit's metres, without units.
  */
 export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
   const env = drawingEnv(doc, { unitlessMetres });
@@ -238,6 +239,7 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
     if (!item.parts.length) continue;
     // a volume only when all its faces are closed solids'
     const tris = item.parts.reduce((n, p) => n + p.tri.length, 0);
+    item.meshed = tris > 0 && item.volumeOpen === undefined && item.solidTris === undefined;   // no ACIS solid in it: its meshes may close (convert.js)
     if (!(item.volume > 0) || item.volumeOpen || tris !== item.solidTris) delete item.volume;
     delete item.volumeOpen; delete item.solidTris;
     add(e, [item]);

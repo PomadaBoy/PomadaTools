@@ -476,3 +476,42 @@ test('zones from a drawing on a slab: every line on a layer of joints, short ope
   assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);
   await page.close();
 });
+
+test('a drawing with a shape left far away: turned, exploded and cut by heights as without it', async () => {
+  const file = (name, far) => {
+    const doc = makeDrawing();
+    if (far) doc.entities.add(new acad.Line(new acad.XYZ(300_000, 0, 500), new acad.XYZ(300_001, 0, 500)));
+    const p = path.join(out, name);
+    fs.writeFileSync(p, dxfBytes(doc));
+    return p;
+  };
+  const what = async (p) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await page.route(/^https?:/, (route) => route.abort());
+    await page.goto(pathToFileURL(path.join(here, '..', 'dist', 'pb-viewer', 'index.html')).href);
+    await page.setInputFiles('#start-input', p);
+    await page.waitForFunction(() => window.viewer.models().length === 1);
+    await page.waitForSelector('#status', { state: 'hidden' });
+    // from where the first element was: the model's origin is the middle one of its elements, one more moves it
+    const o = await page.evaluate(() => window.viewer.elements()[0].box[0]);
+    const boxes = () => page.evaluate((from) => window.viewer.elements().filter((e) => e.box[0][0] < 1e5).map((e) => e.box.flat().map((v, i) => Math.round((v - from[i % 3]) * 100) / 100 + 0)), o);
+    await page.click('#tb-files');
+    await page.click('#fl-list [data-a="move"]');
+    await page.fill('#fl-list [data-rotate]', '5');
+    await page.click('#fl-list [data-a="apply"]');
+    const turned = await boxes();
+    await page.click('#fl-list [data-a="reset"]');
+    await page.click('#tb-explode');
+    await page.fill('#explode-amount', '100');
+    const exploded = await boxes();
+    await page.click('#explode-reset');
+    await page.click('#tb-zones');
+    await page.click('#z-heights');
+    const heights = [await page.inputValue('#z-from'), await page.inputValue('#z-to')];
+    await page.close();
+    return { turned, exploded, heights };
+  };
+  const near = await what(file('strays-near.dxf', false)), far = await what(file('strays-far.dxf', true));
+  assert.deepEqual(far, near);
+  assert.deepEqual(near.heights, ['0.000', '7.000']);
+});

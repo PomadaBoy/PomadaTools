@@ -161,6 +161,8 @@ export function measureIn(m, measure, byKey) {
  *   filter, facets         the filter (filter.js emptyFilter) and its facets [{ key }]
  *   resultMode             { get(), set(mode) }: the filter's Isolate or Hide matching
  *   look                   the Look (look.js)
+ *   lookLater(share)       what give() could not find yet: { hidden, off, isolated } as Element keys
+ *                          (of Parts and Areas, which are made after their File's Elements)
  *   colour                 { field, kind }; pickedColours: { get(), set(colours) } for the field;
  *                          pickedTransparency: { get(), set(transparencies) } the same, value -> percent
  *   cuts                   the Cuts (cuts.js)
@@ -309,8 +311,11 @@ export function viewFeatures(v) {
       },
       // its isolated ones join Isolate if it is on, or was ended by them going
       give(share) {
-        const iso = v.look.summary().isolated !== null || share.alone ? elementsOf(share.isolated) : [];
-        v.look.admit({ hidden: elementsOf(share.hidden), off: elementsOf(share.off), isolated: iso });
+        const all = { hidden: share.hidden, off: share.off, isolated: v.look.summary().isolated !== null || share.alone ? share.isolated : [] };
+        // its Parts and Areas are made anew: those of these keys now, if any, are the ones that went
+        const here = (list) => elementsOf(list).filter((e) => !e.part && !e.area), now = Object.fromEntries(Object.entries(all).map(([k, list]) => [k, here(list)]));
+        v.look.admit(now);
+        v.lookLater?.(Object.fromEntries(Object.entries(all).map(([k, list]) => [k, (list ?? []).filter((x) => !now[k].some((e) => e.key === x))])));
       },
     },
     {

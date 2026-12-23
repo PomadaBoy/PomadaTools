@@ -3,7 +3,7 @@
 // the browser, and a parameter's number taken to SI by the unit its text is written in.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { units, setUnit, resetUnits, loadUnits, saveUnits, atDefaults, fmt, len, lenN, area, volume, weight, inUnit, fromUnit, readLength, readLengths, readArea, areaInput, toSI, UNITS } from '../src/units.js';
+import { units, setUnit, resetUnits, loadUnits, saveUnits, atDefaults, fmt, len, lenN, area, volume, weight, inUnit, fromUnit, readLength, readLengths, readSize, readAngle, readArea, areaInput, toSI, UNITS } from '../src/units.js';
 
 const L = 'en-US';
 beforeEach(() => resetUnits());
@@ -168,4 +168,20 @@ test('a field\'s value, a rough size and the unit in words', async () => {
   assert.equal(len(45.27, { rough: true, locale: L }), '45,270 mm');
   setUnit('length', 'km');
   assert.equal(len(45.27, { rough: true, locale: L }), '0.0453 km');
+});
+
+test('lengths with their thousands set apart: two of them need a ";", one alone could be two and is none; a rectangle\'s size; an angle', () => {
+  resetUnits();
+  setUnit('length', 'mm');
+  assert.deepEqual(readLengths('1 200; 2 400'), [1.2, 2.4]);
+  assert.deepEqual(readLengths('1 200 mm; 2,4 m'), [1.2, 2.4]);
+  for (const text of ['1 200', '2 400 mm', '100 1 200', '1\u00a0200']) assert.equal(readLengths(text), null, text);
+  assert.deepEqual(readLengths('1200 2400 50'), [1.2, 2.4, 0.05]);
+  const size = (text) => readSize(text)?.map((x) => Number(x.toFixed(6))) ?? null;
+  assert.deepEqual(['3000 x 2000', '3 000 × 2 000', '3000*2000', '3000 2000', '3 x 2 m', '3 m x 2000', '2500'].map(size), [[3, 2], [3, 2], [3, 2], [3, 2], [3, 2], [3, 2], [2.5]]);
+  for (const text of ['1 200', '3 x', 'x 2', '1 x 2 x 3', 'wide', '']) assert.equal(size(text), null, text);
+  resetUnits();
+  assert.deepEqual(['3 x 2', '2,5 × 1,5'].map(size), [[3, 2], [2.5, 1.5]]);
+  assert.deepEqual(['12.5', '12,5', '-30', '−7,25°', '0', ' 90 ° '].map(readAngle), [12.5, 12.5, -30, -7.25, 0, 90]);
+  for (const text of ['', 'left', '12;5', '1.2.3', '5 m']) assert.equal(readAngle(text), null, text);
 });

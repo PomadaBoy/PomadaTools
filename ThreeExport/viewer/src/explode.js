@@ -1,6 +1,8 @@
 // Explode offsets: pure maths, no three.js, so it can be tested in Node.
 //
-// items: [{ center: [x, y, z], category, shown }]  (original world bbox centres, Y up)
+// items: [{ center: [x, y, z], category, shown, stray? }]  (original world bbox centres, Y up); a stray
+//        (strays.js: far away from all the others) stays where it is and does not count, unless
+//        there is nothing else
 // mode:  'centre' | 'vertical' | 'category'
 // f:     0..1 (slider)
 // radius: maximum displacement in metres (about the model's bounding radius)
@@ -14,7 +16,8 @@ export const EXPLODE_MODES = [
 
 export function explodeOffsets(items, mode, f, radius) {
   const out = items.map(() => [0, 0, 0]);
-  const shown = items.map((it, i) => i).filter((i) => items[i].shown);
+  const all = items.map((it, i) => i).filter((i) => items[i].shown), near = all.filter((i) => !items[i].stray);
+  const shown = near.length ? near : all;
   if (!(f > 0) || !(radius > 0) || shown.length === 0) return out;
   const amount = Math.min(f, 1) * radius;
 

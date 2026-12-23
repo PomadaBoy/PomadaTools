@@ -152,10 +152,11 @@ test('Undo of a delete puts it back in its place with its values; undo of rename
   assert.deepEqual(row, { B: 'Yes' });
   assert.equal(p.rename('B', 'b').step.to, 'b', 'its own name in another case is allowed');
   const def = p.define({ name: 'D', kind: 'text' }).step;
-  p.set(['k'], 'D', 'x');
-  p.undo(def);
-  assert.equal(p.def('D'), null);
-  assert.equal(row.D, undefined, 'a new one taken back takes its values with it');
+  // a value given since would be lost with it, for good: it stays until that is taken back (Delete asks)
+  const x = p.set(['k'], 'D', 'x');
+  assert.deepEqual([p.undo(def), row.D], [[], 'x']);
+  p.undo(x);
+  assert.deepEqual([p.undo(def), p.def('D'), row.D], [['D'], null, undefined]);
 });
 
 test('Save file: definitions and the values of the Elements in the scene; read back the same', () => {

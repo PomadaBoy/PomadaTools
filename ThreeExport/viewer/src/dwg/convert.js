@@ -14,6 +14,8 @@
 // Pure: testable in Node (acad is the acad-ts module).
 import { readDrawing, walkDrawing, geolocationOf, UNIT_METRES } from './read.js';
 import { writeGlb, POINTS, LINES } from '../ifc/glbwrite.js';
+import { solidVolume } from '../ifc/solid.js';
+import { solidOf, facingOut, volume } from '../split.js';
 
 /** Units a drawing without units can be read in, to metres. */
 export const UNITLESS = { m: 1, cm: 0.01, mm: 0.001, km: 1000, in: 0.0254, ft: 0.3048 };
@@ -40,6 +42,23 @@ export function convertDrawing(acad, bytes, { name = 'Drawing', unitless = 'm', 
   onProgress('Writing the model');
   const { glb, stats } = writeGlb(scene);
   return { glb, stats: { ...stats, ...scene.stats } };
+}
+
+/**
+ * The volume (m³) of an item's faces (metres) when they close: a polyface mesh, as Revit writes its solids
+ * into a DWG, a mesh, a block of them; undefined for a surface, a region, a solid with a face left
+ * out. Of several bodies each counts, whichever way its faces look, less the hollows: as the
+ * Zones cut them (split.js), so an element's Parts add up to it.
+ */
+function meshVolume(parts) {
+  const n = parts.reduce((k, p) => k + p.tri.length, 0);
+  if (n < 36) return undefined;   // no body has less than four faces
+  const tri = new Float64Array(n);
+  let at = 0;
+  for (const p of parts) { tri.set(p.tri, at); at += p.tri.length; }
+  if (solidVolume(tri, Uint32Array.from({ length: n / 3 }, (_, i) => i)).hole > 1e-9) return undefined;
+  const v = volume(facingOut(solidOf([{ positions: tri }])).s);
+  return v > 1e-9 ? v : undefined;
 }
 
 /** The scene writeGlb writes, from walkDrawing's result. damaged, geolocation: as read.js gives them. */
@@ -84,7 +103,7 @@ export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', damag
     for (let k = 0; k < 3; k++) middles[k].push((lo[k] + hi[k]) / 2);
     items.push({
       ...it, parts, length: (it.length ?? 0) * scale, elevation: it.elevation === undefined ? undefined : it.elevation * scale,
-      volume: it.volume === undefined ? undefined : it.volume * scale ** 3,
+      volume: it.volume === undefined ? (it.meshed ? meshVolume(parts) : undefined) : it.volume * scale ** 3,
     });
   }
   const empty = !items.length;

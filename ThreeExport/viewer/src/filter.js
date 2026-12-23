@@ -3,7 +3,7 @@
 // facet and the rules (combined with AND or OR).
 
 import { readDate, compareDates } from './dates.js';
-import { isUnit, unitScale } from './units.js';
+import { isUnit, unitScale, toSI } from './units.js';
 import { parseNumber, ungrouped } from './text.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD, areaOf, massOf } from './amounts.js';
 
@@ -88,6 +88,16 @@ function numberIn(v, exact) {
   return Math.abs(whole - exact) <= 0.005 * Math.abs(exact) ? whole : n;
 }
 const lower = (v) => String(v).trim().toLocaleLowerCase();
+/**
+ * What a value's number is to be multiplied by to compare it with a rule's that says its unit: "4000 mm"
+ * against "5 m" is 0.001. 1 when either says none, or one nobody knows; NaN, which matches nothing,
+ * for units of two kinds (m and kg).
+ */
+function inUnitAsked(v, value) {
+  const unit = unitAfter(v ?? ''), asked = unitAfter(value ?? '');
+  if (!unit || !asked) return 1;
+  return unitScale(unit, asked) ?? (toSI(1, unit) && toSI(1, asked) ? NaN : 1);
+}
 
 /**
  * Value of a parameter or field: Own parameters (d.own, the texts ownparams.js keeps; their
@@ -134,18 +144,18 @@ function testOne(v, op, value, exact) {
       const dv = number ? null : dateKey(v), c = dv ? dateAgainst(dv, value) : NaN;
       if (!Number.isNaN(c)) return c === 0;
       // "8.53" equals "8.53 m³", "1.5" equals "1,5"; 12 is not 12A, 12/3 or 012, and a mark 1.1 is not 1.10
-      const unit = unitAfter(v), asked = isPlainNumber(value) ? '' : unitAfter(value);
-      if (unit == null || asked == null || (asked && (!unit || unitScale(unit, asked) !== 1))) return false;   // (12.5 m³ is 12.5 m3)
+      const unit = unitAfter(v), asked = isPlainNumber(value) ? '' : unitAfter(value), k = asked ? unitScale(unit, asked) : 1;
+      if (unit == null || asked == null || (asked && !unit) || k == null) return false;   // (12.5 m³ is 12.5 m3, 4000 mm is 4 m)
       if (!unit && !number) return ungrouped(lower(v)).replace(',', '.') === ungrouped(lower(value)).replace(',', '.');
-      const a = numberIn(v, exact), b = parseNumber(value);
+      const a = numberIn(v, exact) * k, b = parseNumber(value);
       return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
     }
     case 'contains': return hasValue(v) && lower(v).includes(lower(value));
     case 'begins': return hasValue(v) && lower(v).startsWith(lower(value));
     default: {
       // dates: later and earlier; against what is no date (ruleUnread says so): neither
-      const dv = number ? null : dateKey(v), a = numberIn(v, exact), b = parseNumber(value);
-      return SIZE[op]?.(dv ? dateAgainst(dv, value) : a === b ? 0 : a - b) ?? false;
+      const dv = number ? null : dateKey(v), k = dv ? 1 : inUnitAsked(v, value), a = numberIn(v, exact) * k, b = parseNumber(value);
+      return SIZE[op]?.(dv ? dateAgainst(dv, value) : Math.abs(a - b) <= (k === 1 ? 0 : 1e-9 * Math.abs(b)) ? 0 : a - b) ?? false;
     }
   }
 }

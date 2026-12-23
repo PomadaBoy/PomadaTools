@@ -145,7 +145,7 @@ test('app: the offline copy from a file, no network: a bad file says so, a dropp
   await p.waitForFunction(() => window.viewer.models().length === 2);
   await p.click('#tb-views');
   const [dl] = await Promise.all([p.waitForEvent('download'), p.click('#v-file')]);
-  assert.equal(dl.suggestedFilename(), 'PB Viewer.html', 'the page keeps its own name');
+  assert.equal(dl.suggestedFilename(), 'sample.html', 'called as what is in it: the copy of PB Viewer stays as it is');
   const saved = path.join(out, 'app-saved.html');
   await dl.saveAs(saved);
   await p.waitForFunction(() => /^Saved at/.test(document.querySelector('#v-note').textContent));

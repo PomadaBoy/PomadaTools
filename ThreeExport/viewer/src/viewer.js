@@ -265,6 +265,14 @@ function placeModel(rec) {
   frames.place(rec);
   axes.follow(rec);
 }
+/** A name no other File has, in the scene or taken out: "Bridge (2)" beside "Bridge", so that Filter, Colour by and Quantities tell them apart. */
+function freeFileName(name) {
+  const used = new Set([...models, ...removedFiles].map((r) => r.name));
+  if (!used.has(name)) return name;
+  let n = 2;
+  while (used.has(`${name} (${n})`)) n++;
+  return `${name} (${n})`;
+}
 
 /**
  * A file's glTF scene from its .glb. One of another program has no elements in it: then all of it is
@@ -301,7 +309,7 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
   const info = root.children[0]?.userData ?? {};
   // a file taken out keeps its entry while it can be put back
   const taken = [...models.map((r) => r.key), ...removedFiles.map((f) => f.key)];
-  const key = typeof meta.key === 'string' && meta.key && !taken.includes(meta.key) ? meta.key : newKey(taken);
+  const key = typeof meta.key === 'string' && meta.key && !taken.includes(meta.key) ? meta.key : newKey([...taken, ...clash.checks.files()]);
   const move = Array.isArray(meta.move) && meta.move.length === 3 && meta.move.every(Number.isFinite) ? meta.move : [0, 0, 0];
   // a rotation needs the line it turns about
   const pivot = Array.isArray(meta.pivot) && meta.pivot.length === 2 && meta.pivot.every(Number.isFinite) ? meta.pivot : null;
@@ -318,7 +326,7 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
   }
   if (meta.scene) frames.info = info;   // the same numbers: the files already placed stay where they are
   const rec = {
-    key, name: String(meta.name || ownName(info, models.length)),
+    key, name: freeFileName(String(meta.name || ownName(info, models.length))),
     source: info.source ?? 'revit', placement,
     file: meta.file ?? null,   // a drawing's own file, while the page is open: read again in other units
     root, info, packed: packed ? Promise.resolve(packed) : gzip(buf), move, rotate, pivot: rotate ? pivot : null, first: elements.length, count: 0,
@@ -416,13 +424,14 @@ function sceneChanged() {
 async function init() {
   const tags = modelTags();
   setupDrop();
-  let problems = [];
-  if (!tags.length) problems = await startScreen();
+  let problems = [], notes = [];
+  if (!tags.length) ({ problems, notes } = await startScreen());
   const listed = Array.isArray(savedModels?.models) ? savedModels.models : [];
   for (const [n, tag] of tags.entries()) {
     const { glb, gz } = await modelBuffer(tag);
     statusText.textContent = tags.length > 1 ? `Preparing file ${n + 1} of ${tags.length}…` : 'Preparing model…';
-    const meta = listed.find((m) => m && m.key === tag.dataset.key) ?? listed[n] ?? {};
+    // (its entry, when it has no files' block: what is saved of it names it so)
+    const meta = { key: newKey(models.map((r) => r.key)), ...(listed.find((m) => m && m.key === tag.dataset.key) ?? listed[n]) };
     startHidden(await loadModel(glb, meta, null, gz));   // a saved page's own state, if any, comes later (setupViews)
   }
   sceneChanged();
@@ -435,9 +444,9 @@ async function init() {
   setupViews();
   statusEl.hidden = true;
   started = true;
-  if (problems.length) {
+  if (problems.length || notes.length) {
     togglePanel($('#tb-files'), $('#files'), true);
-    filesNote.textContent = problems.map((p) => `Could not open ${p}.`).join(' ');
+    filesNote.textContent = [...problems.map((p) => `Could not open ${p}.`), ...notes].join(' ');
   }
   buildBoundsTrees(() => measureSurfaces(elements));
 }
@@ -448,7 +457,7 @@ let started = false; // the scene and its tools are set up
 
 /**
  * Open files to start: picked or dropped, they become the scene's first files. Resolves once
- * one has loaded, with what could not be opened. On the hosted app, the page can also be
+ * one has loaded, with what could not be opened, and what did not come along. On the hosted app, the page can also be
  * downloaded as one file that works with no internet.
  */
 function startScreen() {
@@ -467,10 +476,10 @@ function startScreen() {
       if (!list.length || busy) return;
       busy = true;
       note.classList.remove('error');
-      const problems = [];
+      const problems = [], notes = [];
       for (const f of list) {
         note.textContent = `Opening ${f.name}…`;
-        try { await openFile(f, (t) => { note.textContent = t; }); } catch (err) {
+        try { notes.push(leftBehind(f, await openFile(f, (t) => { note.textContent = t; }))); } catch (err) {
           console.warn(err);
           problems.push(`${f.name}: ${err?.message ?? err}`);
         }
@@ -486,7 +495,7 @@ function startScreen() {
       dropTo = null;
       statusEl.hidden = false;
       statusText.textContent = 'Preparing model…';
-      resolve(problems);
+      resolve({ problems, notes: notes.filter(Boolean) });
     };
     input.addEventListener('change', () => { open(input.files).finally(() => { input.value = ''; }); });
     dropTo = open;
@@ -526,7 +535,7 @@ async function offerNewCopy() {
   const note = $('#start-update');
   note.hidden = false;
   $('#start-update-save').addEventListener('click', async () => {
-    const blob = new Blob([copy], { type: 'text/html' }), name = pageFileName();
+    const blob = new Blob([copy], { type: 'text/html' }), name = ownFileName();
     // where to: the reader can pick this file and replace it
     if (typeof window.showSaveFilePicker === 'function') {
       try {
@@ -1560,8 +1569,10 @@ $('#fit').addEventListener('click', () => model && fit(model));
 
 // Revit's shortcuts for temporary hide / isolate: HH, HI, HC, IC, HR
 let chord = null;
+/** A field that takes what is typed: then the keys are its own. A tick, a slider or a button takes none of the viewer's. */
+const typedIn = (el) => !!el.closest?.('textarea, select, input') && !el.matches('[type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"]');
 window.addEventListener('keydown', (ev) => {
-  if (ev.target.closest?.('input, textarea, select')) return;
+  if (typedIn(ev.target)) return;
   const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
   if (k === 'Escape' && cutAlign) { ev.preventDefault(); endAlign(); return; }   // Align to a face left, nothing else
   // keys the click mode that is on takes (a sketch: Enter, Backspace)
@@ -1581,14 +1592,16 @@ window.addEventListener('keydown', (ev) => {
     if (pair === 'hr') { showAll(); return; }
   }
   chord = null;
-  if ((k === 'h' || k === 'i') && model) { chord = { key: k, t: performance.now() }; return; }
+  // drawing a sketch or editing a box, Hide, Isolate and Delete are away, as the bar with them is
+  const drawing = clickModes.is(sketchMode) || clickModes.is(boxEditMode);
+  if ((k === 'h' || k === 'i') && model && !drawing) { chord = { key: k, t: performance.now() }; return; }
   if (k === 'Escape') {
     if (!cpick.hidden) closeColourPicker(true);
     else if (!pickMenu.hidden) closePickMenu(true);
     else if (!(clickModes.is(selectMode) && !selection.size && clash.leave())) clickModes.escape();
   }
   if (k === 'f' && model) fit(selection.size ? selectionBox() : model);
-  if (k === 'Delete' && areaCard.selected().length) { ev.preventDefault(); areaCard.remove(areaCard.selected()); }
+  if (k === 'Delete' && !drawing && areaCard.selected().length) { ev.preventDefault(); areaCard.remove(areaCard.selected()); }
 });
 
 // ---------- inspect panel ----------
@@ -1672,11 +1685,11 @@ const elementName = (e) => (e.area ? `${e.d.type} · ${U.area(e.m.net)}` : nameO
 /** Several selected: their names (one: its properties below; ×: out of the Selection), their total volume, Copy IDs. */
 function selectionList() {
   const list = selection.all;
-  const measured = list.filter((e) => e.d.volume_m3);
+  const measured = list.filter((e) => e.d.volume_m3 && !(e.part && selection.has(e.of)));   // a Part beside its Element (Show Both) is in it already
   const total = measured.reduce((t, e) => t + e.d.volume_m3, 0);
   const faces = list.filter((e) => e.area);
   const vol = (measured.length
-    ? ` · ${U.volume(total)}${measured.length < list.length ? ` (${measured.length} of them have a volume)` : ''}`
+    ? ` · ${U.volume(total)}${list.some((e) => !e.d.volume_m3) ? ` (${list.filter((e) => e.d.volume_m3).length} of them have a volume)` : ''}`
     : '') + (faces.length ? ` · ${U.area(faces.reduce((t, e) => t + e.m.net, 0))} net area` : '');
   return '<section class="msel" aria-label="Selected elements">' +
     `<div class="msel-head"><strong>${list.length} ${faces.length === list.length ? 'areas' : faces.length ? 'elements and areas' : 'elements'} selected</strong><span class="vol">${vol}</span>` +
@@ -1913,6 +1926,8 @@ panel.addEventListener('keydown', (ev) => {
   const t = ev.target;
   if (t.matches?.('.own-in, .own-rename, .own-unit')) {
     if (ev.key === 'Enter') { ev.preventDefault(); commitOwnInput(t); }
+    // nothing typed in it: Ctrl+Z is the page's, as right after a value was taken with Enter
+    else if (ev.key.toLowerCase() === 'z' && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && t.value === shownIn(t)) { ev.preventDefault(); undoLast(); }
     else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); t.value = t.dataset.orig ?? t.defaultValue; t.removeAttribute('aria-invalid'); t.blur(); }
   }
 });
@@ -1998,7 +2013,7 @@ function updateExplode(animate = true) {
   // an Element shown as its Parts moves too: they hang under its node
   const seen = (x) => look.of(x) !== 'hidden';
   const shown = (e) => seen(e) || !!e.parts?.some(seen) || !!e.areas?.some(seen);
-  const items = elements.map((e) => ({ center: [e.center0.x, e.center0.y, e.center0.z], category: e.d.category, shown: shown(e) }));
+  const items = elements.map((e) => ({ center: [e.center0.x, e.center0.y, e.center0.z], category: e.d.category, shown: shown(e), stray: e.stray }));
   const targets = explodeOffsets(items, explode.mode, explode.f, modelRadius);
   elements.forEach((e, i) => { e.from.copy(e.offset); e.to.fromArray(targets[i]); });
   if (!animate || reducedMotion()) {
@@ -2066,6 +2081,15 @@ function debounce(fn, ms) {
   return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); };
 }
 
+/** Whether all the values of a parameter in list are dates (and there is one): a file's own text, 12.2026 and 01.2027, is no number to add up or to colour by size. */
+function onlyDates(name, list) {
+  let any = false;
+  for (const { d } of list) {
+    if (isDate(d, name)) any = true;
+    else if (valueKey(fieldValue(d, name)) !== NONE) return false;
+  }
+  return any;
+}
 const dated = new Map();   // a parameter's name -> whether elements have dates in it, until values change
 function hasDates(name) {
   if (!dated.has(name)) dated.set(name, sceneItems().some((e) => isDate(e.d, name)));
@@ -2150,6 +2174,26 @@ function showAll() {
   clash.leave();
   if (look.showAll()) applyVisibility();
 }
+/**
+ * What was hidden by hand on the Parts and Areas of a file put back or replaced, by key: they are made
+ * after its elements, so they get it when they are there. turn: a new one each time, so a cutting that
+ * was under way before does not end the waiting.
+ */
+let lookLater = null, laterTurn = 0;
+function waitForParts(share) {
+  if (!Object.values(share).some((list) => list.length)) return;
+  lookLater = Object.fromEntries(Object.entries(share).map(([k, list]) => [k, [...(lookLater?.[k] ?? []), ...list]]));
+  laterTurn++;
+}
+/** After Parts and Areas were made: those waited for get their Look; done: no more will come. */
+function giveLater(done) {
+  if (!lookLater) return;
+  // (one of an Element that went, not cut away yet, is not it)
+  const there = (key) => { const x = byKey.get(key); return x && (!x.of || byKey.get(x.of.key) === x.of) ? x : null; };
+  const here = Object.fromEntries(Object.entries(lookLater).map(([k, list]) => [k, list.map(there).filter(Boolean)]));
+  if (Object.values(here).some((list) => list.length)) look.admit(here);
+  lookLater = done ? null : Object.fromEntries(Object.entries(lookLater).map(([k, list]) => [k, list.filter((x) => !there(x))]));
+}
 /** The visibility bar's Undo: the last Hide / Isolate step (Ctrl+Z takes back the last change of any kind). */
 function undoVisibility() {
   const at = undoHistory.lastIndexOf(LOOK_STEP);
@@ -2157,20 +2201,49 @@ function undoVisibility() {
   if (look.undo()) applyVisibility();
 }
 
-// ---------- one Undo history: Hide / Isolate (the Look's steps) and Own parameters ----------
+// ---------- one Undo history: Hide / Isolate (the Look's steps), own parameters, Zones, Areas, clashes and files ----------
 const LOOK_STEP = 'look';
 const undoHistory = [];
 look.onStep = () => { undoHistory.push(LOOK_STEP); if (undoHistory.length > 200) undoHistory.shift(); };
+/** Takes the steps which() is true for out of the history. */
+const forgetSteps = (which) => { for (let i = undoHistory.length - 1; i >= 0; i--) if (which(undoHistory[i])) undoHistory.splice(i, 1); };
+// files came or went: the Look's steps are gone, and what came before them is not the last change
+look.onDrop = () => forgetSteps((h) => h === LOOK_STEP);
+/**
+ * A file taken out ('out') or replaced ('version'), as a step: Ctrl+Z puts it back, as the Undo in its
+ * note does. One of a kind for each file: only the last version replaced is kept.
+ */
+const fileStep = (kind, key) => (h) => h.file === key && h.kind === kind;
+function fileChanged(kind, key) {
+  forgetSteps(fileStep(kind, key));
+  undoHistory.push({ kind, file: key });
+}
+let fileUndo = null;   // a file on its way back by Ctrl+Z: the next Ctrl+Z waits for it, not taking an older step
+function undoFile({ kind, file }) {
+  const rec = fileOf(file);
+  fileUndo = (kind === 'out' ? putBack(file) : backToPrevious(rec)).finally(() => { fileUndo = null; });
+}
+/** What Ctrl+Z took back, said over the hint for a while when the card with its note is not open. */
+let hintText = null, hintTimer = 0;
+function sayUndone(note) {
+  const el = $('#hint'), text = note?.textContent.trim();
+  if (!text || note.offsetParent) return;
+  hintText ??= el.innerHTML;
+  clearTimeout(hintTimer);
+  el.textContent = text;
+  hintTimer = setTimeout(() => { el.innerHTML = hintText; hintText = null; }, 6000);
+}
 /** Ctrl+Z: the last change, whichever it was. A Hide / Isolate step the Look has dropped, or with nothing to see (on Parts that are gone), is skipped. */
 function undoLast() {
   if (cpTarget?.done) closeColourPicker();   // what is being picked is the last step
-  while (undoHistory.length) {
+  while (undoHistory.length && !fileUndo) {
     const h = undoHistory.pop();
     if (h === LOOK_STEP) { if (look.undo()) { applyVisibility(); return; } continue; }
-    if (zoneSteps.has(h)) { undoZone(h); return; }
-    if (areaCard.undo(h)) return;
-    if (clash.undo(h)) return;
-    undoOwn(h);
+    if (h.file) { if (h.kind === 'out' ? removedFiles.some((f) => f.key === h.file) : fileOf(h.file)?.previous) { undoFile(h); return; } continue; }
+    if (zoneSteps.has(h)) { undoZone(h); sayUndone($('#z-note')); return; }
+    if (areaCard.undo(h)) { sayUndone($('#a-note')); return; }
+    if (clash.undo(h)) { sayUndone($('#cl-note')); return; }
+    sayUndone(undoOwn(h));
     return;
   }
 }
@@ -2424,20 +2497,30 @@ function ownDone(step, keys = null, defsChanged = false, more = '', say = ownNot
   undoHistory.push(step);
   stepSay.set(step, say);
   ownChanged(keys, defsChanged);
-  say(`${step.text}.${more}`, { label: 'Undo', act: 'undo', run: () => {
+  const undo = { label: 'Undo', act: 'undo', run: () => {
+    // a new one that has values by now: they would go with it, for good
+    const n = step.kind === 'define' ? ownParams.count(step.def.name) : 0;
+    if (n) { say(`${step.def.name} has ${plural(n, 'value')} set since: undo ${n === 1 ? 'that' : 'those'} first, or delete it under Manage.`, undo); return; }
     const at = undoHistory.indexOf(step);
     if (at >= 0) undoHistory.splice(at, 1);
     undoOwn(step);
-  } });
+  } };
+  say(`${step.text}.${more}`, undo);
 }
 
 /** Takes an own parameter change back. */
 function undoOwn(step) {
-  const names = ownParams.undo(step);
-  if (!names.length) { (stepSay.get(step) ?? ownNote)(`${step.text}: changed again since, so there is nothing to take back.`); return; }
+  const names = ownParams.undo(step), say = (text) => {
+    const to = stepSay.get(step) ?? ownNote;
+    to(text);
+    // where it is said, for Ctrl+Z to say it elsewhere when that is not open; the details' group may not be there at all
+    const el = to === ownNote ? panel.querySelector('.own-note') : [$('#fs-note'), $('#oi-note')].find((x) => x?.textContent === text);
+    return el?.textContent.trim() === text ? el : { textContent: text, offsetParent: null };
+  };
+  if (!names.length) return say(`${step.text}: changed again since, so there is nothing to take back.`);
   if (step.kind === 'rename') renameEverywhere(...names);
   ownChanged(step.kind === 'values' ? step.before.map(([k]) => k) : null, step.kind !== 'values' || step.added != null);
-  (stepSay.get(step) ?? ownNote)(`Undone: ${step.text}.`);
+  return say(`Undone: ${step.text}.`);
 }
 
 /** A note in a <p> (the filter's, the import's): text, a button { label, run } working once, red for an error. */
@@ -2594,7 +2677,7 @@ function exportValuesBox() {
 /** Manage's Export to Excel: the definitions, and the values of the elements in the scene when asked. */
 function exportOwn(values) {
   const n = ownParams.defs.length, k = values ? valuedNow() : 0;
-  const sheets = paramsBook(ownParams, { title: frames.info.document ?? '', elements: sceneNow(), values, zones: zonesNow() });
+  const sheets = paramsBook(ownParams, { title: ownInfo().document ?? '', elements: sceneNow(), values, zones: zonesNow() });
   const name = `${fileBase()}_own parameters.xlsx`;
   saveFile(new Blob([xlsx({ sheets })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), name);
   ownNote(`Exported ${plural(n, 'own parameter')}${k ? ` and the values of ${valuedWord(k)}` : ''} to ${name}.`);
@@ -2801,6 +2884,7 @@ function renameEverywhere(from, to) {
   if (picked) { customColours[to] = customColours[picked]; delete customColours[picked]; rememberColours(); }
   const see = Object.keys(customTransparency).find((k) => fold(k) === fold(from));
   if (see) { customTransparency[to] = customTransparency[see]; delete customTransparency[see]; rememberTransparency(); }
+  if (viewPicked && fold(viewPicked.field) === fold(from)) viewPicked.field = to;
   refreshFilterData();
   renderRules();
   $('#c-field').value = colour.field;
@@ -2824,7 +2908,7 @@ const takeOwnRenamed = () => { const t = ownRenamed.join(' '); ownRenamed = []; 
 /** For Colour by: a list's order, yes before no, dates as a range. */
 function ownColourOpts(name) {
   const def = ownParams.def(name);
-  if (!def) return {};
+  if (!def) return { dates: onlyDates(name, countedItems()) };
   return { order: def.kind === 'list' ? def.list : def.kind === 'yesno' ? ['Yes', 'No'] : null, dates: def.kind === 'date' ? dateScale(def) : null };
 }
 
@@ -3106,13 +3190,22 @@ function dropGoneTicks() {
   for (const f of FACETS) if (!facetShown(f)) filter.excluded[f.key].clear();
 }
 const zoneNames = new Map();   // a Zone's id -> its name, as the filters know it
-/** Zones renamed (and Undo of that): what filters untick or ask for by their names goes with them. */
+const zonesOff = new Set();    // the ids of Zones that were unticked in the filter when they were removed
+/** Zones renamed, removed (and Undo of that): what filters untick or ask for by their names goes with them. */
 function followZoneNames() {
+  const off = filter.excluded.zone, here = new Set(zones.list.map((z) => z.id));
+  // one removed: its tick with it, or another Zone given its name would be hidden
+  for (const [id, name] of zoneNames) {
+    if (here.has(id)) continue;
+    if (off.delete(name)) zonesOff.add(id);
+    zoneNames.delete(id);
+  }
   for (const z of zones.list) {
     const was = zoneNames.get(z.id);
     if (was != null && was !== z.name) renameValueEverywhere('zone', was, z.name);
     zoneNames.set(z.id, z.name);
   }
+  for (const z of zones.list) if (zonesOff.delete(z.id)) off.add(z.name);   // back by Undo
 }
 /** A Zone's or a File's new name in the filter, the saved views' and the clash checks'. */
 function renameValueEverywhere(facet, from, to) {
@@ -3290,7 +3383,14 @@ function setPanel(button, section, open) {
   button.setAttribute('aria-expanded', String(open));
   if (was !== open) PANEL_HOOKS[section.id]?.(open);
 }
+/** Whether opening a card leaves a drawing alone, or the reader lets it go: Measure and Areas take the clicks; one drawn on an Area is in that card, which another takes the place of (closing it by hand ends the drawing, as Cancel does). */
+function drawingStays(section) {
+  if (!clickModes.is(sketchMode) || !section.hidden) return true;
+  const inAreas = zoneForm?.goal?.card === '#areas', docked = section !== qtoEl || isPhone();
+  return !(section.id === 'measure' || section.id === 'areas' || (inAreas && docked)) || clickModes.makeRoom();
+}
 function togglePanel(button, section, open = section.hidden) {
+  if (open && !drawingStays(section)) return;
   // one tool panel at a time in the dock (Quantities, along the bottom, apart); phones: one of any
   if (open) {
     const phone = matchMedia('(max-width: 640px)').matches;
@@ -3388,6 +3488,23 @@ function fittedBox(list) {
   return { box, angle: t.angle };
 }
 
+/** A field whose text can't be read, in red. */
+const markUnread = (field, bad) => { if (bad) field.setAttribute('aria-invalid', 'true'); else field.removeAttribute('aria-invalid'); };
+/** A turn being typed into field: tool's box (the cuts', or Edit box's) turned to it as soon as it is an angle. */
+function turnTyped(field, tool) {
+  const deg = U.readAngle(field.value);
+  markUnread(field, deg == null && field.value.trim() !== '');
+  if (deg != null) tool.setBoxAngle(THREE.MathUtils.degToRad(deg));
+}
+/** The arrow keys in it: a degree on or back. */
+function turnKeys(ev) {
+  const by = { ArrowUp: 1, ArrowDown: -1 }[ev.key], now = U.readAngle(ev.target.value);
+  if (!by || now == null) return;
+  ev.preventDefault();
+  ev.target.value = String(Math.round((now + by) * 100) / 100);
+  ev.target.dispatchEvent(new Event('input', { bubbles: true }));
+}
+
 /** Degrees with up to two decimals, for the box's turn field. */
 const degrees = (a) => Math.round(THREE.MathUtils.radToDeg(a) * 100) / 100;
 
@@ -3418,7 +3535,7 @@ function renderCuts() {
       `<button type="button" class="icon" data-a="remove" title="Remove this cut" aria-label="Remove cut ${n + 1}">×</button></li>`).join('') +
       (cuts.box ? '<li data-id="box"><span class="cl">Box</span>' +
         '<label class="turn" title="Turn the box about the vertical, anticlockwise seen from above. Or drag the round arrow on its top corner; the straight arrows resize it: a side dragged goes to a corner or a face square to it under the pointer, or a zone\'s side, when it comes near (Shift: freely); an arrow clicked asks how far to move its side.">' +
-        `${ICONS.turn}<input type="number" step="1" min="-180" max="180" aria-label="Turn the section box, degrees"><span>°</span></label>` +
+        `${ICONS.turn}<input inputmode="decimal" autocomplete="off" data-turn aria-label="Turn the section box, degrees"><span>°</span></label>` +
         '<button type="button" class="ghost" data-a="fit">Zoom to</button>' +
         '<button type="button" class="icon" data-a="remove" title="Remove the section box" aria-label="Remove the section box">×</button></li>' : '');
   }
@@ -3444,9 +3561,10 @@ function setupCuts() {
     const item = li && itemOf(li);
     cutTyped = ev.target;
     if (item?.kind === 'plane') cuts.setOffset(item, Number(ev.target.value));
-    else if (item?.kind === 'box' && ev.target.value.trim() !== '') cuts.setBoxAngle(THREE.MathUtils.degToRad(Number(ev.target.value)));
+    else if (item?.kind === 'box') turnTyped(ev.target, cuts);
     cutTyped = null;
   });
+  list.addEventListener('keydown', (ev) => { if (ev.target.matches('[data-turn]')) turnKeys(ev); });
   list.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-a]');
     const item = b && itemOf(b.closest('li'));
@@ -3742,7 +3860,25 @@ function rememberColours() {
   try { localStorage.setItem(COLOURS_KEY, JSON.stringify(customColours)); } catch { /* private window */ }
 }
 const colourField = () => (colour.field.trim() ? resolveName(colour.field.trim()) : '');
-const pickedColours = () => customColours[colourField()] ?? {};
+/**
+ * The colours and transparencies of the View shown last, for its parameter: { field, colours,
+ * transparency }. They are shown instead of those kept in this browser until a parameter is chosen
+ * by hand, and what was picked since the View was saved stays kept.
+ */
+let viewPicked = null;
+const ofView = () => (viewPicked && viewPicked.field === colourField() ? viewPicked : null);
+const pickedColours = () => (ofView() ? viewPicked.colours : customColours[colourField()] ?? {});
+/** A View's colours, or transparencies: what, 'colours' or 'transparency'. */
+function pickedByView(what, map) {
+  if (!ofView()) viewPicked = { field: colourField(), colours: {}, transparency: {} };
+  viewPicked[what] = map;
+}
+/** A parameter chosen by hand: as kept in this browser. */
+function setColourField(field) {
+  viewPicked = null;
+  colour.field = field;
+  colour.kind = 'auto';
+}
 
 // Transparency picked in the legend with the colour: parameter -> { value: percent }, 1 to 90 (as
 // Revit's Surface Transparency; solid ones are not listed). Remembered and kept in saved views as
@@ -3769,7 +3905,7 @@ const customTransparency = (() => {
 function rememberTransparency() {
   try { localStorage.setItem(TRANSPARENCY_KEY, JSON.stringify(customTransparency)); } catch { /* private window */ }
 }
-const pickedTransparency = () => customTransparency[colourField()] ?? {};
+const pickedTransparency = () => (ofView() ? viewPicked.transparency : customTransparency[colourField()] ?? {});
 /** Legend row i's transparency in percent (0: solid). */
 const transparencyOf = (i) => pickedTransparency()[colour.scheme?.entries[i]?.label] ?? 0;
 /** A colour or a transparency picked for the parameter coloured by: Reset colours shows. */
@@ -3810,6 +3946,7 @@ function pickColour(i, hex) {
   if (!s || !s.entries[i] || !c) return;
   const field = colourField();
   (customColours[field] ??= {})[s.entries[i].label] = c;
+  if (ofView()) viewPicked.colours[s.entries[i].label] = c;
   rememberColours();
   colour.tones[s.entries[i].tone] = c;
   $('#c-reset').hidden = false;
@@ -3829,6 +3966,7 @@ function pickTransparency(i, value) {
   const map = (customTransparency[field] ??= {});
   if (t) map[en.label] = t; else delete map[en.label];
   if (!Object.keys(map).length) delete customTransparency[field];
+  if (ofView()) { if (t) viewPicked.transparency[en.label] = t; else delete viewPicked.transparency[en.label]; }
   rememberTransparency();
   if (t) colour.alphas[en.tone] = 1 - t / 100; else delete colour.alphas[en.tone];
   $('#c-reset').hidden = !anyPicked();
@@ -3950,6 +4088,17 @@ function renderLegend() {
   syncLegend();
 }
 
+/** Whether the legend's rows are values, each for its elements: not a range, whose steps move with them, nor materials, of which an element has several. */
+const rowsAreValues = () => colour.scheme?.kind === 'values' && !colour.byMesh;
+/** The names of the legend's rows x is in. */
+const rowsOf = (x) => (x.colourEntries ?? []).map((i) => colour.scheme.entries[i]?.label).filter((l) => l != null);
+/** The rows each of list that is in the scene is in, before the Zones' change is coloured: x -> names, a Zone renamed since by its new one; null when the rows are no values. */
+function legendRows(list) {
+  if (!rowsAreValues()) return null;
+  const names = new Map(colourField() === 'Zone' ? zones.list.map((z) => [zoneNames.get(z.id), z.name]) : []);
+  return new Map(list.filter((x) => look.knows(x)).map((x) => [x, rowsOf(x).map((l) => names.get(l) ?? l)]));
+}
+
 /** Legend ticks follow hide / isolate: a row is ticked while any of its elements may show. */
 function syncLegend() {
   const s = colour.scheme;
@@ -3960,8 +4109,7 @@ function syncLegend() {
 }
 
 function colourBy(field) {
-  colour.field = field;
-  colour.kind = 'auto';
+  setColourField(field);
   $('#c-field').value = field;
   togglePanel($('#tb-colour'), $('#colour'), true);
   applyColour();
@@ -3972,10 +4120,10 @@ function setupColour() {
   const known = (v) => canonicalName.has(v.trim().toLocaleLowerCase());
   // apply when the name is complete: a known parameter while typing, anything on Enter / leaving the box
   input.addEventListener('input', () => {
-    if (!input.value.trim() || known(input.value)) { colour.field = input.value; colour.kind = 'auto'; applyColour(); }
+    if (!input.value.trim() || known(input.value)) { setColourField(input.value); applyColour(); }
   });
   input.addEventListener('change', () => {
-    if (input.value !== colour.field) { colour.field = input.value; colour.kind = 'auto'; applyColour(); }
+    if (input.value !== colour.field) { setColourField(input.value); applyColour(); }
   });
   $('#c-quick').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-field]');
@@ -3986,6 +4134,7 @@ function setupColour() {
   }
   $('#c-off').addEventListener('click', () => { colour.field = ''; input.value = ''; applyColour(); });
   $('#c-reset').addEventListener('click', () => {
+    viewPicked = null;
     delete customColours[colourField()];
     rememberColours();
     delete customTransparency[colourField()];
@@ -4247,8 +4396,23 @@ function startColumns() {
 
 /** What Quantities count, of what is there: the elements, the Areas, or both (spec.of; the choice shows only with Areas). */
 const qtoOf = () => (areaItems.size ? qto.spec.of ?? 'both' : 'both');
-const qtoCounted = () => { const of = qtoOf(); return of === 'both' ? countedItems() : countedItems().filter((e) => !!e.area === (of === 'areas')); };
-const inQto = (e) => qto.scope === 'all' || look.of(e) === 'shown';
+/**
+ * Whether the table asks for what a cut Element can't say and its Parts can: the Zone, or an own parameter
+ * a Zone has a value of. Then they are counted with Show Original on too, or what is in a Zone
+ * would be the whole Elements in it alone. (Else the Elements shown count, with their own values.)
+ */
+function byParts() {
+  if (!parts.byKey.size) return false;
+  const asks = (n) => { const name = resolveName(n); return name === 'Zone' || (!!ownParams.def(name) && zones.list.some((z) => ownParams.get(zoneKey(z.id), name) != null)); };
+  return qto.spec.groupBy.some(asks) || qto.spec.columns.some((c) => (c.formula != null ? formulaNames(c.formula) : c.count ? [] : [c.name]).some(asks));
+}
+const formulaNames = (text) => { try { return compileFormula(text).refs; } catch { return []; } };
+/** A Part counted though the whole Element is shown (Show Original). */
+const behind = (e) => !!e.part && zones.show === 'original';
+const qtoCounted = () => { const of = qtoOf(), all = countedItems(byParts()); return of === 'both' ? all : all.filter((e) => !!e.area === (of === 'areas')); };
+const inQto = (e) => qto.scope === 'all' || look.of(behind(e) ? e.of : e) === 'shown';
+/** What a row of the table stands for in the view: a Part behind its Element is that Element. */
+const seenOf = (list) => [...new Set(list.map((e) => (behind(e) ? e.of : e)))];
 const rowKey = (r) => `${r.kind}|${JSON.stringify(r.keys)}`;
 function renderQtoSoon() { if (!qtoEl.hidden) renderQto(); }
 
@@ -4259,10 +4423,10 @@ function qtoCell(v, h) {
 
 function renderQto() {
   if (qtoEl.hidden) return;
-  const counted = qtoCounted(), word = countedWord(qtoOf());
+  const counted = qtoCounted(), word = countedWord(qtoOf(), byParts());
   qto.items = counted.filter(inQto);
   if (qtoAsMade === qto.spec) qto.spec.columns = startColumns();
-  const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName, convert: U.columnIn, isDate: (n) => ownParams.def(n)?.kind === 'date' });
+  const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName, convert: U.columnIn, isDate: (n) => (ownParams.def(n) ? ownParams.def(n).kind === 'date' : onlyDates(n, qto.items)) });
   qto.table = t;
   const n = qto.items.length;
   $('#q-count').textContent = n === counted.length ? `${n} ${word}` : `${n} of ${counted.length} ${word}`;
@@ -4326,7 +4490,7 @@ function renderQtoChips(t) {
 
 /** A row clicked: one element is selected; a group is highlighted and zoomed to. Again: off. */
 function showQtoRow(r) {
-  const list = r.members.map((m) => qto.items[m]);
+  const list = seenOf(r.members.map((m) => qto.items[m]));
   if (r.kind === 'item' && list.length === 1) {
     const e = list[0];
     if (look.handHidden(e)) revealElements([e]);
@@ -4366,7 +4530,7 @@ function showRow() {
 function addToQto(field) {
   const name = resolveName(field);
   const def = ownParams.def(name);
-  const numeric = def ? def.kind === 'number' : describeColumn([...elements, ...areaItems.all].map((e) => e.d), name).numeric;
+  const every = [...elements, ...areaItems.all], numeric = def ? def.kind === 'number' : describeColumn(every.map((e) => e.d), name, onlyDates(name, every)).numeric;
   const same = (n) => resolveName(n) === name;
   let changed = false;
   if (numeric) {
@@ -4390,10 +4554,12 @@ function setQtoHeight(h) {
 
 /** Lines above the table in the Excel file: what was counted, from which model. */
 function qtoMeta() {
-  const n = qto.items.length, of = qtoCounted().length, what = countedWord(qtoOf());
+  const n = qto.items.length, of = qtoCounted().length, what = countedWord(qtoOf(), byParts());
+  // one file: its own; several: each that has one, with the file's name
+  const each = (k) => models.filter((r) => r.info[k]).map((r) => (models.length > 1 ? `${r.name}: ${r.info[k]}` : r.info[k])).join('; ');
   const which = qto.scope === 'all' || n === of ? `All ${n} ${what}` : `${n} of ${of}: the ${what} shown in the viewer (not those left out, hidden or ghosts)`;
   const meta = [
-    [models.length > 1 ? 'Models' : 'Model', models.length > 1 ? models.map((r) => r.name).join(', ') : frames.info.document ?? ''], ['Revit view', frames.info.view ?? ''], ['Exported from Revit', frames.info.exportedAt ?? ''],
+    [models.length > 1 ? 'Models' : 'Model', models.length > 1 ? models.map((r) => r.name).join(', ') : ownInfo().document ?? ''], ['Revit view', each('view')], ['Exported from Revit', each('exportedAt')],
     ['Table made', new Date().toLocaleString()], ['Elements', which],
     ['Grouped by', qto.spec.groupBy.map(resolveName).join(', ') || '(not grouped)'],
   ];
@@ -4661,7 +4827,7 @@ function setupQto() {
     const r = qto.table.rows[Number(tr.dataset.r)];
     const act = ev.target.closest('button[data-a]');
     if (act) {
-      const list = r.members.map((m) => qto.items[m]);
+      const list = seenOf(r.members.map((m) => qto.items[m]));
       if (act.dataset.a === 'hide') hideElements(list); else isolateElements(list);
       return;
     }
@@ -4675,7 +4841,7 @@ function setupQto() {
   });
 
   $('#q-xlsx').addEventListener('click', () => {
-    const sheet = toSheet(qto.table, `Quantities – ${frames.info.document ?? 'model'}`, qtoMeta());
+    const sheet = toSheet(qto.table, `Quantities – ${ownInfo().document ?? 'model'}`, qtoMeta());
     saveFile(new Blob([xlsx({ name: 'Quantities', ...sheet })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
       `${fileBase()}_quantities.xlsx`);
   });
@@ -4709,8 +4875,10 @@ function setupQto() {
   $('#q-close').addEventListener('click', () => togglePanel($('#tb-qto'), qtoEl, false));
 }
 
-/** "<document>_<view>", safe as a file name. */
-const fileBase = () => `${frames.info.document ?? 'model'}_${frames.info.view ?? 'view'}`.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_');
+/** The first file's own root extras: what the scene is called by (a newer version keeps the scene's frame, not its name and date). */
+const ownInfo = () => models[0]?.info ?? frames.info;
+/** "<document>_<view>", safe as a file name; without a view (an IFC, a drawing) the document's name. */
+const fileBase = () => [ownInfo().document ?? 'model', ownInfo().view].filter(Boolean).join('_').replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_');
 
 function saveFile(blob, name) {
   const url = URL.createObjectURL(blob);
@@ -4733,10 +4901,11 @@ async function downloadGlb() {
 
 /**
  * The files' block for Save file: none for a plain export (one file, the scene's own, not
- * moved, under its own name), so such a page is written as the exporter wrote it.
+ * moved, under its own name), so such a page is written as the exporter wrote it. Its entry is m1
+ * then: one that has another (it came beside a file since taken out) needs the block to keep it.
  */
 function modelsMeta() {
-  const [r] = models, plain = models.length === 1 && r.info === frames.info && !isMoved(r) && !r.placement && r.name === ownName(r.info);
+  const [r] = models, plain = models.length === 1 && r.key === newKey([]) && r.info === frames.info && !isMoved(r) && !r.placement && r.name === ownName(r.info);
   if (plain) return null;
   return {
     version: 1, scene: sceneFrame(frames.info),
@@ -4758,12 +4927,12 @@ const views = { list: [], current: -1, dirty: false, savedAt: null, saving: fals
 
 // What a view remembers, and how each feature saves and takes back its state: viewstate.js.
 const viewState = new ViewState(viewFeatures({
-  camera, controls, explode, filter, facets: FACETS, look, colour, cuts, qto, models, axes, byKey,
+  camera, controls, explode, filter, facets: FACETS, look, lookLater: waitForParts, colour, cuts, qto, models, axes, byKey,
   fly: flyTo,
   fitAll: (animate) => fit(model, animate),
   resultMode: { get: () => resultMode, set: (m) => { resultMode = m; } },
-  pickedColours: { get: pickedColours, set: (c) => { customColours[colourField()] = cleanColours(c); } },
-  pickedTransparency: { get: pickedTransparency, set: (t) => { customTransparency[colourField()] = cleanTransparencies(t); } },
+  pickedColours: { get: pickedColours, set: (c) => pickedByView('colours', cleanColours(c)) },
+  pickedTransparency: { get: pickedTransparency, set: (t) => pickedByView('transparency', cleanTransparencies(t)) },
   measure: () => measure,
   measuresShown,
   qtoOpen: { get: () => !qtoEl.hidden, set: (open) => togglePanel($('#tb-qto'), qtoEl, open) },
@@ -4837,7 +5006,9 @@ function renderViews() {
 }
 
 function saveView(name) {
-  const label = name.trim() || `View ${views.list.length + 1}`;
+  let n = views.list.length + 1;
+  while (views.list.some((v) => v.name === `View ${n}`)) n++;   // without a name it never takes another's place
+  const label = name.trim() || `View ${n}`;
   const i = views.list.findIndex((v) => v.name === label);
   const v = { name: label, state: viewState.capture() };
   if (i >= 0) views.list[i] = v; else views.list.push(v);
@@ -4846,10 +5017,35 @@ function saveView(name) {
   renderViews();
 }
 
-/** The file's name, to save the copy under (the same name replaces it where the reader picks that). */
-function pageFileName() {
+// this page is PB Viewer's own, with no file in it: a copy of it kept on a disk is no place to save a scene to
+const appPage = !modelTags().length;
+/** The name of the file this page is, or what the scene is called when it is none. */
+function ownFileName() {
   const last = decodeURIComponent(location.pathname.split('/').pop() || '');
   return /\.html?$/i.test(last) ? last : `${fileBase()}.html`;
+}
+/** What to save the scene under: the same name (it replaces the file where the reader picks that); in PB Viewer's own page, what the scene is called. */
+const pageFileName = () => (appPage ? `${fileBase()}.html` : ownFileName());
+
+/** What was changed since the page was opened or saved, put out; again(): that is so still (the file could not be written). */
+function takeUnsaved() {
+  const was = [views.dirty, ownDirty, zonesDirty, areasDirty, clashesDirty, densitiesDirty];
+  views.dirty = ownDirty = zonesDirty = areasDirty = clashesDirty = densitiesDirty = false;
+  return () => {
+    views.dirty ||= was[0]; ownDirty ||= was[1]; zonesDirty ||= was[2];
+    areasDirty ||= was[3]; clashesDirty ||= was[4]; densitiesDirty ||= was[5];
+  };
+}
+
+/** The files' .glb as text, once no cutting is under way (the Parts have own values, and may be hidden): file -> base64. */
+async function packedFiles() {
+  const out = new Map();
+  for (;;) {
+    const cut = recutting;
+    await cut;
+    for (const r of [...models]) if (!out.has(r)) out.set(r, await base64Of(await r.packed));
+    if (recutting === cut && models.every((r) => out.has(r))) return out;   // (a file came or the zones changed meanwhile: again)
+  }
 }
 
 async function saveWithViews() {
@@ -4867,19 +5063,22 @@ async function saveWithViews() {
   }
   views.saving = true;
   renderViews();
+  let unsaved = null;
   try {
+    const packed = await packedFiles();
+    // from here to the write nothing waits: what is written goes together, and what is changed while it is written is not in it
     // only the files in the scene: views here keep a file taken out, the saved page does not have it
     const present = new Set(models.map((r) => r.key));
     const data = {
       version: VIEW_VERSION, savedAt: new Date().toISOString(), start: viewState.capture(),
       views: views.list.map((v) => ({ ...v, state: viewState.only(v.state, present) })),
     };
-    const list = [];
-    for (const r of models) list.push({ key: r.key, base64: await base64Of(await r.packed) });
+    const list = models.map((r) => ({ key: r.key, base64: packed.get(r) }));
     const meta = modelsMeta();
     // own parameters: the values of the elements in the scene
     const params = ownParams.save(new Set([...byKey.keys(), ...zones.list.map((z) => zoneKey(z.id)), ...areas.list.flatMap(areaCard.keysOf)]));
     const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save(present) : null, areas: areas.save(present, zones.list.map((z) => z.id)), clashes: clash.save(), densities: saveDensities([...materialsNow().keys()]) }), { type: 'text/html' });
+    unsaved = takeUnsaved();
     if (handle) {
       const w = await handle.createWritable();
       await w.write(blob);
@@ -4887,15 +5086,10 @@ async function saveWithViews() {
     } else {
       saveFile(blob, name);
     }
-    views.dirty = false;
-    ownDirty = false;
-    zonesDirty = false;
-    areasDirty = false;
-    clashesDirty = false;
-    densitiesDirty = false;
     views.savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   } catch (err) {
     console.error(err);
+    unsaved?.();
     $('#v-note').textContent = `Could not save the file: ${err?.message ?? err}`;
     views.saving = false;
     $('#v-file').disabled = false;
@@ -4938,7 +5132,7 @@ function setupViews() {
   $('#v-close').addEventListener('click', () => togglePanel($('#tb-views'), $('#views'), false));
   // the views live in the page until the file is saved
   window.addEventListener('beforeunload', (ev) => {
-    if (!views.dirty && !ownDirty && !zonesDirty && !areasDirty && !clashesDirty && !densitiesDirty) return;
+    if (!views.saving && !views.dirty && !ownDirty && !zonesDirty && !areasDirty && !clashesDirty && !densitiesDirty) return;
     ev.preventDefault();
     ev.returnValue = '';
   });
@@ -5052,15 +5246,15 @@ const inScene = (e) => (e.area ? !e.absent : e.part ? zones.show !== 'original' 
 const allItems = () => (parts.byKey.size || areaItems.size ? [...elements, ...parts.byKey.values(), ...areaItems.all] : elements);
 /** What is in the scene: what the Filter counts and lists. */
 const sceneItems = () => (parts.byKey.size || areaItems.size ? allItems().filter(inScene) : elements);
-/** What Quantities and Colour by count, each once (Show Both: the Parts, not the Elements they cut), and the Areas. */
-const countedItems = () => {
-  const list = parts.byKey.size && zones.show !== 'original' ? [...elements.filter((e) => !e.parts), ...parts.byKey.values()] : elements;
+/** What Quantities and Colour by count, each once (Show Both: the Parts, not the Elements they cut), and the Areas. cut: the Parts with Show Original on too. */
+const countedItems = (cut = false) => {
+  const list = parts.byKey.size && (cut || zones.show !== 'original') ? [...elements.filter((e) => !e.parts), ...parts.byKey.values()] : elements;
   return areaItems.size ? [...list, ...areaItems.all] : list;
 };
 /** What those are called; of: 'elements' or 'areas' when only they are meant. */
-const countedWord = (of = 'both') => {
+const countedWord = (of = 'both', cut = false) => {
   if (of === 'areas') return 'areas';
-  const words = parts.byKey.size && zones.show !== 'original' ? ['elements', 'parts'] : ['elements'];
+  const words = parts.byKey.size && (cut || zones.show !== 'original') ? ['elements', 'parts'] : ['elements'];
   if (areaItems.size && of === 'both') words.push('areas');
   return words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0];
 };
@@ -5191,6 +5385,7 @@ function closeZonePanel() {
 function recut({ status = null } = {}) {
   recutting = recutting.then(async () => {
     cutting = true;
+    const turn = laterTurn;
     const busy = $('#z-busy');
     const say = status ?? ((t) => { busy.hidden = false; busy.textContent = t; });
     const r = await parts.update(zones.list, elements, {
@@ -5203,6 +5398,7 @@ function recut({ status = null } = {}) {
       measureShape(whole[i]);
       if (performance.now() - at > 40) { say(`Measuring the surfaces… ${Math.round((100 * i) / whole.length)}%`); await new Promise((res) => setTimeout(res)); at = performance.now(); }
     }
+    const fresh = r.made.filter((p) => p.colourEntries === undefined), rows = legendRows([...elements, ...parts.all, ...r.gone]);
     if (r.gone.length) {
       const gone = new Set(r.gone);
       for (const p of r.gone) { byObject.delete(p.obj); byKey.delete(p.key); }
@@ -5215,13 +5411,15 @@ function recut({ status = null } = {}) {
     cutting = false;
     placeAreas();   // on the Parts as they are cut now
     look.setPartsAndAreas([...parts.all, ...areaItems.all]);
+    giveLater(turn === laterTurn);
     // Filter, Colour by and Quantities read the Parts and the Zones' names (partscene.js)
     layerOwn();
     for (const e of elements) if (!layered.has(e)) e.text = searchText(e.d);
     refreshFilterData();
     countMatches();
     if (colourField()) colourElements();
-    look.cut(r.made);   // (told by the legend rows they are in now)
+    // (told by the legend rows they are in now)
+    if (rows && rowsAreValues()) look.follow(rows, rowsOf, fresh); else look.cut(r.made);
     if (colourField()) renderLegend();
     renderQtoSoon();
     busy.hidden = true;
@@ -5623,12 +5821,8 @@ function makeZoneForm() {
   $('#z-every').value = U.lenInput(Math.max(1, Math.round(length / 4)));
 }
 
-/** The scene's box, as built. */
-function sceneBox() {
-  const box = new THREE.Box3();
-  for (const e of elements) box.union(e.box0);
-  return box;
-}
+/** The scene's box, as built, without a drawing's strays: what + Heights offers, and how far a Zone's outline goes. */
+const sceneBox = () => boxAround(elements, (e) => e.box0);
 
 /**
  * The labels again, after the Zones or their Parts changed: one for each Zone with something in
@@ -6034,7 +6228,8 @@ function deleteSelected() {
 /** The sketch's steps for Ctrl+Z and Ctrl+Y: its lines, the line being drawn and whether its slivers are joined, after each change. */
 function sketchRecord(f) {
   const h = (f.history ??= { states: [], at: -1 });
-  const now = JSON.stringify({ lines: f.lines, at: f.at, joined: !!f.joined });
+  // with a line or a rectangle half drawn, its tool: a step back to there goes on with it
+  const now = JSON.stringify({ lines: f.lines, at: f.at, joined: !!f.joined, ...(f.at.length ? { tool: f.tool, rectX: f.rectX } : {}) });
   if (h.states[h.at] === now) return;
   h.states.splice(h.at + 1);
   h.states.push(now);
@@ -6049,7 +6244,7 @@ function sketchStep(by) {
   if (!h || h.at + by < 0 || h.at + by >= h.states.length) return true;   // no step further: the key is still the sketch's
   h.at += by;
   const st = JSON.parse(h.states[h.at]);
-  Object.assign(f, { lines: st.lines, at: st.at, joined: !!st.joined, sel: null });
+  Object.assign(f, { lines: st.lines, at: st.at, joined: !!st.joined, sel: null, ...(st.tool ? { tool: st.tool, rectX: st.rectX } : {}) });
   sketchChanged(false);
   drawSketchAim(null);
   return true;
@@ -6720,8 +6915,8 @@ function placeTyped(p) {
   const text = field?.value.trim();
   if (!text) return false;
   const rect = f.tool === 'rect';
-  const n = U.readLengths(text.replace(/[x×*]/gi, ' '));
-  if (!n || n.some((x) => !(x > 0)) || n.length > (rect ? 2 : 1)) {
+  const n = rect ? U.readSize(text) : [U.readLength(text)];
+  if (!n || n.some((x) => !(x > 0))) {
     const w = U.lengthWord();
     zoneNote(rect ? `Type the rectangle's size in ${w}, as ${U.lenInput(3)} × ${U.lenInput(2)}.` : `Type the length in ${w}, as ${U.lenInput(2.5)}.`, null, true);
     return true;
@@ -6901,7 +7096,7 @@ function boxEditChanged() {
 function renderBoxForm(form) {
   form.innerHTML = `<p class="note"><strong>Editing ${esc(zoneForm.edit)}</strong>: Finish cuts again; the zone keeps its name, values and hidden parts. Esc leaves it as it was.</p>` +
     '<div class="ctl-row z-finish"><button type="button" class="ghost" data-za="finish-box">Finish</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>' + cutRow(zoneForm) +
-    '<div class="ctl-row"><label title="Turn the box about the vertical through its middle, anticlockwise seen from above">Turn <input id="z-box-turn" class="field narrow" type="number" step="1" min="-180" max="180" aria-label="Turn the zone\'s box, degrees"> °</label> <span class="note" id="z-box-size"></span></div>' +
+    '<div class="ctl-row"><label title="Turn the box about the vertical through its middle, anticlockwise seen from above">Turn <input id="z-box-turn" class="field narrow" inputmode="decimal" autocomplete="off" aria-label="Turn the zone\'s box, degrees"> °</label> <span class="note" id="z-box-size"></span></div>' +
     '<p class="note">Drag an orange arrow to move its side, the round arrow on the top corner to turn the box. A side dragged goes to a corner or a face square to it under the pointer, or another zone\'s side, when it comes near (Shift: freely); an arrow clicked asks how far to move its side. Ctrl+Z and Ctrl+Y step back and on.</p>';
   boxEditChanged();
 }
@@ -6927,6 +7122,12 @@ function finishBoxEdit() {
 
 const sketchMode = {
   name: 'sketch',
+  /** Another mode would lose the drawing: asked, when there is one (Edit sketch: when it was changed). */
+  mayEnd() {
+    const f = zoneForm, h = f?.history;
+    if (f?.kind !== 'sketch' || !(f.lines.length || f.at.length > 1) || (f.edit && h?.states[h.at] === h?.states[0])) return true;
+    return window.confirm(f.edit ? 'Leave the drawing? What you changed in it is lost; Finish keeps it.' : 'Leave the drawing? Its lines are lost; Finish keeps them.');
+  },
   start() {
     viewport.classList.add('picking');
     hidePick();   // the bar over the face would take the clicks
@@ -7190,6 +7391,8 @@ function setupZones() {
   $('#z-form').addEventListener('click', (ev) => {
     const t = ev.target.closest('[data-tool]');
     if (t && zoneForm?.kind === 'sketch' && zoneForm.face) {
+      // a line being drawn ends as it is, as Finish takes it; a rectangle's one corner goes
+      if (zoneForm.at.length >= 2) zoneForm.lines.push({ points: zoneForm.at, closed: false });
       zoneForm.tool = t.dataset.tool;
       zoneForm.picking = false;
       zoneForm.at = [];
@@ -7215,8 +7418,9 @@ function setupZones() {
     }
   });
   $('#z-form').addEventListener('input', (ev) => {   // Edit box's turn, in degrees
-    if (ev.target.id === 'z-box-turn' && ev.target.value.trim() !== '') boxEdit.setBoxAngle(THREE.MathUtils.degToRad(Number(ev.target.value)));
+    if (ev.target.id === 'z-box-turn') turnTyped(ev.target, boxEdit);
   });
+  $('#z-form').addEventListener('keydown', (ev) => { if (ev.target.id === 'z-box-turn') turnKeys(ev); });
   $('#z-form').addEventListener('change', (ev) => { if (ev.target.id === 'z-box-turn') boxRecord(); });
   const list = $('#z-list');
   list.addEventListener('click', (ev) => {
@@ -7294,8 +7498,8 @@ function renderFiles() {
     const moved = isMoved(r) ? ` · ${placedText(r)}` : '';
     const axes = r.placedBy === 'survey' ? ['East', 'North', 'Height'] : ['X', 'Y', 'Z'];
     const row = moveOpen === r.key ? `<div class="fl-move">${axes.map((a, k) =>
-      `<label>${a} (${U.unitOf('length')})<input class="field" type="number" step="${10 ** -U.units.length.decimals}" data-axis="${k}" value="${+U.inUnit('length', r.move[k]).toPrecision(12)}"></label>`).join('')}
-      <label title="Anticlockwise seen from above, about the file's centre">Rotate (°)<input class="field" type="number" step="0.01" data-rotate value="${r.rotate}"></label>
+      `<label>${a} (${U.unitOf('length')})<input class="field" inputmode="decimal" autocomplete="off" data-axis="${k}" value="${+U.inUnit('length', r.move[k]).toPrecision(12)}"></label>`).join('')}
+      <label title="Anticlockwise seen from above, about the file's centre">Rotate (°)<input class="field" inputmode="decimal" autocomplete="off" data-rotate value="${r.rotate}"></label>
       <div class="ctl-row">
         <button type="button" class="ghost" data-a="apply" title="Move and rotate it by the numbers above">Apply</button>
         <button type="button" class="ghost" data-a="pick" title="Moves it: click a point on this file, then the same point on another file">Pick 1 point</button>
@@ -7406,10 +7610,9 @@ function setDrawingSurvey(rec, on) {
   fit(model);
 }
 
-/** The middle of a file's box now, Scene coordinates. */
+/** The middle of a file's box now, Scene coordinates; a drawing's strays left out (it turns about it). */
 function fileMiddle(rec) {
-  const box = new THREE.Box3();
-  for (let i = rec.first; i < rec.first + rec.count; i++) box.union(elements[i].box0);
+  const box = boxAround(elementsOf(rec), (e) => e.box0);
   return box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
 }
 /** The file's plan centre now, in its move's coordinates: [x, y]. */
@@ -7550,6 +7753,7 @@ function pickMoveClick(ev) {
 function filesChanged(fresh = []) {
   model.updateMatrixWorld(true);
   sceneChanged();
+  if (!zones.list.length) lookLater = null;   // no Parts will come
   refreshFilterData();
   resolveOwnClashes();
   rebuildTree();
@@ -7620,7 +7824,8 @@ function noteWithUndo(text, undo) {
 
 /**
  * Takes a file out of the scene; it can be put back as it was until the page closes. Views
- * keep its elements; the scene keeps its frame. The steps of Ctrl+Z are dropped.
+ * keep its elements; the scene keeps its frame. Ctrl+Z puts it back; the steps of Hide and Isolate
+ * before it are dropped.
  */
 function removeModel(rec) {
   if (models.length < 2) return;
@@ -7634,6 +7839,7 @@ function removeModel(rec) {
     move: rec.move, rotate: rec.rotate, pivot: rec.pivot, placement: rec.placement, file: rec.file, hidden: !!rec.hidden, previous: rec.previous ?? null, share,
   });
   filesChanged();
+  fileChanged('out', rec.key);
   noteWithUndo([`Took “${rec.name}” out of the scene.`, areaCard.news()].filter(Boolean).join(' '), () => putBack(rec.key));
 }
 
@@ -7642,6 +7848,7 @@ async function putBack(key) {
   const i = removedFiles.findIndex((f) => f.key === key);
   if (i < 0) return;
   const [f] = removedFiles.splice(i, 1);
+  forgetSteps(fileStep('out', key));
   endPickMove();
   filesNote.textContent = `Putting back “${f.name}”…`;
   let rec;
@@ -7651,6 +7858,7 @@ async function putBack(key) {
   } catch (err) {
     console.warn(err);
     removedFiles.splice(i, 0, f);
+    fileChanged('out', key);
     filesNote.textContent = `Could not put back “${f.name}”: ${err?.message ?? err}`;
     return;
   }
@@ -7696,7 +7904,8 @@ async function replaceFile(rec, file) {
  * stay where they were; filter, colours, cuts, explode and quantities stay as they are. It
  * takes the new version's name. Unless `back`, the version it replaced is kept until the page
  * closes, for Undo and "Back to the previous version" (one step per file); fewer than half of
- * the elements found in the new one: the reader is asked first. The steps of Ctrl+Z are dropped.
+ * the elements found in the new one: the reader is asked first. Ctrl+Z goes back to the version
+ * before; the steps of Hide and Isolate before it are dropped.
  */
 async function swapVersion(rec, bytes, name, { back = false, packed = null, file } = {}) {
   let root;
@@ -7731,12 +7940,13 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   }, root, packed);
   next.hidden = rec.hidden;
   next.previous = back ? null : old;
+  if (back) forgetSteps(fileStep('version', next.key)); else fileChanged('version', next.key);
   moveTo(next, at);
   if (moveWasOpen) moveOpen = next.key;
   viewState.give(share);
   startHidden(next, (e) => !was.has(e.key));   // (the others are as they were)
   // the File facet names files: a value unticked stays unticked
-  renameValueEverywhere('file', old.name, name);
+  renameValueEverywhere('file', old.name, next.name);
   filesChanged(elementsOf(next));
   const again = sel.map((k) => byKey.get(k)).filter((e) => e && look.of(e) === 'shown');
   if (selection.set(again)) selectionChanged();
@@ -7760,13 +7970,13 @@ async function backToPrevious(rec) {
 
 /** Models of an export or saved page (.html): its model elements, gzip + base64 or plain base64. */
 async function pageModels(text, base) {
-  const { meta, models: found } = modelsInPage(text);
+  const { meta, models: found, holds } = modelsInPage(text);
   const listed = Array.isArray(meta?.models) ? meta.models : [];
   const out = [];
   for (const [n, m] of found.entries()) {
     const info = listed[n] ?? {};
     const { glb, gz } = await unpackModel(m.base64, m.gz);
-    out.push([glb, { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move, rotate: info.rotate, pivot: info.pivot, placement: info.placement, frame: meta?.scene ?? null }, gz]);
+    out.push([glb, { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move, rotate: info.rotate, pivot: info.pivot, placement: info.placement, frame: meta?.scene ?? null, holds }, gz]);
   }
   if (!out.length) throw new Error('no model in this page');
   return out;
@@ -7800,11 +8010,15 @@ async function readFile(file, say, { unitless = 'm' } = {}) {
   throw new Error('not a file the viewer opens (.ifc, .dwg, .dxf, .glb or .html)');
 }
 
-/** Opens one file: the files it adds to the scene. */
+/** What a saved page opened inside this one holds that did not come along (openFile's recs.holds), for the reader; '' for none. */
+const leftBehind = (file, { holds }) => (holds?.length
+  ? `${file.name} also has ${holds.length > 1 ? `${holds.slice(0, -1).join(', ')} and ${holds.at(-1)}` : holds[0]}: only its files came in here. To work with the rest, open that file by itself (double-click it).` : '');
+
+/** Opens one file: the files it adds to the scene; holds: what else a saved page has, which stays there. */
 async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
   const recs = [];
   let frame = null;   // a saved page's own
-  for (const [buf, meta, gz] of await readFile(file, say)) { recs.push(startHidden(await loadModel(buf, meta, null, gz))); frame = meta.frame ?? null; }
+  for (const [buf, meta, gz] of await readFile(file, say)) { recs.push(startHidden(await loadModel(buf, meta, null, gz))); frame = meta.frame ?? null; recs.holds = meta.holds; }
   // a page's files stay as they were to each other: placed one by one, those moved by hand would not
   if (frame && !sameFrame(frame, frames.info)) {
     const middle = (r) => fileMiddle(r).applyMatrix4(r.root.matrix.clone().invert());
@@ -7826,10 +8040,14 @@ async function addFiles(files) {
   const list = [...files];
   if (!list.length) return;
   endPickMove();
-  const added = [], problems = [];
+  const added = [], problems = [], notes = [];
   for (const f of list) {
     filesNote.textContent = `Opening ${f.name}…`;
-    try { added.push(...await openFile(f)); } catch (err) {
+    try {
+      const recs = await openFile(f);
+      added.push(...recs);
+      notes.push(leftBehind(f, recs));
+    } catch (err) {
       console.warn(err);
       problems.push(`${f.name}: ${err?.message ?? err}`);
     }
@@ -7840,7 +8058,7 @@ async function addFiles(files) {
   }
   renderFiles();
   const ok = added.length ? `Added ${added.map((r) => `“${r.name}”`).join(', ')}.` : '';
-  filesNote.textContent = [ok, ...problems.map((p) => `Could not open ${p}.`), takeOwnRenamed(), areaCard.news()].filter(Boolean).join(' ');
+  filesNote.textContent = [ok, ...problems.map((p) => `Could not open ${p}.`), ...notes, takeOwnRenamed(), areaCard.news()].filter(Boolean).join(' ');
 }
 
 /** Frames the given elements where they are drawn now. */
@@ -8058,8 +8276,12 @@ function setupFiles() {
       renderFiles();
     } else if (a === 'apply') {
       const row = b.closest('.fl-move');
-      const v = [...row.querySelectorAll('input[data-axis]')].map((x) => U.fromUnit('length', Number(x.value) || 0));
-      setMove(rec, v, Number(row.querySelector('input[data-rotate]').value) || 0);
+      // one not touched is exactly as it is, an empty one is 0; one that can't be read moves nothing
+      const read = (x, now, how) => { const v = x.value === x.defaultValue ? now : x.value.trim() ? how(x.value) : 0; markUnread(x, v == null); return v; };
+      const v = [...row.querySelectorAll('input[data-axis]')].map((x, k) => read(x, rec.move[k], U.readLength)), turn = read(row.querySelector('input[data-rotate]'), rec.rotate, U.readAngle);
+      if (v.includes(null)) { filesNote.textContent = `Type how far to move it in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`; return; }
+      if (turn == null) { filesNote.textContent = 'Type the rotation in degrees, as 12.5.'; return; }
+      setMove(rec, v, turn);
     } else if (a === 'reset') {
       setMove(rec, [0, 0, 0], 0);
     } else if (a === 'pick' || a === 'pick2') {
@@ -8145,6 +8367,7 @@ function updateAreas({ now = false, data = true } = {}) {
   if (cutting || (!areas.list.length && !areaItems.size)) { areaCard.render(); return; }
   placeAreas();
   look.setPartsAndAreas([...parts.all, ...areaItems.all]);
+  giveLater(false);
   look.refreshThese(areaItems.all);
   areaCard.render();
   if (selection.current?.area) showPanel(selection.current.obj);   // its type, its numbers
@@ -8562,6 +8785,17 @@ window.viewer = {
     return [r.left + ((c.x + 1) / 2) * r.width, r.top + ((1 - c.y) / 2) * r.height];
   },
 };
+
+// The page's typefaces, from Google Fonts when there is internet: asked for once the page is there, so a
+// network that lets the request hang (a company's firewall) holds nothing up; without them the system's.
+const FONTS = 'https://fonts.googleapis.com/css2?family=Barlow:wght@500;600;700&family=Inter:wght@400;500;600&family=IBM+Plex+Mono:wght@400;600&display=swap';
+function askFonts() {
+  const link = document.createElement('link');
+  link.rel = 'stylesheet';
+  link.href = FONTS;
+  document.head.appendChild(link);
+}
+if (document.readyState === 'complete') askFonts(); else window.addEventListener('load', askFonts, { once: true });
 
 resize();
 init().then(() => readyResolve(true)).catch((err) => {

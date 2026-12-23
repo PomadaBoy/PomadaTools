@@ -720,6 +720,51 @@ test('Add file reads the models of a page of any size: a 20 MB model, the files 
   assert.equal(models[0].gz, true);
   assert.equal(models[1].base64.trim(), 'QUJDREVGR0hJSktMTU5PUA==');
   // a plain export: no files block; the template's placeholder and an empty tag are no model
-  assert.deepEqual(modelsInPage('<script id="model-glb" data-encoding="gzip-base64">__MODEL_BASE64__</script><script data-model></script>'), { meta: null, models: [] });
+  assert.deepEqual(modelsInPage('<script id="model-glb" data-encoding="gzip-base64">__MODEL_BASE64__</script><script data-model></script>'), { meta: null, models: [], holds: [] });
   assert.equal(modelsInPage('<script id="pb-models" type="application/json">{damaged</script>').meta, null);
+});
+
+test('a rule that says its unit: values in another one are turned into it; two kinds match nothing; without a unit the numbers as they are', () => {
+  const d = (Length, exact) => ({ params: { Length }, ...(exact == null ? {} : { paramNumbers: { Length: exact } }) });
+  const hits = (op, value) => [d('2000 mm', 2000), d('5000 mm', 5000), d('6.00 m', 6), d('4.99 m')].map((x) => testRule(x, { name: 'Length', op, value }));
+  assert.deepEqual(hits('lt', '5 m'), [true, false, false, true]);
+  assert.deepEqual(hits('le', '5000 mm'), [true, true, false, true]);
+  assert.deepEqual(hits('ge', '5m'), [false, true, true, false]);
+  assert.deepEqual(hits('eq', '5 m'), [false, true, false, false]);
+  assert.deepEqual(hits('ne', '6000 mm'), [true, true, false, true]);
+  assert.deepEqual(hits('gt', '5 kg'), [false, false, false, false]);
+  assert.deepEqual(hits('lt', '5 kg'), [false, false, false, false]);
+  assert.deepEqual(hits('gt', '100'), [true, true, false, false]);
+  // units nobody can turn into each other: the numbers, as before
+  assert.equal(testRule({ params: { N: '12 bags' } }, { name: 'N', op: 'gt', value: '10 boxes' }), true);
+});
+
+test('a colour range over one parameter in several units: by size, in the unit most have; thousands set apart are no unit', () => {
+  const range = (values) => colourScheme(values, 'range', 'en-GB').entries.map((e) => [e.label, e.count]);
+  assert.deepEqual(range(['3.00 m', '6.00 m', '9.00 m', '2000 mm', '7000 mm', '4.00 m']), [['2 m', 1], ['3 – 4 m', 2], ['6 m', 1], ['7 – 9 m', 2]]);
+  const s = colourScheme(['3.00 m', '2000 mm', '9.00 m'], 'range', 'en-GB');
+  assert.deepEqual(['2000 mm', '3.00 m', '9.00 m'].map((v) => s.entries[s.entryOf(v)].lo), [2, 3, 9]);
+  assert.deepEqual(range(['1 234 kg', '2 234 kg', '950 kg', '10 234 kg']), [['950 kg', 1], ['1,234 kg', 1], ['2,234 kg', 1], ['10,234 kg', 1]]);
+  // units of two kinds: the numbers alone, no unit said
+  assert.deepEqual(range(['3 m', '5 kg']), [['3', 1], ['5', 1]]);
+});
+
+test('Explode: a drawing\'s shape far away stays where it is and does not hold the others together; alone, it is what there is', () => {
+  const at = (x, stray) => ({ center: [x, x / 10, 0], category: x > 5 ? 'B' : 'A', shown: true, stray });
+  const near = [at(0), at(5), at(10)], far = at(300000, true);
+  for (const mode of ['centre', 'vertical', 'category']) {
+    const without = explodeOffsets(near, mode, 1, 20);
+    assert.deepEqual(explodeOffsets([...near, far], mode, 1, 20), [...without, [0, 0, 0]], mode);
+  }
+  assert.deepEqual(explodeOffsets([far, { ...far, center: [300010, 30000, 0] }], 'centre', 1, 20).map((o) => o[0]), [-20, 20]);
+});
+
+test('a saved page inside another: what else was made in it, in words', async () => {
+  const { modelsInPage } = await import('../src/page.js');
+  const tag = (id, data) => `<script id="${id}" type="application/json">${JSON.stringify(data)}</script>`;
+  const page = tag('rte-views', { views: [{ name: 'a' }, { name: 'b' }] }) + tag('pb-params', { defs: [{ name: 'Pour' }] }) + tag('pb-zones', { zones: [{}, {}, {}] }) +
+    tag('pb-areas', { areas: [] }) + tag('pb-clashes', { checks: [{}] }) + tag('pb-densities', { values: { Steel: 7850 } }) + '<script id="pb-params">{damaged</script>' +
+    '<script id="model-glb" data-encoding="gzip-base64">QUJDREVGR0hJSktMTU5PUA==</script>';
+  assert.deepEqual(modelsInPage(page).holds, ['3 zones', '1 own parameter', '2 views', '1 clash check', 'densities']);
+  assert.deepEqual(modelsInPage(tag('rte-views', { views: [] })).holds, []);
 });

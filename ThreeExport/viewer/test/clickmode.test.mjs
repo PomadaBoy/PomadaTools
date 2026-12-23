@@ -97,3 +97,19 @@ test('a double click and keys go to the mode that is on when it takes them; othe
   assert.equal(modes.key('x'), false);
   assert.deepEqual(log, ['sketch start', 'sketch dblclick d']);
 });
+
+test('a mode that may not end keeps another from starting; ended by hand it ends all the same', () => {
+  const said = [], select = { name: 'select' };
+  let may = false;
+  const draw = { name: 'draw', start: () => said.push('draw'), end: () => said.push('draw ends'), mayEnd: () => { said.push('asked'); return may; } }, measure = { name: 'measure', start: () => said.push('measure') };
+  const modes = new ClickModes(select);
+  assert.equal(modes.start(draw), true);
+  assert.deepEqual([modes.start(measure), modes.makeRoom(), modes.is(draw)], [false, false, true]);
+  assert.equal(modes.start(draw), true, 'on already');
+  may = true;
+  assert.deepEqual([modes.start(measure), modes.is(measure)], [true, true]);
+  assert.deepEqual(said, ['draw', 'asked', 'asked', 'asked', 'draw ends', 'measure']);
+  modes.start(draw);
+  may = false;
+  assert.deepEqual([modes.end(draw), modes.is(select)], [true, true]);
+});

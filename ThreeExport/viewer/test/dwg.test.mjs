@@ -501,3 +501,41 @@ test('Civil 3D annotation is skipped and counted; so is an object saved without 
   assert.equal(customKind('AECC_COGO_POINT'), 'COGO point');
   assert.equal(customKind('AECC_SOME_NEW_THING'), 'Some new thing');
 });
+
+test('polyface meshes, as Revit writes its solids into a drawing: closed ones have a volume, whichever way their faces look; a sheet, an open one: none', async () => {
+  const doc = new acad.CadDocument();
+  doc.header.insUnits = 4; // millimetres
+  const layer = (name) => { const l = new acad.Layer(name); doc.layers.add(l); return l; };
+  /** A box's polyface mesh at (x, 0, 0); faces: which of its six; inwards: wound the other way. */
+  const mesh = (name, x, [a, b, c], { faces = [0, 1, 2, 3, 4, 5], inwards = false, into = doc.entities } = {}) => {
+    const m = new acad.PolyfaceMesh();
+    for (const [i, j, k] of [[0, 0, 0], [a, 0, 0], [a, b, 0], [0, b, 0], [0, 0, c], [a, 0, c], [a, b, c], [0, b, c]]) {
+      const v = new acad.VertexFaceMesh();
+      v.location = new acad.XYZ(x + i, j, k);
+      if (m.vertices.add) m.vertices.add(v); else m.vertices.push(v);
+    }
+    const all = [[1, 4, 3, 2], [5, 6, 7, 8], [1, 2, 6, 5], [2, 3, 7, 6], [3, 4, 8, 7], [4, 1, 5, 8]];
+    for (const f of faces.map((n) => (inwards ? [...all[n]].reverse() : all[n]))) { const r = new acad.VertexFaceRecord(); [r.index1, r.index2, r.index3, r.index4] = f; m.faces.push(r); }
+    if (name) m.layer = layer(name);
+    into.add(m);
+    return m;
+  };
+  mesh('FOOTING', 0, [10000, 4000, 1000]);
+  mesh('INWARDS', 20000, [2000, 2000, 6000], { inwards: true });
+  mesh('OPEN', 30000, [1000, 1000, 1000], { faces: [0, 2, 3, 4, 5] });
+  mesh('SHEET', 40000, [1000, 1000, 1000], { faces: [0] });
+  // a block of two, one of them wound inwards
+  const block = new acad.BlockRecord('PAIR');
+  mesh(null, 0, [1000, 1000, 1000], { into: block.entities });
+  mesh(null, 3000, [1000, 1000, 2000], { into: block.entities, inwards: true });
+  doc.blockRecords.add(block);
+  const ins = new acad.Insert(block);
+  ins.layer = layer('PAIR');
+  ins.insertPoint = new acad.XYZ(50000, 0, 0);
+  doc.entities.add(ins);
+  const { glb } = convertDrawing(acad, dxfBytes(doc), { name: 'from Revit' });
+  const gltf = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), '');
+  const of = Object.fromEntries(gltf.scene.children[0].children.map((c) => [c.name, c.children[0].userData]));
+  assert.deepEqual(Object.fromEntries(Object.entries(of).map(([k, d]) => [k, d.volume_m3])), { FOOTING: 40, INWARDS: 24, OPEN: undefined, SHEET: undefined, PAIR: 3 });
+  assert.equal(of.FOOTING.volumeSource, 'computed');
+});

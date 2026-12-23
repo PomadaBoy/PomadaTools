@@ -20,6 +20,8 @@
 // A Revit export has one model and no files' block; a page with several files (or one that
 // is not the scene's own) has the block, and one model element per file, in scene order.
 
+import { plural } from './text.js';
+
 // where the models were, while the page is kept: a name its own code does not contain
 const MARK = `<!--rte-model-${Math.random().toString(36).slice(2)}-->`;
 
@@ -107,14 +109,15 @@ export const modelTags = () => (typeof document === 'undefined' ? []
 
 /**
  * The models in another page's text (an export or a saved file opened with Add file), in scene
- * order: { meta: its files' block or null, models: [{ base64, gz }] }. Script bodies are found
+ * order: { meta: its files' block or null, models: [{ base64, gz }], holds: what else was made in it,
+ * in words ("2 zones", "own parameters"), which does not come along }. Script bodies are found
  * with indexOf, never a pattern: a model is tens of MB of text, and a regular expression over
  * that runs out of stack. Skipping each body also keeps the page's own code (which spells these
  * tags out) from being read as data.
  */
 export function modelsInPage(text) {
   let meta = null;
-  const models = [];
+  const models = [], blocks = new Map();
   const open = /<script\b([^>]*)>/g;
   for (let m; (m = open.exec(text));) {
     const attrs = m[1], start = open.lastIndex;
@@ -125,13 +128,26 @@ export function modelsInPage(text) {
       try { meta = JSON.parse(text.slice(start, end)); } catch { meta = null; }
       continue;
     }
+    const block = /\bid="(rte-views|pb-(?:params|zones|areas|clashes|densities))"/.exec(attrs)?.[1];
+    if (block) {
+      try { blocks.set(block, JSON.parse(text.slice(start, end))); } catch { /* damaged: as if missing */ }
+      continue;
+    }
     if (!/\bid="model-glb"|\bdata-model\b/.test(attrs) || /\bdata-src=/.test(attrs)) continue;
     // an empty tag (the model is a file next to the page) or the template's placeholder
     const head = text.slice(start, Math.min(end, start + 256)).trim();
     if (head.length < 16 || /[^A-Za-z0-9+/=\s]/.test(head)) continue;
     models.push({ base64: text.slice(start, end), gz: /\bdata-encoding="gzip-base64"/.test(attrs) });
   }
-  return { meta: meta && typeof meta === 'object' ? meta : null, models };
+  return { meta: meta && typeof meta === 'object' ? meta : null, models, holds: holdsOf(blocks) };
+}
+/** What a saved page's blocks hold, in words: [] for a plain export. */
+function holdsOf(blocks) {
+  const many = (id, list, one) => { const x = blocks.get(id)?.[list], n = Array.isArray(x) ? x.length : 0; return n ? [plural(n, one)] : []; };
+  return [
+    ...many('pb-zones', 'zones', 'zone'), ...many('pb-areas', 'areas', 'area'), ...many('pb-params', 'defs', 'own parameter'), ...many('rte-views', 'views', 'view'),
+    ...many('pb-clashes', 'checks', 'clash check'), ...(Object.keys(blocks.get('pb-densities')?.values ?? {}).length ? ['densities'] : []),
+  ];
 }
 
 /** In PB Viewer's own page (no model yet), where the models of a saved copy go. */

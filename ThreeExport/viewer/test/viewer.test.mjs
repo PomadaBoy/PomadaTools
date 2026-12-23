@@ -1266,7 +1266,7 @@ test('Cut: the section box turns with its angle field and its round arrow; the a
   await page.click('#pk-menu [data-scope="box"]');
   const c0 = await cutState(page);
   await cutsOpen(page);
-  const turnField = '#cut-list li[data-id="box"] input[type="number"]';
+  const turnField = '#cut-list li[data-id="box"] [data-turn]';
   assert.equal(await page.inputValue(turnField), '0');
 
   // 30° in the field: turned about its centre, the same size; its sides face the turned axes
@@ -1670,7 +1670,7 @@ async function setUpEverything(page) {
   await page.click('#pick .pk-more[data-act="cut"]');
   await page.click('#pk-menu [data-scope="box"]');
   await cutsOpen(page);
-  await page.fill('#cut-list li[data-id="box"] input[type="number"]', '15');
+  await page.fill('#cut-list li[data-id="box"] [data-turn]', '15');
   await page.evaluate(() => document.activeElement.blur());
   await page.click('#tb-filter');   // back from the Cuts panel
   await setRule(page, 'Category', 'eq', 'Walls');

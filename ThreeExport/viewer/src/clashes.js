@@ -321,6 +321,24 @@ export class Clashes {
     return n;
   }
 
+  /**
+   * The Files' entries (m1, m2 ...) the checks name, in the scene or not: in a saved page one taken out
+   * before is free, and a File added there must not take its place in the checks.
+   */
+  files() {
+    const out = new Set(), key = (k) => { const f = fileOfKey(k); if (f) out.add(f); };
+    for (const c of this.list) {
+      for (const s of [c.a, c.b]) {
+        for (const f of [s.file, ...(s.filter?.files ?? []), ...(s.without?.files ?? [])]) if (f) out.add(f);
+        for (const k of [...(s.keys ?? []), ...(s.without?.keys ?? [])]) key(k);
+      }
+      for (const f of Object.keys(c.run?.files ?? {})) out.add(f);
+      for (const o of c.out) key(o.key);
+      for (const x of [...c.items, ...c.aside]) { key(x.a); key(x.b); }
+    }
+    return out;
+  }
+
   /** The checks as a page keeps them, or null when there are none. An Element is written once, however many Clashes it has. */
   save() {
     if (!this.list.length) return null;

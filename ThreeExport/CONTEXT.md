@@ -7,7 +7,7 @@ The 3D viewer used by Export 3D HTML and by the standalone PB Viewer. It is one 
 ### The scene
 
 **File**:
-One model loaded into the scene: a Revit export, an IFC file or a Drawing.
+One model loaded into the scene: a Revit export, an IFC file or a Drawing. No two have the same name: a second "Bridge" is "Bridge (2)".
 _Avoid_: model (for one file), document
 
 **Element**:
@@ -126,7 +126,7 @@ When several things decide an Element's Look, the first one in this list wins: H
 ### Clashes
 
 **Clash check**:
-A question asked of the scene and kept under a name: the Elements of side A against those of side B, what counts, and from what limit. A side is a File (or a linked model in it, or all Files) with all of its categories or some; or Elements selected or isolated by hand; or what is shown when it is chosen: by the filter, without what is hidden by hand, so an Element that comes with a newer version is on it too. The same File on both sides checks it in itself. It can leave out by hand two categories against each other, or, against everything, a type (by its name, in every category) or one Element: their Clashes are set aside, neither listed nor counted, and are back as they were once put back. It can be run again, after a File is replaced or moved.
+A question asked of the scene and kept under a name: the Elements of side A against those of side B, what counts, and from what limit. A side is a File (or a linked model in it, or all Files) with all of its categories or some; or Elements selected or isolated by hand; or what is shown when it is chosen: by the filter, without what is hidden by hand, so an Element that comes with a newer version is on it too; one cut by the Zones is on it, whole, when any of its Parts is shown. The same File on both sides checks it in itself. It can leave out by hand two categories against each other, or, against everything, a type (by its name, in every category) or one Element: their Clashes are set aside, neither listed nor counted, and are back as they were once put back. It can be run again, after a File is replaced or moved.
 _Avoid_: test (Navisworks' word), rule
 
 **Clash**:
@@ -151,7 +151,7 @@ New (found for the first time, or again after it was resolved), Active (found be
 ### Clicking on the model
 
 **Click mode**:
-What a click on the model does: Select (the default), Measure, Click faces (marks Areas), Pick points (to place a File), or for a Zone: Pick a line (two points, or an alignment axis, to split along), Sketch (draws on a face; for an Area too), and Edit box (its arrows move, a click does nothing). One at a time: starting one ends the other, Escape goes to the one that is on, and Select comes back when it ends. Dragging a cut arrow works in every Click mode, and so do Align to a face and Fit to an element from its prompt (the next click is theirs, Escape leaves them).
+What a click on the model does: Select (the default), Measure, Click faces (marks Areas), Pick points (to place a File), or for a Zone: Pick a line (two points, or an alignment axis, to split along), Sketch (draws on a face; for an Area too), and Edit box (its arrows move, a click does nothing). One at a time: starting one ends the other (a sketch with lines in it is asked about first), Escape goes to the one that is on, and Select comes back when it ends. Dragging a cut arrow works in every Click mode, and so do Align to a face and Fit to an element from its prompt (the next click is theirs, Escape leaves them).
 _Avoid_: tool (the toolbar's Filter, Colour… are tools that do not change what a click does), input mode
 
 **Selection**:

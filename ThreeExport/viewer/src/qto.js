@@ -7,6 +7,9 @@ import { compareDates } from './dates.js';
 import { valueKey, numberOf } from './colour.js';
 import { isUnit } from './units.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD } from './amounts.js';
+import { LEADING_NUMBER, unitOf } from './text.js';
+
+export { unitOf };
 
 export const COUNT = 'Count';
 export const ELEMENT_ID = 'Element ID';
@@ -38,12 +41,6 @@ const natural = (a, b) => collator.compare(String(a), String(b));
 // dates in time ("10.12.2026" before "05.01.2027"), the rest in natural order
 const byTime = (a, b) => { const x = dateKey(a), y = x && dateKey(b); return y ? compareDates(x, y) : 0; };
 const byKey = (a, b) => (a === NONE) - (b === NONE) || byTime(a, b) || natural(a, b);
-// a number as Revit writes one, with digit grouping: the unit is what follows it
-// ("13.8000" is not 13 800 and a 0: a group is exactly three digits)
-const LEADING_NUMBER = /^\s*[-+−]?(?:\d{1,3}(?:[,. ' ]\d{3})+(?!\d)(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[.,]\d+)/;
-
-export const unitOf = (text) => text.replace(LEADING_NUMBER, '').trim();
-
 /** Decimals written in a display value: "0.10 m³" -> 2, "86 m²" -> 0, "1.234,5" -> 1. */
 export function decimalsOf(text) {
   const m = String(text).match(LEADING_NUMBER);

@@ -132,9 +132,13 @@ test('an own number of a cut element is shared by its parts: 500 kg is 200 and 3
   assert.ok((await total()).includes(500), JSON.stringify(await total()));
   await field(page, 'Rebar').fill('260');
   await field(page, 'Rebar').press('Enter');
-  await page.waitForFunction(() => window.viewer.qto().rows.at(-1).cells.includes(560), null, { timeout: 5000 });   // its own 260 and the other's 300
+  await page.waitForFunction(() => window.viewer.qto().rows.at(-1).cells.includes(560), null, { timeout: 5000 });   // the zone's 260 (its values are open still) and the other part's 300
   await card(page, 'zones');
   await page.click('#z-show [data-show="original"]');
+  assert.ok((await total()).includes(560), 'what is typed on a zone counts with the elements shown too');
+  // without it: the element's own, 500
+  await page.click('#z-list [data-za="values"]');
+  await page.click('#panel .own tr[data-name="Rebar"] [data-own-act="clear"]');
   assert.ok((await total()).includes(500), JSON.stringify(await total()));
   assert.deepEqual(errors(), []);
   await page.close();

@@ -531,3 +531,50 @@ test('a Clash looked at: the Parts of a cut Element have its colour, Areas are o
   look.remove([els[1]]);
   assert.equal(look.focused, false);
 });
+
+test('the legend\'s rows change (coloured by Zone): what comes into an unticked row is left out, what goes out of it is not; a row that went unticked is so when it is back', () => {
+  const { els: [a, b, c], look } = scene(3);
+  const rowOf = new Map([[a, ['Zone 1']], [b, ['Zone 1']], [c, ['Zone 2']]]);
+  /** The scene now, by row; then to: what is in which row after. gone: Parts that went; made: new ones. */
+  const change = (to, { gone = [], made = [] } = {}) => {
+    const rows = new Map([...rowOf].filter(([x]) => look.knows(x)));
+    for (const [x, r] of to) rowOf.set(x, r);
+    for (const x of gone) { x.gone = true; rowOf.delete(x); }
+    look.follow(rows, (x) => rowOf.get(x) ?? [], made);
+    look.refresh();
+  };
+  look.refresh();
+  look.leaveOut([a, b]);   // the row Zone 1
+  look.refresh();
+  // b goes into Zone 2, c into Zone 1
+  change([[b, ['Zone 2']], [c, ['Zone 1']]]);
+  assert.deepEqual(looks(look, [a, b, c]), ['hidden', 'shown', 'hidden']);
+  // a is cut: its Part in Zone 1 goes with it, the one in no zone does not
+  const part = (x, r) => { const p = { of: x, part: true, model: x.model, match: true, meshes: [] }; rowOf.set(p, r); return p; };
+  const p1 = part(a, ['Zone 1']), p0 = part(a, ['(none)']);
+  look.setPartsAndAreas([p1, p0]);
+  a.absent = true;
+  change([[a, ['(none)']]], { made: [p1, p0] });
+  assert.deepEqual(looks(look, [p1, p0, c]), ['hidden', 'shown', 'hidden']);
+  // Zone 1 is removed: c and a are in no zone, and show; back by Undo, its row is unticked still
+  look.setPartsAndAreas([]);
+  a.absent = false;
+  change([[a, ['(none)']], [c, ['(none)']]], { gone: [p1, p0] });
+  assert.deepEqual(looks(look, [a, b, c]), ['shown', 'shown', 'shown']);
+  change([[a, ['Zone 1']], [c, ['Zone 1']]]);
+  assert.deepEqual(looks(look, [a, b, c]), ['hidden', 'shown', 'hidden']);
+  look.showAll();
+  look.refresh();
+  change([[b, ['Zone 1']]]);
+  assert.deepEqual(looks(look, [a, b, c]), ['shown', 'shown', 'shown']);
+});
+
+test('the steps to undo dropped are told, for the page\'s one history', () => {
+  const { els, look } = scene(3);
+  let told = 0;
+  look.onDrop = () => { told++; };
+  look.hide([els[0]]);
+  assert.equal(told, 0);
+  look.admit({ hidden: [els[1]] });
+  assert.deepEqual([told, look.undo()], [1, false]);
+});
