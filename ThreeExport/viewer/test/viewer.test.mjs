@@ -72,6 +72,8 @@ test('loads the gzip+base64 model with no console errors', async () => {
 
 test('clicking an element opens the inspect panel, Esc closes it', async () => {
   const { page, errors } = await open();
+  // a click before the first frame is drawn (0.2 s after the page opens) finds nothing: no one is that quick
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
   const box = await page.locator('#viewport canvas').boundingBox();
   // the camera is fitted on the building, so the middle of the canvas hits it
   await page.mouse.click(box.x + box.width * 0.42, box.y + box.height / 2);
