@@ -2,12 +2,18 @@
 
 ## At a glance
 
-As of December 22, 2026. Each line links to the details and the decisions below.
+As of December 23, 2026. Each line links to the details and the decisions below.
 
 **Next**
 
 - [ ] [BCF issues](#2-bcf-issues), to and from Revit, Solibri, BIMcollab and others
 - [ ] [Selection sets](#7-selection-sets), as in Navisworks: elements kept under a name, to use again
+- [ ] [Alignments with stations](#8-alignments-with-stations) from Civil 3D, opened as files and used
+  to split elements into zones
+- [ ] [More from an IFC](#9-more-from-an-ifc-wall-layers-openings-surfaces): wall, floor and roof
+  layers as elements, sizes of openings, top, bottom and side surfaces
+
+The last two come after the code review and the split of `viewer.js`.
 
 **To test more, on real models**
 
@@ -22,7 +28,6 @@ As of December 22, 2026. Each line links to the details and the decisions below.
 
 **Later, or when needed**
 
-- [ ] Civil 3D [corridor solids](#5-dwg-and-dxf-files-from-civil-3d-built): waits for a sample drawing
 - [ ] Own parameter values written back into the Revit model
 - [ ] Compare versions: what is new, gone or changed after a Replace
 - [ ] Circles and arcs in the zone sketch
@@ -37,7 +42,8 @@ As of December 22, 2026. Each line links to the details and the decisions below.
 - [x] [Several elements selected](#done-several-selected-with-ctrlclick)
 - [x] [Own parameters](#done-own-parameters), with Excel import and export
 - [x] [Zones and Parts](#3-zones-and-parts-like-revit-parts-built), with sketches and splits along an axis
-- [x] [DWG and DXF files](#5-dwg-and-dxf-files-from-civil-3d-built)
+- [x] [DWG and DXF files](#5-dwg-and-dxf-files-from-civil-3d-built), Civil 3D's corridor solids with their
+  property sets too
 - [x] [Areas](#areas-on-faces-formwork-paint-built): faces, or shapes drawn on them, measured for
   formwork and paint, cut by lines or by the elements against them, split at zones, with a limit for
   small openings
@@ -535,6 +541,44 @@ through before building:
   [clash check](#1-clash-check-built), or what a check leaves out; what a zone divides; a filter
   value in Quantities.
 - Kept in Save file, followed by element keys through a Replace, and in folders if there are many.
+
+## 8. Alignments with stations
+
+Asked for on December 23, 2026: to open alignments with their stations, and to split elements into
+zones along them. There already, for an IFC 4.3 alignment only: the axis drawn with its stations,
+and **+ Split** along it, every N m or at typed stations ([Zones](#3-zones-and-parts-like-revit-parts-built),
+step 6). Missing: a way for the alignments of Civil 3D 2022, which writes no IFC 4.3. Nothing is
+decided yet; to go through before building:
+
+- Which file they come from. LandXML, which Civil 3D exports, has the exact lines, arcs and spirals,
+  the start station and the profile. A DWG has only the shapes Civil 3D saved with an alignment, if
+  any (PROXYGRAPHICS), at height 0 and without stations, so a start station and the direction
+  would have to be given.
+- A polyline of a drawing, or an edge of the model, taken as an axis with a start station.
+- Spirals: the cuts square to the axis on them as exact as on straights and arcs.
+- Station equations (a jump in the stations along the way).
+- The profile: only to draw the axis at its height, or also for cuts square to the slope (today
+  the cuts are vertical).
+- Placing: by survey coordinates, as drawings and other files are.
+- The axis kept in Save file, and what happens to its zones when a newer version of it comes.
+- The station and the offset of a point picked on the model, for reading and for own parameters.
+
+## 9. More from an IFC: wall layers, openings, surfaces
+
+Asked for on December 23, 2026. Written and tried once, on a viewer of December 9, 2026, and kept
+outside this repository; to be fitted to the viewer as it is then, and tested on real files:
+
+- **Layers as elements.** A wall, floor or roof written with one solid per layer (as Revit's IFC
+  export writes a layered one) becomes one element per layer, with its material, thickness, volume
+  and surfaces, under the wall in the Tree. One written as a single solid stays one element.
+- **Openings.** A door or window gets the width, height, depth and area of its opening, and the
+  heights of its sill and head; a wall gets the number of its openings, their area and a list.
+- **Surfaces.** The top, bottom and side surface of each element beside its whole surface, and the
+  half of the sides (one face of a wall), all without the openings.
+
+To go through before building: what a zone, a clash check, Areas and Quantities do with a wall that
+is now several elements (nothing may count twice); whether the splitting can be switched off for a
+file; what a page saved before keeps; and Areas' own openings beside the IFC's.
 
 ## Smaller things noted on the way
 
