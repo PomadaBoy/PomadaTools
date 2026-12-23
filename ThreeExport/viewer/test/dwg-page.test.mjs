@@ -10,6 +10,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import * as acad from '@node-projects/acad-ts';
 import { makeDrawing, dxfBytes } from './dwg-sample.mjs';
+import { walkDrawing } from '../src/dwg/read.js';
+import { drawingScene } from '../src/dwg/convert.js';
+import { writeGlb } from '../src/ifc/glbwrite.js';
+import { setRecord, defRecord, drawing, PROPS, VALUES } from './propsets-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -230,6 +234,41 @@ test('a drawing with a point far away from the rest opens on the rest; Files say
   const target = await page.evaluate(() => window.viewer.camera().target);
   near(target, box[0].map((v, i) => (v + box[1][i]) / 2), 1, 'looking at it');
   assert.ok(await seen() < 50);
+  assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);   // the internet is shut off
+  await page.close();
+});
+
+test("an element's property sets: each a group in its properties, a number one to add up in Quantities", async () => {
+  // (acad-ts writes no property sets: the .glb the drawing engine would make of such a drawing)
+  const { doc, entity } = drawing([[0x20, 'Road data', defRecord(PROPS)]], [setRecord(0x20, VALUES)]);
+  const line = (handle, y, more) => ({ objectName: 'LINE', objectType: 19, handle, layer: { name: '0' }, color: acad.Color.byLayer, startPoint: { x: 0, y, z: 0 }, endPoint: { x: 9, y, z: 0 }, ...more });
+  const walk = walkDrawing({ ...doc, layers: [], header: { insUnits: 6 }, modelSpace: { entities: [line(1, 0, entity), line(2, 5)] } });
+  const file = path.join(out, 'drawing-sets.glb');
+  fs.writeFileSync(file, writeGlb(drawingScene(walk, { name: 'sets' })).glb);
+  const { page, errors } = await openPage();
+  const { rec } = await addDrawing(page, file, 2);
+  const pick = (handle) => page.click(`#tree li[data-k="e:${rec.key}:${handle}"] .t-name`);
+  await page.click('#fl-tab-tree');
+  await page.click(`#tree li[data-k^="d:${rec.key}/"] .t-name`);   // its one layer opened
+  await pick(1);
+  const groups = () => page.$$eval('#panel details summary', (l) => l.map((x) => x.textContent.trim()));
+  await page.waitForFunction(() => /Road data/.test(document.querySelector('#panel')?.textContent ?? ''));
+  assert.deepEqual((await groups()).filter((g) => /^(Drawing|Road data|Instance)/.test(g)), ['Drawing 1', 'Road data 4']);
+  assert.match(await page.textContent('#panel'), /Station end\s*123\.456/);
+  // a number of it from its row: a column with the sum
+  await page.click('#panel details:has(summary:has-text("Road data")) summary');
+  const row = page.locator('#panel [data-f="Road data.Station end"]').first();
+  await row.hover();
+  await row.locator('[data-a="qto"]').click();
+  await page.waitForFunction(() => window.viewer.qto().open);
+  const table = await page.evaluate(() => window.viewer.qto());
+  const column = table.head.findIndex((h) => /Station end/.test(h));
+  assert.ok(column > 0, table.head.join(', '));
+  assert.equal(table.rows.at(-1).cells[column], 123.456, 'its sum');
+  await page.click('#q-close');
+  // one with none: as any drawing's
+  await pick(2);
+  await page.waitForFunction(() => /Instance parameters/.test(document.querySelector('#panel')?.textContent ?? ''), null, { timeout: 5000 });
   assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);   // the internet is shut off
   await page.close();
 });

@@ -225,6 +225,12 @@ volume: the element's `volume_m3` (computed, as an IFC element's), for Filter, Q
 Zone totals, worked out from the faces themselves rather than their triangles. A region, or a
 solid with a face left out, has none. Revit writes its solids into a DWG as polyface meshes
 unless its DWG export is set to ACIS solids.
+**Property sets** (those Civil 3D gives a corridor's solids, Extract Corridor Solids; AutoCAD
+Architecture's; your own) are an element's parameters, a group for each set, so its volumes add up
+by code, side or region in Quantities. They are read from a .dwg of AutoCAD 2007 or later, not
+from a .dxf. Autodesk does not document how they are kept (`src/dwg/propsets.js`), so a set is
+taken only when all of it comes out to the last bit and fits its definition; one that does not is
+left out, and Files says which.
 
 ### PB Viewer, the app
 
@@ -680,6 +686,11 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   joining them again. 3D solids in a drawing: a box's `volume_m3` to the
   last digit, a block of them inserted scaled (to 1 mm as inserted) and mirrored (facing out), a
   region, a solid with a face left out and a block with a solid that cannot be read without one.
+- `viewer/test/propsets.test.mjs`: property sets (`src/dwg/propsets.js`), on records written the
+  way Civil 3D keeps them (`propsets-sample.mjs`): read whole; with a bit or a text more or less, a
+  type not known or a value that fits no property, not read and named; how the reader keeps them.
+  `dwg.test.mjs` has them as parameters and in a note, `dwg-page.test.mjs` as groups in the
+  properties and a sum in Quantities.
 - `viewer/test/strays.test.mjs`: which of a drawing's elements lie far away from all the others
   (`src/strays.js`): a few far off, the last one of a small drawing, a border or an axis round the
   middle that is none, a second part of the drawing that is none.
@@ -884,7 +895,7 @@ where that puts it (heights stay the drawing's). Category nodes are the layers. 
 has `id` (the handle), `uniqueId` (the handle; for a Civil 3D object's part, the handle and its
 layer: `"1A2B:C-DTM Triangulation"`), `category` (the layer), `type` (the kind), `family` (the
 block, or "Civil 3D" and the like), `block`, `params` (`Drawing.Block`, `Drawing.Length`,
-`Drawing.Elevation`, `Attributes.<TAG>`), `paramNumbers`, `hidden` (true on a layer switched
+`Drawing.Elevation`, `Attributes.<TAG>`, `<property set>.<property>`), `paramNumbers`, `hidden` (true on a layer switched
 off or frozen), and `volume_m3` with `volumeSource: "computed"` for an element of closed 3D
 solids. Lines are glTF primitives of mode `LINES` (1), points of mode `POINTS` (0), with no
 normals; a material for AutoCAD's colour 7 has `extras.foreground`. A drawing's .glb is written
@@ -920,7 +931,9 @@ also inside it, and earcut's, ISC), unpacked only when a drawing is added.
   triangles, with a link that selects each in Revit.
 - The volume comes from the element's solids, or else the Revit volume parameter.
 - Cut faces are open, not filled: you look into the cut elements.
-- Drawings: text, hatches and dimensions are not read yet. A 3D solid's spline faces that ACIS
+- Drawings: text, hatches and dimensions are not read yet. Property sets were worked out from one
+  drawing (Civil 3D, 2018 format): one with a yes/no value, or kept otherwise, is left out and
+  named. Automatic properties, which Civil 3D works out when it shows them, are not in the file. A 3D solid's spline faces that ACIS
   keeps by how they were made (a loft, a sweep) rather than as a B-spline are left out and
   counted, and that solid has no volume. A geolocation given only in latitude and longitude does
   not place the drawing (Files says so). The shapes of a Civil 3D object are what Civil 3D saved

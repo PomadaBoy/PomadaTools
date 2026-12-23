@@ -165,6 +165,14 @@ function extrasOf(it) {
   if (it.length > 0) { params['Drawing.Length'] = `${round(it.length, 3)} m`; numbers['Drawing.Length'] = round(it.length, 6); }
   if (it.elevation !== undefined) { params['Drawing.Elevation'] = `${round(it.elevation, 3)} m`; numbers['Drawing.Elevation'] = round(it.elevation, 6); }
   for (const [tag, value] of Object.entries(it.attributes ?? {})) params[`Attributes.${tag}`] = value;
+  // "Set.Property", as an IFC element's (a point would end the set's name early)
+  for (const { name, values } of it.propertySets ?? []) {
+    for (const [property, value] of values) {
+      const key = `${name.replaceAll('.', ' ')}.${property}`;
+      params[key] = typeof value === 'number' ? String(round(value, 6)) : value;
+      if (typeof value === 'number') numbers[key] = value;
+    }
+  }
   const extras = { id: it.handle, uniqueId: it.key, category: it.layer, type: it.kind };
   if (it.family) extras.family = it.family;
   if (it.block) extras.block = it.block;

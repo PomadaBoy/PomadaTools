@@ -1613,6 +1613,9 @@ function setFolds(params, label = '', d = null) {
       .map((k) => propRow(k.slice(g.length + 1) || k, k, sharedText(d, k, params[k]), params[k])).join('')}</table></details>`).join('');
 }
 
+/** Whether a Drawing's Element has property sets (Civil 3D's, or the user's): shown set by set, as an IFC element's. */
+const hasPropertySets = (e) => isDwg(e?.model.info) && Object.keys(e.d.params ?? {}).some((k) => !/^(Drawing|Attributes)\./.test(k));
+
 /** What the inspect panel calls an element: an IFC one by its name, a Revit one by its type. */
 const elementName = (e) => (e.area ? `${e.d.type} · ${U.area(e.m.net)}` : (/^ifc$/i.test(e.model.source) ? e.d.name || e.d.type : e.d.type || e.d.family) || 'Element') +
   (e.part || e.split ? ` · ${e.d.zone || NO_ZONE}` : '');
@@ -1733,8 +1736,8 @@ function showPanel(obj) {
     <table class="key">${rows.map((r) => propRow(...r)).join('')}</table>
     ${materials ? `<h3>Materials</h3><ul class="mats">${materials}</ul>` : ''}
     ${ifc ? setFolds(d.params, '', d) + setFolds(d.typeParams, 'Type: ') : `
-    <details><summary>Instance parameters <span>${nInst}</span></summary><table>${table(d.params, d)}</table></details>
-    <details><summary>Type parameters <span>${nType}</span></summary><table>${table(d.typeParams)}</table></details>`}
+    ${hasPropertySets(item) ? setFolds(d.params, '', d) : `<details><summary>Instance parameters <span>${nInst}</span></summary><table>${table(d.params, d)}</table></details>
+    <details><summary>Type parameters <span>${nType}</span></summary><table>${table(d.typeParams)}</table></details>`}`}
     <p class="uid">${esc(ifc ? `${d.category} #${d.id}` : d.uniqueId)}</p>
     </div>`;
   panel.hidden = false;

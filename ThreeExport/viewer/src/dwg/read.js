@@ -7,6 +7,7 @@ import { IDENTITY, mul, translation, scaling, rotationZ, ocs, pushPoint, arcPoin
 import { customItems } from './civil.js';
 import { readAcis } from './acis.js';
 import { meshAcis, volume6 } from './acismesh.js';
+import { keepPropertySets, propertySets } from './propsets.js';
 import { curvePoint, curveRange } from './nurbs.js';
 
 /** $INSUNITS to metres; 0 (unitless) is not here: the page decides (metres unless chosen). */
@@ -42,10 +43,12 @@ export function readDrawing(acad, bytes) {
   const format = formatOf(bytes);
   if (!format) throw new Error('not a DWG or DXF file');
   if (format === 'dxf') fixDxfReading(acad);
+  else keepPropertySets(acad);
   const cfg = format === 'dwg' ? new acad.DwgReaderConfiguration() : new acad.DxfReaderConfiguration();
   cfg.ignoreProxyGraphics = false;
   cfg.keepUnknownEntities = true;
   cfg.failsafe = true;
+  if (format === 'dwg') cfg.keepUnknownNonGraphicalObjects = true; // property sets are such
   // what it cannot read it leaves out and tells (as an error; its many warnings are no loss)
   let damaged = 0;
   const notify = (_, e) => { if (e?.notificationType === acad.NotificationType.Error) damaged++; };
@@ -180,21 +183,29 @@ export function kindOf(e) {
 /**
  * Walks model space. Returns { items, skipped: { kind: count }, notes: [text], layers, units:
  * { insUnits, name } }. Each item: { handle, key, kind, name, layer, family, block?, hidden,
- * parts: [{ rgb, fg, tri, seg, pts }], length, elevation?, attributes?, volume? (closed solids'
- * only, in drawing units) }. options: { unitlessMetres }: a unit's metres, without units.
+ * parts: [{ rgb, fg, tri, seg, pts }], length, elevation?, attributes?, propertySets? ([{ name,
+ * values: [[property, text or number]] }]), volume? (closed solids' only, in drawing units) }. options: { unitlessMetres }: a unit's metres, without units.
  */
 export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
   const env = drawingEnv(doc, { unitlessMetres });
   const { layers, layerByName, skipped, notes } = env;
   const skip = env.skip;
   const items = [];
+  const setsOf = propertySets(doc), unread = new Map(); // a set's name -> how many could not be read
+  /** e's items, each with its property sets. */
+  const add = (e, list) => {
+    if (!list.length) return;
+    const { sets, unread: names } = setsOf(e);
+    for (const n of names) unread.set(n, (unread.get(n) ?? 0) + 1);
+    for (const it of list) items.push(sets.length ? { ...it, propertySets: sets } : it);
+  };
 
   for (const e of iter(doc.modelSpace?.entities)) {
     if (e.isInvisible || e.pbPaper) continue;
     const layer = layerByName.get(e.layer?.name) ?? null;
     const hidden = !!layer && (!layer.on || layer.frozen);
     if (isCustom(e)) {
-      for (const it of customItems(e, MODEL, env)) items.push({ ...it, hidden: it.hidden || hidden });
+      add(e, customItems(e, MODEL, env).map((it) => ({ ...it, hidden: it.hidden || hidden })));
       continue;
     }
     const kind = kindOf(e);
@@ -229,11 +240,15 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
     const tris = item.parts.reduce((n, p) => n + p.tri.length, 0);
     if (!(item.volume > 0) || item.volumeOpen || tris !== item.solidTris) delete item.volume;
     delete item.volumeOpen; delete item.solidTris;
-    items.push(item);
+    add(e, [item]);
   }
   if (env.standIns) {
     const n = env.standIns;
     notes.push(`${n} Civil 3D object${n > 1 ? 's were' : ' was'} saved as a box or a name only, without ${n > 1 ? 'their shapes' : 'its shape'}. In Civil 3D type PROXYGRAPHICS, enter 1, and save the drawing again to see ${n > 1 ? 'them' : 'it'}.`);
+  }
+  if (unread.size) {
+    const n = [...unread.values()].reduce((a, b) => a + b, 0), names = [...unread].map(([name, k]) => `${name} ${k}`).join(', ');
+    notes.push(`${n} property set${n > 1 ? 's' : ''} could not be read for certain, so ${n > 1 ? 'their' : 'its'} values are left out: ${names}`);
   }
   const units = { insUnits: Number(doc.header?.insUnits ?? 0), name: UNIT_NAMES[Number(doc.header?.insUnits ?? 0)] ?? 'unitless' };
   return { items, skipped, notes, layers: layers.map(({ layer, ...l }) => l), units };

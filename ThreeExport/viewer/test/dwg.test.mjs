@@ -12,6 +12,7 @@ import { convertDrawing, drawingScene, SURVEY_DISTANCE } from '../src/dwg/conver
 
 import { makeDrawing, dxfBytes, dwgBytes } from './dwg-sample.mjs';
 import { boxSat, cylinderSat, toSab } from './acis-sample.mjs';
+import { setRecord, defRecord, drawing as withSets, PROPS, VALUES } from './propsets-sample.mjs';
 import { volume6 } from '../src/dwg/acismesh.js';
 
 const { XYZ } = acad;
@@ -372,6 +373,22 @@ test('shapes with no length are left out and counted, not Elements', () => {
   assert.equal(scene.rootExtras.elementCount, 1);
   assert.deepEqual(scene.rootExtras.layers.map((l) => [l.name, l.elements]), [['0', 1]]);
   assert.deepEqual(scene.rootExtras.skipped, { 'Without length or area': 1 });
+});
+
+test('property sets: an Element\'s parameters, set by set, numbers as numbers; one that cannot be read in a note', async () => {
+  const bad = setRecord(0x20, VALUES);
+  bad.bits = bad.bits.slice(0, -1);
+  const { doc, entity } = withSets([[0x20, 'Road data v1.2', defRecord(PROPS)]], [setRecord(0x20, VALUES)]);
+  const own = { objectName: 'LINE', objectType: 19, layer: { name: '0' }, color: acad.Color.byLayer, startPoint: { x: 0, y: 0, z: 0 }, endPoint: { x: 1, y: 0, z: 0 } };
+  const entities = [{ ...own, handle: 1, ...entity }, { ...own, handle: 2 }, { ...own, handle: 3, ...withSets([], [bad]).entity }];
+  const w = walkDrawing({ ...doc, layers: [], header: { insUnits: 6 }, modelSpace: { entities } });
+  assert.deepEqual(w.notes, ['1 property set could not be read for certain, so its values are left out: Road data v1.2 1']);
+  const { rootExtras, elements } = drawingScene(w, { name: 'x' });
+  assert.deepEqual(rootExtras.notes, w.notes);
+  const [a, b, c] = elements.map((e) => e.extras);
+  assert.deepEqual(a.params, { 'Drawing.Length': '1 m', 'Road data v1 2.Corridor': 'Road A', 'Road data v1 2.Station start': '0', 'Road data v1 2.Station end': '123.456', 'Road data v1 2.Layer no': '1200' });
+  assert.deepEqual(a.paramNumbers, { 'Drawing.Length': 1, 'Road data v1 2.Station start': 0, 'Road data v1 2.Station end': 123.456, 'Road data v1 2.Layer no': 1200 });
+  for (const x of [b, c]) assert.deepEqual(x.params, { 'Drawing.Length': '1 m' });
 });
 
 // ---- Civil 3D objects, through the shapes saved with them (proxy graphics) ----

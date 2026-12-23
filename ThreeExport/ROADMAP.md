@@ -410,8 +410,9 @@ Decided:
   volume (`volume_m3`, as an IFC element's), for Filter, Quantities and Zone totals: from the
   faces themselves (the triangles' volume and what the faces bulge out of them), not off by the
   1 mm the triangles may stray. A region, or a solid with a face left out, has none.
-- Civil 3D corridors come as solids through Civil 3D's Extract Corridor Solids. Waits for a
-  drawing of that, to see whether their property sets come along.
+- Civil 3D corridors come as solids through Civil 3D's Extract Corridor Solids. A drawing of that
+  (December 23, 2026): the volumes are Civil 3D's own, and the property sets come along, read as
+  parameters (`src/dwg/propsets.js`).
 - DWF and DWFx are out of this chapter; a 3D DXF covers that case with the same reader.
 - One Element per entity; a block insert is one Element, its block name the Family. Category
   is the layer, Type the kind of entity; colours ByLayer and ByBlock resolved; layers switched
@@ -456,6 +457,7 @@ Built in this order, each step tested (December 14, 2026; 7 on December 15):
    damaged in some ways keeps acad-ts reading without end, and Files has no Cancel for it.
 10. Done, December 23, 2026: a drawing opens on its elements, not on a few left far away
    (`src/strays.js`), and one saved with PROXYGRAPHICS off says so.
+11. Done, December 23, 2026: property sets as parameters.
 
 ## 6. UI optimisation
 
