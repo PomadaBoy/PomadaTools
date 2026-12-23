@@ -258,3 +258,66 @@ test('labels: Length along a line turned in plan, as far as the strip reaches; A
   assert.deepEqual(v.errors(), []);
   await page.close();
 });
+
+test('an element hidden stays hidden when a new zone set to All cuts it, by Hide and by an unticked legend row; Show all and the tick bring its parts back', async () => {
+  const v = await open(), { page } = v;
+  const looksOf = async (name) => Object.entries(await v.looks()).filter(([k]) => k.startsWith(`${name} `)).map(([, l]) => l);
+  const whole = async (name) => (await page.evaluate(() => window.viewer.zoneOf())).find((e) => e.key === key(name)).look;
+  await v.fit([-2, 0, -7], [21, 1, 9]);
+  await v.hide([16, 0, 4]);
+  await v.heights(-1, -0.1, 'all');
+  assert.deepEqual([await looksOf('Beside'), await looksOf('Deck'), await v.hidden()], [['hidden', 'hidden'], ['shown', 'shown'], 1]);
+  await page.click('#z-show [data-show="both"]');
+  assert.deepEqual([await whole('Beside'), await looksOf('Beside'), await whole('Deck')], ['hidden', ['hidden', 'hidden'], 'shown']);
+  await page.click('#z-show [data-show="parts"]');
+  // the zone taken back: the element whole again, and still hidden; Show all with the zone there
+  await v.undo();
+  await v.looks();
+  assert.deepEqual([await whole('Beside'), await v.hidden()], ['hidden', 1]);
+  await v.heights(-1, -0.1, 'all');
+  assert.deepEqual(await looksOf('Beside'), ['hidden', 'hidden']);
+  await page.click('#vis-all');
+  assert.deepEqual([await looksOf('Beside'), await v.hidden()], [['shown', 'shown'], 0]);
+  await v.undo();   // Show all
+  await v.undo();   // the zone
+  await v.undo();   // the Hide
+  assert.deepEqual([await v.looks(), await whole('Beside')], [{}, 'shown']);
+
+  // left out by its row in the colour legend
+  await page.click('#tb-colour');
+  await page.fill('#c-field', 'Category');
+  await page.locator('#c-field').press('Enter');
+  const row = (name) => page.locator('#c-legend > li', { hasText: name }).locator('input[data-entry]');
+  await row('Floors').uncheck();
+  assert.equal(await whole('Deck'), 'hidden');
+  await v.heights(-1, 1, 'all');
+  assert.deepEqual([await looksOf('Column'), await whole('Deck')], [['shown', 'shown'], 'hidden']);
+  await v.heights(-0.2, -0.1, 'all');
+  await v.heights(-0.3, -0.25, 'all');
+  await page.click('#z-list [data-za="remove"]');   // the first, that the floors lay wholly in
+  const deck = await looksOf('Deck');
+  assert.ok(deck.length > 1 && deck.every((l) => l === 'hidden'), `${deck}`);
+  await page.click('#tb-colour');
+  assert.equal(await row('Floors').isChecked(), false);
+  await row('Floors').check();
+  assert.deepEqual([...new Set(await looksOf('Deck'))], ['shown']);
+  assert.deepEqual(v.errors(), []);
+  await page.close();
+});
+
+test('a category unticked in the Files tree hides the parts of its elements too; a hidden part picked in the filter\'s list shows again alone', async () => {
+  const v = await open(), { page } = v;
+  await v.fit([-2, 0, -7], [21, 1, 9]);
+  await v.heights(-1, -0.1, 'all');
+  assert.equal((await v.looks())['Deck Zone 1'], 'shown');
+  await page.click('#tb-files');
+  await page.click('#fl-tab-tree');
+  await page.locator('#tree input[aria-label="Show Floors"]').first().uncheck();
+  const floors = async () => Object.fromEntries(Object.entries(await v.looks()).filter(([, l]) => l === 'shown'));
+  assert.deepEqual(await floors(), {});
+  await page.click('#tb-filter');
+  await page.locator(`#f-list button[data-k^="${key('Deck')}"]`).first().click();
+  assert.equal(Object.keys(await floors()).length, 1);
+  assert.deepEqual(v.errors(), []);
+  await page.close();
+});

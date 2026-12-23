@@ -5159,7 +5159,9 @@ function recut({ status = null } = {}) {
     for (const e of elements) if (!layered.has(e)) e.text = searchText(e.d);
     refreshFilterData();
     countMatches();
-    if (colourField()) { colourElements(); renderLegend(); }
+    if (colourField()) colourElements();
+    look.cut(r.made);   // (told by the legend rows they are in now)
+    if (colourField()) renderLegend();
     renderQtoSoon();
     busy.hidden = true;
     measureSketches();

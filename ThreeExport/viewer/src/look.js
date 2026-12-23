@@ -20,7 +20,8 @@
 // it), and what is Highlighted. The Look draws the result through its draw adapter (batches.js).
 //
 // Parts (CONTEXT.md, Part) have a Look of their own, as in Revit: setPartsAndAreas() gives them, and the
-// Look takes each one as it takes an Element. Parts visibility decides which of a cut Element
+// Look takes each one as it takes an Element. An Element hidden by Hide hides its Parts with it, so
+// it stays hidden when a Zone cuts it. Parts visibility decides which of a cut Element
 // and its Parts are in the scene at all: the one that is not has `absent` set, and is Hidden.
 
 const UNDO_STEPS = 50;
@@ -181,8 +182,10 @@ export class Look {
   }
   _hiddenItself(e) {
     const f = this._filter;
-    return this._hidden.has(e) || (f.active && f.mode === 'hide' && !!e.match);
+    return this._byHide(e) || (f.active && f.mode === 'hide' && !!e.match);
   }
+  /** Hidden by Hide: it, or the Element a Part is of. */
+  _byHide(e) { return this._hidden.has(e) || (!!e.part && this._hidden.has(e.of)); }
   /** What an Area is on is hidden on purpose: that Element or Part; the one not in the scene, by its Parts (all of them) or its Element. */
   _hostHidden(on) {
     if (!on.absent) return this._hiddenItself(on);
@@ -200,7 +203,7 @@ export class Look {
   }
 
   /** Hidden by hand: by Hide, isolated away, or in an unticked colour legend row. */
-  handHidden(e) { return this._hidden.has(e) || this._off.has(e) || this._isolatedAway(e, this._isolatedHere()); }
+  handHidden(e) { return this._byHide(e) || this._off.has(e) || this._isolatedAway(e, this._isolatedHere()); }
 
   // A Part whose Zone is gone has `gone` set and stays in what is kept here, so Undo of the Zone brings
   // it back as it was (away). Until then it does not count.
@@ -230,17 +233,37 @@ export class Look {
   isolate(list) {
     this._remember();
     this._isolated = new Set(list);
-    for (const e of list) this._hidden.delete(e);
+    this._unhide(list);
   }
 
   /** Shows these again: not hidden, not left out, and among the isolated when Isolate is on. */
   reveal(list) {
     this._remember();
+    this._unhide(list);
     for (const e of list) {
-      this._hidden.delete(e);
       this._off.delete(e);
       this._isolated?.add(e);
     }
+  }
+
+  /** Takes Hide off these. A Part hidden with its Element comes back alone: the Element's other Parts are then hidden themselves. */
+  _unhide(list) {
+    for (const e of list) if (!e.part) this._hidden.delete(e);
+    for (const e of list) {
+      if (e.part && this._hidden.delete(e.of)) for (const p of e.of.parts ?? []) this._hidden.add(p);
+      this._hidden.delete(e);
+    }
+  }
+
+  /**
+   * Parts a Zone has just cut (made: those cut again too, which stay as they are). One of an Element in
+   * an unticked legend row is left out as it was, if it is in that row too (coloured by Zone it may be in
+   * another). Not a step to undo: the steps kept have it as well.
+   */
+  cut(made) {
+    const sameRow = (p) => !p.colourEntries || !p.of.colourEntries || p.colourEntries.some((i) => p.of.colourEntries.includes(i));
+    const list = made.filter((p) => !this._looks.has(p) && sameRow(p));
+    for (const off of [this._off, ...this._undo.map((u) => u.off)]) for (const p of list) if (off.has(p.of)) off.add(p);
   }
 
   /** Clears everything hidden by hand. False, and no step to undo, when there is nothing to clear. */

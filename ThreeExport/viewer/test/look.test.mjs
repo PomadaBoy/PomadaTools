@@ -397,6 +397,106 @@ test('Parts have a Look of their own; Parts visibility leaves out the cut Elemen
   assert.deepEqual([...looks(look, els), ...looks(look, parts)], ['hidden', 'ghost', 'shown', 'shown']);
 });
 
+/** Element e cut into n Parts, Show Parts: in the scene in its place. */
+function cutInto(look, e, n) {
+  const parts = Array.from({ length: n }, (_, k) => ({ key: `${e.i}/${k}`, part: true, of: e, model: e.model, match: true, meshes: [{ name: `p${k}` }] }));
+  e.parts = parts;
+  e.absent = true;
+  look.setPartsAndAreas([...look.partsAndAreas, ...parts]);
+  look.cut(parts);
+  look.refresh();
+  return parts;
+}
+
+test('an Element hidden by Hide stays hidden when it is cut into Parts, and when it is whole again; Undo and Show all bring it back', () => {
+  const { els, look } = scene(2);
+  look.hide([els[0]]);
+  const parts = cutInto(look, els[0], 2);
+  const other = cutInto(look, els[1], 2);
+  assert.deepEqual([...looks(look, parts), ...looks(look, other)], ['hidden', 'hidden', 'shown', 'shown']);
+  assert.deepEqual(parts.map((p) => look.handHidden(p)), [true, true]);
+  assert.equal(look.summary().hidden, 1, 'one Element, not its Parts too');
+  look.setGhostCube(true);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['hidden', 'hidden'], 'no Ghosts');
+  // an Area on one of its Parts goes with it
+  const area = { area: true, of: els[0], on: parts[0], model: els[0].model, match: true, meshes: [] };
+  look.setPartsAndAreas([...look.partsAndAreas, area]);
+  look.refresh();
+  assert.equal(look.of(area), 'hidden');
+  // Show Both: the Element and its Parts
+  els[0].absent = false;
+  look.refresh();
+  assert.deepEqual([look.of(els[0]), ...looks(look, parts)], ['hidden', 'hidden', 'hidden']);
+  // the Zone gone
+  for (const p of parts) p.gone = true;
+  look.away(parts);
+  look.setPartsAndAreas(other);
+  look.refresh();
+  assert.equal(look.of(els[0]), 'hidden');
+  // back, and Undo of the Hide
+  for (const p of parts) p.gone = false;
+  els[0].absent = true;
+  look.setPartsAndAreas([...parts, ...other]);
+  assert.equal(look.undo(), true);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['shown', 'shown']);
+  look.hide([els[0]]);
+  assert.equal(look.showAll(), true);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['shown', 'shown']);
+});
+
+test('one Part of a hidden Element shown again or isolated: the others stay hidden; the Element shown again: all of them', () => {
+  const { els, look } = scene(1);
+  look.hide([els[0]]);
+  const parts = cutInto(look, els[0], 3);
+  look.reveal([parts[1]]);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['hidden', 'shown', 'hidden']);
+  look.undo();
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['hidden', 'hidden', 'hidden']);
+  look.reveal([parts[0], els[0], parts[1], parts[2]]);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['shown', 'shown', 'shown']);
+  look.undo();
+  look.reveal([els[0]]);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['shown', 'shown', 'shown']);
+  look.undo();
+  look.isolate([parts[2]]);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['hidden', 'hidden', 'shown']);
+});
+
+test('an Element in an unticked legend row stays left out when it is cut, its Parts in another row show; one ticked since stays so when it is cut again', () => {
+  const { els, look } = scene(2);
+  for (const e of els) e.colourEntries = [0];
+  look.hide([els[1]]);
+  look.leaveOut([els[0]]);
+  look.hide([]);   // a step after it: Undo of that leaves the Parts out too
+  const parts = [0, 1].map((k) => ({ key: `p${k}`, part: true, of: els[0], model: els[0].model, match: true, meshes: [], colourEntries: [k] }));
+  els[0].parts = parts;
+  els[0].absent = true;
+  look.setPartsAndAreas(parts);
+  look.cut(parts);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['hidden', 'shown']);
+  look.undo();
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['hidden', 'shown']);
+  look.reveal([parts[0]]);
+  look.refresh();
+  look.cut(parts);
+  look.refresh();
+  assert.deepEqual(looks(look, parts), ['shown', 'shown']);
+  look.undo();
+  look.undo();   // the untick itself
+  look.refresh();
+  assert.deepEqual([...looks(look, parts), look.of(els[1])], ['shown', 'shown', 'hidden']);
+});
+
 test('a Clash looked at: its two Elements show in their colours whatever hid them, the rest that shows is a Ghost, what is hidden stays so; and back', () => {
   const { els, look, drawn } = scene(6, { colourOf: () => '#123456', alphaOf: () => 0.5 });
   els[1].model = { hidden: true };
