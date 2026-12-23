@@ -8,8 +8,8 @@
 //   level      the spatial structure it is in (storey, bridge part ...)
 //   params     "Pset_WallCommon.IsExternal" -> text, every property and quantity set;
 //              paramNumbers the same keys -> numbers in SI (metres, m², m³, kg)
-//   volume_m3  the IFC's own volume quantity, else computed from its solids (solid.js; volumeSource
-//              "IFC" or "computed"); none for a terrain or another open surface
+//   volume_m3  the IFC's own volume quantity, else computed from the closed mesh
+//              (volumeSource "IFC" or "computed")
 // The root extras say where the model is: revitOffsetMetres (as the Revit exporter writes it:
 // glTF -> the file's Z-up world coordinates) and sharedCoordinates (world -> survey) when the
 // file knows its survey coordinates (IfcMapConversion, or a Revit export on shared coordinates).
@@ -114,7 +114,7 @@ function convertOpen(api, W, id, name, onProgress) {
     if (++count % 2000 === 0) onProgress(`Reading the geometry: ${count.toLocaleString('en')} elements…`);
   });
   for (const [eid, e] of elements) if (!e.parts.length) elements.delete(eid);
-  /** The volume (m³) of an element's solids: each part's as placed, mirrored or not; 0 when it has none. */
+  /** The volume (m³) of an element's solids (solid.js): each part's as placed, mirrored or not; 0 when it has none, as a terrain or another open surface. */
   const volumeOf = (parts) => {
     let v = 0;
     for (const { geometry: gi, matrix } of parts) {

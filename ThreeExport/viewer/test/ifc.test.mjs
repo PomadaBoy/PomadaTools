@@ -9,12 +9,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { buildTree } from '../src/tree.js';
+import { sampleShapesIfc, SHAPES } from './ifc-sample.mjs';
 import * as WebIFC from 'web-ifc';
 import { convertIfc, det3, surveyOf } from '../src/ifc/convert.js';
 import { readValue, unitFactor, unitFactors, numberOf } from '../src/ifc/units.js';
 import { writeGlb, toLinear } from '../src/ifc/glbwrite.js';
-import { buildTree } from '../src/tree.js';
-import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES } from './ifc-sample.mjs';
+import { sampleIfc, SAMPLE } from './ifc-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');

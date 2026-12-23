@@ -883,7 +883,8 @@ entry is `m1`. In saved views and
 (`m2:<name>#<IFC line number>` when a file has two of the same name), which a newer IFC of the
 same model keeps.
 
-**IFC models** use the same layout: a root node, one node per IFC class, one per element (an
+**IFC models** (a measure other than a length, an area, a volume, a mass or an angle is in the
+file's own unit, in its text and its number) use the same layout: a root node, one node per IFC class, one per element (an
 element made of several placed geometries has one child node per part). The root `extras` hold
 `source: "IFC"`, `schema`, `application`, `document`, `revitOffsetMetres` (where web-ifc's
 recentred model goes back to the file's own coordinates), `sharedCoordinates` when the file has
@@ -896,8 +897,7 @@ horizontal (`along`) and the station at the start. An element's
 `extras`: `id` (its IFC line number), `uniqueId` (GlobalId), `category` (IFC class), `name`,
 `type`, `level` (its storey or other spatial container), `materials`, `typeRef`, `params`
 (`"IFC.Name"`, `"IFC.Tag"` …, and `"Pset.Property"` for every property and quantity, as text in
-SI units, or in the file's own where it is none of length, area, volume, mass and angle),
-`paramNumbers` (the same keys, each number in the unit of its text), `volume_m3` and `volumeSource`
+SI units), `paramNumbers` (the same keys, numbers in SI), `volume_m3` and `volumeSource`
 (`IFC` or `computed`).
 
 **The IFC engine** is in every page, in front of the viewer's code: an HTML comment with its
