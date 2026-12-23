@@ -247,7 +247,7 @@ test("an element's property sets: each a group in its properties, a number one t
   fs.writeFileSync(file, writeGlb(drawingScene(walk, { name: 'sets' })).glb);
   const { page, errors } = await openPage();
   const { rec } = await addDrawing(page, file, 2);
-  const pick = (handle) => page.click(`#tree li[data-k="e:${rec.key}:${handle}"] .t-name`);
+  const pick = (handle) => page.click(`#tree li[data-k="e:${rec.key}/${handle}"] .t-name`);
   await page.click('#fl-tab-tree');
   await page.click(`#tree li[data-k^="d:${rec.key}/"] .t-name`);   // its one layer opened
   await pick(1);

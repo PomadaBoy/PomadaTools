@@ -5,6 +5,12 @@ export const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 /** "1 element", "3 elements"; many: a plural of its own ("clashes"). */
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
+/**
+ * What an Element is called, from its data and its File's source: an IFC one by its name, a
+ * drawing's by its block, a Revit one by its type; '' when it has none of them.
+ */
+export const nameOf = (d, source) => String((/^ifc$/i.test(source ?? '') ? d.name || d.type : /^dwg$/i.test(source ?? '') ? d.block || d.type : d.type || d.family) || '');
+
 /** A text that starts with a number, its thousands set apart with spaces or apostrophes ("1 234.5 m³", "12'500"): without those. */
 export const ungrouped = (s) => s.replace(/^([-+]?\d{1,3})((?:[ \u00a0\u202f'’]\d{3})+)(?!\d)/, (_, first, rest) => first + rest.replace(/\D/g, ''));
 

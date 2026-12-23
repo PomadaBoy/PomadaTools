@@ -17,7 +17,7 @@ const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignor
 /** Element records as the viewer keeps them: d (the glTF extras), the file, the box's bottom. */
 function file(key, name, info, list) {
   const rec = { key, name, info, first: 0, count: list.length };
-  return { rec, els: list.map(([d, bottom = 0]) => ({ d, model: rec, box0: { min: { y: bottom } } })) };
+  return { rec, els: list.map(([d, bottom = 0]) => ({ d, key: `${key}/${d.linkInstanceId ? `L${d.linkInstanceId}/` : ''}${d.id}`, model: rec, box0: { min: { y: bottom } } })) };
 }
 const flat = (tree) => {
   const rows = [];
@@ -48,8 +48,16 @@ test('tree: an export by level, lowest first whatever the names, then category; 
   assert.deepEqual(firstOpen(tree), ['f:m1']);
   const idx = indexTree(tree);
   const wall = idx.ofElement.get(els[0]);
-  assert.equal(wall.key, 'e:m1:11');
+  assert.equal(wall.key, 'e:m1/11');
   assert.deepEqual(pathTo(idx, wall), ['f:m1', 'l:m1:Prvi sprat', 'l:m1:Prvi sprat/Walls']);
+});
+
+test('tree: the same ID in the model and in a link placed twice: a row each', () => {
+  const d = (link) => ({ id: 7, category: 'Walls', type: 'W', level: 'Nula', ...(link ? { link: 'A', linkInstanceId: link } : {}) });
+  const { rec, els } = file('m1', 'House', {}, [[d()], [d(901)], [d(902)]]);
+  const idx = indexTree(buildTree([rec], els));
+  assert.deepEqual(els.map((e) => idx.ofElement.get(e).key), ['e:m1/7', 'e:m1/L901/7', 'e:m1/L902/7']);
+  for (const e of els) assert.equal(idx.byKey.get(idx.ofElement.get(e).key).e, e, 'its row is its own');
 });
 
 test('tree: an IFC by its spatial structure; assemblies and elements with parts keep them; the rest apart', () => {
@@ -84,7 +92,7 @@ test('tree: an IFC by its spatial structure; assemblies and elements with parts 
   // opened at first down to where it branches: file > project > site > building
   assert.deepEqual(firstOpen(tree), ['f:m2', 's:m2:1', 's:m2:2', 's:m2:3']);
   const idx = indexTree(tree);
-  assert.deepEqual(pathTo(idx, idx.ofElement.get(els[2])), ['f:m2', 's:m2:1', 's:m2:2', 's:m2:3', 's:m2:4', 's:m2:4/IfcWall', 'e:m2:10']);
+  assert.deepEqual(pathTo(idx, idx.ofElement.get(els[2])), ['f:m2', 's:m2:1', 's:m2:2', 's:m2:3', 's:m2:4', 's:m2:4/IfcWall', 'e:m2/10']);
   // a file whose structure loops does not hang
   const loop = file('m3', 'loop.ifc', { spatial: { roots: [1], nodes: { 1: ['IfcProject', 'P', [2], []], 2: ['IfcSite', 'S', [1], [7]] } } }, [[{ id: 7, category: 'IfcWall' }]]);
   assert.equal(buildTree([loop.rec], loop.els)[0].els.length, 1);
@@ -175,23 +183,24 @@ test('Tree tab: picking in the model opens the branch; picking in the tree inspe
   await page.waitForSelector('#panel:not([hidden])');
   const picked = (await state(page)).selected;
   const cur = await page.$eval('#tree li[aria-current="true"]', (li) => li.dataset.k);
-  assert.equal(cur, `e:m1:${picked}`);
   const e = (await page.evaluate(() => window.viewer.elements())).find((x) => x.id === picked);
+  assert.equal(cur, `e:${e.key}`);
   const branch = (await page.evaluate(() => window.viewer.tree())).filter((n) => n.open).map((n) => n.key);
   assert.ok(branch.some((k) => k.endsWith(`/${e.category}`)), `${e.category} opened: ${branch}`);
 
   // pick another element from the tree: it is inspected
   const other = await page.$eval('#tree li.t-element:not([aria-current]) .t-name', (b) => { b.click(); return b.closest('li').dataset.k; });
   await page.waitForFunction((k) => document.querySelector('#tree li[aria-current="true"]')?.dataset.k === k, other);
-  assert.equal(`e:m1:${(await state(page)).selected}`, other);
+  const keyOf = new Map((await page.evaluate(() => window.viewer.elements())).map((x) => [x.id, `e:${x.key}`]));
+  assert.equal(keyOf.get((await state(page)).selected), other);
   assert.match(await page.textContent('#panel'), new RegExp(String((await state(page)).selected)));
   // Ctrl+click a row adds its element, Shift+click takes one out; every selected row is marked
   const third = await page.$eval('#tree li.t-element:not([aria-current])', (li) => li.dataset.k);
   await page.click(`${row(third)} .t-name`, { modifiers: ['Control'] });
-  assert.deepEqual((await state(page)).selection.map((id) => `e:m1:${id}`), [other, third]);
+  assert.deepEqual((await state(page)).selection.map((id) => keyOf.get(id)), [other, third]);
   assert.deepEqual(await page.$$eval('#tree li[aria-current="true"]', (l) => l.map((li) => li.dataset.k).sort()), [other, third].sort());
   await page.click(`${row(other)} .t-name`, { modifiers: ['Shift'] });
-  assert.deepEqual((await state(page)).selection.map((id) => `e:m1:${id}`), [third]);
+  assert.deepEqual((await state(page)).selection.map((id) => keyOf.get(id)), [third]);
 
   // keys: down to the next row, left closes, right opens
   await page.focus(`${row('f:m1')} .t-name`);

@@ -10,10 +10,11 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import * as WebIFC from 'web-ifc';
-import { convertIfc, signedVolume6, det3, surveyOf } from '../src/ifc/convert.js';
+import { convertIfc, det3, surveyOf } from '../src/ifc/convert.js';
 import { readValue, unitFactor, unitFactors, numberOf } from '../src/ifc/units.js';
 import { writeGlb, toLinear } from '../src/ifc/glbwrite.js';
-import { sampleIfc, SAMPLE } from './ifc-sample.mjs';
+import { buildTree } from '../src/tree.js';
+import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES } from './ifc-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -68,11 +69,7 @@ test('IFC units: prefixes, squares and cubes, grams, conversion-based units', ()
   assert.ok(Number.isNaN(numberOf(null)));
 });
 
-test('IFC geometry helpers: volume of a closed mesh, mirrored or not', () => {
-  // a unit cube, outward faces
-  const p = new Float32Array([0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0, 0, 0, 1, 1, 0, 1, 1, 1, 1, 0, 1, 1]);
-  const ix = new Uint32Array([0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 1, 2, 6, 1, 6, 5, 2, 3, 7, 2, 7, 6, 3, 0, 4, 3, 4, 7]);
-  assert.ok(near(signedVolume6(p, ix) / 6, 1));
+test('IFC geometry helpers: how a matrix scales volumes, colours to linear', () => {
   assert.equal(det3([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]), 1);
   assert.equal(det3([-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 5, 6, 7, 1]), -1);
   assert.ok(near(toLinear(255), 1) && near(toLinear(0), 0));
@@ -164,6 +161,39 @@ test('IFC convert: classes, types, levels, materials, property sets in SI, IFC a
   const root = gl.nodes[0].extras;
   assert.equal(root.sharedCoordinates.from, 'IfcMapConversion');
   assert.deepEqual(root.sharedCoordinates.origin, SAMPLE.survey.origin);
+});
+
+test('IFC convert: volumes of mirrored, open and holed shapes; whose quantity it is and in what unit', () => {
+  const gl = gltfOf(convertText(sampleShapesIfc()).glb);
+  const els = Object.fromEntries(elementsOf(gl).map((n) => [n.extras.name, n.extras]));
+  assert.equal(els.Site.volume_m3, undefined, 'a terrain has no volume');
+  assert.equal(els.Site.volumeSource, undefined);
+  for (const [name, { volume, source }] of Object.entries(SHAPES)) {
+    const d = els[name];
+    assert.equal(d.volumeSource, source, name);
+    if (volume == null) assert.equal(d.volume_m3, undefined, `${name}: none, not 0`);
+    else assert.ok(near(d.volume_m3, volume, 1e-5), `${name}: ${d.volume_m3} vs ${volume}`);
+  }
+  // each value in its own unit
+  assert.equal(els['Wall with an opening volume'].params['Qto_WallBaseQuantities.OpeningVolume'], '0.3 m³', 'kept as a property');
+  const litres = els['Wall measured in litres'];
+  assert.deepEqual([litres.params['Qto_WallBaseQuantities.NetVolume'], litres.params['Qto_WallBaseQuantities.Length']], ['2.4 m³', '4 m']);
+  const p = els['Wall with an opening volume'];
+  assert.deepEqual(Object.fromEntries(Object.entries(p.params).filter(([k]) => k.startsWith('Pset_Test')).map(([k, v]) => [k.slice(10), v])),
+    { Strength: '30 MPa', Wind: '0.5 kPa', ThermalTransmittance: '0.24 W/(m²·K)', Layers: '0.1 m, 0.2 m', Cover: '0.035 m', Ratio: '0.8' });
+  assert.deepEqual([p.paramNumbers['Pset_Test.Strength'], p.paramNumbers['Pset_Test.Cover']], [30, 0.035]);
+});
+
+test('IFC tree: a site with a terrain holds its building; an element holds an assembly without a shape', () => {
+  const gl = gltfOf(convertText(sampleShapesIfc()).glb), els = elementsOf(gl);
+  const rec = { key: 'm1', name: 'shapes', info: gl.nodes[0].extras, first: 0, count: els.length };
+  const rows = [];
+  const walk = (n, lv) => { rows.push(`${'  '.repeat(lv)}${n.label} ${n.els.length}`); n.kids.forEach((k) => walk(k, lv + 1)); };
+  walk(buildTree([rec], els.map((n) => ({ d: n.extras, key: `m1/${n.extras.uniqueId}`, model: rec, box0: { min: { y: 0 } } })))[0], 0);
+  assert.deepEqual(rows.slice(0, 5), ['shapes 9', '  Shapes 9', '    Site 9', '      Building 8', '        Level 1 8']);
+  assert.deepEqual(rows.slice(-2), ['      IfcSite 1', '        Site 1'], 'the terrain itself, under its site');
+  const stair = rows.findIndex((r) => r.trim() === 'Stair with a shape 2');
+  assert.deepEqual(rows.slice(stair, stair + 3).map((r) => r.trim()), ['Stair with a shape 2', 'Railing assembly 1', 'Handrail 1']);
 });
 
 test('IFC convert: no map conversion, no survey coordinates; IFC2X3 files open too', () => {

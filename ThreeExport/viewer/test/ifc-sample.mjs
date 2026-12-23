@@ -274,3 +274,119 @@ export function sampleIfc({ schema = 'IFC4', mapConversion = true } = {}) {
     `FILE_SCHEMA(('${schema}'));`, 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;', '',
   ].join('\n');
 }
+
+// ---------- awkward shapes, quantities and units ----------
+// Millimetres; pressures in N/mm² (MPa). A site with a terrain of its own (an open sheet), and in
+// its storey, with what the viewer should make of each:
+export const SHAPES = {
+  'Door, a leaf mirrored': { volume: 2, source: 'computed' },          // two leaves of 1 m³, the second its mirror image
+  'Loose sheet': {},                                                    // 4 × 4 m, one face: no volume
+  'Wall without an end face': { volume: 2.4, source: 'computed' },      // 4 × 0.2 × 3 m, the face at one end left out
+  'Wall with an opening volume': { volume: 2.4, source: 'computed' },   // OpeningVolume 0.3 m³ is not its own
+  'Wall measured in litres': { volume: 2.4, source: 'IFC' },            // NetVolume 2400 dm³, Length 4 m, each with its Unit
+  'Wall measured as nothing': { volume: 2.4, source: 'computed' },      // NetVolume 0
+  'Stair with a shape': { volume: 0.25, source: 'computed' },           // holds a railing assembly without one, which holds a handrail
+  Handrail: { volume: 0.25, source: 'computed' },
+};
+export function sampleShapesIfc() {
+  const L = [], add = (n, text) => L.push(`#${n}=${text};`), g = (n) => `'0PBS${String(n).padStart(18, '0')}'`;
+  add(1, "IFCPERSON($,'Tester',$,$,$,$,$,$)");
+  add(2, "IFCORGANIZATION($,'PB',$,$,$)");
+  add(3, 'IFCPERSONANDORGANIZATION(#1,#2,$)');
+  add(4, "IFCAPPLICATION(#2,'1.0','PB Viewer tests','PBT')");
+  add(5, 'IFCOWNERHISTORY(#3,#4,$,.ADDED.,$,$,$,0)');
+  add(10, 'IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)');
+  add(11, 'IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)');
+  add(12, 'IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)');
+  add(13, 'IFCSIUNIT(*,.PRESSUREUNIT.,.MEGA.,.PASCAL.)');
+  add(14, 'IFCUNITASSIGNMENT((#10,#11,#12,#13,#19))');
+  add(15, 'IFCSIUNIT(*,.POWERUNIT.,$,.WATT.)');
+  add(16, 'IFCDERIVEDUNITELEMENT(#15,1)');
+  add(17, 'IFCDERIVEDUNITELEMENT(#11,-1)');
+  add(18, 'IFCDERIVEDUNITELEMENT(#9,-1)');
+  add(9, 'IFCSIUNIT(*,.THERMODYNAMICTEMPERATUREUNIT.,$,.KELVIN.)');
+  add(19, 'IFCDERIVEDUNIT((#16,#17,#18),.THERMALTRANSMITTANCEUNIT.,$)');
+  add(20, 'IFCCARTESIANPOINT((0.,0.,0.))');
+  add(21, 'IFCDIRECTION((0.,0.,1.))');
+  add(22, 'IFCDIRECTION((1.,0.,0.))');
+  add(23, 'IFCAXIS2PLACEMENT3D(#20,#21,#22)');
+  add(24, "IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,#23,$)");
+  add(30, `IFCPROJECT(${g(30)},#5,'Shapes',$,$,$,$,(#24),#14)`);
+  add(31, 'IFCLOCALPLACEMENT($,#23)');
+  const shape = (n, kind, items) => {
+    add(n, `IFCSHAPEREPRESENTATION(#24,'Body','${kind}',(${items.map((i) => `#${i}`).join(',')}))`);
+    add(n + 1, `IFCPRODUCTDEFINITIONSHAPE($,$,(#${n}))`);
+    return n + 1;
+  };
+  const mesh = (n, points, triangles) => {
+    add(n, `IFCCARTESIANPOINTLIST3D((${points.map((p) => `(${p.map((v) => v.toFixed(3)).join(',')})`).join(',')}))`);
+    add(n + 1, `IFCTRIANGULATEDFACESET(#${n},$,.F.,(${triangles.map((t) => `(${t.join(',')})`).join(',')}),$)`);
+    return shape(n + 2, 'Tessellation', [n + 1]);
+  };
+  const block = (n, x, y, dx, dy, dz) => {
+    add(n, `IFCCARTESIANPOINT((${(x + dx / 2).toFixed(1)},${(y + dy / 2).toFixed(1)}))`);
+    add(n + 1, `IFCAXIS2PLACEMENT2D(#${n},$)`);
+    add(n + 2, `IFCRECTANGLEPROFILEDEF(.AREA.,$,#${n + 1},${dx.toFixed(1)},${dy.toFixed(1)})`);
+    add(n + 3, `IFCEXTRUDEDAREASOLID(#${n + 2},#23,#21,${dz.toFixed(1)})`);
+    return n + 3;
+  };
+  const terrain = mesh(40, [[-9000, -9000, 100], [9000, -9000, 900], [9000, 9000, 100], [-9000, 9000, 700]], [[1, 2, 3], [1, 3, 4]]);
+  add(32, `IFCSITE(${g(32)},#5,'Site',$,$,#31,#${terrain},$,.ELEMENT.,$,$,$,$,$)`);
+  add(34, `IFCBUILDING(${g(34)},#5,'Building',$,$,#31,$,$,.ELEMENT.,$,$,$)`);
+  add(36, `IFCBUILDINGSTOREY(${g(36)},#5,'Level 1',$,$,#31,$,$,.ELEMENT.,0.)`);
+  add(37, `IFCRELAGGREGATES(${g(37)},#5,$,$,#30,(#32))`);
+  add(38, `IFCRELAGGREGATES(${g(38)},#5,$,$,#32,(#34))`);
+  add(39, `IFCRELAGGREGATES(${g(39)},#5,$,$,#34,(#36))`);
+
+  // the door: one leaf mapped twice, the second time mirrored in x
+  shape(60, 'SweptSolid', [block(50, 1000, 0, 1000, 1000, 1000)]);
+  add(62, 'IFCREPRESENTATIONMAP(#23,#60)');
+  add(63, 'IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,#20,1.,$)');
+  add(64, 'IFCMAPPEDITEM(#62,#63)');
+  add(65, 'IFCDIRECTION((-1.,0.,0.))');
+  add(66, 'IFCDIRECTION((0.,1.,0.))');
+  add(67, 'IFCCARTESIANTRANSFORMATIONOPERATOR3D(#65,#66,#20,1.,#21)');
+  add(68, 'IFCMAPPEDITEM(#62,#67)');
+  add(72, `IFCDOOR(${g(72)},#5,'Door, a leaf mirrored',$,$,#31,#${shape(70, 'MappedRepresentation', [64, 68])},$,1000.,2000.,$,$,$)`);
+  add(80, `IFCBUILDINGELEMENTPROXY(${g(80)},#5,'Loose sheet',$,$,#31,#${mesh(73, [[0, 5000, 2000], [4000, 5000, 2000], [4000, 9000, 2000], [0, 9000, 2000]], [[1, 2, 3], [1, 3, 4]])},$,$)`);
+  const w = [[0, 0, 0], [4000, 0, 0], [4000, 200, 0], [0, 200, 0], [0, 0, 3000], [4000, 0, 3000], [4000, 200, 3000], [0, 200, 3000]].map(([x, y, z]) => [x, y - 3000, z]);
+  add(90, `IFCWALL(${g(90)},#5,'Wall without an end face',$,$,#31,#${mesh(83, w, [[1, 3, 2], [1, 4, 3], [5, 6, 7], [5, 7, 8], [1, 2, 6], [1, 6, 5], [3, 4, 8], [3, 8, 7], [4, 1, 5], [4, 5, 8]])},$,.STANDARD.)`);
+
+  const wall = (n, name, y, quantities) => {
+    add(n + 6, `IFCWALL(${g(n + 6)},#5,'${name}',$,$,#31,#${shape(n + 4, 'SweptSolid', [block(n, 0, y, 4000, 200, 3000)])},$,.STANDARD.)`);
+    quantities.forEach((q, i) => add(n + 7 + i, q));
+    add(n + 9, `IFCELEMENTQUANTITY(${g(n + 9)},#5,'Qto_WallBaseQuantities',$,$,(${quantities.map((_, i) => `#${n + 7 + i}`).join(',')}))`);
+    add(n + 10, `IFCRELDEFINESBYPROPERTIES(${g(n + 10)},#5,$,$,(#${n + 6}),#${n + 9})`);
+    return n + 6;
+  };
+  add(98, 'IFCSIUNIT(*,.VOLUMEUNIT.,.DECI.,.CUBIC_METRE.)');
+  add(99, 'IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
+  const walls = [
+    wall(100, 'Wall with an opening volume', -5000, ["IFCQUANTITYVOLUME('OpeningVolume',$,$,0.3,$)"]),
+    wall(120, 'Wall measured in litres', -7000, ["IFCQUANTITYVOLUME('NetVolume',$,#98,2400.,$)", "IFCQUANTITYLENGTH('Length',$,#99,4.,$)"]),
+    wall(140, 'Wall measured as nothing', -9000, ["IFCQUANTITYVOLUME('NetVolume',$,$,0.,$)"]),
+  ];
+  // a strength in the file's unit, one with a unit of its own, a U-value, a list with a unit, a plain number in cm
+  add(160, "IFCPROPERTYSINGLEVALUE('Strength',$,IFCPRESSUREMEASURE(30.),$)");
+  add(161, 'IFCSIUNIT(*,.PRESSUREUNIT.,.KILO.,.PASCAL.)');
+  add(162, "IFCPROPERTYSINGLEVALUE('Wind',$,IFCPRESSUREMEASURE(0.5),#161)");
+  add(163, "IFCPROPERTYSINGLEVALUE('ThermalTransmittance',$,IFCTHERMALTRANSMITTANCEMEASURE(0.24),$)");
+  add(164, "IFCPROPERTYLISTVALUE('Layers',$,(IFCLENGTHMEASURE(0.1),IFCLENGTHMEASURE(0.2)),#99)");
+  add(165, 'IFCSIUNIT(*,.LENGTHUNIT.,.CENTI.,.METRE.)');
+  add(166, "IFCPROPERTYSINGLEVALUE('Cover',$,IFCREAL(3.5),#165)");
+  add(167, "IFCPROPERTYSINGLEVALUE('Ratio',$,IFCRATIOMEASURE(0.8),$)");
+  add(170, `IFCPROPERTYSET(${g(170)},#5,'Pset_Test',$,(#160,#162,#163,#164,#166,#167))`);
+  add(171, `IFCRELDEFINESBYPROPERTIES(${g(171)},#5,$,$,(#${walls[0]}),#170)`);
+
+  add(190, `IFCSTAIR(${g(190)},#5,'Stair with a shape',$,$,#31,#${shape(184, 'SweptSolid', [block(180, 5000, 0, 500, 500, 1000)])},$,$)`);
+  add(191, `IFCELEMENTASSEMBLY(${g(191)},#5,'Railing assembly',$,$,#31,$,$,$,$)`);
+  add(206, `IFCMEMBER(${g(206)},#5,'Handrail',$,$,#31,#${shape(204, 'SweptSolid', [block(200, 6000, 0, 500, 500, 1000)])},$,$)`);
+  add(192, `IFCRELAGGREGATES(${g(192)},#5,$,$,#190,(#191))`);
+  add(193, `IFCRELAGGREGATES(${g(193)},#5,$,$,#191,(#206))`);
+  add(210, `IFCRELCONTAINEDINSPATIALSTRUCTURE(${g(210)},#5,$,$,(#72,#80,#90,${walls.map((n) => `#${n}`).join(',')},#190),#36)`);
+  return [
+    'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');",
+    "FILE_NAME('shapes.ifc','2026-12-23T12:00:00',(''),(''),'PB Viewer tests','PB Viewer tests','');",
+    "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;', '',
+  ].join('\n');
+}

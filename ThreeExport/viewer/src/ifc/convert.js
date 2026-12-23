@@ -8,30 +8,25 @@
 //   level      the spatial structure it is in (storey, bridge part ...)
 //   params     "Pset_WallCommon.IsExternal" -> text, every property and quantity set;
 //              paramNumbers the same keys -> numbers in SI (metres, m², m³, kg)
-//   volume_m3  the IFC's own volume quantity, else computed from the closed mesh
-//              (volumeSource "IFC" or "computed")
+//   volume_m3  the IFC's own volume quantity, else computed from its solids (solid.js; volumeSource
+//              "IFC" or "computed"); none for a terrain or another open surface
 // The root extras say where the model is: revitOffsetMetres (as the Revit exporter writes it:
 // glTF -> the file's Z-up world coordinates) and sharedCoordinates (world -> survey) when the
 // file knows its survey coordinates (IfcMapConversion, or a Revit export on shared coordinates).
-import { unitFactors, unitFactor, readValue, numberOf, QUANTITIES } from './units.js';
+import { unitFactors, unitFactor, withUnit, readValue, numberOf, QUANTITIES } from './units.js';
 import { writeGlb } from './glbwrite.js';
+import { solidVolume, OPEN_SHARE } from './solid.js';
 import { alignmentAxis } from './alignment.js';
 
 const clamp01 = (x) => Math.min(1, Math.max(0, Number(x) || 0));
 const hex = (rgb) => rgb.map((c) => c.toString(16).padStart(2, '0')).join('');
 
-/** Six times the signed volume of a closed triangle mesh, in doubles. */
-export function signedVolume6(p, ix) {
-  let v = 0;
-  for (let t = 0; t + 2 < ix.length; t += 3) {
-    const a = ix[t] * 3, b = ix[t + 1] * 3, c = ix[t + 2] * 3;
-    const ax = p[a], ay = p[a + 1], az = p[a + 2], bx = p[b], by = p[b + 1], bz = p[b + 2], cx = p[c], cy = p[c + 1], cz = p[c + 2];
-    v += ax * (by * cz - bz * cy) - ay * (bx * cz - bz * cx) + az * (bx * cy - by * cx);
-  }
-  return v;
-}
+/** The volume quantities that are an element's own, the best first; any other (OpeningVolume …) is a property like the rest. */
+const OWN_VOLUMES = ['netvolume', 'grossvolume', 'volume'];
+/** A smaller volume (m³) is none: rounding. */
+const NO_VOLUME = 1e-9;
 
-/** Determinant of the 3×3 part of a column-major 4×4 matrix: how it scales volumes. */
+/** Determinant of the 3×3 part of a column-major 4×4 matrix: how it scales volumes (negative: it mirrors). */
 export const det3 = (m) => m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * m[10] - m[9] * m[2]) + m[8] * (m[1] * m[6] - m[5] * m[2]);
 
 /**
@@ -85,7 +80,7 @@ function convertOpen(api, W, id, name, onProgress) {
   // ---- geometry: one part per placed geometry; a geometry used again is kept once ----
   onProgress('Reading the geometry…');
   const elements = new Map();            // expressID -> { id, parts }
-  const geometries = [], geoIndex = new Map(), volume6 = [];
+  const geometries = [], geoIndex = new Map(), solids = [];
   let count = 0, placed = 0;
   api.StreamAllMeshes(id, (mesh) => {
     const pgs = mesh.geometries;
@@ -108,7 +103,6 @@ function convertOpen(api, W, id, name, onProgress) {
         if (typeof g.delete === 'function') g.delete();
         gi = geometries.push({ positions, normals, indices }) - 1;
         geoIndex.set(pg.geometryExpressID, gi);
-        volume6[gi] = signedVolume6(positions, indices);
       }
       const c = pg.color;
       e.parts.push({
@@ -120,10 +114,22 @@ function convertOpen(api, W, id, name, onProgress) {
     if (++count % 2000 === 0) onProgress(`Reading the geometry: ${count.toLocaleString('en')} elements…`);
   });
   for (const [eid, e] of elements) if (!e.parts.length) elements.delete(eid);
+  /** The volume (m³) of an element's solids: each part's as placed, mirrored or not; 0 when it has none. */
+  const volumeOf = (parts) => {
+    let v = 0;
+    for (const { geometry: gi, matrix } of parts) {
+      const det = Math.abs(det3(matrix));
+      const s = (solids[gi] ??= solidVolume(geometries[gi].positions, geometries[gi].indices, Math.cbrt(det) || 1));
+      if (s.hole <= OPEN_SHARE) v += s.volume * det;
+    }
+    return v;
+  };
 
   // ---- property and quantity sets, read once each ----
   onProgress('Reading the properties…');
   const setCache = new Map();
+  /** The file's units, or for a value with a unit of its own (an IfcUnit's reference) that one. */
+  const unitsOf = (own) => { const unit = line(ref(own)); return unit ? withUnit(factors, unit, line) : factors; };
   function readSet(pid) {
     if (setCache.has(pid)) return setCache.get(pid);
     const ps = line(pid);
@@ -133,15 +139,14 @@ function convertOpen(api, W, id, name, onProgress) {
       const cls = classOf(p);
       const propName = `${prefix}${text(p?.Name) ?? '?'}`;
       if (cls === 'IfcPropertySingleValue') {
-        const unit = line(ref(p.Unit));
-        const r = readValue(p.NominalValue, unit ? { ...factors, [unit.UnitType?.value]: unitFactor(unit, line) } : factors);
+        const r = readValue(p.NominalValue, unitsOf(p.Unit));
         values.push([propName, r.text, r.number]);
       } else if (cls === 'IfcPropertyEnumeratedValue') {
-        values.push([propName, readValue(p.EnumerationValues ?? [], factors).text]);
+        values.push([propName, readValue(p.EnumerationValues ?? [], unitsOf(line(ref(p.EnumerationReference))?.Unit)).text]);
       } else if (cls === 'IfcPropertyListValue') {
-        values.push([propName, readValue(p.ListValues ?? [], factors).text]);
+        values.push([propName, readValue(p.ListValues ?? [], unitsOf(p.Unit)).text]);
       } else if (cls === 'IfcPropertyBoundedValue') {
-        const lo = readValue(p.LowerBoundValue, factors), hi = readValue(p.UpperBoundValue, factors);
+        const units = unitsOf(p.Unit), lo = readValue(p.LowerBoundValue, units), hi = readValue(p.UpperBoundValue, units);
         values.push([propName, [lo.text, hi.text].filter(Boolean).join(' – ')]);
       } else if (cls === 'IfcComplexProperty') {
         for (const sub of refs(p.HasProperties)) addProp(line(sub), `${propName}.`);
@@ -155,7 +160,7 @@ function convertOpen(api, W, id, name, onProgress) {
         const cls = classOf(q);
         const spec = QUANTITIES[cls];
         if (!spec) continue;
-        const r = readValue(q[spec[0]], factors, spec[1]);
+        const r = readValue(q[spec[0]], unitsOf(q.Unit), spec[1]);
         values.push([text(q.Name) ?? '?', r.text, r.number, cls]);
       }
     } else {
@@ -308,18 +313,16 @@ function convertOpen(api, W, id, name, onProgress) {
       if (!set.quantities) continue;
       for (const [k, , n, qcls] of set.values) {
         if (qcls !== 'IfcQuantityVolume' || !Number.isFinite(n)) continue;
-        const rank = k === 'NetVolume' ? 0 : k === 'GrossVolume' ? 1 : 2;
-        if (!ifcVolume || rank < ifcVolume.rank) ifcVolume = { rank, v: n };
+        const rank = OWN_VOLUMES.indexOf(k.replace(/\s/g, '').toLowerCase());
+        if (rank >= 0 && n > NO_VOLUME && (!ifcVolume || rank < ifcVolume.rank)) ifcVolume = { rank, v: n };
       }
     }
     if (ifcVolume) {
       d.volume_m3 = ifcVolume.v;
       d.volumeSource = 'IFC';
     } else {
-      let v6 = 0;
-      for (const p of e.parts) v6 += volume6[p.geometry] * det3(p.matrix);
-      const v = Math.abs(v6) / 6;
-      if (v > 0) { d.volume_m3 = v; d.volumeSource = 'computed'; computed++; }
+      const v = volumeOf(e.parts);
+      if (v > NO_VOLUME) { d.volume_m3 = v; d.volumeSource = 'computed'; computed++; }
     }
     d.params = params;
     d.paramNumbers = numbers;

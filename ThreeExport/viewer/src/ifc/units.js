@@ -1,7 +1,8 @@
 // IFC units and values. web-ifc gives the geometry in metres already; property and quantity
 // values are in the file's own units (lengths often in millimetres). These take them to
 // metres, m², m³ and kg with the file's IfcUnitAssignment, and make the text shown for them.
-// Pure: testable in Node.
+// Any other measure (a pressure, a force, a U-value) stays in the unit the file has it in, which
+// is written after it: "30 MPa". Pure: testable in Node.
 
 const PREFIX = {
   EXA: 1e18, PETA: 1e15, TERA: 1e12, GIGA: 1e9, MEGA: 1e6, KILO: 1e3, HECTO: 1e2, DECA: 1e1,
@@ -24,7 +25,46 @@ export const MEASURES = {
   IFCPOSITIVEPLANEANGLEMEASURE: ['PLANEANGLEUNIT', '°'],
 };
 
+const SYMBOLS = { LENGTHUNIT: 'm', AREAUNIT: 'm²', VOLUMEUNIT: 'm³', MASSUNIT: 'kg', PLANEANGLEUNIT: '°' };
 const enumValue = (v) => (v && typeof v === 'object' ? v.value : v);
+
+const PREFIX_TEXT = {
+  EXA: 'E', PETA: 'P', TERA: 'T', GIGA: 'G', MEGA: 'M', KILO: 'k', HECTO: 'h', DECA: 'da',
+  DECI: 'd', CENTI: 'c', MILLI: 'm', MICRO: 'µ', NANO: 'n', PICO: 'p', FEMTO: 'f', ATTO: 'a',
+};
+const NAME_TEXT = {
+  METRE: 'm', SQUARE_METRE: 'm²', CUBIC_METRE: 'm³', GRAM: 'g', SECOND: 's', AMPERE: 'A', KELVIN: 'K', DEGREE_CELSIUS: '°C',
+  MOLE: 'mol', CANDELA: 'cd', RADIAN: 'rad', STERADIAN: 'sr', HERTZ: 'Hz', NEWTON: 'N', PASCAL: 'Pa', JOULE: 'J', WATT: 'W',
+  COULOMB: 'C', VOLT: 'V', FARAD: 'F', OHM: 'Ω', SIEMENS: 'S', WEBER: 'Wb', TESLA: 'T', HENRY: 'H', LUMEN: 'lm', LUX: 'lx',
+  BECQUEREL: 'Bq', GRAY: 'Gy', SIEVERT: 'Sv',
+};
+const POWER_TEXT = { 1: '', 2: '²', 3: '³', 4: '⁴' };
+
+/** The unit kind a measure type is in: IFCPRESSUREMEASURE -> PRESSUREUNIT. */
+const kindOf = (type) => (MEASURES[type]?.[0] ?? (type === 'IFCTHERMALCONDUCTIVITYMEASURE' ? 'THERMALCONDUCTANCEUNIT' : type.replace(/^IFC(.*)MEASURE$/, '$1UNIT')));
+
+/** A unit line's own kind: LENGTHUNIT …, MONETARYUNIT for a currency. */
+const kindOfUnit = (unit) => enumValue(unit?.UnitType) ?? (unit?.Currency != null ? 'MONETARYUNIT' : null);
+
+/** A unit line as it is written: "MPa", "kg/m³", "W/(m²·K)", "EUR", a converted one's own name; '' when it can't be told. */
+export function unitText(unit, line) {
+  if (!unit) return '';
+  if (unit.Currency != null) return String(enumValue(unit.Currency) ?? '');
+  if (Array.isArray(unit.Elements)) {
+    // IfcDerivedUnit: units multiplied, each to a power
+    const over = [], under = [];
+    for (const r of unit.Elements) {
+      const el = line(r?.value), name = unitText(line(el?.Unit?.value), line), power = numberOf(el?.Exponent);
+      if (!name || !Number.isInteger(power) || !power || !(Math.abs(power) in POWER_TEXT)) return '';
+      (power > 0 ? over : under).push(name + POWER_TEXT[Math.abs(power)]);
+    }
+    if (!over.length && !under.length) return '';
+    return (over.join('·') || '1') + (under.length ? `/${under.length > 1 ? `(${under.join('·')})` : under[0]}` : '');
+  }
+  const name = String(enumValue(unit.Name) ?? '');
+  if (unit.ConversionFactor || !(name in NAME_TEXT)) return name;
+  return (PREFIX_TEXT[enumValue(unit.Prefix)] ?? '') + NAME_TEXT[name];
+}
 
 /**
  * The factor to SI of one unit line (IfcSIUnit or IfcConversionBasedUnit), given a way to
@@ -45,14 +85,24 @@ export function unitFactor(unit, line) {
   return Math.pow(prefix, POWER[kind] ?? 1) * name;
 }
 
-/** unit kind (LENGTHUNIT ...) -> factor to SI, from the IfcUnitAssignment's units. */
+/**
+ * unit kind (LENGTHUNIT ...) -> factor to SI, from the IfcUnitAssignment's units; and in `text`
+ * how each kind's unit is written.
+ */
 export function unitFactors(units, line) {
-  const out = {};
+  const out = { text: {} };
   for (const u of units ?? []) {
-    const kind = enumValue(u?.UnitType);
-    if (kind && !(kind in out)) out[kind] = unitFactor(u, line);
+    const kind = kindOfUnit(u);
+    if (kind && !(kind in out)) { out[kind] = unitFactor(u, line); out.text[kind] = unitText(u, line); }
   }
   return out;
+}
+
+/** The same with one value's own unit in place of the file's for its kind; `own`: that kind. */
+export function withUnit(factors, unit, line) {
+  const kind = kindOfUnit(unit);
+  if (!kind) return factors;
+  return { ...factors, [kind]: unitFactor(unit, line), text: { ...factors.text, [kind]: unitText(unit, line) }, own: kind };
 }
 
 /** The number in an IFC value ({ value } or a real's { _representationValue }), else NaN. */
@@ -72,8 +122,9 @@ export function numberOf(v) {
 export const fmt = (n) => String(Number(n.toFixed(6)));
 
 /**
- * One IFC value as { text, number }: measures in SI (with their symbol), booleans as Yes / No,
- * labels as they are. number is set for numeric values (in SI for measures).
+ * One IFC value as { text, number }: lengths, areas, volumes, masses and angles in SI (with their
+ * symbol), other measures in the file's unit (with it), booleans as Yes / No, labels as they are.
+ * number is set for numeric values, in the unit of the text.
  * factors: from unitFactors(); kindOf: overrides the measure type's unit kind (quantities).
  */
 export function readValue(v, factors, kind = null) {
@@ -88,13 +139,17 @@ export function readValue(v, factors, kind = null) {
     return { text: t === 'T' || t === 'TRUE' ? 'Yes' : t === 'F' || t === 'FALSE' ? 'No' : 'Unknown', number: undefined };
   }
   const n = numberOf(v);
-  const measure = MEASURES[type];
-  const k = kind ?? measure?.[0];
-  if (Number.isFinite(n) && (k || type === '' || /MEASURE|INTEGER|REAL|NUMBER|COUNT/.test(type))) {
-    if (!k) return { text: fmt(n), number: n };
+  const measure = MEASURES[type], numeric = type === '' || /MEASURE|INTEGER|REAL|NUMBER|COUNT/.test(type);
+  // (a plain number with a unit of its own is in that)
+  const own = factors?.own, k = kind ?? measure?.[0] ?? (numeric && own && SYMBOLS[own] ? own : undefined);
+  if (Number.isFinite(n) && (k || numeric)) {
+    if (!k) {
+      const unit = factors?.text?.[/MEASURE$/.test(type) ? kindOf(type) : own] ?? '';
+      return { text: unit ? `${fmt(n)} ${unit}` : fmt(n), number: n };
+    }
     let si = n * (factors?.[k] ?? 1);
     if (k === 'PLANEANGLEUNIT') si = (si * 180) / Math.PI;   // shown in degrees
-    const symbol = measure?.[1] ?? { LENGTHUNIT: 'm', AREAUNIT: 'm²', VOLUMEUNIT: 'm³', MASSUNIT: 'kg', PLANEANGLEUNIT: '°' }[k] ?? '';
+    const symbol = measure?.[1] ?? SYMBOLS[k] ?? '';
     return { text: symbol ? `${fmt(si)} ${symbol}` : fmt(si), number: si };
   }
   const raw = typeof v === 'object' ? v.value : v;

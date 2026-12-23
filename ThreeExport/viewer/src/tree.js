@@ -1,18 +1,21 @@
 // The model tree: each file, then
 //   IFC files     their spatial structure, as the file has it (project > site > building >
 //                 storey ...), then the elements by IFC class; an assembly (a curtain wall, a
-//                 stair) keeps its parts under it
+//                 stair) keeps its parts under it; a site or a storey with a shape of its own (a
+//                 terrain) holds what is in it like any other, and itself as an element
 //   our exports   level (lowest first), then category
 //   drawings      layer (.dwg, .dxf: an Element's category is its layer)
 // Pure: built from the viewer's element records ({ d, model, box0 }) and the files' records.
 //
 // node: { key, kind: 'file' | 'space' | 'group' | 'element' | 'axis', label, sub, kids: node[], els: element[], e?, rec }
 //   an IFC 4.3 alignment is an 'axis' row under its file (axis: its key in axes.js), with no elements
-//   key   stable while the file is in the scene (expanded branches survive a rebuild)
+//   key   stable while the file is in the scene (expanded branches survive a rebuild); an element's by
+//         its Element key: two links can hold the same ID
 //   els   every element under it, itself included
 
 import { stationText } from './ifc/alignment.js';
 import { axisKeys } from './keys.js';
+import { nameOf } from './text.js';
 
 const byText = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
 const byLabel = (a, b) => byText(a.label, b.label) || byText(a.e?.d.id ?? '', b.e?.d.id ?? '');
@@ -34,14 +37,7 @@ function group(key, kind, label, sub, kids, rec, own = []) {
 
 function elementNode(rec, e, ifc) {
   const d = e.d;
-  const label = ifc ? d.name || d.type || `${d.category} #${d.id}` : d.type || d.family || d.category;
-  return { key: `e:${rec.key}:${d.id}`, kind: 'element', label: String(label), sub: ifc ? null : String(d.id), kids: [], els: [e], e, rec };
-}
-
-/** A drawing's Element: its block's name or its kind, and its handle. */
-function drawingNode(rec, e) {
-  const d = e.d;
-  return { key: `e:${rec.key}:${d.uniqueId ?? d.id}`, kind: 'element', label: String(d.block || d.type || 'Entity'), sub: String(d.id), kids: [], els: [e], e, rec };
+  return { key: `e:${e.key}`, kind: 'element', label: nameOf(d, ifc ? 'IFC' : rec.info?.source) || (ifc ? `${d.category} #${d.id}` : String(d.category)), sub: ifc ? null : String(d.id), kids: [], els: [e], e, rec };
 }
 
 function fileNode(rec, list) {
@@ -53,7 +49,7 @@ function fileNode(rec, list) {
     sub: `${stationText(a.station ?? 0)} – ${stationText((a.station ?? 0) + (a.length ?? 0))}`, kids: [], els: [], rec,
   } : null)).filter(Boolean);
   const dwg = /^dwg$/i.test(rec.info?.source ?? '');
-  const kids = ifc ? ifcKids(rec, list) : dwg ? byCategory(`d:${rec.key}`, list.map((e) => drawingNode(rec, e)), rec) : exportKids(rec, list);
+  const kids = ifc ? ifcKids(rec, list) : dwg ? byCategory(`d:${rec.key}`, list.map((e) => elementNode(rec, e, false)), rec) : exportKids(rec, list);
   return group(`f:${rec.key}`, 'file', rec.name, null, [...axes, ...kids], rec);
 }
 
@@ -95,9 +91,10 @@ function ifcKids(rec, list) {
   const byId = new Map(list.map((e) => [e.d.id, e]));
   const seen = new Set(), placed = new Set();
 
-  // what a spatial node or an assembly holds: spatial children in the file's order, then the rest by class
-  function contents(key, childIds, elementIds) {
-    const spaces = [], others = [];
+  // what a spatial node holds: spatial children in the file's order, then the rest by class, its own shape among them
+  function contents(key, nid, childIds, elementIds) {
+    const spaces = [], others = [], self = byId.get(nid);
+    if (self && !placed.has(self)) { placed.add(self); others.push(elementNode(rec, self, true)); }
     for (const cid of childIds ?? []) {
       const n = sp.nodes[cid];
       if (!n || seen.has(cid)) continue;
@@ -106,7 +103,9 @@ function ifcKids(rec, list) {
     }
     for (const id of elementIds ?? []) {
       const e = byId.get(id);
-      if (e && !placed.has(e)) others.push(element(e));
+      if (!e || placed.has(e)) continue;
+      const node = sp.nodes[id] && !seen.has(id) && SPATIAL.test(sp.nodes[id][0]) ? space(id) : null;
+      if (node) spaces.push(node); else others.push(element(e));
     }
     return [...spaces, ...byCategory(key, others, rec)];
   }
@@ -114,7 +113,7 @@ function ifcKids(rec, list) {
     seen.add(nid);
     const [cls, name, childIds, elementIds] = sp.nodes[nid];
     const key = `s:${rec.key}:${nid}`;
-    const node = group(key, 'space', name || cls, name ? cls : null, contents(key, childIds, elementIds), rec);
+    const node = group(key, 'space', name || cls, name ? cls : null, contents(key, nid, childIds, elementIds), rec);
     return node.els.length ? node : null;
   }
   // an assembly without a shape of its own (a curtain wall, a stair): its parts under it
@@ -135,7 +134,8 @@ function ifcKids(rec, list) {
     const n = sp.nodes[e.d.id];
     if (n && !seen.has(e.d.id)) {
       seen.add(e.d.id);
-      node.kids = (n[3] ?? []).map((id) => byId.get(id)).filter((p) => p && !placed.has(p)).map(element).sort(byLabel);
+      node.kids = [...(n[2] ?? []).filter((c) => sp.nodes[c] && !seen.has(c)).map(assembly), ...(n[3] ?? [])
+        .map((id) => byId.get(id)).filter((p) => p && !placed.has(p)).map(element)].filter(Boolean).sort(byLabel);
       node.els = [e, ...node.kids.flatMap((k) => k.els)];
     }
     return node;
