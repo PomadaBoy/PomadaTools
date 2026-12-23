@@ -2,7 +2,7 @@
 // The sheet "Own parameters" has a row for each one: Name, Kind, Unit (a number's), Values (a
 // list's, separated by ";" or one per line) and Format (a date's): it can be written or changed
 // by hand too. With values, the sheet "Values" has the Elements in the scene that have one, by
-// Element key, Unique ID and Element ID, the way the value import reads a table (ownimport.js);
+// Element key, Unique ID and Element ID (and File, with several), the way the value import reads a table (ownimport.js);
 // a Part and an Area are there by their keys. The sheet "Zones" has the Zones' values, by name.
 // Taken into a model through a preview (planParams): which are new, which are there already
 // (a list gains the values it lacks), which cannot come (another kind there); all of it, the
@@ -10,7 +10,7 @@
 
 import { KIND_LABELS, DATE_FORMATS, cleanDef, valueText, formatNumber } from './ownparams.js';
 import { readDate } from './dates.js';
-import { planImport, applyImport } from './ownimport.js';
+import { planImport, applyImport, rowsDiffer } from './ownimport.js';
 import { unitScale } from './units.js';
 import { fold, plural } from './text.js';
 
@@ -37,7 +37,8 @@ function valueCell(def, v) {
 
 /**
  * The workbook's sheets (for xlsx.js): the definitions, and with values: true the values of
- * `elements` ([{ key, id, uniqueId }]: those in the scene, Parts too) that have one, and of
+ * `elements` ([{ key, id, uniqueId, file: its File's name when there are several }]: those in the
+ * scene, Parts too) that have one, and of
  * `zones` ([{ key, name }]: the scene's Zones) that have one. title: the model.
  */
 export function paramsBook(own, { title = '', elements = [], values = false, zones = [] } = {}) {
@@ -55,19 +56,19 @@ export function paramsBook(own, { title = '', elements = [], values = false, zon
     freeze: 4,
   }];
   if (values) {
-    const rows = [];
+    const rows = [], files = elements.some((e) => e.file);
     for (const e of elements) {
       const cells = defs.map((d) => valueCell(d, own.get(e.key, d.name)));
       if (cells.every((c) => c == null)) continue;
-      rows.push([e.key, e.uniqueId ?? null, e.id != null ? String(e.id) : null, ...cells]);
+      rows.push([e.key, e.uniqueId ?? null, e.id != null ? String(e.id) : null, ...(files ? [e.file ?? null] : []), ...cells]);
     }
     sheets.push({
       name: 'Values',
       rows: [
         titled('Own parameter values'), [{ v: 'Empty cells leave values as they are when imported.', style: 'muted' }], [],
-        head(['Element key', 'Unique ID', 'Element ID', ...defs.map(valueHeader)]), ...rows,
+        head(['Element key', 'Unique ID', 'Element ID', ...(files ? ['File'] : []), ...defs.map(valueHeader)]), ...rows,
       ],
-      widths: [30, 40, 12, ...defs.map((d) => Math.min(30, Math.max(12, valueHeader(d).length + 2)))],
+      widths: [30, 40, 12, ...(files ? [24] : []), ...defs.map((d) => Math.min(30, Math.max(12, valueHeader(d).length + 2)))],
       freeze: 4,
     });
     const zoneRows = [];
@@ -207,7 +208,8 @@ function valuePlans(plan, index, own, zoneKeyOf, taken = () => false) {
 /**
  * The file's values against this model's Elements (index: ownimport.js sceneIndex, with the
  * Zones' keys): rows matched, matching none or unclear (unclearBy: by which ID), and how many
- * values each parameter has in matched rows; zones: the same for the Zones sheet ({ matched, notFound }), or null.
+ * values each parameter has in matched rows; twice: how many Elements have several rows that differ
+ * (rowsDiffer); zones: the same for the Zones sheet ({ matched, notFound, twice }), or null.
  * zoneKeyOf(name): the key of this model's Zone of that name, or null. null when the file has
  * no values.
  */
@@ -216,11 +218,12 @@ export function previewValues(plan, index, own, { zoneKeyOf = null } = {}) {
   if (!plans.length) return null;
   const counts = plan.defs.map((d) => plans.reduce((n, { vp }) =>
     n + vp.columns.filter((c) => isColumnOf(c.header, d.file)).reduce((k, c) => k + c.values, 0), 0));
+  const twice = (vp) => rowsDiffer(vp, vp.columns.filter((c) => plan.defs.some((d) => d.action !== 'skip' && isColumnOf(c.header, d.file))));
   const values = plans.find((x) => x.what === 'values')?.vp;
   const zones = plans.find((x) => x.what === 'zones')?.vp;
   return {
-    matched: values?.matched.length ?? 0, notFound: values?.notFound ?? 0, unclear: values?.unclear ?? 0, unclearBy: values?.unclearBy ?? {}, counts,
-    zones: zones ? { matched: zones.matched.length, notFound: zones.notFound } : null,
+    matched: values?.matched.length ?? 0, notFound: values?.notFound ?? 0, unclear: values?.unclear ?? 0, unclearBy: values?.unclearBy ?? {}, twice: values ? twice(values) : 0, counts,
+    zones: zones ? { matched: zones.matched.length, notFound: zones.notFound, twice: twice(zones) } : null,
   };
 }
 

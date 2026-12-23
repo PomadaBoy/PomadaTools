@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { parseCsv, readBook, readXlsx, readTable, sceneIndex, needsKey, planImport, applyImport, guessKind, guessDateFormat } from '../src/ownimport.js';
+import { parseCsv, readBook, readXlsx, readTable, sceneIndex, needsKey, rowsDiffer, planImport, applyImport, guessKind, guessDateFormat } from '../src/ownimport.js';
 import { OwnParams } from '../src/ownparams.js';
 import { unitScale } from '../src/units.js';
 import { buildQto, toCsv, toSheet } from '../src/qto.js';
@@ -208,9 +208,23 @@ test('two Versions of a File in the scene: their Unique IDs do not tell them apa
   assert.deepEqual(key(['Element key', 'File'], 'm1/abc-1', 'v0'), ['m1/abc-1']);
   assert.deepEqual(key(['Element key', 'File'], 'm2/abc-9', 'v1'), ['m2/abc-9'], 'nothing of that ID in the File named');
   // beside the Element key it is the table's own, no parameter to make; a column called File in another table may be one
-  const columns = (head, ...row) => planImport([head, row], sceneIndex([two[2]]), new OwnParams()).columns.map((c) => c.header);
-  assert.deepEqual(columns(['Unique ID', 'Element key', 'File', 'Pour'], 'abc-9', 'm2/abc-9', 'v2', 'P1'), ['Pour']);
-  assert.deepEqual(columns(['Unique ID', 'File'], 'abc-9', 'plan 12'), ['File']);
+  const mine = new OwnParams(), columns = (head, ...row) => planImport([head, row], sceneIndex([two[2]]), mine).columns.map((c) => [c.header, c.action, c.reason ?? '']);
+  assert.deepEqual(columns(['Unique ID', 'Element key', 'File', 'Pour'], 'abc-9', 'm2/abc-9', 'v2', 'P1'), [['File', 'skip', 'says which file the element is in'], ['Pour', 'new', '']]);
+  assert.deepEqual(columns(['Unique ID', 'File'], 'abc-9', 'plan 12'), [['File', 'new', '']]);
+  mine.define({ name: 'File', kind: 'text' });
+  assert.deepEqual(columns(['Element key', 'File'], 'm2/abc-9', 'plan 12'), [['File', 'existing', '']], 'an own parameter of that name');
+});
+
+test('two rows for one element: the last one that has a value counts, whatever other rows say; how many differ, in the columns taken', () => {
+  const own = new OwnParams();
+  const rows = [['Unique ID', 'Pour', 'Note'], ['abc-2', 'B', 'n'], ['abc-1', 'A', 'n'], ['abc-1', 'B', 'n'], ['abc-3', 'C', 'n'], ['abc-3', 'c', 'n'], ['abc-1', null, 'n']];
+  const plan = planImport(rows, sceneIndex(scene), own, fileHas), [pour, note] = plan.columns;
+  assert.deepEqual([rowsDiffer(plan, [pour, note]), rowsDiffer(plan, [note]), rowsDiffer(plan, [])], [1, 0, 0], 'abc-1; C and c are the same word');
+  const r = applyImport(plan, plan.columns, own, fileHas);
+  assert.deepEqual(['abc-1', 'abc-2', 'abc-3'].map((k) => own.get(`m1/${k}`, 'Pour')), ['B', 'B', 'c']);
+  assert.deepEqual(r.columns, [{ name: 'Pour', set: 3, unread: 0 }, { name: 'Note', set: 3, unread: 0 }], 'each element once');
+  own.undo(r.step);
+  assert.deepEqual([own.defs, own.get('m1/abc-1', 'Pour')], [[], null]);
 });
 
 test('dates: a column of months becomes a month parameter written the way the table writes it; a day column too', () => {

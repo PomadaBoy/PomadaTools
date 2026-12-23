@@ -247,16 +247,24 @@ export function cleanTransparency(v) {
   return Number.isFinite(n) ? Math.min(MAX_TRANSPARENCY, Math.max(0, Math.round(n))) : 0;
 }
 
-/**
- * Values renamed (names: old -> new, all at once) in what was picked for them in the legend, picked:
- * [value -> colour, value -> transparency] (undefined: none). What one has goes together, in place of
- * what the new name had; the old name keeps none. Whether anything was picked for one of them.
- */
+// What was picked in the legend for a parameter's values: { colours: value -> '#rrggbb', transparency:
+// value -> percent } (either may be missing). What one value has goes together.
+const PICKED = ['colours', 'transparency'];
+/** Takes away what was picked for value: { colours, transparency }, those it had; null when none was. */
+export function takePicked(picked, value) {
+  const had = {};
+  for (const k of PICKED) if (picked[k] && Object.hasOwn(picked[k], value)) { had[k] = picked[k][value]; delete picked[k][value]; }
+  return Object.keys(had).length ? had : null;
+}
+/** Gives value what takePicked took, in place of what it has. */
+export function givePicked(picked, value, had) {
+  takePicked(picked, value);
+  for (const k of PICKED) if (had[k] !== undefined) (picked[k] ??= {})[value] = had[k];
+}
+/** Values renamed (names: old -> new, all at once): the old name keeps nothing. Whether anything was picked for one of them. */
 export function renamePicked(picked, names) {
-  const maps = picked.filter(Boolean);
-  const moved = [...names].filter(([from]) => maps.some((m) => Object.hasOwn(m, from))).map(([from, to]) => ({ from, to, had: maps.map((m) => m[from]) }));
-  for (const { from, to } of moved) for (const m of maps) { delete m[from]; delete m[to]; }
-  for (const { to, had } of moved) maps.forEach((m, i) => { if (had[i] !== undefined) m[to] = had[i]; });
+  const moved = [...names].map(([from, to]) => [to, takePicked(picked, from)]).filter(([, had]) => had);
+  for (const [to, had] of moved) givePicked(picked, to, had);
   return moved.length > 0;
 }
 

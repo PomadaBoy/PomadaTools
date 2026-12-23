@@ -211,7 +211,7 @@ test('explode offsets', () => {
 });
 
 // ---------- colour by parameter ----------
-import { colourScheme, valueKey, numberOf, formatBound, extraColour, cleanHex, parseColour, rgbText, SLOTS, BINS, MAX_VALUES, OTHER, NOT_A_NUMBER, cleanTransparency, swatchBackground, renamePicked, MAX_TRANSPARENCY } from '../src/colour.js';
+import { colourScheme, valueKey, numberOf, formatBound, extraColour, cleanHex, parseColour, rgbText, SLOTS, BINS, MAX_VALUES, OTHER, NOT_A_NUMBER, cleanTransparency, swatchBackground, takePicked, givePicked, renamePicked, MAX_TRANSPARENCY } from '../src/colour.js';
 import { PALETTE, PALETTE_COLUMNS } from '../src/palette.js';
 
 const tones = (s) => s.entries.map((e) => e.tone);
@@ -301,13 +301,19 @@ test('Transparency: a whole percent from 0 to 90; the swatch half solid, half se
 });
 
 test('what was picked for a value goes with it when it is renamed: two at once, one onto a name picked before, none picked', () => {
-  const colours = { 'Zone 1': '#111111', 'Zone 2': '#222222', Deck: '#333333' }, clear = { 'Zone 1': 10, Deck: 30 };
-  assert.equal(renamePicked([colours, clear], new Map([['Zone 1', 'Zone 2'], ['Zone 2', 'Zone 1']])), true);
+  const picked = { colours: { 'Zone 1': '#111111', 'Zone 2': '#222222', Deck: '#333333' }, transparency: { 'Zone 1': 10, Deck: 30 } }, { colours, transparency: clear } = picked;
+  assert.equal(renamePicked(picked, new Map([['Zone 1', 'Zone 2'], ['Zone 2', 'Zone 1']])), true);
   assert.deepEqual([colours, clear], [{ 'Zone 1': '#222222', 'Zone 2': '#111111', Deck: '#333333' }, { 'Zone 2': 10, Deck: 30 }]);
   // a colour and no transparency, onto a name that had both: solid still
-  assert.equal(renamePicked([colours, clear], new Map([['Zone 1', 'Deck']])), true);
+  assert.equal(renamePicked(picked, new Map([['Zone 1', 'Deck']])), true);
   assert.deepEqual([colours, clear], [{ 'Zone 2': '#111111', Deck: '#222222' }, { 'Zone 2': 10 }]);
-  assert.deepEqual([renamePicked([colours, undefined], new Map([['Zone 7', 'Deck']])), renamePicked([undefined, undefined], new Map([['Deck', 'Pier']])), colours.Deck], [false, false, '#222222']);
+  assert.deepEqual([renamePicked({ colours }, new Map([['Zone 7', 'Deck']])), renamePicked({}, new Map([['Deck', 'Pier']])), colours.Deck], [false, false, '#222222']);
+  // taken away with what has it, and given back under the name it has then
+  const had = takePicked(picked, 'Zone 2');
+  assert.deepEqual([had, takePicked(picked, 'Zone 2'), picked], [{ colours: '#111111', transparency: 10 }, null, { colours: { Deck: '#222222' }, transparency: {} }]);
+  const view = { colours: {} };
+  givePicked(view, 'Pier', had);
+  assert.deepEqual(view, { colours: { Pier: '#111111' }, transparency: { Pier: 10 } });
 });
 
 test('parseColour: hex with or without #, short hex, RGB as Revit shows it', () => {

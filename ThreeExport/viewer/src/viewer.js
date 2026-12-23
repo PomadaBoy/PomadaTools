@@ -13,7 +13,7 @@ import {
   operatorNeedsValue, fieldValue, isDate, renameValue, ruleUnread,
 } from './filter.js';
 import { strays } from './strays.js';
-import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, renamePicked, MAX_TRANSPARENCY } from './colour.js';
+import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, takePicked, givePicked, renamePicked, MAX_TRANSPARENCY } from './colour.js';
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts, sideValues, normaliseAngle } from './cuts.js';
 import { Measure } from './measure.js';
@@ -29,7 +29,7 @@ import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, savedParams, savedZones, savedAreas, savedClashes, savedDensities, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
 import { readDate, dateFormat } from './dates.js';
-import { readBook, sceneIndex, needsKey, planImport, applyImport } from './ownimport.js';
+import { readBook, sceneIndex, needsKey, rowsDiffer, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
 import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneShares, zoneTotals, TOTALS, VOLUME_TOTAL, AREA_TOTAL, zoneCells, solidMeets, boxAgainst } from './zones.js';
 import { zoneLength, faceArea } from './zonesize.js';
@@ -2654,7 +2654,7 @@ $('#oi-input').addEventListener('change', (ev) => {
 
 // ---------- own parameters to another model: an Excel file (ownfile.js) ----------
 /** The Elements, Parts and Areas in the scene, for the Values sheet. */
-const sceneNow = () => [...elements, ...parts.byKey.values(), ...areaItems.all].map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }));
+const sceneNow = () => [...elements, ...parts.byKey.values(), ...areaItems.all].map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId, file: models.length > 1 ? e.d.file : null }));
 /** What a table of values can name: Elements (by key and IDs), Parts, Areas and Zones by key (a Part's IDs are its Element's), which Quantities writes as their Unique ID. */
 const sceneIndexNow = () => sceneIndex([...elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId, file: e.d.file })),
   ...[...parts.byKey.keys(), ...areaItems.byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))].map((key) => ({ key, uniqueId: key }))]);
@@ -2689,6 +2689,8 @@ const UNCLEAR = {
   unique: { what: 'a Unique ID that more than one element has', how: ' (two versions of a file, or a link placed twice)', give: 'an Element key, as the Quantities file of every element has now' },
   key: { what: 'an Element key of another scene that more than one element here fits', how: '', give: 'the one from this scene' },
 };
+/** Said when some have several rows that differ (ownimport.js rowsDiffer). */
+const twiceText = (n, what) => (n ? ` ${plural(n, what)} ${n === 1 ? 'is' : 'are'} in more than one row, with different values: the last row's are taken.` : '');
 const unclearOf = (by) => Object.keys(UNCLEAR).filter((k) => by[k]).map((k) => ({ n: by[k], ...UNCLEAR[k] }));
 
 function renderParamsImport() {
@@ -2696,10 +2698,10 @@ function renderParamsImport() {
   let sum = `${plural(plan.defs.length, 'own parameter')} in the file.`;
   if (values) {
     sum += ` Values: ${plural(values.matched, 'row')} ${values.matched === 1 ? 'matches an element' : 'match elements'} of this model` +
-      (values.notFound ? `, ${values.notFound} match none` : '') + (values.unclear ? `, ${values.unclear} unclear (${unclearOf(values.unclearBy).map((u) => u.what).join('; ')})` : '') + '.';
+      (values.notFound ? `, ${values.notFound} match none` : '') + (values.unclear ? `, ${values.unclear} unclear (${unclearOf(values.unclearBy).map((u) => u.what).join('; ')})` : '') + '.' + twiceText(values.twice, 'element');
     if (values.zones) {
       sum += ` Zones: ${plural(values.zones.matched, 'zone')} of this model by name` +
-        (values.zones.notFound ? `, ${values.zones.notFound} not here` : '') + '.';
+        (values.zones.notFound ? `, ${values.zones.notFound} not here` : '') + '.' + twiceText(values.zones.twice, 'zone');
     }
   }
   if (done) {
@@ -2770,6 +2772,7 @@ function renderImport() {
   let sum = `${importing.as}${plural(m, 'row')} ${m === 1 ? 'matches an element' : 'match elements'}.`;
   if (plan.notFound) sum += ` ${plural(plan.notFound, 'row')} ${plan.notFound === 1 ? 'matches' : 'match'} none.`;
   for (const { n, what, how, give } of unclearOf(plan.unclearBy)) sum += ` ${plural(n, 'row')} ${n === 1 ? 'has' : 'have'} ${what}${how}: give ${n === 1 ? 'it' : 'them'} ${give}.`;
+  sum += twiceText(rowsDiffer(plan, choices.filter((c) => c.action !== 'skip')), 'element');
   if (done) {
     $('#oi-body').innerHTML = `<p class="oi-sum">${esc(sum)}</p><p id="oi-note" class="own-note" role="status"></p>` +
       '<div class="ctl-row"><button type="button" class="ghost" data-oi="close">Close</button></div>';
@@ -3201,34 +3204,47 @@ function dropGoneTicks() {
   for (const f of FACETS) if (!facetShown(f)) filter.excluded[f.key].clear();
 }
 const zoneNames = new Map();   // a Zone's id -> its name, as the filters know it
-const zoneNamesGone = new Map();   // the same of those removed: back by Undo, one may have another name
+const zonesGone = new Map();   // of those removed, for Undo: a Zone's id -> { name, picked: [{ of, had }] }, what was picked for it (pickedFor; of: null for this browser's)
 const zonesOff = new Set();    // the ids of Zones that were unticked in the filter when they were removed
-/** Zones renamed, removed (and Undo of that): what filters untick or ask for by their names goes with them, and the colours picked for one renamed. */
+/** Zones renamed, removed (and Undo of that): what filters untick or ask for by their names goes with them, and the colours picked for them. */
 function followZoneNames() {
   const off = filter.excluded.zone, here = new Set(zones.list.map((z) => z.id));
-  // one removed: its tick with it, or another Zone given its name would be hidden
+  // one removed: its tick and its colours with it, or another Zone given its name would be hidden, or have them
   for (const [id, name] of zoneNames) {
     if (here.has(id)) continue;
     if (off.delete(name)) zonesOff.add(id);
     zoneNames.delete(id);
-    zoneNamesGone.set(id, name);
+    const picked = pickedFor('Zone').map((of, i) => ({ of: i ? of : null, had: takePicked(of, name) })).filter((x) => x.had);
+    zonesGone.set(id, { name, picked });
+    if (picked.length) pickedChanged(picked.map((x) => x.of));
   }
   const renamed = new Map();
   for (const z of zones.list) {
-    const was = zoneNames.get(z.id) ?? zoneNamesGone.get(z.id);
-    zoneNamesGone.delete(z.id);
+    const back = zonesGone.get(z.id), was = zoneNames.get(z.id) ?? back?.name;
+    zonesGone.delete(z.id);
+    if (back?.picked.length) {
+      for (const { of, had } of back.picked) givePicked(of ?? pickedFor('Zone')[0], was, had);
+      pickedChanged(back.picked.map((x) => x.of));
+    }
     if (was != null && was !== z.name) { renameValueEverywhere('zone', was, z.name); renamed.set(was, z.name); }
     zoneNames.set(z.id, z.name);
   }
-  if (renamed.size) renameZoneColours(renamed);
+  if (renamed.size) renamePickedValues('Zone', renamed);
   for (const z of zones.list) if (zonesOff.delete(z.id)) off.add(z.name);   // back by Undo
 }
-/** Zones' new names (old -> new) in the colours and transparencies picked for them: in this browser, the View shown and the saved ones. */
-function renameZoneColours(names) {
-  if (renamePicked([customColours.Zone, customTransparency.Zone], names)) { rememberColours(); rememberTransparency(); }
-  const renameOf = (c) => fold(c?.field) === 'zone' && renamePicked([c.colours, c.transparency], names);
-  renameOf(viewPicked);
-  for (const v of views.list) if (renameOf(v.state.colour)) views.dirty = true;
+/** Where colours and transparencies are picked for the values of field (colour.js takePicked): in this browser, first; in the View shown; in the saved ones. */
+const pickedFor = (field) => [{ colours: (customColours[field] ??= {}), transparency: (customTransparency[field] ??= {}) },
+  ...[viewPicked, ...views.list.map((v) => v.state.colour)].filter((c) => c && fold(c.field) === fold(field))];
+/** What is picked in some of those changed. */
+function pickedChanged(list) {
+  rememberColours();
+  rememberTransparency();
+  if (views.list.some((v) => list.includes(v.state.colour))) views.dirty = true;
+}
+/** New names (old -> new) of values of field, a Zone's or a File's, in what is picked for them. */
+function renamePickedValues(field, names) {
+  const changed = pickedFor(field).filter((c) => renamePicked(c, names));
+  if (changed.length) pickedChanged(changed);
 }
 /** A Zone's or a File's new name in the filter, the saved views' and the clash checks'. */
 function renameValueEverywhere(facet, from, to) {
@@ -7629,8 +7645,7 @@ async function rereadDrawing(rec, unitless) {
     return;
   }
   if (!models.includes(rec)) return;
-  await swapVersion(rec, glb, rec.name, { file });
-  if (fileOf(rec.key)?.info.unitless === unitless) filesNote.textContent = `“${rec.name}” read in ${UNITLESS_NAMES[unitless]}.`;
+  await swapVersion(rec, glb, rec.name, { file, read: `read in ${UNITLESS_NAMES[unitless]}` });
 }
 
 /** A drawing's coordinates switched between survey and its own: it (or, setting the scene, every file) is placed again. */
@@ -7938,9 +7953,10 @@ async function replaceFile(rec, file) {
  * takes the new version's name. Unless `back`, the version it replaced is kept until the page
  * closes, for Undo and "Back to the previous version" (one step per file); fewer than half of
  * the elements found in the new one: the reader is asked first. Ctrl+Z goes back to the version
- * before; the steps of Hide and Isolate before it are dropped.
+ * before; the steps of Hide and Isolate before it are dropped. read: it is the same file read
+ * otherwise, how, for the note ("read in feet").
  */
-async function swapVersion(rec, bytes, name, { back = false, packed = null, file } = {}) {
+async function swapVersion(rec, bytes, name, { back = false, packed = null, file, read = '' } = {}) {
   let root;
   try {
     root = await parseModel(bytes);
@@ -7980,6 +7996,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   startHidden(next, (e) => !was.has(e.key));   // (the others are as they were)
   // the File facet names files: a value unticked stays unticked
   renameValueEverywhere('file', old.name, next.name);
+  if (next.name !== old.name) renamePickedValues('File', new Map([[old.name, next.name]]));
   filesChanged(elementsOf(next));
   const again = sel.map((k) => byKey.get(k)).filter((e) => e && look.of(e) === 'shown');
   if (selection.set(again)) selectionChanged();
@@ -7989,11 +8006,15 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   /** The note, with these of its Parts no longer there; returns it as it stands. */
   const say = (partsGone) => {
     const lostParts = ownParams.count(null, partsGone.map((p) => p.key));
-    const without = [lost ? `${lost} of them` : '', lostParts ? plural(lostParts, 'part') : ''].filter(Boolean).join(' and ');
+    const without = [lost ? (read ? plural(lost, 'element') : `${lost} of them`) : '', lostParts ? plural(lostParts, 'part') : ''].filter(Boolean).join(' and ');
     const counts = `${kept} kept, ${now.length - kept} new, ${was.size - kept} no longer there` +
-      (without ? ` (${without} with own parameter values, which Save file leaves out)` : '') + `.${news ? ` ${news}` : ''}`;
-    if (back) filesNote.textContent = `Back to “${name}”: ${counts}`;
-    else noteWithUndo(`Replaced “${old.name}” with “${name}”: ${counts}`, () => backToPrevious(next));
+      (without ? ` (${without} with own parameter values, which Save file leaves out)` : '');
+    const end = `.${news ? ` ${news}` : ''}`;
+    if (back) filesNote.textContent = `Back to “${name}”: ${counts}${end}`;
+    else {
+      noteWithUndo((read ? `“${name}” ${read}${without ? `: ${without} with own parameter values no longer there, which Save file leaves out` : ''}`
+        : `Replaced “${old.name}” with “${name}”: ${counts}`) + end, () => backToPrevious(next));
+    }
     return filesNote.textContent;
   };
   const gone = partsWere.filter((p) => !nowKeys.has(p.of)), said = say(gone);

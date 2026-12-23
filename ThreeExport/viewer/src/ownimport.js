@@ -273,7 +273,7 @@ export function planImport(rows, index, own, taken = () => false) {
   const columns = [];
   head.forEach((h, c) => {
     const header = cellText(h);
-    if (!header || idCols.some((x) => x.c === c) || NOT_PARAMETERS.has(fold(header)) || (c === fileAt && idCols.some((x) => x.k === 'key'))) return;   // (File beside the Element key: Quantities')
+    if (!header || idCols.some((x) => x.c === c) || NOT_PARAMETERS.has(fold(header))) return;
     const values = matched.map((m) => m.row[c]).filter((v) => v != null && v !== '');
     // a unit in brackets is one, or the one its parameter has here; "Date (planned)" is a name
     const [, before, inside] = header.match(/^(.+?) \(([^()]+)\)$/) ?? [], mine = before && own.def(before);
@@ -286,6 +286,7 @@ export function planImport(rows, index, own, taken = () => false) {
       Object.assign(col, { action: 'existing', name: existing.name, kind: existing.kind, unit: existing.unit ?? '', format: existing.format ?? col.format });
       if (existing.kind === 'number' && unitScale(col.from, existing.unit) == null) Object.assign(col, { action: 'skip', reason: `in ${col.from}, which can't be turned into ${existing.unit}` });
     }
+    else if (c === fileAt && idCols.some((x) => x.k === 'key')) Object.assign(col, { action: 'skip', name: header, kind: 'text', unit: '', reason: 'says which file the element is in' });
     else if (taken(header) || (base && taken(base))) Object.assign(col, { action: 'skip', name: header, kind: 'text', unit: '', reason: 'a file has this parameter' });
     else {
       const kind = guessKind(values);
@@ -297,6 +298,20 @@ export function planImport(rows, index, own, taken = () => false) {
     columns.push(col);
   });
   return { header: at, matched, notFound, unclear, unclearBy, columns };
+}
+
+/** How many Elements have several of the plan's rows with different values in one of these columns: applyImport takes the last row's. */
+export function rowsDiffer(plan, columns) {
+  const seen = new Map(), out = new Set();
+  for (const { key, row } of plan.matched) {
+    for (const { col } of columns) {
+      const v = fold(cellText(row[col])), at = `${col} ${key}`;
+      if (!v) continue;
+      if (seen.has(at) && seen.get(at) !== v) out.add(key);
+      seen.set(at, v);
+    }
+  }
+  return out.size;
 }
 
 const YESNO = new Set(['yes', 'no', 'y', 'n', 'true', 'false', 'da', 'ne']);
@@ -326,7 +341,8 @@ export function guessDateFormat(values) {
 /**
  * Imports the plan's matched rows into Own parameters. choices: the plan's columns, as the reader
  * left them ({ action, name, kind, unit, from } each): numbers in another unit (from) than the
- * parameter's are turned into it. A list's values are the column's, in the order met. Returns { step (one, for Undo), values, columns: [{ name, set, unread }], errors: [text] }.
+ * parameter's are turned into it. A list's values are the column's, in the order met. Of several rows for
+ * one Element the last with a value counts (rowsDiffer says how many differ). Returns { step (one, for Undo), values, columns: [{ name, set, unread }], errors: [text] }.
  */
 export function applyImport(plan, choices, own, taken = () => false, source = 'the table') {
   const steps = [], errors = [], report = [];
@@ -343,7 +359,7 @@ export function applyImport(plan, choices, own, taken = () => false, source = 't
     if (!def) return;
     const scale = def.kind === 'number' ? unitScale(ch.from, def.unit) : 1;
     if (scale == null) { errors.push(`${ch.header}: ${ch.from} can't be turned into ${def.unit}`); return; }
-    const byValue = new Map();
+    const valueOf = new Map(), byValue = new Map();
     let unread = 0;
     for (const { key, row } of plan.matched) {
       const v = row[ch.col];
@@ -352,12 +368,14 @@ export function applyImport(plan, choices, own, taken = () => false, source = 't
       if (r.add != null) r = { value: r.add };
       if (r.error || r.value == null) { unread++; continue; }
       if (scale !== 1 && !String(v).trim().endsWith(def.unit)) r = { value: Number((r.value * scale).toPrecision(12)) };
-      const k = typeof r.value === 'string' ? `s${r.value}` : `${typeof r.value}${r.value}`;
-      if (!byValue.has(k)) byValue.set(k, { value: r.value, keys: [] });
-      byValue.get(k).keys.push(key);
+      valueOf.set(key, r.value);
+    }
+    for (const [key, value] of valueOf) {
+      if (!byValue.has(value)) byValue.set(value, []);
+      byValue.get(value).push(key);
     }
     let set = 0;
-    for (const { value, keys } of byValue.values()) {
+    for (const [value, keys] of byValue) {
       const s = own.set(keys, def.name, value);
       if (s) { steps.push(s); set += s.count; }
     }

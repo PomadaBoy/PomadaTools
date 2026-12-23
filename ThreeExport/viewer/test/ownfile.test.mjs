@@ -54,6 +54,10 @@ test('export: a sheet of definitions; with values, a second sheet of the element
     ['m1/a', 'a', '1001', 'To do', 12.25, '12.2026', null, null],
     ['m1/b', 'b', '1002', 'To do', null, null, 'No', null],
   ], 'numbers stay numbers, dates in their format; only elements in the scene with a value');
+
+  // several files in the scene: which one each element is in
+  const two = await book(paramsBook(p, { elements: elements.map((e, i) => ({ ...e, file: i ? 'B' : 'A' })), values: true }));
+  assert.deepEqual(two[1].rows.slice(h).map((r) => r.slice(0, 5)), [['Element key', 'Unique ID', 'Element ID', 'File', 'Status'], ['m1/a', 'a', '1001', 'A', 'To do'], ['m1/b', 'b', '1002', 'B', 'To do']]);
 });
 
 test('reading: the definitions as written, or typed by hand (kinds in words, a list with ";", a format as an example); problems named', async () => {
@@ -154,7 +158,7 @@ test('Parts and Zones: Parts on the Values sheet by key, the Zones on a sheet of
   const here = [{ key: 'm2/other' }, { key: 'm1/a~z1' }, { key: 'zone:z7' }];
   const keyOf = (name) => ({ 'pour 1': 'zone:z7' }[name.toLocaleLowerCase()] ?? null);
   const preview = previewValues(plan, sceneIndex(here), q, { zoneKeyOf: keyOf });
-  assert.deepEqual(preview.zones, { matched: 1, notFound: 1 });
+  assert.deepEqual(preview.zones, { matched: 1, notFound: 1, twice: 0 });
   assert.equal(preview.matched, 1, 'the Part row');
   const r = applyParams(plan, plan.defs.map(() => true), { index: sceneIndex(here), values: true, zoneKeyOf: keyOf }, q);
   assert.equal(q.get('zone:z7', 'Status'), 'Done; checked');
