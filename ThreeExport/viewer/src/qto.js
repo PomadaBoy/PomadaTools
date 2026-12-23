@@ -32,7 +32,8 @@ const NOT_SUM = { avg: ', average', min: ', min', max: ', max' };
 const unitIn = (name) => { const u = /\(([^()]*)\)\s*$/.exec(name)?.[1] ?? ''; return isUnit(u) ? u : ''; };
 
 const own = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
-const natural = (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
+const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const natural = (a, b) => collator.compare(String(a), String(b));
 /** Natural order with "(none)" last. */
 // dates in time ("10.12.2026" before "05.01.2027"), the rest in natural order
 const byTime = (a, b) => { const x = dateKey(a), y = x && dateKey(b); return y ? compareDates(x, y) : 0; };

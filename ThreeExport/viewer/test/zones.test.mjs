@@ -371,4 +371,10 @@ test('zoneTotals: what each Zone holds added up, each number in SI by the unit o
   assert.deepEqual(si(z2, VOLUME_TOTAL), ['volume', 0.25], 'only those that have a volume');
   assert.deepEqual(si(z2, 'Perimeter'), ['length', 12]);
   assert.equal(z2.sums.get('Run length'), undefined, 'm² on one, m on another: left out');
+  // again, after an own value was typed: the file's numbers are kept from before, the own ones read each time
+  items[1].d.own = { Formwork: '12 m²' };
+  assert.deepEqual(si(zoneTotals(items).get('z1'), 'Formwork'), ['area', 12]);
+  items[1].d.own = { Formwork: '20 m²' };
+  const again = zoneTotals(items).get('z1');
+  assert.deepEqual([si(again, 'Formwork'), si(again, 'Area'), si(again, 'Mass')], [['area', 20], ['area', 60], ['weight', 2000]]);
 });

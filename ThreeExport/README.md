@@ -101,6 +101,9 @@ All elements are drawn in a few batched draw calls (a 28,000-element steel hall:
 far away (also parts repeated thousands of times): at most 5 mm, 5 cm or 50 cm from the real surface, used only where that is under a
 pixel on screen. Clicking, snapping and measuring always use the full geometry, so measured
 values never change. A spatial index makes clicks take a few milliseconds on any model.
+The **Surface** of each element is worked out while nothing else is going on, once for a part
+placed many times, so a zone round a whole big model or a Surface column in Quantities
+does not wait for it.
 Ghosts are drawn from the same batches in a second pass, so they need no memory of their own,
 and each file's .glb is kept gzipped (for Save file, Download .glb, Undo and Put back): a
 282 MB IFC with Ghosts on went from 694 to 433 MB of page memory, and from 248 to 125 MB on the
@@ -375,19 +378,23 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   one past a face's own edge by the part of it on the face.
 - `viewer/test/partscene.test.mjs`: Parts in Node (`src/partscene.js`): a wall with skewed ends
   away from the origin, a sketch's line up its front: the Parts the whole wall, each end with its
-  piece; kept without the sketch's lines, the ends apart as before.
+  piece; kept without the sketch's lines, the ends apart as before; the outside of an element of
+  several meshes, in cm, turned and mirrored, worked out once for one that many have.
 - `viewer/test/zones-page.test.mjs` (Playwright): Ctrl+Z beside Hide (each in its order, a Zone put
   back with its hidden Parts); + Box and Edit box with what they cut chosen there, Edit box's own
   Ctrl+Z and Ctrl+Y; a zone that crosses nothing said (+ Heights, + Split, a sketch edited, its
   row); the labels' Length along a line turned in plan, their Area for a shape past its face.
 - `viewer/test/zonetotals-page.test.mjs` (Playwright): what a zone holds in its row, its details and
   Quantities by zone, against numbers worked out by hand; a density typed, the element's own surface
-  and mass, Save file; a Revit slab with layers, its materials and their volumes; a number typed on a zone or on an area split at the zones, once in every total.
+  and mass, Save file; a Revit slab with layers, its materials and their volumes; a number typed on a
+  zone or on an area split at the zones, once in every total; the surfaces worked out while the page
+  is idle, and at once when a zone comes before that.
 - `viewer/test/amounts.test.mjs`: the area and mass a file gives, whatever it calls them; densities
   guessed, set, kept and saved; masses, of several materials too; Area, Surface and Mass as fields;
   a Zone's totals, and its number shared (`src/amounts.js`, `src/zones.js`).
 - `viewer/test/outside.test.mjs`: the outside of a shape (`src/outside.js`): solids against each
-  other, near and apart, layers, segments, thin plates, a sheet; Parts adding up; a big one in time.
+  other, near and apart, layers, segments, thin plates, a sheet; Parts adding up; piles of blocks
+  and tubes against every pair of triangles looked at one by one; big ones in time.
 - `viewer/test/zonebits.test.mjs`: Zones where the quantities could come out wrong, each on a
   shape made for it: separate bits each in its own Zone (a U across one leg, a joint stepped at a
   shaft, a rectangle ending in one, a line from a wall's end to its door, two solids with a joint
@@ -914,7 +921,8 @@ also inside it, and earcut's, ISC), unpacked only when a drawing is added.
 - An IFC is held in the browser's memory while it converts: above about 1 GB a PC browser may
   give up. A phone may give up far sooner: open it on a PC and Save file instead.
 - No 2D section drawing (Dalux's "2D cut").
-- The spatial index and the lighter versions are made in the first seconds after the model
-  shows; until then clicks on very heavy models are slower and the full geometry is drawn.
+- The spatial index, the elements' surfaces and the lighter versions are made in the first seconds
+  after the model shows; until then clicks on very heavy models are slower, a zone round one takes a
+  second or two more, and the full geometry is drawn.
 - Thin parts far away (rebar seen from across a bridge) are drawn with their lighter versions
   and may look a little thinner than at full detail.

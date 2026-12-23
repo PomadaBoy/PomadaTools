@@ -1,9 +1,10 @@
 // Parts in the scene (src/partscene.js), in Node: an Element's meshes cut by the Zones, as the
-// page cuts them (its solid moved to its own frame first, the Zones with it).
+// page cuts them (its solid moved to its own frame first, the Zones with it); and the outside of an
+// Element's meshes, worked out once for a shape that many have.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { Parts } from '../src/partscene.js';
+import { Parts, surfaceOf } from '../src/partscene.js';
 import { faceOf, sketchPieces, to2 } from '../src/sketch.js';
 import { solidOf, volume } from '../src/split.js';
 
@@ -78,4 +79,32 @@ test('a wall with skewed ends, a sketch on its face: the Parts are the whole wal
   const old = new Parts();
   await old.update(list.map(({ lines: _, on: __, ...z }) => z), [e]);
   assert.deepEqual(old.all.map((p) => p.zone).sort((a, b) => String(a).localeCompare(String(b))), [null, 'z1', 'z2']);
+});
+
+test('the outside of an Element of several meshes, in cm, turned and mirrored; one that many have, turned the same way, is worked out once', () => {
+  const block = (x0, x1, y1) => prismGeometry([[x0, 0], [x1, 0], [x1, 100], [x0, 100]], 0, y1);
+  const [a, b] = [block(0, 200, 300), block(200, 500, 300)];   // side by side in cm: 2 and 3 m long, 1 m wide, 3 m high
+  let read = 0;
+  for (const g of [a, b]) { const get = g.getAttribute; g.getAttribute = function (name) { read += name === 'position'; return get.call(this, name); }; }
+  const of = (place, second = new THREE.Matrix4()) => {
+    const obj = new THREE.Group(), material = new THREE.MeshStandardMaterial(), meshes = [new THREE.Mesh(a, material), new THREE.Mesh(b, material)];
+    obj.add(...meshes);
+    place.decompose(obj.position, obj.quaternion, obj.scale);
+    second.decompose(meshes[1].position, meshes[1].quaternion, meshes[1].scale);
+    obj.updateMatrixWorld(true);
+    return { key: 'x', d: {}, obj, meshes, box0: new THREE.Box3().setFromObject(obj, true), offset: new THREE.Vector3() };
+  };
+  const at = (x, turn, scale = [0.01, 0.01, 0.01]) => new THREE.Matrix4().compose(new THREE.Vector3(x, 5, -40), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 2, 3).normalize(), turn), new THREE.Vector3(...scale));
+  const measured = (e) => { const was = read; read = 0; const v = surfaceOf(e), n = read; read = was; return [v, n > 0]; };
+  const one = of(at(0, 0)), [first, worked] = measured(one);
+  near(first, 2 * (5 * 3 + 5 * 1 + 3 * 1), 1e-5);   // one block of 5 m: not the 3 m² between the two, on both
+  assert.ok(worked);
+  assert.deepEqual(measured(of(at(700, 0))), [first, false], 'placed elsewhere: known');
+  for (const m of [at(700, 1.1), at(12, 2, [-0.01, 0.01, 0.01])]) { const [v, again] = measured(of(m)); near(v, first, 1e-5); assert.ok(again, 'turned, mirrored: worked out'); }
+  // the second one 10 cm away: nothing between them; twice the size; stretched one way
+  near(surfaceOf(of(at(0, 0.3), new THREE.Matrix4().makeTranslation(10, 0, 0))), 2 * (5 * 3 + 5 * 1 + 2 * 3), 1e-5);
+  near(surfaceOf(of(at(0, 0.3, [0.02, 0.02, 0.02]))), 4 * 46, 1e-4);
+  near(surfaceOf(of(at(0, 0.3, [0.02, 0.01, 0.005]))), 2 * (10 * 3 + 10 * 0.5 + 3 * 0.5), 1e-4);
+  near(surfaceOf(of(at(9, 1, [0.02, 0.01, 0.005]))), 73, 1e-4);
+  assert.equal(surfaceOf({ ...one, meshes: [] }), undefined);
 });

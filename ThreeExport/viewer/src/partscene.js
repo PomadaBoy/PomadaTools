@@ -47,22 +47,46 @@ export function asBuiltSolid(e) {
   return { s, c };
 }
 
-const sameForAll = new WeakMap();   // a geometry -> the outside of an Element that is only it: every instance's
+// The outside of a shape that several Elements have (a bolt, a precast stair, an IFC type placed many
+// times): its first geometry -> which way it is placed (placedKey) -> m²
+const sameShape = new WeakMap();
+/**
+ * What tells these meshes ({ g: geometry, M: its matrix from the middle of the Element's box }) from
+ * others that begin with the same geometry. One in metres: nothing, every instance has the same outside.
+ * More, or in cm: only one turned the same way is taken as the same. (Which faces lie against each other
+ * is told to a millimetre, so the same shape turned otherwise can come out up to a thousandth apart.)
+ */
+const placedKey = (meshes) => (meshes.length === 1 && Math.abs(Math.abs(meshes[0].M.determinant()) - 1) < 1e-6 ? ''
+  : meshes.map(({ g, M }) => `${g.id}:${M.elements.map((x) => Math.round(x * 1e9)).join(',')}`).join('|'));
 /** The outside of an Element's shape, m² (outside.js), as built; undefined without a shape. */
 export function surfaceOf(e) {
+  if (!e.meshes.length) return undefined;
   const box = e.box0.getCenter(new THREE.Vector3()), t = new THREE.Matrix4().makeTranslation(-box.x - e.offset.x, -box.y - e.offset.y, -box.z - e.offset.z);
   const meshes = e.meshes.map((m) => ({ g: m.geometry, M: new THREE.Matrix4().multiplyMatrices(t, m.matrixWorld) }));
-  const alone = meshes.length === 1 && Math.abs(Math.abs(meshes[0].M.determinant()) - 1) < 1e-6 ? meshes[0].g : null;
-  if (alone && sameForAll.has(alone)) return sameForAll.get(alone);
-  const p = [], tris = [], v = new THREE.Vector3();
-  for (const { g, M } of meshes) {
-    const at = numbers(g.getAttribute('position')), index = g.index?.array ?? null, first = p.length / 3, n = index ? index.length : at.length / 3;
-    const flip = (M.determinant() < 0) === woundOut(at, numbers(g.getAttribute('normal')), index);   // as split.js solidOf: faces look out
-    for (let i = 0; i < at.length; i += 3) { v.set(at[i], at[i + 1], at[i + 2]).applyMatrix4(M); p.push(v.x, v.y, v.z); }
-    for (let k = 0; k + 2 < n; k += 3) { const [a, b, c] = [0, flip ? 2 : 1, flip ? 1 : 2].map((j) => first + (index ? index[k + j] : k + j)); tris.push(a, b, c); }
+  const key = placedKey(meshes);
+  let known = sameShape.get(meshes[0].g);
+  if (!known) sameShape.set(meshes[0].g, (known = new Map()));
+  if (known.has(key)) return known.get(key);
+  let points = 0, corners = 0;
+  for (const x of meshes) {
+    x.at = numbers(x.g.getAttribute('position'));
+    x.index = x.g.index?.array ?? null;
+    x.n = 3 * Math.floor((x.index ? x.index.length : x.at.length / 3) / 3);
+    points += x.at.length; corners += x.n;
+  }
+  const p = new Float64Array(points), tris = new Uint32Array(corners);
+  let i = 0, k = 0;
+  for (const { g, M, at, index, n } of meshes) {
+    const first = i / 3, flip = (M.determinant() < 0) === woundOut(at, numbers(g.getAttribute('normal')), index);   // as split.js solidOf: faces look out
+    const m = M.elements;
+    for (let j = 0; j < at.length; j += 3) {
+      const x = at[j], y = at[j + 1], z = at[j + 2];
+      for (let c = 0; c < 3; c++) p[i++] = m[c] * x + m[4 + c] * y + m[8 + c] * z + m[12 + c];
+    }
+    for (let j = 0; j < n; j += 3) for (let c = 0; c < 3; c++) { const q = j + (flip ? (3 - c) % 3 : c); tris[k++] = first + (index ? index[q] : q); }
   }
   const out = outsideArea({ p, t: tris }) || undefined;
-  if (alone) sameForAll.set(alone, out);
+  known.set(key, out);
   return out;
 }
 

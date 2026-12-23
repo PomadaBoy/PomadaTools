@@ -1,6 +1,6 @@
 // The outside of an Element's shape (src/outside.js): shapes whose surface is known by hand;
 // solids of one Element against each other, near each other and apart; thin plates; the Parts of a
-// cut shape adding up to it; a big one in time.
+// cut shape adding up to it; against every pair of triangles looked at one by one; big ones, in time.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { outsideArea } from '../src/outside.js';
@@ -64,4 +64,54 @@ test('thousands of boxes in one plane do not hold the page up', () => {
   near(outsideArea(s), 2 * 3600 + 4 * 120, 1e-3, 'two layers of 3600');
   assert.ok(performance.now() - t0 < 2500, `${Math.round(performance.now() - t0)} ms`);
   console.log(`# ${Math.round(performance.now() - t0)} ms`);
+});
+
+/** The same by hand, slowly: every triangle against every other one that looks at it in its plane, clipped in that plane. */
+function slowly({ p, t }) {
+  const sub = (a, b) => a.map((x, i) => x - b[i]), dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const tris = Array.from({ length: t.length / 3 }, (_, f) => {
+    const q = [0, 1, 2].map((k) => [...p.slice(3 * t[3 * f + k], 3 * t[3 * f + k] + 3)]), c = cross(sub(q[1], q[0]), sub(q[2], q[0])), l = Math.hypot(...c);
+    return { q, area: l / 2, n: c.map((x) => x / l) };
+  });
+  let out = 0;
+  for (const a of tris) {
+    out += a.area;
+    for (const b of tris) {
+      if (dot(a.n, b.n) > -0.99999 || !b.q.every((x) => Math.abs(dot(a.n, sub(x, a.q[0]))) < 1e-5)) continue;
+      let poly = a.q;
+      for (let i = 0; i < 3; i++) {
+        const inward = cross(b.n, sub(b.q[(i + 1) % 3], b.q[i])), side = (x) => dot(inward, sub(x, b.q[i]));
+        poly = poly.flatMap((x, k) => {
+          const y = poly[(k + 1) % poly.length], s = side(x), e = side(y);
+          return [...(s >= 0 ? [x] : []), ...((s > 0 && e < 0) || (s < 0 && e > 0) ? [x.map((v, j) => v + (s / (s - e)) * (y[j] - v))] : [])];
+        });
+      }
+      for (let k = 1; k + 1 < poly.length; k++) out -= dot(a.n, cross(sub(poly[k], poly[0]), sub(poly[k + 1], poly[0]))) / 2;
+    }
+  }
+  return out;
+}
+
+test('the same as every pair of triangles looked at one by one: tubes, tiles and blocks piled up, turned any way', () => {
+  let seed = 7;
+  const r = (a, b) => { seed = (seed * 16807) % 2147483647; return a + ((b - a) * seed) / 2147483647; };
+  for (let n = 0; n < 24; n++) {
+    const list = [];
+    // blocks on one another, each somewhere over the one below; a round post through none of them, on the last
+    let z = 0;
+    for (let i = 0; i < 6; i++) { const x = r(-1, 1), y = r(-1, 1), h = r(0.01, 0.6); list.push(box(x, y, z, x + r(0.5, 3), y + r(0.5, 3), z + h)); z += h; }
+    list.push(prism(ring(0.4, 24), [], z, z + 2), prism(ring(0.7, 24), [ring(0.4, 24)], z, z + r(0.5, 2)));
+    // tiles beside each other under it all
+    for (let i = 0; i < 5; i++) for (let j = 0; j < 4; j++) list.push(box(i - 2, j - 2, -0.1, i - 1, j - 1, 0));
+    const s = shape(list, n % 4 === 0 ? 0 : n % 4 === 1 ? Math.PI / 4 : r(0, 6), [r(-20, 20), r(-20, 20), r(-20, 20)]), want = slowly(s);
+    near(outsideArea(s), want, 1e-6 * want, `pile ${n}`);
+  }
+});
+
+test('a small shape after a very big one, and in arrays of either kind: the same', () => {
+  const small = shape([box(0, 0, 0, 2, 3, 4), box(2, 0, 0, 5, 3, 4)], 0.7), was = outsideArea(small);
+  const big = shape(Array.from({ length: 11000 }, (_, i) => box(3 * (i % 100), 3 * Math.floor(i / 100), 0, 3 * (i % 100) + 1, 3 * Math.floor(i / 100) + 1, 1)));
+  near(outsideArea(big), 6 * 11000, 1e-3, '132,000 triangles, no two against each other');
+  assert.equal(outsideArea(small), was);
+  assert.equal(outsideArea({ p: Float64Array.from(small.p), t: Uint32Array.from(small.t) }), was);
 });

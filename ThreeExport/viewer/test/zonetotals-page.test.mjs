@@ -30,7 +30,7 @@ let browser;
 before(async () => { browser = await chromium.launch({ args }); });
 after(async () => { await browser?.close(); });
 
-async function open({ file = app, model = MODEL } = {}) {
+async function open({ file = app, model = MODEL, idle = true } = {}) {
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce', acceptDownloads: true, locale: 'en-GB' });
   const page = await context.newPage();
   const errors = [];
@@ -38,6 +38,7 @@ async function open({ file = app, model = MODEL } = {}) {
   page.on('pageerror', (e) => errors.push(String(e)));
   page.setDefaultTimeout(10000);
   await page.addInitScript(() => { window.showSaveFilePicker = undefined; });
+  if (!idle) await page.addInitScript(() => { window.requestIdleCallback = () => 0; });
   await page.route(/^https?:/, (route) => route.abort());
   await page.goto(pathToFileURL(file).href);
   if (file === app) await page.setInputFiles('#start-input', [{ name: 'Bridge.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements: model, name: 'Bridge' })) }]);
@@ -236,4 +237,23 @@ test('a number on an area split at the zones is shared by area', async () => {
   assert.equal(q.rows.at(-1).cells[q.head.indexOf('Paint (kg)')], 318, 'once in the total');
   assert.deepEqual(errors(), []);
   await close();
+});
+
+test('the surfaces are worked out while the page is idle, of a file added later too; asked for before that, they are there all the same', async () => {
+  const v = await open();
+  try {
+    const { page } = v, done = (n) => page.waitForFunction((n) => { const { surfaces, lod } = window.viewer.stats(); return surfaces.done === n && surfaces.pending === 0 && lod.done; }, n);
+    await done(MODEL.length);
+    await page.setInputFiles('#fl-input', [{ name: 'Next.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements: MODEL.slice(0, 2), name: 'Next' })) }]);
+    await page.waitForFunction(() => window.viewer.models().length === 2);
+    await done(MODEL.length + 2);
+    assert.deepEqual(v.errors(), []);
+  } finally { await v.close(); }
+  // no idle time at all: a zone at once
+  const w = await open({ idle: false });
+  try {
+    await zone(w.page, -1, 4);
+    assert.equal((await w.page.evaluate(() => window.viewer.stats().surfaces.done)), 0);
+    assert.match(await row(w.page), new RegExp(`Surface ${area(SURFACE)}`));
+  } finally { await w.close(); }
 });

@@ -507,6 +507,21 @@ export const TOTALS = {
 };
 const NAMED = new Set(Object.keys(TOTALS).map(fold));
 
+const filed = new WeakMap();   // the paramNumbers of an Element or a Part -> filedSums: what a File says does not change
+/** The numbers a File gives (not the own ones) that add up over Parts, in SI: [[name, kind, si]]. */
+function filedSums({ params, paramNumbers }) {
+  if (!paramNumbers) return [];
+  let out = filed.get(paramNumbers);
+  if (!out) filed.set(paramNumbers, (out = Object.entries(paramNumbers).map(([name, v]) => summed(name, params?.[name], v, adds)).filter(Boolean)));
+  return out;
+}
+/** A number that adds up (by `up`: adds or ownAdds), in SI: [name, kind, si]; null when it doesn't, or its name is one of TOTALS. */
+function summed(name, text, v, up) {
+  if (NAMED.has(fold(name)) || !finite(v) || !up(name, text)) return null;
+  const si = toSI(v, splitText(text, v).unit);
+  return si && [name, si.kind, si.si];
+}
+
 /**
  * What each Zone holds, added up: its Parts and the Elements wholly in it. items: [{ zone (its
  * id), d (the Part's or the Element's data) }]. Returns Map zone id -> { n, sums }, sums: name ->
@@ -531,13 +546,11 @@ export function zoneTotals(items) {
       else { t.si += si; t.n++; }
     };
     for (const [name, { kind, of }] of Object.entries(TOTALS)) { const v = of(d); if (finite(v) && v > 0) put(name, kind, v); }
-    const add = (name, text, v, own) => {
-      if (NAMED.has(fold(name)) || !finite(v) || !(own ? ownAdds : adds)(name, text)) return;
-      const si = toSI(v, splitText(text, v).unit);
-      if (si) put(name, si.kind, si.si, own);
-    };
-    for (const [name, v] of Object.entries(d.paramNumbers ?? {})) add(name, d.params?.[name], v, false);
-    for (const [name, text] of Object.entries(d.own ?? {})) add(name, text, d.ownNumbers?.[name] ?? numberOf(text), true);
+    for (const [name, kind, si] of filedSums(d)) put(name, kind, si);
+    for (const [name, text] of Object.entries(d.own ?? {})) {
+      const own = summed(name, text, d.ownNumbers?.[name] ?? numberOf(text), ownAdds);
+      if (own) put(...own, true);
+    }
   }
   for (const z of out.values()) for (const name of odd) z.sums.delete(name);
   return out;

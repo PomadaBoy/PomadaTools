@@ -409,7 +409,7 @@ async function init() {
     togglePanel($('#tb-files'), $('#files'), true);
     filesNote.textContent = problems.map((p) => `Could not open ${p}.`).join(' ');
   }
-  buildBoundsTrees(buildLods);
+  buildBoundsTrees(() => measureSurfaces(elements));
 }
 
 // ---------- PB Viewer's own page: no model yet ----------
@@ -828,8 +828,22 @@ function buildBoundsTrees(done, list = elements) {
   }, () => { bvh.pending = 0; done?.(); });
 }
 
+// The Surface of each Element, worked out while the browser is idle, before it is asked for (by a
+// Zone round a big model, a column of Quantities); after the spatial index, then the lighter versions.
+const surfaces = { pending: 0, done: 0 };
+/** What an Element's shape has to be gone through for, kept once known: its Surface and, where its Mass needs it, how much of it is of each material (d.mix). */
+const measureShape = (e) => { void e.d.surface_m2; massOf(e.d); };
+function measureSurfaces(list) {
+  surfaces.pending = list.length;
+  whenIdle(list, (e, left) => {
+    surfaces.pending = left;
+    surfaces.done++;
+    measureShape(e);
+  }, () => buildLods(list));
+}
+
 // Lighter versions of the heaviest geometries, for drawing far away or while moving (lod.js);
-// made while the browser is idle, after the spatial index.
+// made while the browser is idle, after the spatial index and the surfaces.
 const lod = { pending: 0, geometries: 0, done: false };
 async function buildLods(list = elements) {
   lod.done = false;
@@ -1980,6 +1994,7 @@ let resultMode = 'isolate';     // isolate | hide (matching); the filter's "Ghos
 // The Ghost cube in the visibility bar (look.js), remembered in this browser
 const GHOST_KEY = 'rte-ghost';
 let listOrder = [];              // elements sorted for the results list
+const byText = new Intl.Collator().compare, byNumbers = new Intl.Collator(undefined, { numeric: true }).compare;   // made once: localeCompare makes its own each time
 const LIST_LIMIT = 300;
 const canonicalName = new Map(); // lower-case parameter name -> name as written in the model
 const knownNames = new Set();    // every name as written: two may differ in capitals only (MATERIAL, Material)
@@ -3135,11 +3150,11 @@ function refreshFilterData() {
   $('#f-names').innerHTML = sorted.map((n) => `<option value="${esc(n)}"></option>`).join('');
 
   listOrder = [...allItems()].sort((a, b) =>
-    String(a.d.category).localeCompare(String(b.d.category)) ||
-    String(a.d.type ?? '').localeCompare(String(b.d.type ?? ''), undefined, { numeric: true }) ||
-    (typeof a.d.id === 'number' && typeof b.d.id === 'number' ? a.d.id - b.d.id : String(a.d.id).localeCompare(String(b.d.id))) ||
+    byText(String(a.d.category), String(b.d.category)) ||
+    byNumbers(String(a.d.type ?? ''), String(b.d.type ?? '')) ||
+    (typeof a.d.id === 'number' && typeof b.d.id === 'number' ? a.d.id - b.d.id : byText(String(a.d.id), String(b.d.id))) ||
     // an Element's Parts after it, by Zone
-    !!a.part - !!b.part || String(a.d.zone ?? '').localeCompare(String(b.d.zone ?? ''), undefined, { numeric: true }));
+    !!a.part - !!b.part || byNumbers(String(a.d.zone ?? ''), String(b.d.zone ?? '')));
   buildFacets();
   for (const det of document.querySelectorAll('#f-facets details')) det.sync();
   $('#c-quick [data-field="File"]').hidden = models.length < 2;
@@ -5124,7 +5139,7 @@ function recut({ status = null } = {}) {
     // the outside of what lies wholly in a Zone, for its totals: worked out once, with pauses in a big model
     const whole = elements.filter((e) => e.zone);
     for (let i = 0, at = performance.now(); i < whole.length; i++) {
-      void whole[i].d.surface_m2;
+      measureShape(whole[i]);
       if (performance.now() - at > 40) { say(`Measuring the surfaces… ${Math.round((100 * i) / whole.length)}%`); await new Promise((res) => setTimeout(res)); at = performance.now(); }
     }
     if (r.gone.length) {
@@ -5461,7 +5476,7 @@ function renderZones() {
   $('#z-show').hidden = !zones.list.length;
   renderZoneForm();
   drawZoneOutline();
-  buildZoneLabels();
+  buildZoneLabels(totals);
   // the Zone in the details panel: renamed, or gone
   if (panelZone) {
     const z = zones.get(panelZone);
@@ -5559,19 +5574,18 @@ function sceneBox() {
  * point). Another kind's goes on top of its largest Part or Element in plan (a deck's piece over
  * the piers under it), else the next largest shown.
  */
-function buildZoneLabels() {
+function buildZoneLabels({ byZone } = totalsNow()) {
   for (const l of zoneLabels) l.el.remove();
   zoneLabels = [];
   $('#z-labels-row').hidden = !zones.list.length;
   $('#z-labels-what').value = zoneLabelWhat;
   const inZone = whatIsIn();
-  const totals = zoneLabelWhat === 'length' ? null : totalsNow().byZone;
   for (const z of zones.list) {
     const list = inZone.get(z.id), spots = labelSpots(z, list);
     if (!spots.length) continue;
     const el = document.createElement('div');
     el.className = 'zlabel';
-    el.textContent = `${z.name}\n${zoneLabelText(z, totals, list)}`;
+    el.textContent = `${z.name}\n${zoneLabelText(z, byZone, list)}`;
     el.hidden = true;
     $('#marks').appendChild(el);
     zoneLabels.push({ id: z.id, el, spots, size: null });
@@ -7470,7 +7484,7 @@ function filesChanged(fresh = []) {
   renderFiles();
   renderViews();
   // the spatial index and lighter versions for the new meshes, while the browser is idle
-  if (fresh.length) buildBoundsTrees(() => buildLods(fresh), fresh);
+  if (fresh.length) buildBoundsTrees(() => measureSurfaces(fresh), fresh);
 }
 
 /** `first` of every file and `i` of every element, after files came or went. */
@@ -8325,7 +8339,7 @@ window.viewer = {
   stats: () => ({
     frames: framesDrawn, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
     pixelRatio: renderer.getPixelRatio(), geometries: renderer.info.memory.geometries,
-    bvh: { ...bvh }, lod: { ...lod }, batches: batches?.info ?? null, gridCells: gridSpec?.cells ?? 0,
+    bvh: { ...bvh }, surfaces: { ...surfaces }, lod: { ...lod }, batches: batches?.info ?? null, gridCells: gridSpec?.cells ?? 0,
   }),
   /** Where element i is drawn now, from its meshes as placed (explode, the file's placement): [min, max]. */
   drawnBox(i) {
