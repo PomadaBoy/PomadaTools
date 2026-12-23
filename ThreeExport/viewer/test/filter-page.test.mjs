@@ -51,7 +51,8 @@ async function rule(page, name, op, value) {
   await page.fill('.r-name', name);
   await page.selectOption('.r-op', op);
   await page.fill('.r-val', value);
-  await page.waitForTimeout(180);
+  // the page's own clock: it filters 120 ms after the last key, however busy the computer is
+  await page.evaluate(() => new Promise((done) => { setTimeout(done, 180); }));
   return count(page);
 }
 async function heights(page, from, to) {
