@@ -117,6 +117,9 @@ test('one row per element, with its ID, under subtotals; (none) groups last', ()
   const parts = [{ ...ds[3], item: '4 · Pour 1', volume_m3: 4 }, { ...ds[3], item: '4 · (no zone)', volume_m3: 6 }];
   const cut = buildQto(parts, { groupBy: [], columns: [{ name: 'Volume (m³)' }], itemize: true });
   assert.deepEqual(rowsOf(cut).map((r) => r.slice(1)), [['4 · (no zone)', 1, 6], ['4 · Pour 1', 1, 4], ['Total', 2, 10]]);
+  // an own number of the Element shared over its Parts: added up from the exact numbers, not the rounded texts
+  const third = { own: { Rebar: '33.3 kg' }, ownNumbers: { Rebar: 100 / 3 } }, rebar = buildQto(['a', 'b', 'c'].map((z) => ({ ...ds[3], ...third, item: `4 · ${z}` })), { groupBy: [], columns: [{ name: 'Rebar' }] });
+  assert.deepEqual([rebar.head[1].label, rebar.rows.at(-1).cells], ['Rebar (kg)', [3, 100]]);
   const byType = buildQto(more, { groupBy: ['Type'], columns: [] });
   assert.deepEqual(byType.rows.map((r) => r.keys[0]), ['Ploča 20', 'Zid 20', 'Zid 25', NONE, 'Total']);
 });

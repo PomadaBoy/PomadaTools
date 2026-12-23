@@ -467,6 +467,20 @@ function adds(name, text) {
   return LENGTH_UNITS.test(t.unit) && ADDING_LENGTH.test(name);
 }
 
+// a length that is a size, the same on every Part: an own "Cover, m" is no length along the Element
+const SIZE_LENGTH = /height|thick|width|depth|cover|level|elevation|diameter|radius|offset|spacing|visina|debljina|širina|sirina|dubina|zaštitni|zastitni|kota|prečnik|precnik|razmak/i;
+/**
+ * An own number of a cut Element (CONTEXT.md, Own parameter) as a Part without one of its own
+ * takes it: its share of one that adds up, { text, value }; null when the Part has all of it (a
+ * price, a percentage, a number without a unit, a size). text: the value with its unit. A
+ * volume, an area and a mass add up, and so do metres unless the name says they are a size
+ * (Height, Cover); a length in another unit only when the name says it is one.
+ */
+export function ownShare(name, text, value, share) {
+  const metres = splitText(text)?.unit === 'm' && !SIZE_LENGTH.test(name);
+  return metres || adds(name, text) ? { text: sharedText(text, value, value * share), value: value * share } : null;
+}
+
 /** x written as text was: its decimals (more when they would round it off by more than 0.5 %), its separator and unit. */
 function sharedText(text, v, x) {
   const t = splitText(text, v);

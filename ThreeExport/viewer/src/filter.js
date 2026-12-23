@@ -190,9 +190,9 @@ export function testRule(d, rule, resolveName = (n) => n) {
   return NEGATIVE[rule.op] ? !any : any;
 }
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
-/** The exact number the file has beside the text fieldValue gives, or undefined. */
+/** The exact number beside the text fieldValue gives, or undefined: the file's, or a Part's share of its Element's own number (d.ownNumbers). */
 function exactBeside(d, name) {
-  if (has(d.own, name)) return undefined;
+  if (has(d.own, name)) return d.ownNumbers?.[name];
   return has(d.params, name) ? d.paramNumbers?.[name] : has(d.typeParams, name) ? d.typeParamNumbers?.[name] : undefined;
 }
 

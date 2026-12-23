@@ -30,7 +30,7 @@ import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
-import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, zoneTotals, VOLUME_TOTAL, zoneCells, solidMeets, boxAgainst } from './zones.js';
+import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneTotals, VOLUME_TOTAL, zoneCells, solidMeets, boxAgainst } from './zones.js';
 import { zoneLength, faceArea } from './zonesize.js';
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid } from './partscene.js';
@@ -2084,13 +2084,13 @@ function ownNoteHtml() {
 /** One field: the value the selected elements share, or empty with "varies". */
 function ownRow(def, i, keys) {
   const vals = keys.map((k) => ownParams.get(k, def.name));
-  const varies = vals.some((v) => v !== vals[0]);
-  const value = varies ? null : vals[0];
+  // nothing of their own: what they take from their Zone or their Element (CONTEXT.md, Own parameter)
+  const taken = vals.every((v) => v == null) ? inheritedOwn(keys, def) : null;
+  const varies = !!taken?.varies || vals.some((v) => v !== vals[0]);
+  const value = varies ? null : vals[0], from = varies ? null : taken;
   const set = vals.filter((v) => v != null).length;
   const id = `own-${i}`;
-  // nothing of their own: what they take from their Zone or their Element (CONTEXT.md, Own parameter)
-  const from = value == null && !varies ? inheritedOwn(keys, def.name) : null;
-  const fromText = from ? `${valueText(def, from.value)} · ${from.from}` : '';
+  const fromText = from ? `${from.text}${from.from}` : '';
   const ph = varies ? ' placeholder="varies"' : from ? ` placeholder="${esc(fromText)}"` : '';
   const text = (v) => esc(v == null ? '' : def.kind === 'number' ? formatNumber(v) : v);
   let field;
@@ -2111,7 +2111,7 @@ function ownRow(def, i, keys) {
   }
   const clear = set ? `<button type="button" class="icon own-clear" data-own-act="clear" title="Clear" aria-label="Clear ${esc(def.name)}${keys.length > 1 ? ` on ${set} elements` : ''}">×</button>` : '';
   field = field.replace(`id="${id}"`, `id="${id}" aria-label="${esc(def.name)}"`);
-  const shared = value != null ? valueText(def, value) : from ? valueText(def, from.value) : '';
+  const shared = value != null ? valueText(def, value) : from?.text ?? '';
   return `<tr data-name="${esc(def.name)}"${from ? ' data-from=""' : ''}><th data-f="${esc(def.name)}" data-v="${esc(shared)}"${varies ? ' data-varies=""' : ''}>` +
     `<span class="own-name">${esc(def.name)}</span>${ACTS}</th><td><div class="own-f">${field}${clear}</div></td></tr>`;
 }
@@ -3536,6 +3536,7 @@ function renderMeasures() {
       `<button type="button" class="icon" title="Remove" aria-label="Remove measurement ${n + 1}">×</button></li>`;
   }).join('');
   $('#m-clear').disabled = !measure.items.length;
+  $('#m-axes').hidden = !measure.items.some((i) => i.kind === 'distance');
 }
 
 function setupMeasure() {
@@ -4922,37 +4923,61 @@ const countedWord = (of = 'both') => {
 
 // ---------- own values on Parts and Zones (CONTEXT.md, Own parameter) ----------
 // A Zone's values are kept by zoneKey(id). What a Part shows: its own, else its Zone's, else its
-// Element's; an Element wholly in a Zone: its own, else the Zone's (d.own, what Filter, Colour by
-// and Quantities read). A cut Element shows only its own.
+// Element's, its share of a number that adds up (500 kg: 200 and 300; d.ownNumbers has the exact
+// ones); an Element wholly in a Zone: its own, else the Zone's (d.own, what Filter, Colour by and
+// Quantities read). A cut Element shows only its own.
 const zoneKey = (id) => `zone:${id}`;
 let layered = new Set();   // what shows values it takes from a Zone or an Element
 /** The key of all of a split Area, for one of its pieces: values set on it before it was split are its pieces' too. */
 const wholeKey = (a) => areaKey({ on: a.of.key, id: a.id });
 let panelZone = null;      // the Zone whose values the details panel shows, or null
+/** What a Part takes of an own value of its Element: { text, value }, shared: its share of it. */
+function fromElement(p, def) {
+  const value = ownParams.get(p.of.key, def.name);
+  if (value == null) return null;
+  const text = valueText(def, value), part = def.kind === 'number' ? ownShare(def.name, text, value, p.d.share) : null;
+  return part ? { ...part, shared: true } : { text, value };
+}
 function layerOwn() {
-  const now = new Set();
+  const now = new Set(), defs = ownParams.defs;
   const take = (x, rows) => { x.d.own = Object.assign({}, ...rows); x.text = searchText(x.d); now.add(x); };
-  for (const p of parts.byKey.values()) take(p, [ownParams.row(p.of.key), p.zone ? ownParams.row(zoneKey(p.zone)) : {}, ownParams.row(p.key)]);
+  for (const p of parts.byKey.values()) {
+    const over = { ...(p.zone ? ownParams.row(zoneKey(p.zone)) : {}), ...ownParams.row(p.key) }, taken = {};
+    p.d.ownNumbers = {};
+    for (const def of defs) {
+      const v = def.name in over ? null : fromElement(p, def);
+      if (!v) continue;
+      taken[def.name] = v.text;
+      if (v.shared) p.d.ownNumbers[def.name] = v.value;
+    }
+    take(p, [taken, over]);
+  }
   for (const e of elements) if (e.zone) take(e, [ownParams.row(zoneKey(e.zone)), ownParams.row(e.key)]);
   for (const a of areaItems.all) if (a.split) take(a, [ownParams.row(wholeKey(a)), ownParams.row(a.key)]);
   for (const x of layered) if (!now.has(x) && !x.part) { x.d.own = ownParams.row(x.key); x.text = searchText(x.d); }
   layered = now;
 }
 
-/** What the items with these keys take for name, when they all take the same: { value, from: 'from Zone 1' }, or null. */
-function inheritedOwn(keys, name) {
-  let out = null;
+/**
+ * What the items with these keys take for a parameter, when they all take the same: { text, from:
+ * ' · from Zone 1', or ' (shared)' for its share of its Element's }; { varies: true } when they
+ * are Parts with different shares; else null.
+ */
+function inheritedOwn(keys, def) {
+  let out = null, varies = false;
   for (const k of keys) {
     const x = byKey.get(k);
-    let v = null, from = null;
-    if (x?.zone) { v = ownParams.get(zoneKey(x.zone), name); from = zones.get(x.zone)?.name; }
-    if (v == null && x?.part) { v = ownParams.get(x.of.key, name); from = 'its element'; }
-    if (x?.split) { v = ownParams.get(wholeKey(x), name); from = `all of ${areaName(x)}`; }
-    if (v == null) return null;
-    if (out && (out.value !== v || out.from !== `from ${from}`)) return null;
-    out = { value: v, from: `from ${from}` };
+    let v = null, from = null, share = null;
+    if (x?.zone) { v = ownParams.get(zoneKey(x.zone), def.name); from = zones.get(x.zone)?.name; }
+    if (x?.split) { v = ownParams.get(wholeKey(x), def.name); from = `all of ${areaName(x)}`; }
+    let text = v == null ? null : valueText(def, v);
+    if (v == null && x?.part) { share = fromElement(x, def); text = share?.text; from = 'its element'; }
+    if (text == null) return null;
+    const now = { text, shared: !!share?.shared, from: share?.shared ? sharedMark(x.d) : ` · from ${from}` };
+    if (out && (out.text !== text || out.from !== now.from)) { if (!out.shared || !now.shared) return null; varies = true; }
+    out = now;
   }
-  return out;
+  return varies ? { varies } : out;
 }
 
 /** A Zone in the details panel: its own parameter values, which its Parts and the Elements wholly in it take. */

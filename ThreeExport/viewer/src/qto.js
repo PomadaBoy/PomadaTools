@@ -56,10 +56,12 @@ export function decimalsOf(text) {
 
 /**
  * The exact number of a parameter on an element: the exporter's unrounded value when the
- * file has one, else the number in the display text. NaN when it is not a number.
+ * file has one (a Part's own share of its Element's own number: d.ownNumbers), else the number
+ * in the display text. NaN when it is not a number.
  */
 export function exactNumber(d, name) {
   if (TEXT_FIELDS.has(name)) return NaN;
+  if (own(d.own, name)) return pick(d.ownNumbers, name, d.own[name]);
   if (own(d.params, name)) return pick(d.paramNumbers, name, d.params[name]);
   if (own(d.typeParams, name)) return pick(d.typeParamNumbers, name, d.typeParams[name]);
   if (name === VOLUME) return typeof d.volume_m3 === 'number' ? d.volume_m3 : NaN;

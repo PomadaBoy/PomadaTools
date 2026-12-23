@@ -2101,6 +2101,8 @@ test('Measure: point to point snaps to corners; the numbers stay real while expl
   assert.equal(m.text.title, '10.000 m');
   assert.equal(m.text.detail, 'ΔX 10.000 · ΔY 0.000 · ΔZ 0.000');
   assert.equal(await page.locator('#m-list li').count(), 1);
+  assert.equal(await page.textContent('#m-axes'), 'ΔX ΔY ΔZ are along the project\'s axes.');
+  assert.ok(await page.isVisible('#m-axes'), 'which axes, once under the list');
   assert.equal(await page.locator('.mlabel.live').count(), 0, 'no rubber band after the second point');
   // in millimetres (Settings): the list and the label on the model written again
   const lengthIn = async (u) => {

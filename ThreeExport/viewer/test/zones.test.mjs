@@ -2,7 +2,7 @@
 // needs, the list kept with one Undo per change and saved, and what a Part carries.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Zones, zoneCells, zoneWalls, boxAgainst, zonesFor, splitAlong, partData, partKey, solidMeets } from '../src/zones.js';
+import { Zones, zoneCells, zoneWalls, boxAgainst, zonesFor, splitAlong, partData, ownShare, partKey, solidMeets } from '../src/zones.js';
 import { solidOf, divide, volume, SHAVE } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -148,6 +148,16 @@ test('what a Part carries: its Zone, its share of the volume, the numbers that a
   assert.deepEqual([a.typeParamNumbers, a.typeParams, b.typeParamNumbers.Weight], [{ Weight: 1200, Height: 3 }, { Weight: '1200 kg', Height: '3 m' }, 3600]);
   assert.deepEqual([a.params.Area, a.params.Width, a.params.Mark, 'Width' in a.paramNumbers], ['3 m²', '300 mm', '12', false]);
   assert.deepEqual([far.typeParamNumbers.Weight, far.params.Area], [4800, '12 m²'], 'the Element keeps its own');
+  // an own number of the Element: its share of one that adds up, in its own decimals or as many as it takes; a price, a
+  // percentage, a number alone, pieces and a size are whole on every Part
+  const own = (name, v, unit, share = 0.4) => ownShare(name, `${v}${unit ? ` ${unit}` : ''}`, v, share)?.text ?? null;
+  assert.deepEqual([['Rebar', 500, 'kg'], ['Steel', 1.5, 't'], ['Concrete', 10, 'm³'], ['Paint', 5, 'm2'], ['Kerb', 12.5, 'm'], ['Rebar', 100, 'kg', 1 / 3]].map((x) => own(...x)),
+    ['200 kg', '0.6 t', '4 m³', '2 m2', '5.0 m', '33.3 kg']);
+  assert.deepEqual([['Price', 80, '€'], ['Done', 50, '%'], ['Pour', 3, ''], ['Anchors', 4, 'pcs'], ['Density', 2400, 'kg/m³'], ['Cover', 0.05, 'm'], ['Visina', 3, 'm'], ['Cover', 50, 'mm']].map((x) => own(...x)), Array(8).fill(null));
+  assert.equal(own('Weld length', 900, 'mm'), '360 mm');
+  assert.equal(own('Covered length', 9, 'm', 0.5), '4.5 m');
+  near(ownShare('Rebar', '100 kg', 100, 1 / 3).value, 100 / 3);
+  assert.equal(ownShare('Status', 'Done', 'Done', 0.4), null);
   assert.equal(partKey('m1/abc#2', 'z3'), 'm1/abc#2~z3');
   assert.equal(partKey('m1/abc', null), 'm1/abc~');
 });

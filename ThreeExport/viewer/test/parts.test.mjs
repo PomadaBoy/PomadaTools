@@ -596,7 +596,7 @@ test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Z
   assert.ok(rest.every((p) => pour.parts.get(p.key) === null));
   for (const z of await zoneOf(page)) assert.equal(pour.els.get(z.key), z.zone === 'z1' ? '1 m³' : null, `${z.key}: wholly in Zone 1, or not`);
 
-  // a cut Element's own value: its rest Part takes it; its Part in Zone 1 keeps the Zone's
+  // a cut Element's own value: its rest Part takes its share of it; its Part in Zone 1 keeps the Zone's
   const one = z1[0];
   const id = (await els(page)).find((e) => e.key === one.of).id;
   await openZones(page);
@@ -608,7 +608,8 @@ test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Z
   await page.click('#z-show [data-show="parts"]');
   pour = await pourOf();
   assert.equal(pour.els.get(one.of), '5 m³');
-  assert.equal(pour.parts.get(`${one.of}~`), '5 m³', 'the rest takes its Element\'s');
+  const left = pour.parts.get(`${one.of}~`), part = 5 * rest.find((p) => p.of === one.of).share;
+  assert.ok(/^\d[\d.]* m³$/.test(left) && Math.abs(parseFloat(left) - part) <= 0.005 * part + 1e-9, `the rest takes its share of its Element's: ${left}, not ${part}`);
   assert.equal(pour.parts.get(one.key), '1 m³', 'the Zone\'s wins over the Element\'s');
   // the Part's own wins; without one its field says where its value comes from
   await pick(page, id, '· Zone 1');

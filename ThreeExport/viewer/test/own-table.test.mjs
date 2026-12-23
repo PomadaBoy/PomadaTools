@@ -76,6 +76,70 @@ test('a cut element: each part\'s row of the table comes back to that part, an e
   await page.close();
 });
 
+test('an own number of a cut element is shared by its parts: 500 kg is 200 and 300, 500 in all; a price is whole on each; a part\'s own wins', async () => {
+  const { page, errors } = await open();
+  await pick(page, 'Pier');
+  await addParam(page, 'Rebar', 'number', { unit: 'kg' });
+  await field(page, 'Rebar').fill('500');
+  await field(page, 'Rebar').press('Enter');
+  await addParam(page, 'Price', 'number', { unit: '€' });
+  await field(page, 'Price').fill('80');
+  await field(page, 'Price').press('Enter');
+  await card(page, 'zones');
+  await page.click('#z-heights');
+  await page.fill('#z-from', '0');
+  await page.fill('#z-to', '3.2');
+  await page.locator('#z-to').press('Enter');
+  await page.waitForFunction(() => window.viewer.parts().length === 2);
+  const parts = () => page.evaluate(() => Object.fromEntries(window.viewer.parts().map((p) => [p.zone ?? '', p.own])));
+  assert.deepEqual(await parts(), { z1: { Rebar: '200 kg', Price: '80 €' }, '': { Rebar: '300 kg', Price: '80 €' } });
+  assert.deepEqual((await own(page)).Pier, { Rebar: '500 kg', Price: '80 €' }, 'the element keeps its own');
+  // the details panel: where it comes from; both parts selected: they differ
+  await pick(page, '· Zone 1');
+  assert.equal(await field(page, 'Rebar').getAttribute('placeholder'), '200 kg (shared)');
+  assert.equal(await field(page, 'Price').getAttribute('placeholder'), '80 € · from its element');
+  assert.equal(await page.getAttribute('#panel .own tr[data-name="Rebar"] th', 'data-v'), '200 kg');
+  await page.locator('#f-list button', { hasText: '(no zone)' }).first().click({ modifiers: ['Control'] });
+  assert.equal(await field(page, 'Rebar').getAttribute('placeholder'), 'varies');
+  assert.equal(await field(page, 'Price').getAttribute('placeholder'), '80 € · from its element');
+  // the filter reads each part's share
+  await page.click('#f-add');
+  await page.fill('#f-rules .rule .r-name', 'Rebar');
+  await page.selectOption('#f-rules .rule .r-op', 'gt');
+  await page.fill('#f-rules .rule .r-val', '250');
+  await page.locator('#f-search').press('Enter');
+  assert.deepEqual(await page.evaluate(() => window.viewer.parts().filter((p) => p.match).map((p) => p.zone ?? '')), ['']);
+  await page.click('#f-clear');
+  // a value typed on a part is that part's, whole; taken away, its share is back
+  await pick(page, '· Zone 1');
+  await field(page, 'Rebar').fill('260');
+  await field(page, 'Rebar').press('Enter');
+  assert.deepEqual([(await parts()).z1.Rebar, (await parts())[''].Rebar], ['260 kg', '300 kg']);
+  await page.click('#panel .own tr[data-name="Rebar"] [data-own-act="clear"]');
+  assert.equal((await parts()).z1.Rebar, '200 kg');
+  // a zone's value is the zone's, whole
+  await card(page, 'zones');
+  await page.click('#z-list [data-za="values"]');
+  await field(page, 'Rebar').fill('90');
+  await field(page, 'Rebar').press('Enter');
+  assert.equal((await parts()).z1.Rebar, '90 kg');
+  await page.click('#panel .own tr[data-name="Rebar"] [data-own-act="clear"]');
+  // the table: 500 kg in all, with the parts shown or the element
+  await pick(page, '· Zone 1');
+  await page.locator('#panel .own tr[data-name="Rebar"] th').hover();
+  await page.click('#panel .own tr[data-name="Rebar"] th [data-a="qto"]');
+  const total = () => page.evaluate(() => window.viewer.qto().rows.at(-1).cells);
+  assert.ok((await total()).includes(500), JSON.stringify(await total()));
+  await field(page, 'Rebar').fill('260');
+  await field(page, 'Rebar').press('Enter');
+  await page.waitForFunction(() => window.viewer.qto().rows.at(-1).cells.includes(560), null, { timeout: 5000 });   // its own 260 and the other's 300
+  await card(page, 'zones');
+  await page.click('#z-show [data-show="original"]');
+  assert.ok((await total()).includes(500), JSON.stringify(await total()));
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('a plain CSV of a Serbian Excel, in millimetres: the letters and the lengths come in right, and the preview says how', async () => {
   const { page, errors } = await open();
   await pick(page, 'Pier');
