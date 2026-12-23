@@ -206,6 +206,11 @@ saved with them (proxy graphics), one element per object and per layer its parts
 surface's triangles, its border); their annotation (section and profile views, bands, labels,
 tables) is left out. A surface saved with a style that shows only contours comes as its
 contours, and Files says so: give it a style that shows triangles in Civil 3D and save again.
+A drawing saved with `PROXYGRAPHICS` off holds no shapes of them, only a box where each is, or its
+name at 0,0: the boxes are drawn, the names are not, and Files says to enter 1 for it in Civil 3D
+and save again. The few elements of a drawing that lie far away from all the others (a point left
+kilometres off: over three times as far out as any of the rest) do not count for the view it
+opens on, **Fit model** or the grid; Files says how many and how far, and a zoom to one goes there.
 Text and hatches are left out for now. Under the file's row in **Files**: the drawing's units
 (a drawing without units is read in metres, with a choice of others while the page is open),
 what was left out (with what was damaged and could not be read), the notes, and **Its coordinates
@@ -657,13 +662,14 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   grid, a local grid turned on it, degrees), blocks on layers switched off, a polyline's elevation
   in a raised block, closed and periodic splines, MESH, paper space in an older DXF, what is
   damaged or has no length counted, Civil 3D parts per layer and annotation left out, a damaged
-  shape and true colours; the .glb through the glTF validator and GLTFLoader. `dwg-page.test.mjs` (Playwright): adding the
+  shape, true colours and what stands in for an object saved without its shapes; the .glb through the glTF validator and GLTFLoader. `dwg-page.test.mjs` (Playwright): adding the
   drawing in the page, its lines drawn in their colours, clicked a few pixels off and tinted,
   colour 7 following the theme, a layer switched off hidden, the Tree by layer, Files' details,
   the survey switch placing it with the synthetic model's shared coordinates, and a drawing
   without units read again in millimetres, replaced by a newer version (its units kept, what is new
   on a layer switched off hidden), saved, and the saved page added to another with its survey
-  switch as it was; zones from a drawing of pours: + Sketch in the open,
+  switch as it was, a line 900 km from the rest left out of the view (Files says so) and framed when
+  only it shows; zones from a drawing of pours: + Sketch in the open,
   Pick line over a closed outline's side naming its layer, a click laying it on the grid's level
   (its plan area), nothing there a note, Every line on its layer taking both outlines and the
   line (not another layer's), Finish making a zone of each outline dividing every element it
@@ -674,6 +680,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   joining them again. 3D solids in a drawing: a box's `volume_m3` to the
   last digit, a block of them inserted scaled (to 1 mm as inserted) and mirrored (facing out), a
   region, a solid with a face left out and a block with a solid that cannot be read without one.
+- `viewer/test/strays.test.mjs`: which of a drawing's elements lie far away from all the others
+  (`src/strays.js`): a few far off, the last one of a small drawing, a border or an axis round the
+  middle that is none, a second part of the drawing that is none.
 - `viewer/test/acis.test.mjs`: 3D solids' ACIS data (`src/dwg/acis.js`, `acismesh.js`), in its
   text form (ACIS before 7 too) and AutoCAD's binary one, on solids written in `acis-sample.mjs`
   (a box, a cylinder, cones, a hemisphere, a block with a round hole, with half a ball on it and

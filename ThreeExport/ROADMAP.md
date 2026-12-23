@@ -454,6 +454,8 @@ Built in this order, each step tested (December 14, 2026; 7 on December 15):
 9. Done, December 22, 2026: a code review of the import, its findings mended, each with a test
    (rounded pockets, the origin, blocks on layers switched off and more). Left as it is: a DWG
    damaged in some ways keeps acad-ts reading without end, and Files has no Cancel for it.
+10. Done, December 23, 2026: a drawing opens on its elements, not on a few left far away
+   (`src/strays.js`), and one saved with PROXYGRAPHICS off says so.
 
 ## 6. UI optimisation
 

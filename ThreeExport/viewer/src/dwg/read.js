@@ -231,6 +231,10 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
     delete item.volumeOpen; delete item.solidTris;
     items.push(item);
   }
+  if (env.standIns) {
+    const n = env.standIns;
+    notes.push(`${n} Civil 3D object${n > 1 ? 's were' : ' was'} saved as a box or a name only, without ${n > 1 ? 'their shapes' : 'its shape'}. In Civil 3D type PROXYGRAPHICS, enter 1, and save the drawing again to see ${n > 1 ? 'them' : 'it'}.`);
+  }
   const units = { insUnits: Number(doc.header?.insUnits ?? 0), name: UNIT_NAMES[Number(doc.header?.insUnits ?? 0)] ?? 'unitless' };
   return { items, skipped, notes, layers: layers.map(({ layer, ...l }) => l), units };
 }
@@ -250,7 +254,7 @@ export function drawingEnv(doc, { unitlessMetres = 1 } = {}) {
   const Color = layers[0]?.layer?.color?.constructor;
   return {
     doc, layers, layerByName: new Map(layers.map((l) => [l.name, l])), skipped, notes: [], notedXrefs: new Set(),
-    sag: 0.001 / unitMetres(doc, unitlessMetres), leftOff: false,
+    sag: 0.001 / unitMetres(doc, unitlessMetres), leftOff: false, standIns: 0,
     skip: (kind, n = 1) => { skipped[kind] = (skipped[kind] ?? 0) + n; },
     aci: (i) => (Color?.getIndexRGB ? Color.getIndexRGB(i).slice(0, 3) : [255, 255, 255]),
     layerFor, entityColour,

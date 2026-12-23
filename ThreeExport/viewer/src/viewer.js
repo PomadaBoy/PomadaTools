@@ -12,6 +12,7 @@ import {
   OPERATORS, FACETS, FIELDS, NONE, emptyFilter, filterActive, matches, searchText, facetValues,
   operatorNeedsValue, fieldValue, isDate, renameValue, ruleUnread,
 } from './filter.js';
+import { strays } from './strays.js';
 import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, MAX_TRANSPARENCY } from './colour.js';
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts, sideValues, normaliseAngle } from './cuts.js';
@@ -245,6 +246,7 @@ const removedFiles = [];
  * One record per Revit element, independent of how it is drawn:
  *   obj     the element's node (three.js object, userData = metadata)
  *   d       metadata, text (lower-case search text)
+ *   stray   true for a Drawing's few Elements far away from all its others (strays.js)
  *   box0    world bounding box before any explode; center0 its centre; orig the node position
  *   offset  current explode offset (from -> to while animating)
  *   match   passes the filter. Hidden, Ghost or shown: look.of(e) (look.js)
@@ -338,6 +340,7 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
   });
   rec.count = elements.length - rec.first;
   const mine = elements.slice(rec.first);
+  if (isDwg(info)) for (const n of strays(mine.map((e) => e.box0))) mine[n].stray = true;
   elementKeys(rec.key, mine.map((e) => e.d)).forEach((k, n) => {
     const e = mine[n];
     e.key = k;
@@ -362,10 +365,17 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
   return rec;
 }
 
+/** The box of list's Elements (or Parts, Areas), boxOf(e) each; without a Drawing's strays (strays.js), unless there is nothing else. */
+function boxAround(list, boxOf) {
+  const box = new THREE.Box3();
+  for (const e of list) if (!(e.of ?? e.on ?? e).stray) box.union(boxOf(e));
+  if (box.isEmpty()) for (const e of list) box.union(boxOf(e));
+  return box;
+}
+
 /** After files are added: the scene's size, the header and the grid follow all of them. */
 function sceneChanged() {
-  const box = new THREE.Box3();
-  for (const e of elements) box.union(e.box0);
+  const box = boxAround(elements, (e) => e.box0);
   box.union(axes.box());
   if (box.isEmpty()) box.setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
@@ -733,8 +743,7 @@ setupSettings();
 function boundsOf(obj) {
   if (obj.isBox3) return obj.clone();
   if (obj !== model) return byObject.has(obj) ? drawnBox(byObject.get(obj)) : new THREE.Box3().setFromObject(obj, true);
-  const b = new THREE.Box3();
-  for (const e of allItems()) if (look.of(e) === 'shown') b.union(drawnBox(e));   // Parts too
+  const b = boxAround([...allItems()].filter((e) => look.of(e) === 'shown'), drawnBox);   // Parts too
   b.union(axes.box());
   if (b.isEmpty()) b.setFromObject(model);
   // with a section box, what is left of the model is inside it
@@ -7284,11 +7293,22 @@ function placeDrawing(info, how) {
   }
 }
 
-/** A drawing's details under its row in Files: units, coordinates, what was left out, notes. */
+/** What Files says of a drawing's Elements far away from the others: '' without any. */
+function strayText(r) {
+  const mine = elements.slice(r.first, r.first + r.count), far = mine.filter((e) => e.stray);
+  if (!far.length) return '';
+  const c = boxAround(mine, (e) => e.box0).getCenter(new THREE.Vector3());
+  const m = Math.max(...far.map((e) => e.center0.distanceTo(c)));
+  const off = m < 1000 ? `${Math.round(m)} m` : `${Math.round(m / 1000)} km`;
+  return far.length === 1 ? `1 element lies far from the others, ${off} away: the view leaves it out`
+    : `${far.length} elements lie far from the others, up to ${off} away: the view leaves them out`;
+}
+
+/** A drawing's details under its row in Files: units, coordinates, what was left out, what lies far off, notes. */
 function drawingRow(r) {
   const i = r.info;
   const left = Object.entries(i.skipped ?? {}).sort((a, b) => b[1] - a[1]);
-  const notes = i.notes ?? [];
+  const notes = i.notes ?? [], stray = strayText(r);
   const summary = [`${String(i.format ?? 'dwg').toUpperCase()} drawing`, i.unitless ? 'no units' : `in ${i.drawingUnits ?? '?'}`,
     left.length ? `${sumOf(i.skipped)} left out` : '', notes.length ? `${notes.length} note${notes.length > 1 ? 's' : ''}` : ''].filter(Boolean).join(' · ');
   const units = i.unitless
@@ -7300,6 +7320,7 @@ function drawingRow(r) {
   // open to begin with when there are notes; as the reader left them after that
   return `<details class="fl-dwg"${(drawingOpen.get(r.key) ?? notes.length > 0) ? ' open' : ''}><summary>${esc(summary)}</summary>${units}${survey}` +
     (left.length ? `<span>Left out: ${left.map(([k, n]) => `${esc(k)} ${n}`).join(' · ')}</span>` : '') +
+    (stray ? `<span>${esc(stray)}</span>` : '') +
     notes.map((t) => `<span class="warn">${esc(t)}</span>`).join('') + '</details>';
 }
 
@@ -7765,8 +7786,7 @@ async function addFiles(files) {
 
 /** Frames the given elements where they are drawn now. */
 function zoomToElements(list) {
-  const box = new THREE.Box3();
-  for (const e of list) box.union(drawnBox(e));
+  const box = boxAround(list, drawnBox);
   if (!box.isEmpty()) fit(box);
 }
 

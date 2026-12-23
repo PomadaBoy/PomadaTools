@@ -197,6 +197,43 @@ test('a drawing replaced by a newer version keeps its units, and what is new on 
   await other.page.close();
 });
 
+test('a drawing with a point far away from the rest opens on the rest; Files says so; the point alone is framed when only it shows', async () => {
+  const file = path.join(out, 'drawing-stray.dxf'), doc = makeDrawing();
+  // twenty lines in 20 m, and the drawing's own few things; a line 900 km away
+  for (let i = 0; i < 20; i++) doc.entities.add(new acad.Line(new acad.XYZ(100 + i, 0, 0), new acad.XYZ(100 + i, 5, 0)));
+  const l = new acad.Layer('FAR');
+  doc.layers.add(l);
+  const far = new acad.Line(new acad.XYZ(900_000, 0, 0), new acad.XYZ(900_003, 0, 0));
+  far.layer = l;
+  doc.entities.add(far);
+  fs.writeFileSync(file, dxfBytes(doc));
+  const { page, errors } = await openPage();
+  const { rec, els } = await addDrawing(page, file, 2);
+  const seen = () => page.evaluate(() => { const c = window.viewer.camera(); return Math.hypot(...c.position.map((v, i) => v - c.target[i])); });
+  // (the synthetic model is 14 km from the drawing's origin)
+  assert.ok(await seen() < 30_000, `the view is ${await seen()} m away`);
+  await page.click(`#fl-list li[data-key="${(await page.evaluate(() => window.viewer.models()))[0].key}"] [data-a="eye"]`);
+  await page.click('#fit');
+  assert.ok(await seen() < 500, `the drawing alone: ${await seen()} m away`);
+  await page.click(`#fl-list li[data-key="${rec.key}"] .fl-dwg summary`);
+  assert.match(await page.textContent(`#fl-list li[data-key="${rec.key}"] .fl-dwg`), /1 element lies far from the others, 900 km away: the view leaves it out/);
+  // the file's own Zoom to, as the whole model's
+  await page.click(`#fl-list li[data-key="${rec.key}"] [data-a="zoom"]`);
+  assert.ok(await seen() < 500);
+  // only the stray shown: Fit goes to it
+  const id = els.find((e) => e.category === 'FAR').id;
+  await page.click('#fl-tab-tree');
+  await page.hover('#tree li:has(.t-l:text-is("FAR"))');   // its buttons show
+  await page.click('#tree li:has(.t-l:text-is("FAR")) [data-a="isolate"]');
+  await page.click('#fit');
+  const box = await page.evaluate((i) => window.viewer.elements().find((e) => e.id === i).box, id);
+  const target = await page.evaluate(() => window.viewer.camera().target);
+  near(target, box[0].map((v, i) => (v + box[1][i]) / 2), 1, 'looking at it');
+  assert.ok(await seen() < 50);
+  assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);   // the internet is shut off
+  await page.close();
+});
+
 test('zones from a drawing: + Sketch, Pick line lays a drawing\'s line on the plane; a closed one is a shape; every line on its layer at once', async () => {
   // a drawing of pours: two closed outlines and a line on ZONES, a closed outline on OTHER
   const doc = new acad.CadDocument();

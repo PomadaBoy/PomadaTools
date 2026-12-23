@@ -448,6 +448,21 @@ test('a Civil 3D object in a block: its parts on a layer switched off are left o
   assert.deepEqual(flat(w.items[0], 'seg'), [5, 0, 0, 5, 1, 0]);
 });
 
+test('Civil 3D objects saved without proxy graphics: a box is drawn where the object is, a name at 0,0 is not; a note says what to do', () => {
+  const rect = (x, y, z) => ({ graphicsType: G.POLYLINE, points: [pt(x, y, z), pt(x + 150, y, z), pt(x + 150, y + 12, z), pt(x, y + 12, z), pt(x, y, z)] });
+  const edge = (x, y) => ({ graphicsType: G.POLYLINE, points: [pt(x, y, 10), pt(x, y, 20)] });
+  const name = { graphicsType: 36, data: new Uint8Array(8) }, end = { graphicsType: 21, data: new Uint8Array(4) };
+  const tag = object('AECC_CORRIDOR', [name, rect(0, 0, 0), end]);
+  const box = object('AECC_TIN_SURFACE', [name, rect(500, 500, 10), rect(500, 500, 20), edge(500, 500), edge(650, 500), edge(650, 512), edge(500, 512), end]);
+  const real = object('AECC_FEATURE_LINE', [{ graphicsType: G.LAYER, value: 0 }, { graphicsType: G.POLYLINE, points: [pt(0, 0, 0), pt(5, 0, 0)] }]);
+  const entities = [tag, box, real].map((e, i) => ({ ...e, objectType: 0, handle: 100 + i }));
+  const w = walkDrawing({ layers: civilEnv().env.doc.layers, modelSpace: { entities } });
+  assert.deepEqual(w.items.map((i) => i.kind), ['TIN surface', 'Feature line']);
+  assert.deepEqual(w.skipped, { 'Corridor, saved without shapes': 1 });
+  assert.equal(w.notes.length, 1, 'no word of contours for a box');
+  assert.match(w.notes[0], /^2 Civil 3D objects were saved as a box or a name only.*PROXYGRAPHICS, enter 1/);
+});
+
 test('a surface saved as contours: its contours, and a note', () => {
   const { env } = civilEnv();
   const items = customItems(object('AECC_TIN_SURFACE', [{ graphicsType: G.POLYLINE, points: [pt(0, 0, 20), pt(5, 0, 20)] }]), MODEL, env);

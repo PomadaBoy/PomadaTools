@@ -14,6 +14,9 @@ const G = {
   COLOUR: 14, LAYER: 16, TRUE_COLOUR: 22, PUSH: 29, PUSH2: 30, POP: 31, POLYLINE_NORMAL: 32,
 };
 
+const TEXTS = new Set([10, 11, 36, 38]);
+const SHAPES = { [G.CIRCLE]: 1, [G.CIRCLE_3PT]: 1, [G.ARC]: 1, [G.ARC_3PT]: 1, [G.POLYGON]: 1, [G.MESH]: 1, [G.SHELL]: 1, [G.POLYLINE_NORMAL]: 1 };
+
 const NAMES = {
   TIN_SURFACE: 'TIN surface', GRID_SURFACE: 'Grid surface', TIN_VOLUME_SURFACE: 'TIN volume surface',
   GRID_VOLUME_SURFACE: 'Grid volume surface', COGO_POINT: 'COGO point', FEATURE_LINE: 'Feature line',
@@ -50,6 +53,24 @@ const ANNOTATION = [
 /** Civil 3D annotation: 2D drawing in plan, skipped. */
 export const isAnnotation = (objectName) => String(objectName ?? '').startsWith('AECC_') && ANNOTATION.some((re) => re.test(objectName));
 
+/**
+ * What stands in for an object in a drawing saved without its shapes (PROXYGRAPHICS off): 'name',
+ * a frame round its class name at 0,0, or 'box', its extents' twelve edges and the name; null for
+ * an object with shapes (those name their layer first).
+ */
+function standIn(shapes) {
+  const lines = [];
+  let named = false;
+  for (const g of shapes) {
+    if (g.graphicsType === G.POLYLINE) lines.push(g.points?.length);
+    else if (TEXTS.has(g.graphicsType)) named = true;
+    else if (g.graphicsType in SHAPES || g.graphicsType === G.LAYER) return null;
+  }
+  if (!named) return null;
+  const like = lines.join();
+  return like === '5' ? 'name' : like === '5,5,2,2,2,2' ? 'box' : null;
+}
+
 const isSurface = (kind) => /surface/i.test(kind);
 
 /** The proxy graphics' 4×4 (AcGeMatrix3d, row-major) as our transform. */
@@ -77,6 +98,12 @@ export function customItems(e, ctx, env) {
   const kind = customKind(name);
   if (isAnnotation(name)) {
     env.skip(kind);
+    return [];
+  }
+  const instead = standIn(e.proxyGeometries ?? []);
+  if (instead) env.standIns++;
+  if (instead === 'name') {
+    env.skip(`${kind}, saved without shapes`);
     return [];
   }
   const handle = hex(e.handle);
@@ -194,7 +221,7 @@ export function customItems(e, ctx, env) {
     });
   }
   if (!items.length) env.skip(`${kind}, saved without shapes`);
-  else if (isSurface(kind) && !mesh && !ctx.inBlock) {
+  else if (isSurface(kind) && !mesh && !ctx.inBlock && !instead) {
     env.notes.push(`${kind} ${handle}: contours only. Give it a style that shows triangles in Civil 3D and save the drawing again to see it as a surface.`);
   }
   return items;
