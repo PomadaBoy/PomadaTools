@@ -14,8 +14,6 @@ namespace RevitThreeExport
         public string Key = "";
         public string LinkName;
         public long LinkInstanceId = -1;
-        /// <summary>A link inside a link: every instance on the way to it, the outer one first ("901/902"); null for one right in the host.</summary>
-        public string LinkPath => Key.IndexOf('/') >= 0 ? Key : null;
         public bool IsLink => LinkName != null;
     }
 

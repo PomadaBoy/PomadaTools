@@ -840,8 +840,7 @@ The .glb inside the page (gzip + base64 in `<script id="model-glb" data-encoding
 uses the prototype's layout: a root node with the export info in `extras`, one node per category,
 and one node per element. Each element has its metadata in `extras` (`id, uniqueId, category,
 family, type, level, mark, comments, volume_m3, materials, params, paramNumbers, typeRef`, plus
-`link` and `linkInstanceId` for linked elements, and `linkPath`, `"<outer instance>/<inner one>"`, for those of a link inside a link (exports
-made before it have the inner one only)). `materials` are those of the faces drawn;
+`link` and `linkInstanceId` for linked elements). `materials` are those of the faces drawn;
 `materialVolumes` (`{ "<material>": m³ }`) is how much of the element is of each, as Revit counts
 it from its solids or its layers, those inside too: written for an element drawn in several
 materials, or a wall, floor, roof or ceiling made of others than it shows; `"Default"` is what has no
@@ -937,7 +936,9 @@ also inside it, and earcut's, ISC), unpacked only when a drawing is added.
       about 8.53 m³ / level "Nula".
 - [ ] Revit 2023 (the .NET 4.8 DLL).
 - [ ] Hide a category in the view, export again: those elements are gone.
-- [ ] A model with a loaded link: the link's elements are exported with the link name.
+- [x] A model with a loaded link: the link's elements are exported with the link name (Revit 2025,
+      Autodesk's samples; a link inside a link too, and one placed twice: every element keeps a key
+      of its own).
 - [ ] A large model: the time and size are reported, and Cancel works.
 - [ ] Rebuild the DLL while Revit is open, then export again: no locked file.
 
