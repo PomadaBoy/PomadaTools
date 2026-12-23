@@ -13,7 +13,7 @@ import {
   operatorNeedsValue, fieldValue, isDate, renameValue, ruleUnread,
 } from './filter.js';
 import { strays } from './strays.js';
-import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, MAX_TRANSPARENCY } from './colour.js';
+import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, renamePicked, MAX_TRANSPARENCY } from './colour.js';
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts, sideValues, normaliseAngle } from './cuts.js';
 import { Measure } from './measure.js';
@@ -29,7 +29,7 @@ import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, savedParams, savedZones, savedAreas, savedClashes, savedDensities, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
 import { readDate, dateFormat } from './dates.js';
-import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
+import { readBook, sceneIndex, needsKey, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
 import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneShares, zoneTotals, TOTALS, VOLUME_TOTAL, AREA_TOTAL, zoneCells, solidMeets, boxAgainst } from './zones.js';
 import { zoneLength, faceArea } from './zonesize.js';
@@ -2656,7 +2656,7 @@ $('#oi-input').addEventListener('change', (ev) => {
 /** The Elements, Parts and Areas in the scene, for the Values sheet. */
 const sceneNow = () => [...elements, ...parts.byKey.values(), ...areaItems.all].map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId }));
 /** What a table of values can name: Elements (by key and IDs), Parts, Areas and Zones by key (a Part's IDs are its Element's), which Quantities writes as their Unique ID. */
-const sceneIndexNow = () => sceneIndex([...elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId })),
+const sceneIndexNow = () => sceneIndex([...elements.map((e) => ({ key: e.key, id: e.d.id, uniqueId: e.d.uniqueId, file: e.d.file })),
   ...[...parts.byKey.keys(), ...areaItems.byKey.keys(), ...zones.list.map((z) => zoneKey(z.id))].map((key) => ({ key, uniqueId: key }))]);
 /** The Zones for the Zones sheet, and a Zone's key by its name (any case) when a file names it. */
 const zonesNow = () => zones.list.map((z) => ({ key: zoneKey(z.id), name: z.name }));
@@ -2683,12 +2683,20 @@ function exportOwn(values) {
   ownNote(`Exported ${plural(n, 'own parameter')}${k ? ` and the values of ${valuedWord(k)}` : ''} to ${name}.`);
 }
 
+/** Why rows are unclear, by the ID of theirs that is not one element's alone (ownimport.js unclearBy): in words, how that comes, what would tell them apart. */
+const UNCLEAR = {
+  id: { what: 'an Element ID that more than one element has', how: ' (two files)', give: 'a Unique ID, or an Element key' },
+  unique: { what: 'a Unique ID that more than one element has', how: ' (two versions of a file, or a link placed twice)', give: 'an Element key, as the Quantities file of every element has now' },
+  key: { what: 'an Element key of another scene that more than one element here fits', how: '', give: 'the one from this scene' },
+};
+const unclearOf = (by) => Object.keys(UNCLEAR).filter((k) => by[k]).map((k) => ({ n: by[k], ...UNCLEAR[k] }));
+
 function renderParamsImport() {
   const { plan, take, values, takeValues, done } = importing;
   let sum = `${plural(plan.defs.length, 'own parameter')} in the file.`;
   if (values) {
     sum += ` Values: ${plural(values.matched, 'row')} ${values.matched === 1 ? 'matches an element' : 'match elements'} of this model` +
-      (values.notFound ? `, ${values.notFound} match none` : '') + (values.unclear ? `, ${values.unclear} unclear (an Element ID two files share)` : '') + '.';
+      (values.notFound ? `, ${values.notFound} match none` : '') + (values.unclear ? `, ${values.unclear} unclear (${unclearOf(values.unclearBy).map((u) => u.what).join('; ')})` : '') + '.';
     if (values.zones) {
       sum += ` Zones: ${plural(values.zones.matched, 'zone')} of this model by name` +
         (values.zones.notFound ? `, ${values.zones.notFound} not here` : '') + '.';
@@ -2761,7 +2769,7 @@ function renderImport() {
   const m = plan.matched.length;
   let sum = `${importing.as}${plural(m, 'row')} ${m === 1 ? 'matches an element' : 'match elements'}.`;
   if (plan.notFound) sum += ` ${plural(plan.notFound, 'row')} ${plan.notFound === 1 ? 'matches' : 'match'} none.`;
-  if (plan.unclear) sum += ` ${plural(plan.unclear, 'row')} ${plan.unclear === 1 ? 'has' : 'have'} an Element ID that more than one element has (two files): give ${plan.unclear === 1 ? 'it' : 'them'} a Unique ID.`;
+  for (const { n, what, how, give } of unclearOf(plan.unclearBy)) sum += ` ${plural(n, 'row')} ${n === 1 ? 'has' : 'have'} ${what}${how}: give ${n === 1 ? 'it' : 'them'} ${give}.`;
   if (done) {
     $('#oi-body').innerHTML = `<p class="oi-sum">${esc(sum)}</p><p id="oi-note" class="own-note" role="status"></p>` +
       '<div class="ctl-row"><button type="button" class="ghost" data-oi="close">Close</button></div>';
@@ -2875,7 +2883,7 @@ function ownChanged(keys = null, defsChanged = false) {
   if (zones.list.length) renderZones();   // what is in a Zone adds up otherwise now
 }
 
-/** A new name for an own parameter in what uses it: the filter, Colour by, Quantities, saved views. */
+/** A new name for an own parameter in what uses it: the filter, Colour by, Quantities, the Zones' Totals, saved views, clash checks. */
 function renameEverywhere(from, to) {
   renameIn({ filter, colour, qto }, from, to);
   for (const v of views.list) if (renameIn(v.state, from, to)) views.dirty = true;
@@ -2885,6 +2893,9 @@ function renameEverywhere(from, to) {
   const see = Object.keys(customTransparency).find((k) => fold(k) === fold(from));
   if (see) { customTransparency[to] = customTransparency[see]; delete customTransparency[see]; rememberTransparency(); }
   if (viewPicked && fold(viewPicked.field) === fold(from)) viewPicked.field = to;
+  // the old name stays picked too (unlike a colour, a total missing is a number missing): another file
+  // opened in this browser may have a parameter of it, and Mass is a total of its own besides
+  if (totalsPicked.includes(from)) pickTotal(to, true);
   refreshFilterData();
   renderRules();
   $('#c-field').value = colour.field;
@@ -3190,8 +3201,9 @@ function dropGoneTicks() {
   for (const f of FACETS) if (!facetShown(f)) filter.excluded[f.key].clear();
 }
 const zoneNames = new Map();   // a Zone's id -> its name, as the filters know it
+const zoneNamesGone = new Map();   // the same of those removed: back by Undo, one may have another name
 const zonesOff = new Set();    // the ids of Zones that were unticked in the filter when they were removed
-/** Zones renamed, removed (and Undo of that): what filters untick or ask for by their names goes with them. */
+/** Zones renamed, removed (and Undo of that): what filters untick or ask for by their names goes with them, and the colours picked for one renamed. */
 function followZoneNames() {
   const off = filter.excluded.zone, here = new Set(zones.list.map((z) => z.id));
   // one removed: its tick with it, or another Zone given its name would be hidden
@@ -3199,13 +3211,24 @@ function followZoneNames() {
     if (here.has(id)) continue;
     if (off.delete(name)) zonesOff.add(id);
     zoneNames.delete(id);
+    zoneNamesGone.set(id, name);
   }
+  const renamed = new Map();
   for (const z of zones.list) {
-    const was = zoneNames.get(z.id);
-    if (was != null && was !== z.name) renameValueEverywhere('zone', was, z.name);
+    const was = zoneNames.get(z.id) ?? zoneNamesGone.get(z.id);
+    zoneNamesGone.delete(z.id);
+    if (was != null && was !== z.name) { renameValueEverywhere('zone', was, z.name); renamed.set(was, z.name); }
     zoneNames.set(z.id, z.name);
   }
+  if (renamed.size) renameZoneColours(renamed);
   for (const z of zones.list) if (zonesOff.delete(z.id)) off.add(z.name);   // back by Undo
+}
+/** Zones' new names (old -> new) in the colours and transparencies picked for them: in this browser, the View shown and the saved ones. */
+function renameZoneColours(names) {
+  if (renamePicked([customColours.Zone, customTransparency.Zone], names)) { rememberColours(); rememberTransparency(); }
+  const renameOf = (c) => fold(c?.field) === 'zone' && renamePicked([c.colours, c.transparency], names);
+  renameOf(viewPicked);
+  for (const v of views.list) if (renameOf(v.state.colour)) views.dirty = true;
 }
 /** A Zone's or a File's new name in the filter, the saved views' and the clash checks'. */
 function renameValueEverywhere(facet, from, to) {
@@ -4414,6 +4437,13 @@ const inQto = (e) => qto.scope === 'all' || look.of(behind(e) ? e.of : e) === 's
 /** What a row of the table stands for in the view: a Part behind its Element is that Element. */
 const seenOf = (list) => [...new Set(list.map((e) => (behind(e) ? e.of : e)))];
 const rowKey = (r) => `${r.kind}|${JSON.stringify(r.keys)}`;
+/** For the table's files (qto.js forFile): which Element each of its elements is, when the IDs in a row are another's too (ownimport.js needsKey); else null. */
+function qtoIds() {
+  if (!qto.spec.itemize) return null;
+  const index = sceneIndexNow(), many = models.length > 1;
+  const unclear = qto.table.rows.some((r) => r.uid != null && needsKey(index, { id: qto.items[r.members[0]].d.id, uniqueId: r.uid }));
+  return unclear ? (i) => ({ key: qto.items[i].key, file: many ? qto.items[i].d.file : null }) : null;
+}
 function renderQtoSoon() { if (!qtoEl.hidden) renderQto(); }
 
 function qtoCell(v, h) {
@@ -4841,12 +4871,12 @@ function setupQto() {
   });
 
   $('#q-xlsx').addEventListener('click', () => {
-    const sheet = toSheet(qto.table, `Quantities – ${ownInfo().document ?? 'model'}`, qtoMeta());
+    const sheet = toSheet(qto.table, `Quantities – ${ownInfo().document ?? 'model'}`, qtoMeta(), qtoIds());
     saveFile(new Blob([xlsx({ name: 'Quantities', ...sheet })], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }),
       `${fileBase()}_quantities.xlsx`);
   });
   $('#q-csv').addEventListener('click', () => {
-    saveFile(new Blob([toCsv(qto.table)], { type: 'text/csv;charset=utf-8' }), `${fileBase()}_quantities.csv`);
+    saveFile(new Blob([toCsv(qto.table, undefined, qtoIds())], { type: 'text/csv;charset=utf-8' }), `${fileBase()}_quantities.csv`);
   });
 
   // drag the top edge (or arrow keys on it) to make the table taller or lower
@@ -5666,6 +5696,12 @@ let totalsPicked = (() => {
   } catch { /* none kept */ }
   return Object.keys(TOTALS);
 })();
+/** Makes name one of the Totals each Zone shows, or (on: false) no longer one; kept in this browser. */
+function pickTotal(name, on) {
+  totalsPicked = totalsPicked.filter((x) => x !== name);
+  if (on) totalsPicked.push(name);
+  try { localStorage.setItem(TOTALS_KEY, JSON.stringify(totalsPicked)); } catch { /* private window */ }
+}
 const TOTAL_FORMAT = { length: U.len, area: U.area, volume: U.volume, weight: U.weight };
 
 /** What the Zones hold, added up: zone id -> { n, sums }, and the names any of them has: TOTALS first, then the own parameters'. */
@@ -7259,10 +7295,7 @@ function setupZones() {
     if (b) setShow(b.dataset.show);
   });
   $('#z-totals-pick').addEventListener('change', (ev) => {
-    const name = ev.target.value;
-    totalsPicked = totalsPicked.filter((x) => x !== name);
-    if (ev.target.checked) totalsPicked.push(name);
-    try { localStorage.setItem(TOTALS_KEY, JSON.stringify(totalsPicked)); } catch { /* private window */ }
+    pickTotal(ev.target.value, ev.target.checked);
     renderZones();
   });
   $('#z-qto').addEventListener('click', quantitiesByZone);
@@ -7925,7 +7958,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
     filesNote.textContent = `“${rec.name}” was not replaced.`;
     return;
   }
-  const sel = selection.all.map((e) => e.key);
+  const sel = selection.all.map((e) => e.key), partsWere = [...parts.byKey.values()].filter((p) => p.model === rec).map((p) => ({ key: p.key, of: p.of.key }));
   select(null);
   clearRow();
   const share = viewState.take(rec.key);
@@ -7950,14 +7983,25 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   filesChanged(elementsOf(next));
   const again = sel.map((k) => byKey.get(k)).filter((e) => e && look.of(e) === 'shown');
   if (selection.set(again)) selectionChanged();
-  // own values on elements no longer there stay until the page closes (Back to the previous version), unsaved
-  const nowKeys = new Set(now);
-  const lost = ownParams.count(null, [...was].filter((k) => !nowKeys.has(k)));
-  const counts = `${kept} kept, ${now.length - kept} new, ${was.size - kept} no longer there` +
-    (lost ? ` (${lost} of them with own parameter values, which Save file leaves out)` : '');
-  const renamed = [takeOwnRenamed(), areaCard.news()].filter(Boolean).join(' ');
-  if (back) filesNote.textContent = `Back to “${name}”: ${counts}.${renamed ? ` ${renamed}` : ''}`;
-  else noteWithUndo(`Replaced “${old.name}” with “${name}”: ${counts}.${renamed ? ` ${renamed}` : ''}`, () => backToPrevious(next));
+  // own values on elements and parts no longer there stay until the page closes (Back to the previous version), unsaved
+  const nowKeys = new Set(now), lost = ownParams.count(null, [...was].filter((k) => !nowKeys.has(k)));
+  const news = [takeOwnRenamed(), areaCard.news()].filter(Boolean).join(' ');
+  /** The note, with these of its Parts no longer there; returns it as it stands. */
+  const say = (partsGone) => {
+    const lostParts = ownParams.count(null, partsGone.map((p) => p.key));
+    const without = [lost ? `${lost} of them` : '', lostParts ? plural(lostParts, 'part') : ''].filter(Boolean).join(' and ');
+    const counts = `${kept} kept, ${now.length - kept} new, ${was.size - kept} no longer there` +
+      (without ? ` (${without} with own parameter values, which Save file leaves out)` : '') + `.${news ? ` ${news}` : ''}`;
+    if (back) filesNote.textContent = `Back to “${name}”: ${counts}`;
+    else noteWithUndo(`Replaced “${old.name}” with “${name}”: ${counts}`, () => backToPrevious(next));
+    return filesNote.textContent;
+  };
+  const gone = partsWere.filter((p) => !nowKeys.has(p.of)), said = say(gone);
+  // an element that is still there may have lost some too: known once the Zones have cut it, and said unless the note says something else by then
+  recutting.then(() => {
+    const all = partsWere.filter((p) => !parts.byKey.has(p.key));
+    if (all.length > gone.length && models.includes(next) && filesNote.textContent === said) say(all);
+  });
 }
 
 /** Puts back the version a file replaced (what was done since goes with it, by key). */

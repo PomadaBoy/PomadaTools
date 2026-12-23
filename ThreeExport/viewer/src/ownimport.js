@@ -7,15 +7,19 @@
 //                          not Ab); a Part's or an Area's, as Quantities writes it, is its key
 //   Element ID             where a row has neither, when one Element in the scene has it (two Revit
 //                          files may share one)
+// A File column says which File's Element it is, when one of that name is in the scene: two Versions
+// of a File have the same IDs, and their entries (m1, m2) go by the order they were opened in.
 // Rows matching nothing are counted as not found; rows whose ID more than one Element has, as
-// unclear. Every other column can go into an Own parameter: one of the same name (a number's
-// header may carry its unit, "Pour (m³)", as Quantities writes it: values in another unit than
-// the parameter's are turned into it), or a new one with its kind guessed from the values. Empty
-// cells leave values as they are. All of it is one Undo step.
+// unclear (needsKey: Quantities then writes the Element key and the File too). Every
+// other column can go into an Own parameter: one of the same name (a number's header may carry its
+// unit, "Pour (m³)", as Quantities writes it: values in another unit than the parameter's are
+// turned into it), or a new one with its kind guessed from the values. Empty cells leave values as
+// they are. All of it is one Undo step.
 
 import { parseValue } from './ownparams.js';
 import { readDate, excelDay, DEFAULT_DATE_FORMAT } from './dates.js';
 import { isUnit, unitScale } from './units.js';
+import { fileOfKey } from './keys.js';
 import { fold } from './text.js';
 
 // ---------- reading the file ----------
@@ -197,32 +201,42 @@ const inFile = (key) => String(key).replace(/^[^/]*\//, '');
 const idText = (v) => { const s = String(v ?? '').trim(); return /^[0-3][0-9A-Za-z_$]{21}$/.test(s) ? s : s.toLocaleLowerCase(); };
 
 /**
- * The scene's Elements by their IDs, to match rows. elements: [{ key, id, uniqueId }]; a Part, an
- * Area or a Zone has its key only, which is its Unique ID in a Quantities table too.
+ * The scene's Elements by their IDs, to match rows. elements: [{ key, id, uniqueId, file: its File's
+ * name }]; a Part, an Area or a Zone has its key only, which is its Unique ID in a Quantities table too.
  */
 export function sceneIndex(elements) {
-  const keys = new Set(), within = new Map(), unique = new Map(), ids = new Map();
+  const keys = new Set(), within = new Map(), unique = new Map(), ids = new Map(), files = new Map();   // files: name -> entry
   const add = (m, k, key) => { if (k == null || k === '') return; if (!m.has(k)) m.set(k, []); m.get(k).push(key); };
   for (const e of elements) {
     keys.add(e.key);
     add(within, inFile(e.key), e.key);
     add(unique, idText(e.uniqueId), e.key);
     add(ids, idText(e.id), e.key);
+    if (e.file) files.set(fold(e.file), fileOfKey(e.key));
   }
-  return { keys, within, unique, ids };
+  return { keys, within, unique, ids, files };
 }
-/** The Elements a row's ID cells name: [keys], by the first of them that names any. of(kind): a kind's cell as text. */
+/** The Elements a row's ID cells name: { keys, by: the kind of ID that names them }, by the first of them that names any. of(kind): a kind's cell as text; of('file'): the File's name, which tells Elements of the same ID apart. */
 function namedBy(of, index) {
   const [key, unique, id] = ['key', 'unique', 'id'].map(of);
-  const byKey = (k) => (index.keys.has(k) ? [k] : k.includes('/') ? index.within.get(inFile(k)) ?? [] : []);
+  const file = index.files.get(fold(of('file')));
+  const inNamed = (k) => (file && k.includes('/') && index.keys.has(`${file}/${inFile(k)}`) ? [`${file}/${inFile(k)}`] : null);
+  const byKey = (k) => inNamed(k) ?? (index.keys.has(k) ? [k] : k.includes('/') ? index.within.get(inFile(k)) ?? [] : []);
+  const byId = (map, v) => { const all = map.get(idText(v)), those = all?.filter((k) => fileOfKey(k) === file); return those?.length ? those : all; };
   if (key) {
     const found = byKey(key);
     // (a Part's or an Area's row has its Element's Unique ID beside its own key)
-    return found.length || /[~#]/.test(key) ? found : unique ? index.unique.get(idText(unique)) ?? [] : [];
+    if (found.length || /[~#]/.test(key) || !unique) return { keys: found, by: 'key' };
+    return { keys: byId(index.unique, unique) ?? [], by: 'unique' };
   }
-  if (unique) return index.unique.get(idText(unique)) ?? byKey(unique);
-  return id ? index.ids.get(idText(id)) ?? [] : [];
+  if (unique) return { keys: inNamed(unique) ?? byId(index.unique, unique) ?? byKey(unique), by: 'unique' };
+  return { keys: id ? byId(index.ids, id) ?? [] : [], by: 'id' };
 }
+/**
+ * Whether a row with these IDs could not be told from another Element's, so that it needs its Element
+ * key: two Versions of a File in the scene, a link placed twice.
+ */
+export const needsKey = (index, { id, uniqueId }) => namedBy((k) => ({ unique: cellText(uniqueId), id: cellText(id) })[k] ?? '', index).keys.length > 1;
 
 /** A cell as text, for IDs and headers (a number ID as written: 843064, not 843064.0). */
 const cellText = (v) => (v == null ? '' : typeof v === 'number' ? String(v) : String(v).trim());
@@ -231,7 +245,8 @@ const cellText = (v) => (v == null ? '' : typeof v === 'number' ? String(v) : St
  * What a table would import: rows matched to Element keys and the columns it could take.
  *   index  sceneIndex(...)
  *   own    the OwnParams; taken(name): a file's parameter (such a column is left out)
- * Returns { header (row number), matched: [{ key, row }], notFound, unclear,
+ * Returns { header (row number), matched: [{ key, row }], notFound, unclear, unclearBy: { key, unique,
+ *   id } (how many of those by which ID),
  *   columns: [{ header, col, action: 'existing' | 'new' | 'skip', name, kind, unit, from (the unit in
  *   its header), reason, values }] }
  * or { error }.
@@ -242,21 +257,23 @@ export function planImport(rows, index, own, taken = () => false) {
   const head = rows[at];
   const idCols = [];
   head.forEach((h, c) => { const k = typeof h === 'string' ? idKind(h) : null; if (k) idCols.push({ c, k }); });
+  const fileAt = head.findIndex((h) => typeof h === 'string' && fold(h) === 'file');
   const matched = [];
+  const unclearBy = { key: 0, unique: 0, id: 0 };
   let notFound = 0, unclear = 0;
   for (const row of rows.slice(at + 1)) {
     const cells = idCols.map(({ c, k }) => ({ k, v: cellText(row[c]) })).filter(({ v }) => v !== '');
     if (!cells.length || cells.some(({ v }) => fold(v) === 'total')) continue;   // no ID: an empty line; a Quantities total
-    const found = namedBy((k) => cells.find((x) => x.k === k)?.v ?? '', index);
-    if (found.length === 1) matched.push({ key: found[0], row });
-    else if (found.length) unclear++;
+    const { keys, by } = namedBy((k) => (k === 'file' ? cellText(row[fileAt]) : cells.find((x) => x.k === k)?.v ?? ''), index);
+    if (keys.length === 1) matched.push({ key: keys[0], row });
+    else if (keys.length) { unclear++; unclearBy[by]++; }
     else notFound++;
   }
 
   const columns = [];
   head.forEach((h, c) => {
     const header = cellText(h);
-    if (!header || idCols.some((x) => x.c === c) || NOT_PARAMETERS.has(fold(header))) return;
+    if (!header || idCols.some((x) => x.c === c) || NOT_PARAMETERS.has(fold(header)) || (c === fileAt && idCols.some((x) => x.k === 'key'))) return;   // (File beside the Element key: Quantities')
     const values = matched.map((m) => m.row[c]).filter((v) => v != null && v !== '');
     // a unit in brackets is one, or the one its parameter has here; "Date (planned)" is a name
     const [, before, inside] = header.match(/^(.+?) \(([^()]+)\)$/) ?? [], mine = before && own.def(before);
@@ -279,7 +296,7 @@ export function planImport(rows, index, own, taken = () => false) {
     }
     columns.push(col);
   });
-  return { header: at, matched, notFound, unclear, columns };
+  return { header: at, matched, notFound, unclear, unclearBy, columns };
 }
 
 const YESNO = new Set(['yes', 'no', 'y', 'n', 'true', 'false', 'da', 'ne']);

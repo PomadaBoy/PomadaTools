@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { parseCsv, readBook, readXlsx, readTable, sceneIndex, planImport, applyImport, guessKind, guessDateFormat } from '../src/ownimport.js';
+import { parseCsv, readBook, readXlsx, readTable, sceneIndex, needsKey, planImport, applyImport, guessKind, guessDateFormat } from '../src/ownimport.js';
 import { OwnParams } from '../src/ownparams.js';
 import { unitScale } from '../src/units.js';
 import { buildQto, toCsv, toSheet } from '../src/qto.js';
@@ -96,7 +96,7 @@ test('matching: Element key, then Unique ID / GlobalId, then Element ID when onl
   const plan = planImport(rows, sceneIndex(scene), own, fileHas);
   assert.equal(plan.header, 3);
   assert.deepEqual(plan.matched.map((m) => m.key), ['m1/abc-1', 'm1/abc-2', 'm3/1hXk$9']);
-  assert.equal(plan.unclear, 1);
+  assert.deepEqual([plan.unclear, plan.unclearBy], [1, { key: 0, unique: 0, id: 1 }]);
   assert.equal(plan.notFound, 1, 'zzz (the subtotal is no element)');
   assert.deepEqual(plan.columns.map((c) => [c.header, c.action, c.name, c.kind, c.unit ?? '']), [
     ['Category', 'skip', 'Category', 'text', ''],
@@ -182,6 +182,35 @@ test('Quantities files of every element carry a Unique ID column after Element I
   assert.deepEqual(plan.matched.map((m) => m.key), ['m1/abc-3', 'm1/abc-1', 'm1/abc-2']);
   assert.deepEqual([plan.notFound, plan.unclear], [0, 0]);
   assert.deepEqual(plan.columns.map((c) => [c.header, c.action]), [['Category', 'skip']]);
+});
+
+test('two Versions of a File in the scene: their Unique IDs do not tell them apart, the Element key column does; which ID a refused row had', async () => {
+  const two = [{ key: 'm1/abc-1', id: 1, uniqueId: 'abc-1', file: 'v1' }, { key: 'm2/abc-1', id: 1, uniqueId: 'abc-1', file: 'v2' }, { key: 'm2/abc-9', id: 9, uniqueId: 'abc-9', file: 'v2' }, { key: 'm2/abc-1~z1', uniqueId: 'm2/abc-1~z1', file: 'v2' }];
+  const index = sceneIndex(two);
+  assert.deepEqual(two.map((e) => needsKey(index, e)), [true, true, false, false], 'a Part has its key as its Unique ID');
+  assert.deepEqual([{ id: 1 }, { id: 9 }].map((e) => needsKey(index, e)), [true, false], 'without a Unique ID, by the number');
+  const t = buildQto(two.map((e) => ({ id: e.id ?? 1, uniqueId: e.uniqueId, category: 'Walls', params: {} })), { groupBy: ['Category'], columns: [], itemize: true });
+  const rows = await readXlsx(xlsx({ name: 'Quantities', ...toSheet(t, 'Quantities', [], (i) => ({ key: two[i].key, file: two[i].file })) }));
+  assert.deepEqual(rows[2], ['Category', 'Element ID', 'Unique ID', 'Element key', 'File', 'Count']);
+  assert.deepEqual(rows.at(-1), ['Total', null, null, null, null, 4], 'a total is no element');
+  const plan = planImport(rows, index, new OwnParams(), fileHas);
+  assert.deepEqual([plan.matched.map((m) => m.key).sort(), plan.notFound, plan.unclear], [two.map((e) => e.key).sort(), 0, 0]);
+  const by = (head, ...row) => planImport([head, row], index, new OwnParams()).unclearBy;
+  assert.deepEqual(by(['Unique ID', 'Element ID'], 'abc-1', 1), { key: 0, unique: 1, id: 0 });
+  assert.deepEqual(by(['Element ID'], 1), { key: 0, unique: 0, id: 1 });
+  assert.deepEqual(by(['Element key', 'Unique ID'], 'm5/abc-1', 'abc-1'), { key: 1, unique: 0, id: 0 }, 'a key of another scene');
+  // the File's name says which: by any ID, and before a key whose File had another place in the scene; one not here says nothing
+  const key = (head, ...row) => planImport([head, row], index, new OwnParams()).matched.map((m) => m.key);
+  assert.deepEqual(key(['File', 'Unique ID'], 'V2', 'abc-1'), ['m2/abc-1']);
+  assert.deepEqual(key(['Element ID', 'File'], 1, 'v1'), ['m1/abc-1']);
+  assert.deepEqual(key(['Element key', 'File'], 'm1/abc-1', 'v2'), ['m2/abc-1']);
+  assert.deepEqual(key(['Element key', 'File'], 'm1/abc-1~z1', 'v2'), ['m2/abc-1~z1']);
+  assert.deepEqual(key(['Element key', 'File'], 'm1/abc-1', 'v0'), ['m1/abc-1']);
+  assert.deepEqual(key(['Element key', 'File'], 'm2/abc-9', 'v1'), ['m2/abc-9'], 'nothing of that ID in the File named');
+  // beside the Element key it is the table's own, no parameter to make; a column called File in another table may be one
+  const columns = (head, ...row) => planImport([head, row], sceneIndex([two[2]]), new OwnParams()).columns.map((c) => c.header);
+  assert.deepEqual(columns(['Unique ID', 'Element key', 'File', 'Pour'], 'abc-9', 'm2/abc-9', 'v2', 'P1'), ['Pour']);
+  assert.deepEqual(columns(['Unique ID', 'File'], 'abc-9', 'plan 12'), ['File']);
 });
 
 test('dates: a column of months becomes a month parameter written the way the table writes it; a day column too', () => {

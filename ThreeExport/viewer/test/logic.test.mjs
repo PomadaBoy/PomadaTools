@@ -211,7 +211,7 @@ test('explode offsets', () => {
 });
 
 // ---------- colour by parameter ----------
-import { colourScheme, valueKey, numberOf, formatBound, extraColour, cleanHex, parseColour, rgbText, SLOTS, BINS, MAX_VALUES, OTHER, NOT_A_NUMBER, cleanTransparency, swatchBackground, MAX_TRANSPARENCY } from '../src/colour.js';
+import { colourScheme, valueKey, numberOf, formatBound, extraColour, cleanHex, parseColour, rgbText, SLOTS, BINS, MAX_VALUES, OTHER, NOT_A_NUMBER, cleanTransparency, swatchBackground, renamePicked, MAX_TRANSPARENCY } from '../src/colour.js';
 import { PALETTE, PALETTE_COLUMNS } from '../src/palette.js';
 
 const tones = (s) => s.entries.map((e) => e.tone);
@@ -298,6 +298,16 @@ test('Transparency: a whole percent from 0 to 90; the swatch half solid, half se
   assert.match(bg, /^linear-gradient\(135deg, #2a78d6 0 50%, #2a78d666 50% 100%\), repeating-conic-gradient\(/, '40 % solid: alpha 0x66');
   assert.match(swatchBackground('#000000', 90), /#0000001a 50%/, '90 %: alpha 0x1a');
   assert.match(swatchBackground('#000000', 5), /#000000f2 50%/, '5 %: alpha 0xf2');
+});
+
+test('what was picked for a value goes with it when it is renamed: two at once, one onto a name picked before, none picked', () => {
+  const colours = { 'Zone 1': '#111111', 'Zone 2': '#222222', Deck: '#333333' }, clear = { 'Zone 1': 10, Deck: 30 };
+  assert.equal(renamePicked([colours, clear], new Map([['Zone 1', 'Zone 2'], ['Zone 2', 'Zone 1']])), true);
+  assert.deepEqual([colours, clear], [{ 'Zone 1': '#222222', 'Zone 2': '#111111', Deck: '#333333' }, { 'Zone 2': 10, Deck: 30 }]);
+  // a colour and no transparency, onto a name that had both: solid still
+  assert.equal(renamePicked([colours, clear], new Map([['Zone 1', 'Deck']])), true);
+  assert.deepEqual([colours, clear], [{ 'Zone 2': '#111111', Deck: '#222222' }, { 'Zone 2': 10 }]);
+  assert.deepEqual([renamePicked([colours, undefined], new Map([['Zone 7', 'Deck']])), renamePicked([undefined, undefined], new Map([['Deck', 'Pier']])), colours.Deck], [false, false, '#222222']);
 });
 
 test('parseColour: hex with or without #, short hex, RGB as Revit shows it', () => {

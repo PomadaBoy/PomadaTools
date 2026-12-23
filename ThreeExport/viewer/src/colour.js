@@ -248,6 +248,19 @@ export function cleanTransparency(v) {
 }
 
 /**
+ * Values renamed (names: old -> new, all at once) in what was picked for them in the legend, picked:
+ * [value -> colour, value -> transparency] (undefined: none). What one has goes together, in place of
+ * what the new name had; the old name keeps none. Whether anything was picked for one of them.
+ */
+export function renamePicked(picked, names) {
+  const maps = picked.filter(Boolean);
+  const moved = [...names].filter(([from]) => maps.some((m) => Object.hasOwn(m, from))).map(([from, to]) => ({ from, to, had: maps.map((m) => m[from]) }));
+  for (const { from, to } of moved) for (const m of maps) { delete m[from]; delete m[to]; }
+  for (const { to, had } of moved) maps.forEach((m, i) => { if (had[i] !== undefined) m[to] = had[i]; });
+  return moved.length > 0;
+}
+
+/**
  * A legend swatch's CSS background: the colour, and when it is see-through, its lower right half
  * as it is drawn, over a checkerboard (the upper left stays solid, so the colour can still be told).
  */

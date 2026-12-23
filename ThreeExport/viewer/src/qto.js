@@ -15,6 +15,8 @@ export const COUNT = 'Count';
 export const ELEMENT_ID = 'Element ID';
 /** In the files only (CSV, Excel): each element's Revit UniqueId or IFC GlobalId, so a table can come back (ownimport.js). */
 export const UNIQUE_ID = 'Unique ID';
+/** Its Element key (keys.js), in the files too when the Unique IDs do not tell the elements apart (forFile). */
+export const ELEMENT_KEY = 'Element key';
 /** The volume every element may have (filter.js): the exporter's, in m³. */
 const VOLUME = 'Volume (m³)';
 /** The fields that are numbers, by name: the unit they are in; places: the decimals of one worked out (a volume: as many as it has). */
@@ -444,15 +446,19 @@ export function cellText(v, h, locale) {
 
 /**
  * The table as it goes into a file: one row per element gets a Unique ID column after Element ID,
- * so the file can come back with values for Own parameters (ownimport.js).
+ * so the file can come back with values for Own parameters (ownimport.js). idsOf(index into ds), for
+ * elements those do not tell apart: { key: the Element key, file: its File's name, or null }, columns
+ * of their own after that (File unless the table has it).
  */
-export function forFile(table) {
+export function forFile(table, idsOf = null) {
   const at = table.head.findIndex((h) => h.kind === 'key' && h.name === ELEMENT_ID);
   if (at < 0 || !table.rows.some((r) => r.uid != null)) return table;
-  const put = (list, v) => [...list.slice(0, at + 1), v, ...list.slice(at + 1)];
+  const put = (list, more) => [...list.slice(0, at + 1), ...more, ...list.slice(at + 1)];
+  const ids = table.rows.map((r) => (r.uid == null ? {} : { [UNIQUE_ID]: r.uid, ...(idsOf && { [ELEMENT_KEY]: idsOf(r.members[0]).key, File: idsOf(r.members[0]).file }) }));
+  const names = [UNIQUE_ID, ...(idsOf ? [ELEMENT_KEY] : []), ...(ids.some((x) => x.File != null) && !table.head.some((h) => h.name === 'File') ? ['File'] : [])];
   return {
-    head: put(table.head, { key: 'uid', kind: 'key', name: UNIQUE_ID, label: UNIQUE_ID }),
-    rows: table.rows.map((r) => ({ ...r, cells: put(r.cells, r.uid ?? null) })),
+    head: put(table.head, names.map((name) => ({ key: `id ${name}`, kind: 'key', name, label: name }))),
+    rows: table.rows.map((r, i) => ({ ...r, cells: put(r.cells, names.map((n) => ids[i][n] ?? null)) })),
   };
 }
 
@@ -462,10 +468,10 @@ export const decimalSeparator = (locale) => (1.5).toLocaleString(locale).replace
 /**
  * CSV that Excel opens right in the reader's region: ";" between fields where the decimal
  * separator is a comma, else ","; numbers without digit grouping, with the column's decimals, or
- * more where those would change them (0.0042 is not 0.00), to six; UTF-8 with a BOM.
+ * more where those would change them (0.0042 is not 0.00), to six; UTF-8 with a BOM. idsOf: see forFile.
  */
-export function toCsv(table, locale) {
-  table = forFile(table);
+export function toCsv(table, locale, idsOf = null) {
+  table = forFile(table, idsOf);
   const decimal = decimalSeparator(locale);
   const sep = decimal === ',' ? ';' : ',';
   const quote = (s) => (/[",;\n\r]/.test(s) || /^\s|\s$/.test(s) ? `"${s.replace(/"/g, '""')}"` : s);
@@ -486,10 +492,10 @@ export function toCsv(table, locale) {
 /**
  * The table as spreadsheet rows (for xlsx.js): a title block, then the header and the rows;
  * numbers stay numbers, with the column's decimals.
- *   meta: [[label, value], ...] lines above the table (model, view, date, which elements)
+ *   meta: [[label, value], ...] lines above the table (model, view, date, which elements); idsOf: see forFile
  */
-export function toSheet(table, title, meta = []) {
-  table = forFile(table);
+export function toSheet(table, title, meta = [], idsOf = null) {
+  table = forFile(table, idsOf);
   const rows = [[{ v: title, style: 'title' }]];
   for (const [k, v] of meta) rows.push([{ v: k, style: 'muted' }, { v }]);
   rows.push([]);

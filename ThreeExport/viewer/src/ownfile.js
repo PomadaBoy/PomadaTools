@@ -206,8 +206,8 @@ function valuePlans(plan, index, own, zoneKeyOf, taken = () => false) {
 
 /**
  * The file's values against this model's Elements (index: ownimport.js sceneIndex, with the
- * Zones' keys): rows matched, matching none or unclear, and how many values each parameter has
- * in matched rows; zones: the same for the Zones sheet ({ matched, notFound }), or null.
+ * Zones' keys): rows matched, matching none or unclear (unclearBy: by which ID), and how many
+ * values each parameter has in matched rows; zones: the same for the Zones sheet ({ matched, notFound }), or null.
  * zoneKeyOf(name): the key of this model's Zone of that name, or null. null when the file has
  * no values.
  */
@@ -219,7 +219,7 @@ export function previewValues(plan, index, own, { zoneKeyOf = null } = {}) {
   const values = plans.find((x) => x.what === 'values')?.vp;
   const zones = plans.find((x) => x.what === 'zones')?.vp;
   return {
-    matched: values?.matched.length ?? 0, notFound: values?.notFound ?? 0, unclear: values?.unclear ?? 0, counts,
+    matched: values?.matched.length ?? 0, notFound: values?.notFound ?? 0, unclear: values?.unclear ?? 0, unclearBy: values?.unclearBy ?? {}, counts,
     zones: zones ? { matched: zones.matched.length, notFound: zones.notFound } : null,
   };
 }
