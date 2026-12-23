@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 
-/** Largest distance (metres) between a lighter version and the real surface, finest first. */
+/** Largest distance (metres, as placed) between a lighter version and the real surface, finest first. */
 export const LOD_ERRORS = [0.005, 0.05, 0.5];
 /** Geometries drawn with fewer triangles than this (all their copies together) are drawn as they are. */
 export const LOD_MIN_TRIANGLES = 5000;
@@ -29,8 +29,10 @@ export async function lodReady() {
  * its own vertices, so vertices at the same place are joined first; each corner of a
  * simplified triangle then takes the normal of the original vertex there that fits its
  * face best (smooth surfaces stay smooth), or the face's own normal at sharp edges.
+ * scale: how much it is enlarged where it is placed (0.001 for the shapes of an IFC in
+ * millimetres; the most, when it is placed several ways): the errors are in metres there.
  */
-export function simplifyGeometry(geometry) {
+export function simplifyGeometry(geometry, scale = 1) {
   const posAttr = geometry.getAttribute('position');
   const nrmAttr = geometry.getAttribute('normal');
   if (!geometry.index || !posAttr || !nrmAttr) return [];
@@ -63,7 +65,7 @@ export function simplifyGeometry(geometry) {
   const levels = [];
   let previous = src.length;
   for (const error of LOD_ERRORS) {
-    const [out] = MeshoptSimplifier.simplify(welded, joined, 3, 0, error, ['ErrorAbsolute', 'Prune']);
+    const [out] = MeshoptSimplifier.simplify(welded, joined, 3, 0, error / scale, ['ErrorAbsolute', 'Prune']);
     if (out.length < 3 || out.length > previous * 0.7) continue;
     const idx = out.map((k) => canon[k]);   // back to the original vertex numbers
     levels.push({ geometry: build(idx, pos, nrm, start, members), error, triangles: idx.length / 3 });

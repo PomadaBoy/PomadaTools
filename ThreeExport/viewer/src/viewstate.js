@@ -396,7 +396,7 @@ export function viewFeatures(v) {
     },
     {
       name: 'files',
-      save: () => (v.models.length > 1 ? { files: { hidden: v.models.filter((r) => r.hidden).map((r) => r.key) } } : {}),
+      save: () => ({ files: { hidden: v.models.filter((r) => r.hidden).map((r) => r.key) } }),
       set(s) {
         if (!Array.isArray(s.files?.hidden)) return false;
         for (const r of v.models) r.hidden = s.files.hidden.includes(r.key);

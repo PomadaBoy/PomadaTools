@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Group, Object3D, Vector3 } from 'three';
-import { Frames, placement } from '../src/frames.js';
+import { Frames, placement, keptTogether, sameFrame, sceneFrame } from '../src/frames.js';
 
 const close = (a, b, tol, msg) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= tol, `${msg}: ${a} vs ${b}`));
 
@@ -113,4 +113,36 @@ test('asBuilt: rays meet the Elements as built; afterwards every node is back wh
   assert.throws(() => frames.asBuilt(els, () => { throw new Error('a laser that fails'); }), /fails/);
   els.forEach((e, i) => close(worldOf(e), drawn[i], 1e-9, `back where drawn after an error, element ${i}`));
   assert.equal(frames.raysAsBuilt, false);
+});
+
+test('a saved page\'s Files in a scene with another frame: they lie to each other as in their page, to 0.01 mm', () => {
+  const map = (deg, e, n) => { const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180); return { origin: [6600000 + e, 4700000 + n, 100], basisX: [c, s, 0], basisY: [-s, c, 0], basisZ: [0, 0, 1] }; };
+  const withSurvey = { revitOffsetMetres: [12, 8, 0], sharedCoordinates: map(20, 0, 0) }, other = { revitOffsetMetres: [-300, 40, 5], sharedCoordinates: map(-75, 900, -400) }, plain = { revitOffsetMetres: [1000, 2000, 3] };
+  const still = { move: [0, 0, 0], rotate: 0, pivot: null };
+  const files = [
+    { info: withSurvey, ...still },
+    { info: plain, move: [20, -3, 1.5], rotate: 33, pivot: [1010, 2020] },   // put there by hand
+    { info: other, ...still },
+    { info: other, move: [5, 6, 7], rotate: -10, pivot: [6600900, 4699600] },
+  ];
+  const middle = new Vector3(4, 2, -3), points = [middle, new Vector3(50, 1, 8), new Vector3(-20, 12, 30)];
+  const scenes = { 'turned, by survey': { revitOffsetMetres: [70, -20, 1], sharedCoordinates: map(140, -250, 80) }, 'without survey': { revitOffsetMetres: [5, 5, 5] } };
+  for (const [page, recs] of [[withSurvey, files], [plain, files.slice(1)], [plain, files.slice(1).reverse()], [plain, [files[1]]]]) for (const [what, scene] of Object.entries(scenes)) {
+    const moved = new Map(keptTogether(scene, page, recs, () => middle));
+    const inPage = [], inScene = [];
+    for (const r of recs) {
+      const to = moved.get(r) ?? r;
+      const a = placement(page, r.info, r.move, { deg: r.rotate, pivot: r.pivot }), b = placement(scene, r.info, to.move, { deg: to.rotate, pivot: to.pivot });
+      for (const p of points) { inPage.push(p.clone().applyMatrix4(a)); inScene.push(p.clone().applyMatrix4(b)); }
+    }
+    for (let i = 0; i < inPage.length; i++) for (let j = 0; j < i; j++) {
+      const p = inPage[i].distanceTo(inPage[j]), q = inScene[i].distanceTo(inScene[j]);
+      assert.ok(Math.abs(p - q) < 1e-5, `${what}, ${recs.length} files: ${q} instead of ${p}`);
+      assert.ok(Math.abs((inPage[i].y - inPage[j].y) - (inScene[i].y - inScene[j].y)) < 1e-5, 'heights');
+    }
+    // by survey, the first File that knows its own is where the survey puts it, not moved
+    if (what !== 'without survey' && recs.some((r) => r.info.sharedCoordinates)) assert.ok(recs.some((r) => r.info.sharedCoordinates && !moved.has(r)), what);
+  }
+  assert.ok(sameFrame(sceneFrame(withSurvey), JSON.parse(JSON.stringify(withSurvey))), 'as written in a page and read again');
+  assert.ok(!sameFrame(withSurvey, other) && !sameFrame(withSurvey, plain));
 });

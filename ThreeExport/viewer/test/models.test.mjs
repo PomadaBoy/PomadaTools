@@ -1026,7 +1026,7 @@ test('Replace: another model asks first; Back to the previous version; from a pa
   const single = await open(synthetic);
   await replaceWith(single.page, 'm1', source);
   await waitNote(single.page, 'replace-source.html');
-  assert.equal(await note(single.page), `replace-source.html holds 2 models and none is called “${docName}”: nothing replaced. Add file brings them all in.`);
+  assert.equal(await note(single.page), `replace-source.html holds 2 files and none is called “${docName}”: nothing replaced. Add file brings them all in.`);
   assert.equal((await els(single.page)).length, 305);
   assert.deepEqual(single.errors(), []);
   await single.page.close();

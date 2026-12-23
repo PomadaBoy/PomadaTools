@@ -2055,7 +2055,7 @@ test('several selected: the inspect panel lists them with their total volume; a 
   await page.click('#copy-ids');
   assert.equal((await page.evaluate(() => window.__copied)).at(-1), `${all[p].id},${all[q].id}`);
   assert.equal(await page.textContent('#copy-ids span'), 'Copied 2 IDs');
-  assert.match(await page.getAttribute('#copy-ids', 'title'), /^1 element from a linked model or an IFC file was left out/);
+  assert.match(await page.getAttribute('#copy-ids', 'title'), /^1 element from a linked model, an IFC file or a drawing was left out/);
   assert.deepEqual(errors(), []);
   await page.close();
 });

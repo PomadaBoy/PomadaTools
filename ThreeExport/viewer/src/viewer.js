@@ -19,7 +19,7 @@ import { Cuts, sideValues, normaliseAngle } from './cuts.js';
 import { Measure } from './measure.js';
 import { snapNormal, nearestWithin, faceEdgeDirection, bestTurn, preciseBox } from './geom.js';
 import * as U from './units.js';
-import { Frames, REVIT_AXES, hasSurvey, sceneFrame, normDeg, alignTwoPoints, drawnBox } from './frames.js';
+import { Frames, REVIT_AXES, hasSurvey, sceneFrame, sameFrame, keptTogether, normDeg, alignTwoPoints, drawnBox } from './frames.js';
 import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, moveField, qtoSpec, countColumn, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
@@ -53,7 +53,7 @@ import { elementKeys, fileOfKey, newKey } from './keys.js';
 import { ViewState, viewFeatures, measureOut, measureIn, moveMeasures } from './viewstate.js';
 import { ClickModes } from './clickmode.js';
 import { Selection, clickHow } from './selection.js';
-import { fold, plural } from './text.js';
+import { fold, plural, nameOf } from './text.js';
 import { NO_MATERIAL, SURFACE_FIELD, MASS_FIELD, massOf, materialsOf, densityOf, guessDensity, isSet, setDensity, loadDensities, keepDensities, saveDensities } from './amounts.js';
 
 const $ = (s) => document.querySelector(s);
@@ -257,14 +257,29 @@ const elements = [];
 const byObject = new Map();
 const byKey = new Map();
 
+/** The name a file has without one from its page or its file name: its document's; n: how many are there before it. */
+const ownName = (info, n = 0) => String(info.document || (n ? `File ${n + 1}` : 'Revit model'));
+
 /** Puts a file's root where it belongs in the scene (its placement, manual rotation and move). */
 function placeModel(rec) {
   frames.place(rec);
   axes.follow(rec);
 }
 
-/** A file's glTF scene from its .glb. */
-const parseModel = async (buf) => (await new GLTFLoader().parseAsync(buf, '')).scene;
+/**
+ * A file's glTF scene from its .glb. One of another program has no elements in it: then all of it is
+ * one, so it can be hidden, clicked and taken out like any other.
+ */
+async function parseModel(buf) {
+  const { scene: root } = await new GLTFLoader().parseAsync(buf, '');
+  if (elementData(root).length || root.children[0]?.userData.elementCount != null) return root;
+  const whole = new THREE.Group();
+  whole.userData = { id: 1, category: 'Model', source: 'glTF', params: {} };
+  if (root.children[0]?.name) whole.userData.type = root.children[0].name;
+  whole.add(...root.children);
+  root.add(whole);
+  return root;
+}
 /** The element nodes' metadata of a parsed file, in the order loadModel takes them. */
 function elementData(root) {
   const out = [];
@@ -275,20 +290,15 @@ function elementData(root) {
 /**
  * Adds a file to the scene: its elements go to the end of `elements`, its meshes into new
  * batches. meta: { key, name, move, rotate, pivot } from the page's files' block, or of a file
- * put back (scene: it set the scene's frame, and does again). The first file sets the
- * scene's frame unless the page brings one (a saved page whose first file was removed).
+ * put back (scene: it set the scene's frame, and does again), or of a saved page that was opened
+ * (frame: that page's scene). The first file sets the scene's frame unless the page brings one
+ * (a saved page whose first file was removed).
  * root: the .glb already parsed (parseModel). packed: the .glb gzipped (bytes or a promise of
  * them), when the source had it so; else it is packed here.
  */
 async function loadModel(buf, meta = {}, root = null, packed = null) {
   root ??= await parseModel(buf);
   const info = root.children[0]?.userData ?? {};
-  if (!model) {
-    model = new THREE.Group();
-    model.name = 'models';
-    frames.info = savedModels?.scene && typeof savedModels.scene === 'object' ? savedModels.scene : info;
-  }
-  if (meta.scene) frames.info = info;   // the same numbers: the files already placed stay where they are
   // a file taken out keeps its entry while it can be put back
   const taken = [...models.map((r) => r.key), ...removedFiles.map((f) => f.key)];
   const key = typeof meta.key === 'string' && meta.key && !taken.includes(meta.key) ? meta.key : newKey(taken);
@@ -299,8 +309,16 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
   // a drawing placed by survey or by its own coordinates, as picked in Files (placeDrawing)
   const placement = isDwg(info) && (meta.placement === 'survey' || meta.placement === 'own') ? meta.placement : null;
   if (placement) placeDrawing(info, placement);
+  if (!model) {
+    model = new THREE.Group();
+    model.name = 'models';
+    // a saved page's own frame (this page's, or that of the page opened): the file's, when it is the one that set it
+    const kept = savedModels?.scene ?? meta.frame;
+    frames.info = kept && typeof kept === 'object' && !sameFrame(kept, info) ? kept : info;
+  }
+  if (meta.scene) frames.info = info;   // the same numbers: the files already placed stay where they are
   const rec = {
-    key, name: String(meta.name || info.document || (models.length ? `Model ${models.length + 1}` : 'Revit model')),
+    key, name: String(meta.name || ownName(info, models.length)),
     source: info.source ?? 'revit', placement,
     file: meta.file ?? null,   // a drawing's own file, while the page is open: read again in other units
     root, info, packed: packed ? Promise.resolve(packed) : gzip(buf), move, rotate, pivot: rotate ? pivot : null, first: elements.length, count: 0,
@@ -320,6 +338,7 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
       o.userData.typeParamNumbers = t.numbers ?? {};
     }
     o.userData.file = rec.name;   // the File facet and field
+    if (!(o.userData.volume_m3 > 0)) delete o.userData.volume_m3;   // the Revit export writes 0 for none: none, not a number to add up
     const e = {
       i: elements.length, obj: o, d: o.userData, text: searchText(o.userData), meshes: [], model: rec,
       // precise: a turned family instance's own box, turned, would be larger than the element
@@ -380,6 +399,7 @@ function sceneChanged() {
   if (box.isEmpty()) box.setFromObject(model);
   const size = box.getSize(new THREE.Vector3());
   modelRadius = Math.max(box.getBoundingSphere(new THREE.Sphere()).radius, 0.5);
+  box.getCenter(sceneMiddle);
   fillHeader(frames.info, size);
 
   const span = Math.max(size.x, size.z);
@@ -401,7 +421,7 @@ async function init() {
   const listed = Array.isArray(savedModels?.models) ? savedModels.models : [];
   for (const [n, tag] of tags.entries()) {
     const { glb, gz } = await modelBuffer(tag);
-    statusText.textContent = tags.length > 1 ? `Preparing model ${n + 1} of ${tags.length}…` : 'Preparing model…';
+    statusText.textContent = tags.length > 1 ? `Preparing file ${n + 1} of ${tags.length}…` : 'Preparing model…';
     const meta = listed.find((m) => m && m.key === tag.dataset.key) ?? listed[n] ?? {};
     startHidden(await loadModel(glb, meta, null, gz));   // a saved page's own state, if any, comes later (setupViews)
   }
@@ -565,6 +585,7 @@ function fillHeader(info, size) {
   const own = models[0]?.info ?? info;
   const what = many ? `${models.length} files`
     : ifc ? `${own.schema ?? 'IFC'}${own.application ? ` from ${own.application}` : ''}`
+      : /^gltf$/i.test(own.source ?? '') ? 'a .glb of another program'
       : dwg ? `${String(own.format ?? 'dwg').toUpperCase()} drawing, ${own.unitless ? `no units, read in ${own.unitless}` : `in ${own.drawingUnits ?? '?'}`}`
       : `Revit view "${own.view ?? '?'}" · exported ${own.exportedAt ?? '?'}`;
   $('#doc-meta').textContent = `${what} · ${m(size.x)} × ${m(size.z)} ${unit} in plan, ${m(size.y)} ${unit} high`;
@@ -755,6 +776,35 @@ function boundsOf(obj) {
 }
 
 let flight = null;
+/**
+ * How near and how far the camera draws, before each frame: always as far as the whole scene,
+ * exploded and with its grid, and from halfway to the nearest element, but not more than a
+ * fiftieth of the way to what it looks at (the grid or an arrow may be nearer), nor less than a
+ * thousandth or 5 cm. It follows the camera: zoomed to a bolt and out again, or to a saved view,
+ * the model is all there; close to a pier of a bridge kilometres long, so is the pier. (The
+ * farther off it begins, the better two faces close to each other are told apart far away.)
+ */
+const sceneMiddle = new THREE.Vector3();   // of its box, as modelRadius (sceneChanged)
+/** How far the camera is from the nearest element's box, where it is drawn now: 0 inside one. */
+function nearestElement() {
+  const { x, y, z } = camera.position;
+  let least = Infinity;
+  for (const { box0: { min, max }, offset: o } of elements) {
+    const dx = Math.max(min.x + o.x - x, 0, x - max.x - o.x), dy = Math.max(min.y + o.y - y, 0, y - max.y - o.y), dz = Math.max(min.z + o.z - z, 0, z - max.z - o.z);
+    const d = dx * dx + dy * dy + dz * dz;
+    if (d < least) least = d;
+  }
+  return Math.sqrt(least);
+}
+function setDepthRange() {
+  const way = camera.position.distanceTo(controls.target);
+  const near = Math.max(way / 1000, 0.05, Math.min(way / 50, nearestElement() / 2)), far = Math.max(way * 50, camera.position.distanceTo(sceneMiddle) + 4 * modelRadius);
+  if (Math.abs(camera.near / near - 1) < 0.01 && Math.abs(camera.far / far - 1) < 0.01) return;
+  camera.near = near;
+  camera.far = far;
+  camera.updateProjectionMatrix();
+}
+
 function fit(obj, animate = true, keepDir = false) {
   fitted = null;
   syncSize();
@@ -769,9 +819,6 @@ function fit(obj, animate = true, keepDir = false) {
   const dir = camera.position.clone().sub(controls.target);
   if ((!animate && !keepDir) || dir.lengthSq() < 1e-6) dir.set(-0.9, 0.75, 1.1);
   dir.normalize();
-  camera.near = Math.max(dist / 1000, 0.05);
-  camera.far = dist * 50;
-  camera.updateProjectionMatrix();
   const to = sphere.center.clone().add(dir.multiplyScalar(dist));
   if (!animate || reducedMotion()) {
     controls.target.copy(sphere.center);
@@ -858,16 +905,18 @@ async function buildLods(list = elements) {
   lod.done = false;
   if (window.__rteNoLod || !(await lodReady())) { lod.done = true; return; }
   // what a geometry costs to draw: its triangles times the elements that share it
-  const drawn = new Map();
+  const drawn = new Map(), scale = new Map();   // and how much it is enlarged where it is placed (an IFC in millimetres: 0.001)
   for (const e of list) for (const m of e.meshes) {
-    if (m.geometry.index) drawn.set(m.geometry, (drawn.get(m.geometry) ?? 0) + m.geometry.index.count / 3);
+    if (!m.geometry.index) continue;
+    drawn.set(m.geometry, (drawn.get(m.geometry) ?? 0) + m.geometry.index.count / 3);
+    scale.set(m.geometry, Math.max(scale.get(m.geometry) ?? 0, m.matrixWorld.getMaxScaleOnAxis()));
   }
   const queue = [...drawn].filter(([g, n]) => n >= LOD_MIN_TRIANGLES && g.index.count >= 3 * 32)
     .sort((a, b) => b[1] - a[1]).map(([g]) => g);
   const lods = new Map();
   lod.pending = queue.length;
   whenIdle(queue, (g, left) => {
-    const levels = simplifyGeometry(g);
+    const levels = simplifyGeometry(g, scale.get(g) || 1);
     if (levels.length) lods.set(g, levels);
     lod.pending = left;
   }, () => {
@@ -1617,7 +1666,7 @@ function setFolds(params, label = '', d = null) {
 const hasPropertySets = (e) => isDwg(e?.model.info) && Object.keys(e.d.params ?? {}).some((k) => !/^(Drawing|Attributes)\./.test(k));
 
 /** What the inspect panel calls an element: an IFC one by its name, a Revit one by its type. */
-const elementName = (e) => (e.area ? `${e.d.type} · ${U.area(e.m.net)}` : (/^ifc$/i.test(e.model.source) ? e.d.name || e.d.type : e.d.type || e.d.family) || 'Element') +
+const elementName = (e) => (e.area ? `${e.d.type} · ${U.area(e.m.net)}` : nameOf(e.d, e.model.source) || 'Element') +
   (e.part || e.split ? ` · ${e.d.zone || NO_ZONE}` : '');
 
 /** Several selected: their names (one: its properties below; ×: out of the Selection), their total volume, Copy IDs. */
@@ -1725,7 +1774,7 @@ function showPanel(obj) {
     </header>
     <div class="p-body">
     ${several}
-    <h2>${esc((ifc ? d.name || d.type : d.type || d.family) || 'Element')}</h2>
+    <h2>${esc(nameOf(d, item?.model.source) || 'Element')}</h2>
     <div class="idrow">
       <span>${idLabel}</span><code>${esc(idValue)}</code>
       <button id="copy" class="ghost" type="button">${ICONS.copy}<span>Copy</span></button>
@@ -1907,13 +1956,13 @@ panel.addEventListener('click', (ev) => {
  */
 async function copyRevitIds(btn, label, list, text) {
   list = [...new Set(list.map((e) => e.of ?? e))];   // a Part, an Area: its Element's ID, once
-  const ids = list.filter((e) => !e.d.link && !/^ifc$/i.test(e.model.source)).map((e) => e.d.id);
+  const ids = list.filter((e) => !e.d.link && /^revit$/i.test(e.model.source)).map((e) => e.d.id);
   const skipped = list.length - ids.length;
   const ok = ids.length > 0 && await copyText(ids.join(','));
   label.textContent = !ids.length ? 'No IDs to copy' : ok ? `Copied ${ids.length} ID${ids.length === 1 ? '' : 's'}` : 'Copy failed';
   if (skipped) {
-    btn.title = skipped === 1 ? '1 element from a linked model or an IFC file was left out'
-      : `${skipped} elements from linked models or IFC files were left out`;
+    btn.title = skipped === 1 ? '1 element from a linked model, an IFC file or a drawing was left out'
+      : `${skipped} elements from linked models, IFC files or drawings were left out`;
   }
   setTimeout(() => { label.textContent = text; }, 1800);
 }
@@ -3032,7 +3081,7 @@ function renderList() {
   // a Part by its key, named by its Zone: "Type · Zone 1"
   const items = shownItems.slice(0, LIST_LIMIT).map((e) =>
     `<li><button type="button" ${e.part || e.area ? `data-k="${esc(e.key)}"` : `data-i="${e.i}"`}${selection.has(e) ? ' aria-current="true"' : ''}${look.handHidden(e) ? ' class="off"' : ''}>` +
-    `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(e.d.type || e.d.family || '')}${e.part ? ` · ${esc(e.d.zone || NO_ZONE)}` : e.area ? ` · ${esc(U.area(e.m.net))}${e.split ? ` · ${esc(e.d.zone || NO_ZONE)}` : ''}` : ''}</span>` +
+    `<span class="cat">${esc(e.d.category)}</span><span class="nm">${esc(isDwg(e.model.info) ? nameOf(e.d, 'dwg') : e.d.type || e.d.family || '')}${e.part ? ` · ${esc(e.d.zone || NO_ZONE)}` : e.area ? ` · ${esc(U.area(e.m.net))}${e.split ? ` · ${esc(e.d.zone || NO_ZONE)}` : ''}` : ''}</span>` +
     `<code>${esc(e.d.id)}</code></button></li>`);
   if (shownItems.length > LIST_LIMIT) {
     items.push(`<li class="more">…and ${shownItems.length - LIST_LIMIT} more. Narrow the filter to list them.</li>`);
@@ -4684,10 +4733,10 @@ async function downloadGlb() {
 
 /**
  * The files' block for Save file: none for a plain export (one file, the scene's own, not
- * moved), so such a page is written as the exporter wrote it.
+ * moved, under its own name), so such a page is written as the exporter wrote it.
  */
 function modelsMeta() {
-  const plain = models.length === 1 && models[0].info === frames.info && !isMoved(models[0]) && !models[0].placement;
+  const [r] = models, plain = models.length === 1 && r.info === frames.info && !isMoved(r) && !r.placement && r.name === ownName(r.info);
   if (plain) return null;
   return {
     version: 1, scene: sceneFrame(frames.info),
@@ -7302,7 +7351,7 @@ function strayText(r) {
   if (!far.length) return '';
   const c = boxAround(mine, (e) => e.box0).getCenter(new THREE.Vector3());
   const m = Math.max(...far.map((e) => e.center0.distanceTo(c)));
-  const off = m < 1000 ? `${Math.round(m)} m` : `${Math.round(m / 1000)} km`;
+  const off = m < 1000 ? U.len(Math.round(m), { rough: true }) : `${Math.round(m / 1000)} km`;
   return far.length === 1 ? `1 element lies far from the others, ${off} away: the view leaves it out`
     : `${far.length} elements lie far from the others, up to ${off} away: the view leaves them out`;
 }
@@ -7357,13 +7406,14 @@ function setDrawingSurvey(rec, on) {
   fit(model);
 }
 
-/** The file's plan centre now, in its move's coordinates: [x, y]. */
-function fileCentre(rec) {
+/** The middle of a file's box now, Scene coordinates. */
+function fileMiddle(rec) {
   const box = new THREE.Box3();
   for (let i = rec.first; i < rec.first + rec.count; i++) box.union(elements[i].box0);
-  const c = frames.moveCoords(box.getCenter(new THREE.Vector3()), rec);
-  return [c[0], c[1]];
+  return box.isEmpty() ? new THREE.Vector3() : box.getCenter(new THREE.Vector3());
 }
+/** The file's plan centre now, in its move's coordinates: [x, y]. */
+const fileCentre = (rec) => frames.moveCoords(fileMiddle(rec), rec).slice(0, 2);
 
 /**
  * Moves a file to `move` (metres, from where its coordinates put it) and rotates it to `deg`
@@ -7581,7 +7631,7 @@ function removeModel(rec) {
   const at = takeOut(rec);
   removedFiles.push({
     key: rec.key, name: rec.name, packed: rec.packed, count: rec.count, at, scene: rec.info === frames.info,
-    move: rec.move, rotate: rec.rotate, pivot: rec.pivot, hidden: !!rec.hidden, previous: rec.previous ?? null, share,
+    move: rec.move, rotate: rec.rotate, pivot: rec.pivot, placement: rec.placement, file: rec.file, hidden: !!rec.hidden, previous: rec.previous ?? null, share,
   });
   filesChanged();
   noteWithUndo([`Took “${rec.name}” out of the scene.`, areaCard.news()].filter(Boolean).join(' '), () => putBack(rec.key));
@@ -7597,7 +7647,7 @@ async function putBack(key) {
   let rec;
   try {
     const gz = await f.packed;
-    rec = await loadModel(await gunzip(gz), { key: f.key, name: f.name, move: f.move, rotate: f.rotate, pivot: f.pivot, scene: f.scene }, null, gz);
+    rec = await loadModel(await gunzip(gz), { key: f.key, name: f.name, move: f.move, rotate: f.rotate, pivot: f.pivot, placement: f.placement, file: f.file, scene: f.scene }, null, gz);
   } catch (err) {
     console.warn(err);
     removedFiles.splice(i, 0, f);
@@ -7632,7 +7682,7 @@ async function replaceFile(rec, file) {
   if (!found.length) { filesNote.textContent = ''; return; }
   const pick = found.length === 1 ? found[0] : found.find(([, m]) => m.name === rec.name);
   if (!pick) {
-    filesNote.textContent = `${file.name} holds ${found.length} models and none is called “${rec.name}”: nothing replaced. ` +
+    filesNote.textContent = `${file.name} holds ${found.length} files and none is called “${rec.name}”: nothing replaced. ` +
       'Add file brings them all in.';
     return;
   }
@@ -7716,7 +7766,7 @@ async function pageModels(text, base) {
   for (const [n, m] of found.entries()) {
     const info = listed[n] ?? {};
     const { glb, gz } = await unpackModel(m.base64, m.gz);
-    out.push([glb, { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move, rotate: info.rotate, pivot: info.pivot, placement: info.placement }, gz]);
+    out.push([glb, { name: info.name ?? (n ? `${base} (${n + 1})` : base), move: info.move, rotate: info.rotate, pivot: info.pivot, placement: info.placement, frame: meta?.scene ?? null }, gz]);
   }
   if (!out.length) throw new Error('no model in this page');
   return out;
@@ -7753,7 +7803,13 @@ async function readFile(file, say, { unitless = 'm' } = {}) {
 /** Opens one file: the files it adds to the scene. */
 async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
   const recs = [];
-  for (const [buf, meta, gz] of await readFile(file, say)) recs.push(startHidden(await loadModel(buf, meta, null, gz)));
+  let frame = null;   // a saved page's own
+  for (const [buf, meta, gz] of await readFile(file, say)) { recs.push(startHidden(await loadModel(buf, meta, null, gz))); frame = meta.frame ?? null; }
+  // a page's files stay as they were to each other: placed one by one, those moved by hand would not
+  if (frame && !sameFrame(frame, frames.info)) {
+    const middle = (r) => fileMiddle(r).applyMatrix4(r.root.matrix.clone().invert());
+    for (const [r, at] of keptTogether(frames.info, frame, recs, middle)) setMove(r, at.move, at.rotate, at.pivot, true);
+  }
   return recs;
 }
 
@@ -8214,6 +8270,7 @@ renderer.setAnimationLoop((t) => {
   if (needsRender <= 0) { motion.last = 0; return; }   // frame times count only for frames in a row
   needsRender--;
   if (motion.active) adaptResolution(now);
+  setDepthRange();
   batches?.skipSmall(motion.active, camera, viewport.clientHeight);
   batches?.chooseLods(camera, viewport.clientHeight, window.__rteLodPx ?? (motion.active ? 3 : 1));
   placePick();
@@ -8363,7 +8420,7 @@ window.viewer = {
   /** Frames drawn so far, and the draw calls and triangles of the last one. */
   stats: () => ({
     frames: framesDrawn, calls: renderer.info.render.calls, triangles: renderer.info.render.triangles,
-    pixelRatio: renderer.getPixelRatio(), geometries: renderer.info.memory.geometries,
+    depth: [camera.near, camera.far], pixelRatio: renderer.getPixelRatio(), geometries: renderer.info.memory.geometries,
     bvh: { ...bvh }, surfaces: { ...surfaces }, lod: { ...lod }, batches: batches?.info ?? null, gridCells: gridSpec?.cells ?? 0,
   }),
   /** Where element i is drawn now, from its meshes as placed (explode, the file's placement): [min, max]. */

@@ -37,6 +37,19 @@ function batchable(geometry) {
   return g;
 }
 
+/**
+ * The same shape with its triangles wound the other way, for the meshes placed mirrored (an IFC's
+ * mirrored window): the mirror turns them back, so the card still tells the outside from the
+ * inside and lights the outside. (three.js minds the mirror of a plain mesh, not of an instance.)
+ */
+function mirrorOf(geometry) {
+  const g = new THREE.BufferGeometry(), ix = geometry.index.array.slice();
+  for (let t = 0; t + 2 < ix.length; t += 3) [ix[t + 1], ix[t + 2]] = [ix[t + 2], ix[t + 1]];
+  for (const name of ['position', 'normal']) g.setAttribute(name, geometry.getAttribute(name));
+  g.setIndex(new THREE.BufferAttribute(ix, 1));
+  return g;
+}
+
 export class Batches {
   /** scene: where the batches are added (with the lights, and nothing else). */
   constructor(scene, { maxVertices = 4_000_000 } = {}) {
@@ -70,6 +83,7 @@ export class Batches {
     this.batches = [];
     this.skipping = false;
     this.cache = new Map();        // geometry -> batchable copy of its attributes
+    this.mirrors = new Map();      // geometry -> it wound the other way, for the meshes placed mirrored
     this.lods = [];                // { m, s, full, levels: [{ id, error }] } for meshes with lighter versions
   }
 
@@ -112,16 +126,16 @@ export class Batches {
     const flush = () => {
       if (!chunk.length) return;
       let indices = 0;
-      for (const geo of geos) indices += this._batchable(geo).index.count;
+      for (const geo of geos) indices += geo.index.count;
       const batch = new THREE.BatchedMesh(chunk.length, Math.max(vertices, 1), Math.max(indices, 1), material);
       batch.frustumCulled = false;            // its own bounds go stale as elements move
       batch.perObjectFrustumCulled = true;
       const ids = new Map();
-      for (const geo of geos) ids.set(geo, batch.addGeometry(this._batchable(geo)));
+      for (const geo of geos) ids.set(geo, batch.addGeometry(geo));
       batch.userData.geometryIds = ids;
       batch.userData.live = chunk.length;   // instances still in it: a file taken out empties its batches
       for (const m of chunk) {
-        const id = batch.addInstance(ids.get(m.geometry));
+        const id = batch.addInstance(ids.get(this._drawn(m)));
         batch.setMatrixAt(id, m.matrixWorld);
         add(m, { batch, id });
       }
@@ -132,9 +146,9 @@ export class Batches {
       vertices = 0;
     };
     for (const m of meshes) {
-      const n = m.geometry.getAttribute('position').count;
-      if (!geos.has(m.geometry) && vertices + n > this.maxVertices) flush();
-      if (!geos.has(m.geometry)) { geos.add(m.geometry); vertices += n; }
+      const geo = this._drawn(m), n = geo.getAttribute('position').count;
+      if (!geos.has(geo) && vertices + n > this.maxVertices) flush();
+      if (!geos.has(geo)) { geos.add(geo); vertices += n; }
       chunk.push(m);
     }
     flush();
@@ -145,6 +159,15 @@ export class Batches {
     let g = this.cache.get(geometry);
     if (!g) { g = batchable(geometry); this.cache.set(geometry, g); }
     return g;
+  }
+
+  /** The shape a mesh is drawn with: its own, or wound the other way when it is placed mirrored. */
+  _drawn(m) {
+    const g = this._batchable(m.geometry);
+    if (m.matrixWorld.determinant() >= 0) return g;
+    let back = this.mirrors.get(m.geometry);
+    if (!back) { back = mirrorOf(g); this.mirrors.set(m.geometry, back); }
+    return back;
   }
 
   /** Shown in the scene: visible, not a Ghost, not Highlighted, not see-through (their own passes), not left out while moving. */
@@ -299,7 +322,7 @@ export class Batches {
       b.dispose();
       return false;
     });
-    for (const g of new Set(meshes.map((m) => m.geometry))) this.cache.delete(g);
+    for (const g of new Set(meshes.map((m) => m.geometry))) { this.cache.delete(g); this.mirrors.delete(g); }
   }
 
   /** The mesh moved (explode): copy its world matrix. */
@@ -342,10 +365,11 @@ export class Batches {
       if (!ids) continue;
       let extraV = 0, extraI = 0;
       const here = [];
-      for (const [geo] of ids) {
-        const levels = lods.get(geo);
-        if (!levels?.length) continue;
-        here.push([geo, levels]);
+      // the shapes this batch draws of each geometry: as it is, and wound the other way
+      for (const [geo, all] of lods) for (const drawn of [this.cache.get(geo), this.mirrors.get(geo)]) {
+        if (!all.length || !drawn || !ids.has(drawn)) continue;
+        const levels = drawn === this.mirrors.get(geo) ? all.map((l) => ({ ...l, geometry: mirrorOf(l.geometry) })) : all;
+        here.push([drawn, levels]);
         for (const l of levels) { extraV += l.geometry.getAttribute('position').count; extraI += l.geometry.index.count; }
       }
       if (!here.length) continue;
@@ -353,8 +377,9 @@ export class Batches {
       const levelIds = new Map();
       for (const [geo, levels] of here) levelIds.set(geo, levels.map((l) => ({ id: batch.addGeometry(l.geometry), error: l.error })));
       for (const [m, s] of this.slots) {
-        if (s.batch !== batch || !levelIds.has(m.geometry)) continue;
-        this.lods.push({ m, s, full: ids.get(m.geometry), levels: levelIds.get(m.geometry), current: -1 });
+        const geo = s.batch === batch ? this._drawn(m) : null;
+        if (!levelIds.has(geo)) continue;
+        this.lods.push({ m, s, full: ids.get(geo), levels: levelIds.get(geo), current: -1 });
       }
     }
     return this.lods.length;

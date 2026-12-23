@@ -144,6 +144,37 @@ export function sceneFrame(info) {
   return out;
 }
 
+const placing = (info) => JSON.stringify([info?.revitOffsetMetres ?? [0, 0, 0], ...['origin', 'basisX', 'basisY', 'basisZ'].map((k) => info?.sharedCoordinates?.[k] ?? null)]);
+/** Whether two frames (a File's root extras, a saved page's scene) put things at the same place. */
+export const sameFrame = (a, b) => placing(a) === placing(b);
+
+/**
+ * The Files of a saved page brought into a scene with another frame: where each goes so that they
+ * lie to each other as they did in their page, moved by hand or not. The page goes by its Survey
+ * coordinates when it and the scene have them, else by its own; a page without them, in a scene
+ * that has them, by the first of its Files that knows its own (one not moved, if there is one).
+ * sceneInfo, pageInfo: the two frames; recs: { info, move, rotate, pivot } as the page had them;
+ * middleOf(rec): the File's middle in its glTF space, which it turns about. Returns [[rec,
+ * { move, rotate, pivot }]] for those that go elsewhere than by those numbers.
+ */
+export function keptTogether(sceneInfo, pageInfo, recs, middleOf) {
+  const inPage = (r) => placement(pageInfo, r.info, r.move, { deg: r.rotate, pivot: r.pivot });
+  const known = recs.filter((r) => hasSurvey(r.info));
+  const guide = hasSurvey(sceneInfo) && !hasSurvey(pageInfo) ? known.find((r) => isZero(r.move) && !r.rotate) ?? known[0] : null;
+  const page = guide ? placement(sceneInfo, guide.info).multiply(inPage(guide).invert()) : placement(sceneInfo, pageInfo);
+  const out = [];
+  for (const r of recs) {
+    // the File's own numbers for that place: from its coordinates (Survey or own, as it is placed) to where it goes in them
+    const survey = placedBy(sceneInfo, r.info) === 'survey', to = (i) => (survey ? surveyMatrix(i).multiply(worldMatrix(i)) : worldMatrix(i));
+    const from = to(r.info), goal = to(sceneInfo).multiply(page).multiply(inPage(r));
+    const a = middleOf(r).clone().applyMatrix4(from), b = middleOf(r).clone().applyMatrix4(goal);
+    const turned = goal.multiply(from.invert()).elements, deg = normDeg((Math.atan2(turned[1], turned[0]) * 180) / Math.PI);
+    const rotate = Math.abs(deg) < 1e-7 ? 0 : deg, move = b.sub(a).toArray().map((v) => (Math.abs(v) < 1e-6 ? 0 : v));
+    if (rotate || r.rotate || move.some((v, k) => v !== (r.move?.[k] ?? 0))) out.push([r, { move, rotate, pivot: rotate ? [a.x, a.y] : null }]);
+  }
+  return out;
+}
+
 // ---------- Drawn and As built ----------
 
 /** Where a point as built on Element e (none: a free point) is drawn now: plus its explode offset. */

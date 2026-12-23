@@ -8,10 +8,11 @@
 // keeps anyway.
 //
 //   <script id="rte-views" type="application/json">{ version, savedAt, start, views }</script>
-//   <script id="pb-models" type="application/json">{ version, scene, models: [{ key, name, move, visible }] }</script>
+//   <script id="pb-models" type="application/json">{ version, scene, models: [{ key, name, move, rotate, pivot, placement }] }</script>
 //   <script id="pb-params" type="application/json">{ version, defs, values }</script>   Own parameters (ownparams.js)
 //   <script id="pb-zones" type="application/json">{ version, show, zones }</script>     Zones (zones.js)
 //   <script id="pb-areas" type="application/json">{ version, active, types, areas }</script>   Areas (areas.js)
+//   <script id="pb-clashes" type="application/json">{ version, current, checks }</script>   the clash checks (clashes.js)
 //   <script id="pb-densities" type="application/json">{ version, values }</script>     the materials' densities (amounts.js)
 //   <script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64" data-key="m1">…</script>
 //   <script data-model type="application/octet-stream" data-encoding="gzip-base64" data-key="m2">…</script>
