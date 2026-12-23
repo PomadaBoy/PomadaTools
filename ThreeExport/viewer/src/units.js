@@ -151,6 +151,12 @@ export function readLengths(text) {
   return out.length && out.every((x) => x != null) ? out : null;
 }
 
+/** A density typed, in kg/m³: "2500", "2 500", "2.500" (nobody types thousandths of it), "2500 kg/m3"; null when it is none. */
+export function readDensity(text) {
+  const v = typedNumber(String(text ?? '').trim().replace(/\s*kg\/m[³3]$/i, ''), true);
+  return Number.isFinite(v) && v >= 0 ? v : null;
+}
+
 /** One area typed, in m²: "2.5" or "2,5" in the area unit now, or with its own ("2.5 m²", "2500 cm2"); null when it is no area. */
 export function readArea(text) {
   const m = new RegExp(`^(${SIGNS})\\s*(?:(m|dm|cm|mm)[²2])?$`, 'i').exec(String(text ?? '').trim());

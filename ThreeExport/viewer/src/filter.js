@@ -4,6 +4,10 @@
 
 import { readDate, compareDates } from './dates.js';
 import { isUnit, unitScale } from './units.js';
+import { parseNumber, ungrouped } from './text.js';
+import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD, areaOf, massOf } from './amounts.js';
+
+export { parseNumber };
 
 export const OPERATORS = [
   { id: 'eq', label: 'equals' },
@@ -51,6 +55,10 @@ export const FIELDS = {
   Comments: (d) => d.comments,
   Material: (d) => d.materials ?? [],
   'Volume (m³)': (d) => d.volume_m3,
+  // the area the file gives, the outside of the shape and the mass (amounts.js)
+  [AREA_FIELD]: areaOf,
+  [SURFACE_FIELD]: (d) => d.surface_m2,
+  [MASS_FIELD]: (d) => massOf(d)?.kg,
   Link: (d) => d.link,
   'Unique ID': (d) => d.uniqueId,
   File: (d) => d.file,
@@ -59,35 +67,6 @@ export const FIELDS = {
   // a Part's Zone, or the Zone an Element lies wholly in (CONTEXT.md, Zone)
   Zone: (d) => d.zone,
 };
-
-/** A text that starts with a number, its thousands set apart with spaces or apostrophes ("1 234.5 m³", "12'500"): without those. */
-const ungrouped = (s) => s.replace(/^([-+]?\d{1,3})((?:[ \u00a0\u202f'’]\d{3})+)(?!\d)/, (_, first, rest) => first + rest.replace(/\D/g, ''));
-
-/**
- * The leading number of a display string: "8.53 m³" -> 8.53, "1,5" -> 1.5,
- * "25.0280" -> 25.028, "-3" -> -3, "1.234,5" -> 1234.5, "1,234.5" and "1 234.5" -> 1234.5.
- * NaN when the text does not start with a number.
- */
-export function parseNumber(v) {
-  if (typeof v === 'number') return v;
-  if (v == null) return NaN;
-  const s = ungrouped(String(v).trim().replace(/−/g, '-'));
-  const m = s.match(/^[-+]?(?:\d[\d.,]*|[.,]\d+)/);
-  if (!m) return NaN;
-  let t = m[0].replace(/[.,]+$/, '');
-  const dots = (t.match(/\./g) ?? []).length, commas = (t.match(/,/g) ?? []).length;
-  if (dots && commas) {
-    // both: the last one is the decimal separator, the other groups thousands
-    t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
-  } else if (commas === 1) {
-    t = t.replace(',', '.');
-  } else if (commas > 1) {
-    t = t.replace(/,/g, '');
-  } else if (dots > 1) {
-    t = t.replace(/\./g, '');
-  }
-  return parseFloat(t);
-}
 
 /** A number typed and nothing else, no code such as "012". */
 const isPlainNumber = (s) => /^\s*[-+−]?(?:(?!0\d)\d+(?:[.,]\d+)?|[.,]\d+)\s*$/.test(ungrouped(String(s).trim()));

@@ -1,6 +1,35 @@
-// Small words shared by the modules: names compared, and things counted. Pure.
+// Small words shared by the modules: names compared, things counted, numbers read. Pure.
 
 /** A name to compare: any case, no spaces around it. */
 export const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 /** "1 element", "3 elements"; many: a plural of its own ("clashes"). */
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** A text that starts with a number, its thousands set apart with spaces or apostrophes ("1 234.5 m³", "12'500"): without those. */
+export const ungrouped = (s) => s.replace(/^([-+]?\d{1,3})((?:[ \u00a0\u202f'’]\d{3})+)(?!\d)/, (_, first, rest) => first + rest.replace(/\D/g, ''));
+
+/**
+ * The leading number of a display string: "8.53 m³" -> 8.53, "1,5" -> 1.5,
+ * "25.0280" -> 25.028, "-3" -> -3, "1.234,5" -> 1234.5, "1,234.5" and "1 234.5" -> 1234.5.
+ * NaN when the text does not start with a number.
+ */
+export function parseNumber(v) {
+  if (typeof v === 'number') return v;
+  if (v == null) return NaN;
+  const s = ungrouped(String(v).trim().replace(/−/g, '-'));
+  const m = s.match(/^[-+]?(?:\d[\d.,]*|[.,]\d+)/);
+  if (!m) return NaN;
+  let t = m[0].replace(/[.,]+$/, '');
+  const dots = (t.match(/\./g) ?? []).length, commas = (t.match(/,/g) ?? []).length;
+  if (dots && commas) {
+    // both: the last one is the decimal separator, the other groups thousands
+    t = t.lastIndexOf(',') > t.lastIndexOf('.') ? t.replace(/\./g, '').replace(',', '.') : t.replace(/,/g, '');
+  } else if (commas === 1) {
+    t = t.replace(',', '.');
+  } else if (commas > 1) {
+    t = t.replace(/,/g, '');
+  } else if (dots > 1) {
+    t = t.replace(/\./g, '');
+  }
+  return parseFloat(t);
+}

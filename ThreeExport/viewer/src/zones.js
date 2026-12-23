@@ -28,6 +28,7 @@ import { bandOutline } from './stations.js';
 import { numberOf } from './colour.js';
 import { toSI } from './units.js';
 import { fold, plural } from './text.js';
+import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD, areaOf, massOf } from './amounts.js';
 
 export const SHOW_MODES = ['parts', 'original', 'both'];
 export const SHOW_LABELS = { parts: 'Show Parts', original: 'Show Original', both: 'Show Both' };
@@ -470,36 +471,50 @@ function adds(name, text) {
 // a length that is a size, the same on every Part: an own "Cover, m" is no length along the Element
 const SIZE_LENGTH = /height|thick|width|depth|cover|level|elevation|diameter|radius|offset|spacing|visina|debljina|širina|sirina|dubina|zaštitni|zastitni|kota|prečnik|precnik|razmak/i;
 /**
- * An own number of a cut Element (CONTEXT.md, Own parameter) as a Part without one of its own
- * takes it: its share of one that adds up, { text, value }; null when the Part has all of it (a
- * price, a percentage, a number without a unit, a size). text: the value with its unit. A
- * volume, an area and a mass add up, and so do metres unless the name says they are a size
- * (Height, Cover); a length in another unit only when the name says it is one.
+ * Whether an own number adds up (text: with its unit): a volume, an area, a mass, and metres
+ * unless the name says they are a size (Height, Cover); a length in another unit only when the
+ * name says it is one. Not a price, a percentage or a number without a unit.
  */
-export function ownShare(name, text, value, share) {
-  const metres = splitText(text)?.unit === 'm' && !SIZE_LENGTH.test(name);
-  return metres || adds(name, text) ? { text: sharedText(text, value, value * share), value: value * share } : null;
+const ownAdds = (name, text) => (splitText(text)?.unit === 'm' && !SIZE_LENGTH.test(name)) || adds(name, text);
+/**
+ * An own number of a cut Element, of a Zone or of a split Area (CONTEXT.md, Own parameter) as
+ * one of its Parts, of what is in it or of its pieces takes it: its share of one that adds up,
+ * { text, value }; null when each has all of it.
+ */
+export const ownShare = (name, text, value, share) => (ownAdds(name, text) ? { text: sharedText(text, value, value * share), value: value * share } : null);
+/** How much of a Zone's own number each thing in it takes, by volume: one without a volume none; all alike when none has one. ds: their data. */
+export function zoneShares(ds) {
+  const each = ds.map((d) => (finite(d.volume_m3) && d.volume_m3 > 0 ? d.volume_m3 : 0)), all = each.reduce((n, v) => n + v, 0);
+  return each.map((v) => (all > 0 ? v / all : 1 / ds.length));
 }
 
 /** x written as text was: its decimals (more when they would round it off by more than 0.5 %), its separator and unit. */
 function sharedText(text, v, x) {
   const t = splitText(text, v);
   let k = t.decimals;
-  while (k < t.decimals + 3 && Math.abs(Number(x.toFixed(k)) - x) > 0.005 * Math.abs(x)) k++;
+  while (k < t.decimals + 6 && Math.abs(Number(x.toFixed(k)) - x) > 0.005 * Math.abs(x)) k++;
   const s = x.toFixed(k);
   return `${t.comma ? s.replace('.', ',') : s}${t.unit ? ` ${t.unit}` : ''}`;
 }
 
-/** The built-in total every Zone shows first: the exporter's volume of what is in it (m³). */
-export const VOLUME_TOTAL = 'Volume';
+/** The totals every Zone has: the exporter's volume of what is in it, the area its File gives, its outside and its mass (amounts.js); their kinds, and the field each is of. */
+export const VOLUME_TOTAL = 'Volume', AREA_TOTAL = 'Area', SURFACE_TOTAL = 'Surface', MASS_TOTAL = 'Mass';
+export const TOTALS = {
+  [VOLUME_TOTAL]: { kind: 'volume', field: 'Volume (m³)', of: (d) => d.volume_m3 },
+  [AREA_TOTAL]: { kind: 'area', field: AREA_FIELD, of: areaOf },
+  [SURFACE_TOTAL]: { kind: 'area', field: SURFACE_FIELD, of: (d) => d.surface_m2 },
+  [MASS_TOTAL]: { kind: 'weight', field: MASS_FIELD, of: (d) => massOf(d)?.kg },
+};
+const NAMED = new Set(Object.keys(TOTALS).map(fold));
 
 /**
  * What each Zone holds, added up: its Parts and the Elements wholly in it. items: [{ zone (its
  * id), d (the Part's or the Element's data) }]. Returns Map zone id -> { n, sums }, sums: name ->
- * { kind, si, n }: 'Volume' the exporter's volume (m³), then each number that adds up over Parts
- * (a volume, an area, a mass, a length such as Length or Perimeter; see adds) in SI by the unit
- * its text is written in (units.js toSI). A parameter named Volume is the exporter's volume
- * again and is left out; one whose items are of different kinds (m² here, m there) too.
+ * { kind, si, n: of how many of its n }: TOTALS, then each number that adds up over Parts (a
+ * volume, an area, a mass, a length such as Length or Perimeter; see adds; own: true for an own
+ * parameter's) in SI by the unit its text is written in (units.js toSI). A parameter named as one
+ * of TOTALS is that again and is left out; one whose items are of different kinds (m² here, m
+ * there) too.
  */
 export function zoneTotals(items) {
   const out = new Map();
@@ -509,20 +524,20 @@ export function zoneTotals(items) {
     let z = out.get(zone);
     if (!z) out.set(zone, (z = { n: 0, sums: new Map() }));
     z.n++;
-    const put = (name, kind, si) => {
+    const put = (name, kind, si, own = false) => {
       const t = z.sums.get(name);
-      if (!t) z.sums.set(name, { kind, si, n: 1 });
+      if (!t) z.sums.set(name, { kind, si, n: 1, ...(own ? { own } : {}) });
       else if (t.kind !== kind) odd.add(name);
       else { t.si += si; t.n++; }
     };
-    if (finite(d.volume_m3) && d.volume_m3 > 0) put(VOLUME_TOTAL, 'volume', d.volume_m3);
-    for (const [name, v] of Object.entries(d.paramNumbers ?? {})) {
-      if (name.toLowerCase() === 'volume' || !finite(v)) continue;
-      const text = d.params?.[name];
-      if (!adds(name, text)) continue;
+    for (const [name, { kind, of }] of Object.entries(TOTALS)) { const v = of(d); if (finite(v) && v > 0) put(name, kind, v); }
+    const add = (name, text, v, own) => {
+      if (NAMED.has(fold(name)) || !finite(v) || !(own ? ownAdds : adds)(name, text)) return;
       const si = toSI(v, splitText(text, v).unit);
-      if (si) put(name, si.kind, si.si);
-    }
+      if (si) put(name, si.kind, si.si, own);
+    };
+    for (const [name, v] of Object.entries(d.paramNumbers ?? {})) add(name, d.params?.[name], v, false);
+    for (const [name, text] of Object.entries(d.own ?? {})) add(name, text, d.ownNumbers?.[name] ?? numberOf(text), true);
   }
   for (const z of out.values()) for (const name of odd) z.sums.delete(name);
   return out;

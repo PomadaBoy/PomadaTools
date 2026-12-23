@@ -98,11 +98,19 @@
   #settings-toggle svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
   #settings-toggle:hover { border-color: var(--accent); color: var(--accent); }
   #settings-toggle[aria-expanded="true"] { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
-  #settings { display: grid; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12.5px; }
+  #settings { display: grid; gap: 8px; max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12.5px; }
   #settings h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; font-weight: 600; }
   #settings .set-row { display: flex; align-items: center; gap: 10px; }
   #set-units { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px 8px; align-items: center; }
   #settings .note { max-width: 46ch; }
+  #densities { margin: 0; }
+  #dens-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
+  #dens-list li { display: grid; grid-template-columns: minmax(0, 1fr) 76px auto; gap: 2px 6px; align-items: center; }
+  #dens-list .dn { overflow-wrap: anywhere; }
+  #dens-list .dn small { color: var(--muted); }
+  #dens-list input { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
+  #dens-list .none input { border-color: var(--warn, #d9480f); }
+  #dens-list .unit { color: var(--muted); }
   /* the chevron that folds the model information away */
   .disclose {
     border: 0; background: none; padding: 0; width: 26px; height: 26px; margin: 0 -6px 0 -8px; flex: none;
@@ -649,6 +657,9 @@
   #z-list .z-acts button[aria-pressed="true"] { color: #7048e8; }
   #z-list .z-acts .z-values { margin-right: 4px; font-size: 12px; }
   #panel .z-panel-what { margin: 2px 0 10px; }
+  #panel .z-in { margin: 0 0 12px; }
+  #panel .z-in h3 { margin-top: 0; }
+  #panel .z-in td small { color: var(--muted); font-weight: 400; }
   #z-list .z-what { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 2px 12px; padding-left: 6px; color: var(--muted); font-size: 11.5px; }
   #z-list .z-tot { color: var(--ink); font-variant-numeric: tabular-nums; }
   #z-totals-row { justify-content: space-between; align-items: start; }
@@ -996,6 +1007,7 @@
     #dock-grip:hover, #dock-grip.dragging { background: linear-gradient(90deg, transparent 3px, var(--accent) 3px, var(--accent) 5px, transparent 5px); }
     body:not(.docked) #dock-grip, body.empty #dock-grip { display: none; }
     #panel { top: var(--vp-t); bottom: auto; max-height: calc(100vh - var(--vp-t) - var(--gap) - env(safe-area-inset-bottom, 0px)); }
+    body.qto-open #panel { max-height: calc(100vh - var(--vp-t) - var(--gap) - env(safe-area-inset-bottom, 0px) - var(--qto-h, 0px) - 10px); }
     #hint { left: calc(var(--vp-l) + var(--gap) / 2); }
     #qto { left: var(--vp-l); }
   }
@@ -1052,6 +1064,11 @@
     <div id="set-units"></div>
     <p class="note">For what the viewer measures and works out, and the lengths you type. Point coordinates stay in metres, stations as 1+260, and parameter values as the file writes them. Kept in this browser, for every PB Viewer page.</p>
     <div class="set-row"><button id="set-reset" type="button" class="ghost">Metric defaults: m, m², m³, kg</button></div>
+    <details id="densities">
+      <summary>Densities <span id="dens-count"></span></summary>
+      <p class="note">An element's mass is the one its file gives, else its volume × the density of its material. Guessed from the material's name until you type one; empty: the guess again. Kept in this browser, and by Save file.</p>
+      <ul id="dens-list" aria-label="Densities of the materials"></ul>
+    </details>
   </div>
 </div>
 <div id="hint" class="card">

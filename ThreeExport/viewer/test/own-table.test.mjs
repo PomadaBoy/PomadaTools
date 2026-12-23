@@ -117,7 +117,7 @@ test('an own number of a cut element is shared by its parts: 500 kg is 200 and 3
   assert.deepEqual([(await parts()).z1.Rebar, (await parts())[''].Rebar], ['260 kg', '300 kg']);
   await page.click('#panel .own tr[data-name="Rebar"] [data-own-act="clear"]');
   assert.equal((await parts()).z1.Rebar, '200 kg');
-  // a zone's value is the zone's, whole
+  // a zone's number is all of the zone's: with one part in it, that part's
   await card(page, 'zones');
   await page.click('#z-list [data-za="values"]');
   await field(page, 'Rebar').fill('90');

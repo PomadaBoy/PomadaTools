@@ -592,9 +592,18 @@ test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Z
   };
   let pour = await pourOf();
   const z1 = list.filter((p) => p.zone === 'z1'), rest = list.filter((p) => p.zone === null);
-  assert.ok(z1.every((p) => pour.parts.get(p.key) === '1 m³'), 'the Parts in Zone 1 take its value');
+  // 1 m³ is all of the Zone's: what is in it takes its share, by volume
+  const num = (t) => parseFloat(t), sum = (l) => l.reduce((n, x) => n + x, 0);
+  const inZ1 = (p) => [...p.parts].filter(([k]) => z1.some((x) => x.key === k)).map(([, v]) => v);
+  assert.ok(inZ1(pour).every((v) => /^[\d.]+ m³$/.test(v)), 'the Parts in Zone 1 take their share of its value');
   assert.ok(rest.every((p) => pour.parts.get(p.key) === null));
-  for (const z of await zoneOf(page)) assert.equal(pour.els.get(z.key), z.zone === 'z1' ? '1 m³' : null, `${z.key}: wholly in Zone 1, or not`);
+  for (const z of await zoneOf(page)) assert.equal(pour.els.get(z.key) != null, z.zone === 'z1', `${z.key}: wholly in Zone 1, or not`);
+  const all = sum([...inZ1(pour), ...[...pour.els.values()].filter(Boolean)].map(num));
+  assert.ok(Math.abs(all - 1) < 0.01, `${all} m³ in all`);
+  const [a, b] = [...z1].sort((x, y) => y.volume - x.volume), ratio = num(pour.parts.get(a.key)) / num(pour.parts.get(b.key));
+  assert.ok(Math.abs(ratio / (a.volume / b.volume) - 1) < 0.02, 'by volume');
+  assert.equal(await field(page, 'Pour').inputValue(), '1', 'the Zone itself: all of it');
+  assert.equal(await page.textContent('#panel .z-in tr[data-t="Pour"] td'), '1 m³');
 
   // a cut Element's own value: its rest Part takes its share of it; its Part in Zone 1 keeps the Zone's
   const one = z1[0];
@@ -610,23 +619,24 @@ test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Z
   assert.equal(pour.els.get(one.of), '5 m³');
   const left = pour.parts.get(`${one.of}~`), part = 5 * rest.find((p) => p.of === one.of).share;
   assert.ok(/^\d[\d.]* m³$/.test(left) && Math.abs(parseFloat(left) - part) <= 0.005 * part + 1e-9, `the rest takes its share of its Element's: ${left}, not ${part}`);
-  assert.equal(pour.parts.get(one.key), '1 m³', 'the Zone\'s wins over the Element\'s');
+  const share = (await pourOf()).parts.get(one.key);
+  assert.ok(num(share) < 1, `the Zone's (its share: ${share}) wins over the Element's`);
   // the Part's own wins; without one its field says where its value comes from
   await pick(page, id, '· Zone 1');
-  assert.equal(await field(page, 'Pour').getAttribute('placeholder'), '1 m³ · from Zone 1');
+  assert.equal(await field(page, 'Pour').getAttribute('placeholder'), `${share} (shared) · Zone 1`);
   await typeIn(page, 'Pour', '7');
   assert.equal((await pourOf()).parts.get(one.key), '7 m³');
   // Filter and Quantities read them
   await page.click('#f-add');
   await page.fill('#f-rules .rule .r-name', 'Pour');
-  await page.fill('#f-rules .rule .r-val', '1');
+  await page.selectOption('#f-rules .rule .r-op', 'has');
   await page.locator('#f-search').press('Enter');
-  assert.deepEqual((await parts(page)).filter((p) => p.match).map((p) => p.key).sort(), z1.filter((p) => p.key !== one.key).map((p) => p.key).sort());
+  assert.deepEqual((await parts(page)).filter((p) => p.match).map((p) => p.key).sort(), [...z1.map((p) => p.key), `${one.of}~`].sort());
   await page.click('#f-clear');
   // Ctrl+Z: the Part's value, then the Element's
   await page.keyboard.press('Escape');
   await page.keyboard.press('Control+z');
-  assert.equal((await pourOf()).parts.get(one.key), '1 m³');
+  assert.equal((await pourOf()).parts.get(one.key), share);
 
   // Export to Excel with the values: the Zones sheet
   await openZones(page);
@@ -649,7 +659,7 @@ test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Z
   await page.setInputFiles('#oi-input', xlsxFile);
   assert.match(await page.textContent('#own-import .oi-sum'), /Zones: 1 zone of this model by name\.$/);
   await page.click('#own-import [data-oi="go"]');
-  assert.equal((await pourOf()).parts.get(z1[1].key), '1 m³');
+  assert.equal((await pourOf()).parts.get(one.key), share);
   await page.click('#own-import [data-oi="close"]');
 
   // Save file, open the copy: the Zone's, the Element's and the Part's values are there
@@ -1953,29 +1963,32 @@ test('Settings > Units in millimetres: + Heights, a sketch\'s length typed and t
   await page.close();
 });
 
-test('each Zone\'s totals in its row: Volume and Area at first, in the units of Settings; Totals picks them; Quantities by zone gives the same', async () => {
+test('each Zone\'s totals in its row: Volume, Area, Surface and Mass at first, in the units of Settings; Totals picks them; Quantities by zone gives the same', async () => {
   const { page, errors } = await open();
   await addHeights(page, 100, 105);
   const row = () => page.textContent('#z-list li .z-tot');
   const num = (t, re) => Number(t.match(re)[1].replace(/,/g, ''));
   const t0 = await row();
-  assert.match(t0, /^Volume [\d,.]+ m³ · Area [\d,.]+ m²$/);
+  assert.match(t0, /^Volume [\d,.]+ m³ · Area [\d,.]+ m²(?: \(\d+ without\))? · Surface [\d,.]+ m² · Mass [\d,]+ kg( \(\d+ without\))?$/);
   const picks = () => page.$$eval('#z-totals-pick input', (l) => l.map((x) => [x.value, x.checked]));
   const names = await picks();
   assert.deepEqual(names.slice(0, 1), [['Volume', true]], 'the exporter\'s volume first');
   assert.ok(names.some(([n, on]) => n === 'Area' && on));
-  assert.equal(await page.textContent('#z-totals-what'), 'Volume, Area');
+  assert.equal(await page.textContent('#z-totals-what'), 'Volume, Area, Surface, Mass');
 
   // Quantities by zone: grouped by Zone, a column for each total, the same numbers
   await page.click('#z-qto');
   let q = await qto(page);
   assert.equal(q.open, true);
   assert.deepEqual(q.spec.groupBy, ['Zone']);
-  assert.deepEqual(q.spec.columns.map((c) => c.name), ['Count', 'Volume (m³)', 'Area']);   // Count first, as always
+  assert.deepEqual(q.spec.columns.map((c) => c.name), ['Count', 'Volume (m³)', 'Area (m²)', 'Surface (m²)', 'Mass (kg)']);   // Count first, as always
   const z1 = q.rows.find((r) => r.cells[0] === 'Zone 1');
   const vol = z1.cells[q.head.indexOf('Volume (m³)')], area = z1.cells[q.head.indexOf('Area (m²)')];
   assert.ok(Math.abs(num(t0, /^Volume ([\d,.]+) m³/) - vol) <= 0.0005 + 1e-9, `${t0} vs ${vol} m³`);
-  assert.ok(Math.abs(num(t0, /Area ([\d,.]+) m²$/) - area) <= 0.005 + 1e-9, `${t0} vs ${area} m²`);
+  assert.ok(Math.abs(num(t0, /Area ([\d,.]+) m²/) - area) <= 0.005 + 1e-9, `${t0} vs ${area} m²`);
+  const cell = (head) => z1.cells[q.head.indexOf(head)];
+  assert.ok(Math.abs(num(t0, /Surface ([\d,.]+) m²/) - cell('Surface (m²)')) <= 0.005 + 1e-9);
+  assert.ok(Math.abs(num(t0, /Mass ([\d,.]+) kg/) - cell('Mass (kg)')) <= 0.5 + 1e-9);
 
   // in dm³ and cm²: the row, and the table's columns
   await page.click('#settings-toggle');
@@ -1984,16 +1997,16 @@ test('each Zone\'s totals in its row: Volume and Area at first, in the units of 
   await page.click('#settings-toggle');
   const t1 = await row();
   assert.ok(Math.abs(num(t1, /^Volume ([\d,]+) dm³/) - vol * 1000) <= 0.5 + 1e-6, `${t1} vs ${vol} m³`);
-  assert.ok(Math.abs(num(t1, /Area ([\d,]+) cm²$/) - area * 10000) <= 0.5 + 1e-6, `${t1} vs ${area} m²`);
+  assert.ok(Math.abs(num(t1, /Area ([\d,]+) cm²/) - area * 10000) <= 0.5 + 1e-6, `${t1} vs ${area} m²`);
   q = await qto(page);
   assert.ok(q.head.includes('Volume (dm³)') && q.head.includes('Area (cm²)'), q.head.join(', '));
 
   // Totals: Volume unticked leaves the Area; kept for the next page in this browser
   await page.click('#z-totals summary');
-  await page.uncheck('#z-totals-pick input[value="Volume"]');
-  assert.match(await row(), /^Area [\d,]+ cm²$/);
+  for (const n of ['Volume', 'Surface', 'Mass']) await page.uncheck(`#z-totals-pick input[value="${n}"]`);
+  assert.match(await row(), /^Area [\d,]+ cm²(?: \(\d+ without\))?$/);
   assert.equal(await page.textContent('#z-totals-what'), 'Area');
-  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('rte-zone-totals'))), ['Area']);
+  assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('rte-zone-totals-2'))), ['Area']);
   assert.deepEqual(errors(), []);
   await page.close();
 });

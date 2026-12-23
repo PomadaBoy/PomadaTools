@@ -25,15 +25,15 @@ import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
 import { LineBatches, pickThreshold } from './lines.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
-import { savedViews, savedModels, savedParams, savedZones, savedAreas, savedClashes, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
+import { savedViews, savedModels, savedParams, savedZones, savedAreas, savedClashes, savedDensities, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
-import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneTotals, VOLUME_TOTAL, zoneCells, solidMeets, boxAgainst } from './zones.js';
+import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneShares, zoneTotals, TOTALS, VOLUME_TOTAL, AREA_TOTAL, zoneCells, solidMeets, boxAgainst } from './zones.js';
 import { zoneLength, faceArea } from './zonesize.js';
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
-import { Parts, asBuiltSolid } from './partscene.js';
+import { Parts, asBuiltSolid, surfaceOf, mixOf } from './partscene.js';
 import { areaKey, areaName } from './areas.js';
 import { areaPanel } from './areapanel.js';
 import { clashPanel } from './clashpanel.js';
@@ -53,6 +53,7 @@ import { ViewState, viewFeatures, measureOut, measureIn, moveMeasures } from './
 import { ClickModes } from './clickmode.js';
 import { Selection, clickHow } from './selection.js';
 import { fold, plural } from './text.js';
+import { NO_MATERIAL, SURFACE_FIELD, MASS_FIELD, massOf, densityOf, guessDensity, isSet, setDensity, loadDensities, keepDensities, saveDensities } from './amounts.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -329,6 +330,9 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
       if (m.isMesh) e.meshes.push(m);
       else if (m.isLine || m.isPoints) (e.lines ??= []).push(m);   // a drawing's
     });
+    // worked out from its shape when first asked for (amounts.js)
+    const once = (work) => { let v, done = false; return { configurable: true, get: () => { if (!done) { v = work(); done = true; } return v; } }; };
+    Object.defineProperties(o.userData, { surface_m2: once(() => surfaceOf(e)), mix: once(() => mixOf(e, meshMaterialName)) });
     elements.push(e);
     byObject.set(o, e);
   });
@@ -634,8 +638,57 @@ function unitsChanged() {
   invalidate();
 }
 
+// ---------- densities (Settings; amounts.js) ----------
+let densitiesDirty = false;    // set since the page was opened or saved
+/** The materials of the Elements with a volume: name -> how many have it. */
+function materialsNow() {
+  const out = new Map();
+  for (const e of elements) if (e.d.volume_m3 > 0) for (const m of e.d.materials?.length ? e.d.materials : [NO_MATERIAL]) out.set(m, (out.get(m) ?? 0) + 1);
+  return out;
+}
+/** The materials with their densities, those without one first. */
+function renderDensities() {
+  if (!$('#densities').open) return;
+  const list = [...materialsNow()].sort(([a], [b]) => (densityOf(a) != null) - (densityOf(b) != null) || a.localeCompare(b));
+  $('#dens-count').textContent = list.length ? plural(list.length, 'material') : 'no model yet';
+  $('#dens-list').innerHTML = list.map(([name, n]) => {
+    const set = isSet(name) ? String(densityOf(name)) : '';
+    return `<li data-m="${esc(name)}"${densityOf(name) == null ? ' class="none"' : ''}><span class="dn">${esc(name)} <small>${plural(n, 'element')}</small></span>` +
+      `<input class="field" inputmode="decimal" autocomplete="off" value="${set}" data-orig="${set}" placeholder="${guessDensity(name) ?? 'none'}" aria-label="Density of ${esc(name)}"><span class="unit">kg/m³</span></li>`;
+  }).join('');
+}
+/** Settings opened at the densities. */
+function showDensities() {
+  $('#settings').hidden = false;
+  $('#settings-toggle').setAttribute('aria-expanded', 'true');
+  $('#densities').open = true;
+  renderDensities();
+  $('#densities').scrollIntoView({ block: 'nearest' });
+  ($('#dens-list .none input') ?? $('#dens-list input'))?.focus();
+}
+/** A density typed: every mass is worked out again. */
+function takeDensity(field) {
+  const name = field.closest('li').dataset.m, text = field.value.trim(), value = text ? U.readDensity(text) : null;
+  if (field.value === field.dataset.orig) return;
+  if ((text && value == null) || !setDensity(name, value)) field.value = field.dataset.orig;
+  else {
+    keepDensities();
+    densitiesDirty = true;
+    if (filterActive(filter)) applyFilter();
+    if (colourField()) applyColour();
+    renderZones();
+    if (selection.current && !panelZone) showPanel(selection.current.obj);
+    renderQtoSoon();
+    renderViews();
+    // the row stays where it is, so Tab goes on to the next one
+    field.value = field.dataset.orig = isSet(name) ? String(densityOf(name)) : '';
+    field.closest('li').classList.toggle('none', densityOf(name) == null);
+  }
+}
+
 function setupSettings() {
   U.loadUnits();
+  loadDensities(savedDensities);
   let t = null;
   try { t = localStorage.getItem(THEME_KEY); } catch { /* storage blocked */ }
   if (t) setTheme(t, false);
@@ -663,6 +716,9 @@ function setupSettings() {
     renderUnits();
     unitsChanged();
   });
+  $('#densities').addEventListener('toggle', renderDensities);
+  $('#dens-list').addEventListener('change', (ev) => takeDensity(ev.target));
+  $('#dens-list').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') ev.target.blur(); });
   $('#set-reset').addEventListener('click', () => {
     U.resetUnits();
     U.saveUnits();
@@ -1556,6 +1612,9 @@ function selectionList() {
 }
 
 const VOLUME_SOURCES = { computed: ' (computed)', shared: ' (shared)', 'shared by area': ' (shared by area)' };
+const surfaceText = (d) => (d.surface_m2 ? `${U.area(d.surface_m2)} (computed)` : null);
+/** An element's mass and where it is from: "1 250 kg (2500 kg/m³)"; one the file gives: its number only. */
+const massText = (m) => (m ? `${U.weight(m.kg)}${m.density != null ? ` (${m.density.toLocaleString(undefined, { maximumFractionDigits: 0 })} kg/m³)` : ''}` : null);
 const volumeText = (d) => (d.volume_m3 ? `${U.volume(d.volume_m3)}${VOLUME_SOURCES[d.volumeSource] ?? ''}` : null);
 
 /** An Area in the details panel: its numbers, its type, its own parameters, and the element it is on. */
@@ -1607,14 +1666,15 @@ function showPanel(obj) {
   // a Part's Zone (none: the rest of a cut Element), or the Zone an Element lies wholly in
   const zoneRow = item?.part ? ['Zone', 'Zone', d.zone || '(none: the rest of the element)']
     : item?.zone ? ['Zone', 'Zone', zones.get(item.zone)?.name] : ['Zone', 'Zone', null];
+  const mass = massOf(d), amounts = [['Surface', SURFACE_FIELD, surfaceText(d), d.surface_m2], ['Mass', MASS_FIELD, massText(mass), mass?.kg]];
   const rows = (ifc ? [
     ['IFC class', 'Category', d.category], ['Name', 'IFC.Name', d.name], ['Type', 'Type', d.type], ['Level', 'Level', d.level],
-    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3], zoneRow,
+    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3], ...amounts, zoneRow,
     ['File', 'File', models.length > 1 ? d.file : null],
   ] : [
     ['Category', 'Category', d.category], ['Family', 'Family', d.family], ['Type', 'Type', d.type],
     ['Level', 'Level', d.level], ['Mark', 'Mark', d.mark], ['Comments', 'Comments', d.comments],
-    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3], zoneRow,
+    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3], ...amounts, zoneRow,
     ['Linked model', 'Link', d.link],
     ['File', 'File', models.length > 1 ? d.file : null],
   ]).filter(([, , v]) => v != null && v !== '');
@@ -2649,6 +2709,7 @@ function ownChanged(keys = null, defsChanged = false) {
   renderQtoSoon();
   renderOwn();
   renderViews();
+  if (zones.list.length) renderZones();   // what is in a Zone adds up otherwise now
 }
 
 /** A new name for an own parameter in what uses it: the filter, Colour by, Quantities, saved views. */
@@ -3066,6 +3127,7 @@ function refreshFilterData() {
   knownNames.clear();
   for (const n of sorted) knownNames.add(n);
   for (const n of sorted) if (!canonicalName.has(n.toLocaleLowerCase())) canonicalName.set(n.toLocaleLowerCase(), n);
+  renderDensities();
   $('#f-names').innerHTML = sorted.map((n) => `<option value="${esc(n)}"></option>`).join('');
 
   listOrder = [...allItems()].sort((a, b) =>
@@ -4687,6 +4749,7 @@ function renderViews() {
   else if (zonesDirty) note.textContent = 'The zones are not in the file yet: Save file writes a copy of this page with them.';
   else if (areasDirty) note.textContent = 'The areas are not in the file yet: Save file writes a copy of this page with them.';
   else if (clashesDirty) note.textContent = 'The clash checks are not in the file yet: Save file writes a copy of this page with them.';
+  else if (densitiesDirty) note.textContent = 'The densities are not in the file yet: Save file writes a copy of this page with them.';
   else if (views.savedAt) note.textContent = `Saved at ${views.savedAt}. The file opens as you left it, with these views.`;
   else note.textContent = 'Save file writes a copy of this page that opens as you leave it now: the same view, filter, colours, cuts and measurements, with the views listed here.';
   $('#v-file').disabled = views.saving;
@@ -4736,7 +4799,7 @@ async function saveWithViews() {
     const meta = modelsMeta();
     // own parameters: the values of the elements in the scene
     const params = ownParams.save(new Set([...byKey.keys(), ...zones.list.map((z) => zoneKey(z.id)), ...areas.list.flatMap(areaCard.keysOf)]));
-    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save(present) : null, areas: areas.save(present, zones.list.map((z) => z.id)), clashes: clash.save() }), { type: 'text/html' });
+    const blob = new Blob(pageParts(pageSource, data, meta ? list : list[0].base64, { meta, params, zones: zones.list.length ? zones.save(present) : null, areas: areas.save(present, zones.list.map((z) => z.id)), clashes: clash.save(), densities: saveDensities([...materialsNow().keys()]) }), { type: 'text/html' });
     if (handle) {
       const w = await handle.createWritable();
       await w.write(blob);
@@ -4749,6 +4812,7 @@ async function saveWithViews() {
     zonesDirty = false;
     areasDirty = false;
     clashesDirty = false;
+    densitiesDirty = false;
     views.savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
   } catch (err) {
     console.error(err);
@@ -4794,7 +4858,7 @@ function setupViews() {
   $('#v-close').addEventListener('click', () => togglePanel($('#tb-views'), $('#views'), false));
   // the views live in the page until the file is saved
   window.addEventListener('beforeunload', (ev) => {
-    if (!views.dirty && !ownDirty && !zonesDirty && !areasDirty && !clashesDirty) return;
+    if (!views.dirty && !ownDirty && !zonesDirty && !areasDirty && !clashesDirty && !densitiesDirty) return;
     ev.preventDefault();
     ev.returnValue = '';
   });
@@ -4923,58 +4987,69 @@ const countedWord = (of = 'both') => {
 
 // ---------- own values on Parts and Zones (CONTEXT.md, Own parameter) ----------
 // A Zone's values are kept by zoneKey(id). What a Part shows: its own, else its Zone's, else its
-// Element's, its share of a number that adds up (500 kg: 200 and 300; d.ownNumbers has the exact
-// ones); an Element wholly in a Zone: its own, else the Zone's (d.own, what Filter, Colour by and
-// Quantities read). A cut Element shows only its own.
+// Element's; an Element wholly in a Zone: its own, else the Zone's (d.own, what Filter, Colour by
+// and Quantities read); a piece of a split Area: its own, else all of the Area's. Of a number that
+// adds up each takes its share (500 kg: 200 and 300; d.ownNumbers has the exact ones), so that it
+// counts once in a total. A cut Element shows only its own.
 const zoneKey = (id) => `zone:${id}`;
 let layered = new Set();   // what shows values it takes from a Zone or an Element
+let zoneShare = new Map();   // a Part or an Element in a Zone -> its share of the Zone's own numbers (zones.js zoneShares)
 /** The key of all of a split Area, for one of its pieces: values set on it before it was split are its pieces' too. */
 const wholeKey = (a) => areaKey({ on: a.of.key, id: a.id });
 let panelZone = null;      // the Zone whose values the details panel shows, or null
-/** What a Part takes of an own value of its Element: { text, value }, shared: its share of it. */
-function fromElement(p, def) {
-  const value = ownParams.get(p.of.key, def.name);
+/** A value set on `key`, as one with this share of it takes it: { text, value, share: null when it takes all of it }, or null. */
+function ofValue(key, def, share) {
+  const value = ownParams.get(key, def.name);
   if (value == null) return null;
-  const text = valueText(def, value), part = def.kind === 'number' ? ownShare(def.name, text, value, p.d.share) : null;
-  return part ? { ...part, shared: true } : { text, value };
+  const text = valueText(def, value), part = def.kind === 'number' ? ownShare(def.name, text, value, share) : null;
+  return part ? { ...part, share } : { text, value, share: null };
+}
+/** What x takes for an own parameter it has no value of itself: ofValue's, with from (whose it is, for the details), or null. */
+function takes(x, def) {
+  if (x.split) {
+    const all = x.mark.items.reduce((n, a) => n + a.m.net, 0), v = ofValue(wholeKey(x), def, all > 0 ? x.m.net / all : 1 / x.mark.items.length);
+    return v && { ...v, from: `all of ${areaName(x)}` };
+  }
+  const z = x.zone ? ofValue(zoneKey(x.zone), def, zoneShare.get(x) ?? 0) : null;
+  if (z) return z.share === 0 ? null : { ...z, from: zones.get(x.zone)?.name };   // (without a volume it has no share)
+  const v = x.part ? ofValue(x.of.key, def, x.d.share) : null;
+  return v && { ...v, from: '' };
+}
+/** d.own and d.ownNumbers of what may take values. */
+function takeOwn(x, defs = ownParams.defs) {
+  const own = ownParams.row(x.key), taken = {}, exact = {};
+  for (const def of defs) {
+    const v = def.name in own ? null : takes(x, def);
+    if (!v) continue;
+    taken[def.name] = v.text;
+    if (v.share != null) exact[def.name] = v.value;
+  }
+  x.d.own = { ...taken, ...own };
+  x.d.ownNumbers = exact;
+  x.text = searchText(x.d);
 }
 function layerOwn() {
-  const now = new Set(), defs = ownParams.defs;
-  const take = (x, rows) => { x.d.own = Object.assign({}, ...rows); x.text = searchText(x.d); now.add(x); };
-  for (const p of parts.byKey.values()) {
-    const over = { ...(p.zone ? ownParams.row(zoneKey(p.zone)) : {}), ...ownParams.row(p.key) }, taken = {};
-    p.d.ownNumbers = {};
-    for (const def of defs) {
-      const v = def.name in over ? null : fromElement(p, def);
-      if (!v) continue;
-      taken[def.name] = v.text;
-      if (v.shared) p.d.ownNumbers[def.name] = v.value;
-    }
-    take(p, [taken, over]);
-  }
-  for (const e of elements) if (e.zone) take(e, [ownParams.row(zoneKey(e.zone)), ownParams.row(e.key)]);
-  for (const a of areaItems.all) if (a.split) take(a, [ownParams.row(wholeKey(a)), ownParams.row(a.key)]);
-  for (const x of layered) if (!now.has(x) && !x.part) { x.d.own = ownParams.row(x.key); x.text = searchText(x.d); }
+  const defs = ownParams.defs, inZones = new Map();
+  for (const x of [...parts.byKey.values(), ...elements]) if (x.zone) { if (!inZones.has(x.zone)) inZones.set(x.zone, []); inZones.get(x.zone).push(x); }
+  zoneShare = new Map([...inZones.values()].flatMap((list) => { const shares = zoneShares(list.map((x) => x.d)); return list.map((x, i) => [x, shares[i]]); }));
+  const now = new Set([...parts.byKey.values(), ...elements.filter((e) => e.zone), ...areaItems.all.filter((a) => a.split)]);
+  for (const x of now) takeOwn(x, defs);
+  for (const x of layered) if (!now.has(x) && !x.part) { x.d.own = ownParams.row(x.key); delete x.d.ownNumbers; x.text = searchText(x.d); }
   layered = now;
 }
 
 /**
  * What the items with these keys take for a parameter, when they all take the same: { text, from:
- * ' · from Zone 1', or ' (shared)' for its share of its Element's }; { varies: true } when they
- * are Parts with different shares; else null.
+ * ' · from Zone 1', ' (shared) · Zone 1' for a share of its number, ' (shared)' for one of its
+ * Element's }; { varies: true } when they have different shares; else null.
  */
 function inheritedOwn(keys, def) {
   let out = null, varies = false;
   for (const k of keys) {
-    const x = byKey.get(k);
-    let v = null, from = null, share = null;
-    if (x?.zone) { v = ownParams.get(zoneKey(x.zone), def.name); from = zones.get(x.zone)?.name; }
-    if (x?.split) { v = ownParams.get(wholeKey(x), def.name); from = `all of ${areaName(x)}`; }
-    let text = v == null ? null : valueText(def, v);
-    if (v == null && x?.part) { share = fromElement(x, def); text = share?.text; from = 'its element'; }
-    if (text == null) return null;
-    const now = { text, shared: !!share?.shared, from: share?.shared ? sharedMark(x.d) : ` · from ${from}` };
-    if (out && (out.text !== text || out.from !== now.from)) { if (!out.shared || !now.shared) return null; varies = true; }
+    const x = byKey.get(k), v = x && takes(x, def);
+    if (!v) return null;
+    const shared = v.share != null, now = { text: v.text, shared, from: shared ? `${v.from ? ' (shared)' : sharedMark(x.d)}${v.from && ` · ${v.from}`}` : ` · from ${v.from || 'its element'}` };
+    if (out && (out.text !== now.text || out.from !== now.from)) { if (!out.shared || !shared) return null; varies = true; }
     out = now;
   }
   return varies ? { varies } : out;
@@ -4995,13 +5070,33 @@ function showZonePanel(id) {
     </header>
     <div class="p-body">
     <h2>${esc(z.name)}</h2>
-    <p class="note z-panel-what">${esc(zoneWhat(z))}. Its parts take these values when they have none of their own, and so do the elements wholly in it.</p>
+    <p class="note z-panel-what">${esc(zoneWhat(z))}.</p>
+    <section class="z-in" aria-label="In this zone"></section>
     ${ownGroup()}
+    <p class="note">What is in the zone takes these values where it has none of its own. A number that adds up, such as kg or m³, is all of the zone's: it is shared by volume. A price, a percentage or a height is the same on each.</p>
     </div>`;
+  renderZoneTotals();
   panel.hidden = false;
   ownShownKeys = ownKeys();
   sheetOpened();
   $('#close').onclick = () => closeZonePanel();
+}
+/** What is in the Zone the details panel shows, added up in full: how much, and of how many it is not known. */
+function renderZoneTotals({ byZone } = totalsNow()) {
+  const el = panelZone && panel.querySelector('.z-in');
+  if (!el) return;
+  const z = byZone.get(panelZone), open = !!el.querySelector('details')?.open;
+  if (!z) { el.innerHTML = '<p class="note">Nothing is in it.</p>'; return; }
+  const n = { part: [...parts.byKey.values()].filter((p) => p.zone === panelZone).length };
+  n.whole = z.n - n.part;
+  const row = (name, t, some = '') => `<tr data-t="${esc(name)}"><th>${esc(name)}</th><td>${t ? TOTAL_FORMAT[t.kind](t.si) : '–'}${some && ` <small>${some}</small>`}</td></tr>`;
+  const without = (name) => { const k = z.n - (z.sums.get(name)?.n ?? 0); return k ? `${k === z.n ? 'none has one' : `${k} of ${z.n} ${k === 1 ? 'has' : 'have'} none`}` : ''; };
+  const names = [...z.sums.keys()].filter((k) => !(k in TOTALS)).sort((a, b) => a.localeCompare(b)), own = names.filter((k) => z.sums.get(k).own), rest = names.filter((k) => !z.sums.get(k).own);
+  el.innerHTML = `<h3>In this zone: ${[n.part ? plural(n.part, 'part') : '', n.whole ? plural(n.whole, 'whole element') : ''].filter(Boolean).join(', ')}</h3>
+    <table class="key">${Object.keys(TOTALS).map((k) => row(k, z.sums.get(k), without(k))).join('')}${own.map((k) => row(k, z.sums.get(k))).join('')}</table>
+    <div class="ctl-row"><button type="button" class="link" data-z-dens>Densities…</button></div>
+    ${rest.length ? `<details${open ? ' open' : ''}><summary>Other totals <span>${rest.length}</span></summary><table>${rest.map((k) => row(k, z.sums.get(k))).join('')}</table></details>` : ''}`;
+  el.querySelector('[data-z-dens]').onclick = showDensities;
 }
 function closeZonePanel() {
   ownBeforePanel();
@@ -5022,6 +5117,12 @@ function recut({ status = null } = {}) {
       pause: () => new Promise((res) => setTimeout(res)),
       progress: (n, of) => say(`Cutting the elements into parts… ${Math.round((100 * n) / of)}%`),
     });
+    // the outside of what lies wholly in a Zone, for its totals: worked out once, with pauses in a big model
+    const whole = elements.filter((e) => e.zone);
+    for (let i = 0, at = performance.now(); i < whole.length; i++) {
+      void whole[i].d.surface_m2;
+      if (performance.now() - at > 40) { say(`Measuring the surfaces… ${Math.round((100 * i) / whole.length)}%`); await new Promise((res) => setTimeout(res)); at = performance.now(); }
+    }
     if (r.gone.length) {
       const gone = new Set(r.gone);
       for (const p of r.gone) { byObject.delete(p.obj); byKey.delete(p.key); }
@@ -5276,22 +5377,26 @@ function zoneWhat(z) {
 }
 
 // ---------- each Zone's totals (zones.js zoneTotals), the ones picked kept in this browser ----------
-const TOTALS_KEY = 'rte-zone-totals';
+const TOTALS_KEY = 'rte-zone-totals-2', TOTALS_WERE = 'rte-zone-totals';   // (before there were Surface and Mass)
 let totalsPicked = (() => {
-  try { const v = JSON.parse(localStorage.getItem(TOTALS_KEY) ?? 'null'); if (Array.isArray(v)) return v.map(String); } catch { /* none kept */ }
-  return [VOLUME_TOTAL, 'Area'];
+  try {
+    const now = JSON.parse(localStorage.getItem(TOTALS_KEY) ?? 'null'), was = JSON.parse(localStorage.getItem(TOTALS_WERE) ?? 'null');
+    if (Array.isArray(now)) return now.map(String);
+    if (Array.isArray(was)) return [...new Set([...was.map(String), ...Object.keys(TOTALS).filter((k) => k !== VOLUME_TOTAL && k !== AREA_TOTAL)])];
+  } catch { /* none kept */ }
+  return Object.keys(TOTALS);
 })();
 const TOTAL_FORMAT = { length: U.len, area: U.area, volume: U.volume, weight: U.weight };
 
-/** What the Zones hold, added up: zone id -> { n, sums }, and the names any of them has (Volume first). */
+/** What the Zones hold, added up: zone id -> { n, sums }, and the names any of them has: TOTALS first, then the own parameters'. */
 function totalsNow() {
   const items = [];
   for (const p of parts.byKey.values()) if (p.zone) items.push({ zone: p.zone, d: p.d });
   for (const e of elements) if (e.zone) items.push({ zone: e.zone, d: e.d });
   const byZone = zoneTotals(items);
-  const names = new Set();
-  for (const z of byZone.values()) for (const k of z.sums.keys()) names.add(k);
-  return { byZone, names: [...names].sort((a, b) => (b === VOLUME_TOTAL) - (a === VOLUME_TOTAL) || a.localeCompare(b)) };
+  const names = new Map(), order = Object.keys(TOTALS);   // name -> where it goes
+  for (const z of byZone.values()) for (const [k, { own }] of z.sums) names.set(k, k in TOTALS ? order.indexOf(k) : own ? order.length : order.length + 1);
+  return { byZone, names: [...names].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(([k]) => k) };
 }
 
 /** The Totals row: a box for each name any Zone has; Quantities by zone. */
@@ -5303,10 +5408,10 @@ function renderTotalsPick(names) {
     `<label><input type="checkbox" value="${esc(n)}"${totalsPicked.includes(n) ? ' checked' : ''}> ${esc(n)}</label>`).join('');
 }
 
-/** Quantities grouped by Zone, a column for each total picked (the volume: the exporter's field). */
+/** Quantities grouped by Zone, a column for each total picked (one of TOTALS: its field). */
 function quantitiesByZone() {
   const { names } = totalsNow();
-  const cols = names.filter((n) => totalsPicked.includes(n)).map((n) => ({ name: n === VOLUME_TOTAL ? 'Volume (m³)' : n, agg: 'sum' }));
+  const cols = names.filter((n) => totalsPicked.includes(n)).map((n) => ({ name: TOTALS[n]?.field ?? n, agg: 'sum' }));
   qto.spec = { groupBy: ['Zone'], columns: [countColumn(), ...cols], itemize: false, sort: null, of: 'elements' };
   saveQto();
   if (qtoEl.hidden) togglePanel($('#tb-qto'), qtoEl, true);
@@ -5323,14 +5428,14 @@ function renderZones() {
   list.innerHTML = zones.list.map((z, i) => {
     const c = counts.get(z.id);
     const n = [c.parts ? plural(c.parts, 'part') : '', c.whole ? `${plural(c.whole, 'whole element')}` : ''].filter(Boolean).join(', ') || 'nothing in it';
-    const sums = totals.byZone.get(z.id)?.sums;
+    const held = totals.byZone.get(z.id), sums = held?.sums, without = (k) => (k in TOTALS ? held.n - sums.get(k).n : 0);
     const tot = sums ? totals.names.filter((k) => totalsPicked.includes(k) && sums.has(k))
-      .map((k) => `${k} ${TOTAL_FORMAT[sums.get(k).kind](sums.get(k).si)}`).join(' · ') : '';
+      .map((k) => `${k} ${TOTAL_FORMAT[sums.get(k).kind](sums.get(k).si)}${without(k) ? ` (${without(k)} without)` : ''}`).join(' · ') : '';
     const which = z.only ? `only its ${plural(z.only.length, 'element')}` : 'every element it crosses';
     return `<li data-id="${z.id}"${z.id === zoneShown ? ' aria-current="true"' : ''}>` +
       `<input class="z-name" value="${esc(z.name)}" aria-label="Name of ${esc(z.name)}" maxlength="60" autocomplete="off">` +
       '<span class="z-acts">' +
-      `<button type="button" class="link z-values" data-za="values" title="Its own parameter values, which its parts take" aria-label="Values of ${esc(z.name)}">Values</button>` +
+      `<button type="button" class="link z-values" data-za="values" title="All that is in it added up, and its own parameter values" aria-label="Values of ${esc(z.name)}">Values</button>` +
       `<button type="button" class="icon" data-za="show" aria-pressed="${z.id === zoneShown}" title="Show its outline and select what is in it" aria-label="Show ${esc(z.name)}">${ICONS.zoom}</button>` +
       `<button type="button" class="icon" data-za="up" title="Up: it wins over the zone above where they overlap" aria-label="Move ${esc(z.name)} up"${i === 0 ? ' disabled' : ''}>↑</button>` +
       `<button type="button" class="icon" data-za="down" title="Down" aria-label="Move ${esc(z.name)} down"${i === zones.list.length - 1 ? ' disabled' : ''}>↓</button>` +
@@ -5357,7 +5462,7 @@ function renderZones() {
   if (panelZone) {
     const z = zones.get(panelZone);
     if (!z) closeZonePanel();
-    else panel.querySelector('.p-body h2').textContent = z.name;
+    else { panel.querySelector('.p-body h2').textContent = z.name; renderZoneTotals(totals); }
   }
 }
 
@@ -5502,7 +5607,7 @@ function zoneLabelText(z, totals, list) {
     return `${z.kind === 'heights' ? 'H' : 'L'} ${l == null ? '–' : U.len(l)}`;
   }
   if (z.kind === 'sketch') return areaText(sketchArea(z));
-  const a = sum('Area');
+  const a = sum(AREA_TOTAL);
   return a?.kind === 'area' ? U.area(a.si) : 'A –';
 }
 
@@ -7911,8 +8016,7 @@ function placeAreas() {
   for (const a of areaItems.all) {
     byObject.set(a.obj, a);
     byKey.set(a.key, a);
-    a.d.own = a.split ? { ...ownParams.row(wholeKey(a)), ...ownParams.row(a.key) } : ownParams.row(a.key);
-    a.text = searchText(a.d);
+    if (a.split) takeOwn(a); else { a.d.own = ownParams.row(a.key); a.text = searchText(a.d); }
     a.match = !active || matches(a, filter, resolveName);
   }
   // all of them in one batch again, not one more for each click

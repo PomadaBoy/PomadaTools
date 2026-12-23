@@ -6,6 +6,7 @@ import { fieldValue, NONE, dateKey } from './filter.js';
 import { compareDates } from './dates.js';
 import { valueKey, numberOf } from './colour.js';
 import { isUnit } from './units.js';
+import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD } from './amounts.js';
 
 export const COUNT = 'Count';
 export const ELEMENT_ID = 'Element ID';
@@ -13,6 +14,8 @@ export const ELEMENT_ID = 'Element ID';
 export const UNIQUE_ID = 'Unique ID';
 /** The volume every element may have (filter.js): the exporter's, in m³. */
 const VOLUME = 'Volume (m³)';
+/** The fields that are numbers, by name: the unit they are in; places: the decimals of one worked out (a volume: as many as it has). */
+const NUMBERS = { [VOLUME]: { unit: 'm³' }, [AREA_FIELD]: { unit: 'm²', places: 2 }, [SURFACE_FIELD]: { unit: 'm²', places: 2 }, [MASS_FIELD]: { unit: 'kg', places: 1 } };
 export const AGGREGATES = [
   { id: 'sum', label: 'Sum' },
   { id: 'avg', label: 'Average' },
@@ -64,8 +67,8 @@ export function exactNumber(d, name) {
   if (own(d.own, name)) return pick(d.ownNumbers, name, d.own[name]);
   if (own(d.params, name)) return pick(d.paramNumbers, name, d.params[name]);
   if (own(d.typeParams, name)) return pick(d.typeParamNumbers, name, d.typeParams[name]);
-  if (name === VOLUME) return typeof d.volume_m3 === 'number' ? d.volume_m3 : NaN;
   const v = fieldValue(d, name);
+  if (NUMBERS[name]) return typeof v === 'number' ? v : NaN;
   return Array.isArray(v) ? NaN : numberOf(valueKey(v));
 }
 function pick(numbers, name, text) {
@@ -97,7 +100,7 @@ export function describeColumn(ds, name, text = false) {
     numeric,
     mixedUnits: units.size > 1,
     unit: numeric ? [...units][0] ?? '' : '',
-    places: Math.min(6, decimals > 0 ? decimals : fractional ? 2 : 0),
+    places: NUMBERS[name]?.places ?? Math.min(6, decimals > 0 ? decimals : fractional ? 2 : 0),
   };
 }
 
@@ -257,8 +260,8 @@ export function buildQto(ds, spec, opts = {}) {
     } else {
       col.info = describeColumn(ds, col.name, isDate(col.name));
       col.value = col.info.numeric ? (d) => exactNumber(d, col.name) : (d) => valueKey(fieldValue(d, col.name));
-      // the volume field is m³ (its numbers carry no unit); a parameter's unit is its text's
-      const to = col.info.numeric && opts.convert?.(col.name === VOLUME ? 'm³' : col.info.unit);
+      // a field's numbers carry no unit; a parameter's unit is its text's
+      const to = col.info.numeric && opts.convert?.(NUMBERS[col.name]?.unit ?? col.info.unit);
       if (to) {
         col.info = { ...col.info, unit: to.unit, places: to.places };
         col.label = unitIn(col.name) ? col.name.replace(/\([^()]*\)\s*$/, `(${to.unit})`) : `${col.name} (${to.unit})`;

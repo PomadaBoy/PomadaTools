@@ -14,7 +14,8 @@
 // e.parts: its Parts, or null when it is not cut; e.zone: the id of the Zone it lies wholly in,
 // or null, and e.d.zone that Zone's name (what Filter, Colour by and Quantities read).
 import * as THREE from 'three';
-import { solidOf, divide, renderGroups } from './split.js';
+import { solidOf, divide, renderGroups, volume, isClosed, woundOut } from './split.js';
+import { outsideArea } from './outside.js';
 import { faceOf, normalOf, offFace } from './sketch.js';
 import { zoneCells, zoneWalls, zonesFor, partData, partKey, NO_ZONE } from './zones.js';
 
@@ -44,6 +45,37 @@ export function asBuiltSolid(e) {
     matrix: new THREE.Matrix4().multiplyMatrices(t, m.matrixWorld).elements,
   })));
   return { s, c };
+}
+
+const sameForAll = new WeakMap();   // a geometry -> the outside of an Element that is only it: every instance's
+/** The outside of an Element's shape, m² (outside.js), as built; undefined without a shape. */
+export function surfaceOf(e) {
+  const box = e.box0.getCenter(new THREE.Vector3()), t = new THREE.Matrix4().makeTranslation(-box.x - e.offset.x, -box.y - e.offset.y, -box.z - e.offset.z);
+  const meshes = e.meshes.map((m) => ({ g: m.geometry, M: new THREE.Matrix4().multiplyMatrices(t, m.matrixWorld) }));
+  const alone = meshes.length === 1 && Math.abs(Math.abs(meshes[0].M.determinant()) - 1) < 1e-6 ? meshes[0].g : null;
+  if (alone && sameForAll.has(alone)) return sameForAll.get(alone);
+  const p = [], tris = [], v = new THREE.Vector3();
+  for (const { g, M } of meshes) {
+    const at = numbers(g.getAttribute('position')), index = g.index?.array ?? null, first = p.length / 3, n = index ? index.length : at.length / 3;
+    const flip = (M.determinant() < 0) === woundOut(at, numbers(g.getAttribute('normal')), index);   // as split.js solidOf: faces look out
+    for (let i = 0; i < at.length; i += 3) { v.set(at[i], at[i + 1], at[i + 2]).applyMatrix4(M); p.push(v.x, v.y, v.z); }
+    for (let k = 0; k + 2 < n; k += 3) { const [a, b, c] = [0, flip ? 2 : 1, flip ? 1 : 2].map((j) => first + (index ? index[k + j] : k + j)); tris.push(a, b, c); }
+  }
+  const out = outsideArea({ p, t: tris }) || undefined;
+  if (alone) sameForAll.set(alone, out);
+  return out;
+}
+
+/**
+ * How much of an Element's volume is of each of its materials, 0 to 1 by name (nameOf: a mesh's),
+ * told by the solids drawn in each; null when a material's faces close no solid (the finish of a wall).
+ */
+export function mixOf(e, nameOf) {
+  const by = new Map();
+  for (const m of e.meshes) by.set(nameOf(m), [...(by.get(nameOf(m)) ?? []), m]);
+  const each = [...by].map(([name, meshes]) => { const { s } = asBuiltSolid({ ...e, meshes }); return [name, isClosed(s) ? Math.abs(volume(s)) : 0]; });
+  const all = each.reduce((n, [, v]) => n + v, 0);
+  return each.length && each.every(([, v]) => v > 0) ? Object.fromEntries(each.map(([name, v]) => [name, v / all])) : null;
 }
 
 export class Parts {
@@ -175,6 +207,8 @@ export class Parts {
     p.zone = made.zone;
     p.d = partData(e.d, { zone: zone?.name ?? '', share: made.share, volume: made.volume, by: made.by });
     p.d.rowKey = p.key;   // its own in a table of every element, where its Unique ID is its Element's
+    p.d.surface_m2 = outsideArea(made.solid) || undefined;   // without its cut faces: the Parts' add up to the Element's
+    Object.defineProperty(p.d, 'mix', { get: () => e.d.mix });
     const group = new THREE.Group();
     group.name = `Part ${p.key}`;
     group.userData = p.d;
