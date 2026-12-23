@@ -155,6 +155,40 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   element export; taking values from another copy of the file (two people filling in their
   own copies), with BCF; setting a value on a Quantities row (its group).
 
+## Next: how values are written, one table for all
+
+Asked for on December 23, 2026, after the review of the whole viewer (its finding 42), to do once that
+review's repairs are in. In the user's words: "1.500 should be 1.5 kg/m³ and if user wants 1500 kg/m³ he
+writes 1500. we should make a table how values are written this is important so it is same format
+for all".
+
+**Decided:** a point or a comma is always the decimal sign, in every field: `1.500` and `1,500` are 1.5;
+one thousand five hundred is written `1500`.
+
+How the same text is read today (`–`: refused):
+
+| typed | length, in m | length, in mm | density | angle | own number, import | filter's rule | formula | stations |
+|---|---|---|---|---|---|---|---|---|
+| `1500` | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 |
+| `1.500`, `1,500` | 1.5 | **1500** | **1500** | 1.5 | 1.5 | 1.5 | 1.5 | 1.5 |
+| `1 500` | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 | – | 1 and 500 |
+| `1'500` | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 | – | – |
+| `1.500,5`, `1,500.5` | 1500.5 | 1500.5 | 1500.5 | 1500.5 | 1500.5 | 1500.5 | – | – |
+| `1.234.567` | 1234567 | 1234567 | 1234567 | 1234567 | 1234567 | 1234567 | – | – |
+| `1.500 mm` | **1500 mm** | **1500 mm** | – | – | – | 1.5 | – | – |
+
+To do:
+
+1. The table, agreed with the user first: for each kind of value (length, area, volume, weight, density,
+   angle, station, a number of an own parameter, a date) how it is typed, what is refused, and how the
+   viewer writes it: decimals, the decimal sign, the unit, and whether thousands are set apart. That
+   last one matters: the viewer writes `1,500 mm` (or `1.500 mm`, as the computer's region is), which
+   read back by the rule above is 1.5 mm. So thousands not set apart at all, or with a space only.
+2. One reader and one writer for all (`units.js`), used by every field, the filter's rules, formulas, stations,
+   the import and the names of the legend's rows; today six patterns read a number with its unit.
+3. A text two readings fit (`1 200` for one length or two) is refused with a note, never guessed.
+4. The table in the README, and on the page where values are typed (Settings, or a help).
+
 ## 1. Clash check: built
 
 - Between two files (structure against architecture, a bridge against the terrain or a road),
