@@ -573,5 +573,6 @@ export function partData(d, { zone, share, volume = null, by = 'volume' }) {
   return {
     ...d, params, paramNumbers, ...(d.typeParams ? { typeParams, typeParamNumbers } : {}), zone, share, shared, item: `${d.id} · ${zone || NO_ZONE}`,
     volume_m3: own, volumeSource: by === 'area' ? 'shared by area' : 'shared',
+    ...(d.materialVolumes ? { materialVolumes: Object.fromEntries(Object.entries(d.materialVolumes).map(([m, v]) => [m, v * share])) } : {}),
   };
 }

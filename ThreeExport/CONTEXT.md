@@ -57,7 +57,7 @@ The whole outside of an Element's shape, m², worked out: every face, top, botto
 _Avoid_: area (what the File gives for a slab, a wall or a roof; beams and columns have none); Area (a face marked to be measured)
 
 **Mass**:
-What an Element weighs, kg: the mass its File gives, or one set as an Own parameter called Mass; else its volume by the Density of its material. Unknown when it has no volume, its material no Density, or several materials whose share can't be told.
+What an Element weighs, kg: the mass its File gives, or one set as an Own parameter called Mass; else its volume by the Density of its material, of several by how much there is of each (a Revit export says it, the layers inside a wall or a slab too). Unknown when it has no volume, its material no Density, or several materials whose share can't be told.
 _Avoid_: weight (only as the unit in Settings)
 
 **Density**:

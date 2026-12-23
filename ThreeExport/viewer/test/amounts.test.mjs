@@ -4,11 +4,11 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  areaOf, massOf, guessDensity, densityOf, isSet, setDensity, loadDensities, keepDensities, saveDensities, NO_MATERIAL, AREA_FIELD, SURFACE_FIELD, MASS_FIELD,
+  areaOf, massOf, materialsOf, mixGiven, guessDensity, densityOf, isSet, setDensity, loadDensities, keepDensities, saveDensities, NO_MATERIAL, AREA_FIELD, SURFACE_FIELD, MASS_FIELD,
 } from '../src/amounts.js';
 import { fieldValue, matches, emptyFilter } from '../src/filter.js';
 import { buildQto } from '../src/qto.js';
-import { zoneTotals, zoneShares, TOTALS } from '../src/zones.js';
+import { zoneTotals, zoneShares, partData, TOTALS } from '../src/zones.js';
 import { readDensity } from '../src/units.js';
 
 const store = (kept = {}) => ({ kept, getItem: (k) => kept[k] ?? null, setItem(k, v) { kept[k] = v; } });
@@ -55,6 +55,24 @@ test('a mass: the volume by the density of its material; several only when each 
   assert.equal(massOf({ ...two, mix: { Beton: 0.75, 'Čelik': 0.25 } }).kg, 2 * (0.75 * 2500 + 0.25 * 7850));
   assert.equal(massOf({ ...two, mix: { Beton: 1 } }), null, 'one of them is not drawn');
   assert.equal(massOf({ ...two, materials: ['Beton', 'Concrete'] }).kg, 5000);
+});
+
+test('a Revit export says how much there is of each material: the layers inside count, not the faces drawn; a Part has its share', () => {
+  const slab = { id: 9, volume_m3: 30, materials: ['Završni sloj – keramika'], materialVolumes: { 'Beton C25/30': 28, 'Završni sloj – keramika': 2 } };
+  assert.deepEqual(materialsOf(slab), ['Beton C25/30', 'Završni sloj – keramika']);
+  const { kg, density } = massOf(slab);
+  assert.ok(Math.abs(kg - (28 * 2500 + 2 * 2000)) < 1e-6 && Math.abs(density - 74000 / 30) < 1e-9, `${kg} kg, ${density}`);
+  // the volumes say the share: the Element's own volume is what is weighed (some of it may be hidden in the view)
+  assert.ok(Math.abs(massOf({ ...slab, volume_m3: 15 }).kg - kg / 2) < 1e-6);
+  assert.deepEqual(mixGiven({ materialVolumes: { A: 3, B: 1 } }), { A: 0.75, B: 0.25 });
+  assert.deepEqual([mixGiven({}), mixGiven({ materialVolumes: {} }), materialsOf({ materials: ['A'], materialVolumes: {} })], [null, null, ['A']]);
+  // a wall drawn in paint alone, of concrete inside; a layer nobody knows
+  assert.equal(massOf({ volume_m3: 2, materials: ['Boja'], materialVolumes: { Beton: 2 } }).kg, 5000);
+  assert.equal(massOf({ volume_m3: 2, materials: ['Beton'], materialVolumes: { Beton: 1.9, HI: 0.1 } }), null);
+  const part = partData(slab, { zone: 'Zone 1', share: 0.25 });
+  assert.deepEqual(part.materialVolumes, { 'Beton C25/30': 7, 'Završni sloj – keramika': 0.5 });
+  assert.ok(Math.abs(massOf(part).kg - kg / 4) < 1e-6);
+  assert.equal('materialVolumes' in partData({ volume_m3: 1, params: {} }, { zone: '', share: 0.5 }), false);
 });
 
 test('a density set, back to the guess, kept in the browser; a page\'s own wins until one is set here; Save file writes them once one is set', () => {

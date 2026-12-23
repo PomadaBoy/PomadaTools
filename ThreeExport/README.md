@@ -76,8 +76,8 @@ this change add up the text. A column of numbers shows the unit and the decimals
 text, and at least two decimals when the text is rounded to whole numbers; values with
 different units in one column are not added up, nor worked out in a formula. Besides the file's
 parameters there are **Volume (m³)**, **Area (m²)**, **Surface (m²)** and **Mass (kg)**, as a zone's totals have
-them; an element of several materials has a mass when the volume of each can be told from its solids,
-or they weigh the same. Elements with no
+them; an element of several materials has a mass when its Revit export says how much there is of
+each (the details show it beside the material), or its solids tell, or they weigh the same. Elements with no
 value are not in a column's total: its chip says how many ("5 without"), and so does Excel. The
 first Volume column is the file's own Volume, or, where some elements have no such parameter (an
 IFC beside a Revit export), **Volume (m³)**, which every element has. A column that isn't a sum
@@ -264,8 +264,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `tests/RevitThreeExport.Tests` (xUnit): JSON escaping (Serbian letters, m³, control
   characters, lone surrogates), GLB layout, materials, axes, recentring, index types,
   gzip + base64 round trip, HTML streaming, shared vertices of flat facets, element origins
-  and turned elements, shared meshes, and a box 20 km out that keeps its 1234.5 × 16 mm to
-  the micrometre. Writes `tests/out/` (cube, synthetic model, a 28,000-element steel hall
+  and turned elements, shared meshes, how much of an element is of each material (its layers, paint,
+  what has none), and a box 20 km out that keeps its 1234.5 × 16 mm to the micrometre. Writes `tests/out/` (cube, synthetic model, a 28,000-element steel hall
   `stress.html`, `far.html`, and `turned.html` with skewed elements for the section box).
 - `viewer/test/glb.test.mjs`: the Khronos glTF validator and three's GLTFLoader on those files.
 - `viewer/test/logic.test.mjs`: filter operators (Zone as a facet, a rule and in the search), number parsing, explode offsets, colour
@@ -382,7 +382,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   row); the labels' Length along a line turned in plan, their Area for a shape past its face.
 - `viewer/test/zonetotals-page.test.mjs` (Playwright): what a zone holds in its row, its details and
   Quantities by zone, against numbers worked out by hand; a density typed, the element's own surface
-  and mass, Save file; a number typed on a zone or on an area split at the zones, once in every total.
+  and mass, Save file; a Revit slab with layers, its materials and their volumes; a number typed on a zone or on an area split at the zones, once in every total.
 - `viewer/test/amounts.test.mjs`: the area and mass a file gives, whatever it calls them; densities
   guessed, set, kept and saved; masses, of several materials too; Area, Surface and Mass as fields;
   a Zone's totals, and its number shared (`src/amounts.js`, `src/zones.js`).
@@ -793,7 +793,11 @@ The .glb inside the page (gzip + base64 in `<script id="model-glb" data-encoding
 uses the prototype's layout: a root node with the export info in `extras`, one node per category,
 and one node per element. Each element has its metadata in `extras` (`id, uniqueId, category,
 family, type, level, mark, comments, volume_m3, materials, params, paramNumbers, typeRef`, plus
-`link` and `linkInstanceId` for linked elements). `params` hold Revit's display text;
+`link` and `linkInstanceId` for linked elements). `materials` are those of the faces drawn;
+`materialVolumes` (`{ "<material>": m³ }`) is how much of the element is of each, as Revit counts
+it from its solids or its layers, those inside too: written for an element drawn in several
+materials, or a wall, floor, roof or ceiling made of others than it shows; `"Default"` is what has no
+material. Exports made before December 23, 2026 don't have it. `params` hold Revit's display text;
 `paramNumbers` the exact value of each number parameter, in the unit of its text
 (`"Area": "86 m²"` next to `"Area": 86.3712`), rounded to 10 significant digits. Type
 parameters are stored once per type, in the root's `extras.types`:

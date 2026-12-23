@@ -187,6 +187,29 @@ test('a number typed on a zone is all of the zone\'s: shared by volume, once in 
   await close();
 });
 
+test('a Revit slab with layers: its materials with how much of each, those inside too, its mass, their densities in Settings, a part\'s share', async () => {
+  const layers = { 'Beton C25/30': 28, Concrete: 2 };
+  const { page, close, errors } = await open({ model: [{ id: 1, name: 'Slab', category: 'Floors', solid: box(0, 0, 0, 10, 3, 1), more: { volume_m3: 30, materialVolumes: layers } }] });
+  await pick(page, 'Slab');
+  const materials = () => page.$$eval('#panel .mats li', (l) => l.map((x) => x.querySelector('.val').textContent));
+  const weight = () => page.$$eval('#panel table.key tr', (l) => l.find((x) => x.querySelector('th').textContent === 'Mass')?.querySelector('.val').textContent);
+  assert.deepEqual(await materials(), ['Concrete · 2 m³', 'Beton C25/30 · 28 m³ (inside)']);
+  assert.equal(await weight(), '75,000 kg (2,500 kg/m³)');
+  await page.click('#settings-toggle');
+  await page.click('#densities summary');
+  assert.deepEqual(await page.$$eval('#dens-list li', (l) => l.map((x) => x.dataset.m)), ['Beton C25/30', 'Concrete']);
+  await page.locator('#dens-list li[data-m="Concrete"] input').fill('2000');
+  await page.locator('#dens-list li[data-m="Concrete"] input').press('Enter');
+  assert.equal(await weight(), '74,000 kg (2,467 kg/m³)');
+  await page.click('#settings-toggle');
+  await zone(page, -1, 0.75);
+  assert.match(await row(page), / · Mass 18,500 kg$/);
+  await pick(page, '· Zone 1');
+  assert.deepEqual(await materials(), ['Concrete · 0.5 m³', 'Beton C25/30 · 7 m³ (inside)']);
+  assert.deepEqual(errors(), []);
+  await close();
+});
+
 test('a number on an area split at the zones is shared by area', async () => {
   const { page, close, errors } = await open({ model: undefined });
   await zone(page, 0, 1.5);

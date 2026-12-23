@@ -53,7 +53,7 @@ import { ViewState, viewFeatures, measureOut, measureIn, moveMeasures } from './
 import { ClickModes } from './clickmode.js';
 import { Selection, clickHow } from './selection.js';
 import { fold, plural } from './text.js';
-import { NO_MATERIAL, SURFACE_FIELD, MASS_FIELD, massOf, densityOf, guessDensity, isSet, setDensity, loadDensities, keepDensities, saveDensities } from './amounts.js';
+import { NO_MATERIAL, SURFACE_FIELD, MASS_FIELD, massOf, materialsOf, densityOf, guessDensity, isSet, setDensity, loadDensities, keepDensities, saveDensities } from './amounts.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -643,7 +643,7 @@ let densitiesDirty = false;    // set since the page was opened or saved
 /** The materials of the Elements with a volume: name -> how many have it. */
 function materialsNow() {
   const out = new Map();
-  for (const e of elements) if (e.d.volume_m3 > 0) for (const m of e.d.materials?.length ? e.d.materials : [NO_MATERIAL]) out.set(m, (out.get(m) ?? 0) + 1);
+  for (const e of elements) if (e.d.volume_m3 > 0) for (const m of materialsOf(e.d)) out.set(m, (out.get(m) ?? 0) + 1);
   return out;
 }
 /** The materials with their densities, those without one first. */
@@ -1552,7 +1552,9 @@ const ACTS = '<span class="acts">' +
 const propRow = (label, field, shown, raw = shown) =>
   `<tr data-f="${esc(field)}" data-v="${esc(raw)}"><th>${esc(label)}</th><td><span class="val">${esc(shown)}</span>${ACTS}</td></tr>`;
 
+/** The materials a Revit element is drawn in, with their volumes when its export gives them; then those inside, not drawn. */
 function swatches(obj) {
+  const volumes = obj.userData.materialVolumes ?? {}, much = (name) => (volumes[name] > 0 ? ` · ${U.volume(volumes[name])}` : '');
   const seen = new Map();
   obj.traverse((m) => {
     if (!m.isMesh) return;
@@ -1561,7 +1563,9 @@ function swatches(obj) {
   });
   return [...seen].map(([name, rgb]) =>
     `<li data-f="Material" data-v="${esc(name)}"><span class="sw" style="background:rgb(${rgb.join(',')})"></span>` +
-    `<span class="val">${esc(name)}</span>${ACTS}</li>`).join('');
+    `<span class="val">${esc(name)}${much(name)}</span>${ACTS}</li>`).join('') +
+    Object.keys(volumes).filter((name) => !seen.has(name)).map((name) =>
+      `<li><span class="sw"></span><span class="val">${esc(name)}${much(name)} (inside)</span></li>`).join('');
 }
 
 /** A Part's numbers shared from its Element (zones.js partData) are marked so. */

@@ -253,6 +253,12 @@ namespace RevitThreeExport.Tests
                 { "paramNumbers", pn },
                 { "typeParamNumbers", new JsonObject { { "Width", Math.Round(Math.Min(dx, dy), 9) } } },
             };
+            // the slab: 28 cm of concrete under 2 cm of ceramic
+            var layers = type == "Ploča 30 cm"
+                ? new[] { new KeyValuePair<string, double>(scene.Materials[mats[0]].Name, volume * 28 / 30), new KeyValuePair<string, double>(scene.Materials[mats[1]].Name, volume * 2 / 30) }
+                : new KeyValuePair<string, double>[0];
+            var each = MaterialVolumes.Of(layers, (List<string>)e.Extras["materials"], volume);
+            if (each != null) e.Extras["materialVolumes"] = each;
             return e;
         }
     }

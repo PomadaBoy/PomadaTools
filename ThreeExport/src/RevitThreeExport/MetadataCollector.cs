@@ -10,8 +10,9 @@ namespace RevitThreeExport
     /// <summary>
     /// Element metadata in the prototype's format (revit_export.py: pval, params_of,
     /// type_names). Keys: id, uniqueId, category, family, type, level, mark, comments,
-    /// volume_m3, materials, params, paramNumbers, typeRef, and link / linkInstanceId for
-    /// elements from linked models. paramNumbers: the unrounded value of each number
+    /// volume_m3, materials, materialVolumes (<see cref="MaterialVolumes"/>, when they say more
+    /// than materials), params, paramNumbers, typeRef, and link / linkInstanceId for elements
+    /// from linked models. paramNumbers: the unrounded value of each number
     /// parameter, in the unit its display text uses (params has "86 m²", paramNumbers
     /// 86.3712), so quantity totals match Revit's schedules. typeRef names the element's type
     /// in <see cref="Types"/> (the root node's "types"), which holds each type's parameters
@@ -58,6 +59,11 @@ namespace RevitThreeExport
             var numbers = new JsonObject();
             var ps = ParamsOf(doc, e, numbers);
             var typeRef = _typeParams ? TypeRef(rec) : null;
+            var volume = Volume(rec) * Ft3;
+            var drawn = rec.ByMaterial.Keys
+                .Select(i => i >= 0 && i < materials.Count ? materials[i] : new GlbMaterial())
+                .OrderBy(m => m.RevitMaterialId)
+                .Select(m => m.Name ?? MaterialVolumes.None).ToList();
             var o = new JsonObject
             {
                 { "id", rec.IdValue },
@@ -68,16 +74,13 @@ namespace RevitThreeExport
                 { "level", LevelName(doc, e) },
                 { "mark", Bip(doc, e, BuiltInParameter.ALL_MODEL_MARK) },
                 { "comments", Bip(doc, e, BuiltInParameter.ALL_MODEL_INSTANCE_COMMENTS) },
-                { "volume_m3", Math.Round(Volume(rec) * Ft3, 9) },
-                {
-                    "materials", rec.ByMaterial.Keys
-                        .Select(i => i >= 0 && i < materials.Count ? materials[i] : new GlbMaterial())
-                        .OrderBy(m => m.RevitMaterialId)
-                        .Select(m => m.Name ?? "Default").ToList()
-                },
+                { "volume_m3", Math.Round(volume, 9) },
+                { "materials", drawn },
                 { "params", ps },
                 { "paramNumbers", numbers },
             };
+            var each = MaterialVolumes.Of(VolumesIn(doc, e, drawn.Count), drawn, volume);
+            if (each != null) o["materialVolumes"] = each;
             if (typeRef != null) o["typeRef"] = typeRef;
             if (rec.Frame.IsLink)
             {
@@ -300,6 +303,27 @@ namespace RevitThreeExport
                 catch { /* no volume */ }
             }
             return vol;
+        }
+
+        /// <summary>
+        /// Each material's name and volume in the element, m³, by its solids or its layers.
+        /// Asked only where the faces drawn can't tell: several materials, or an element with
+        /// layers (a wall, a floor, a roof, a ceiling).
+        /// </summary>
+        private static List<KeyValuePair<string, double>> VolumesIn(Document doc, Element e, int drawn)
+        {
+            var list = new List<KeyValuePair<string, double>>();
+            if (e == null || (drawn < 2 && !(e is HostObject))) return list;
+            try
+            {
+                foreach (var id in e.GetMaterialIds(false))
+                {
+                    var name = (doc.GetElement(id) as Material)?.Name;
+                    list.Add(new KeyValuePair<string, double>(name, e.GetMaterialVolume(id) * Ft3));
+                }
+            }
+            catch { list.Clear(); }   // a category without material quantities
+            return list;
         }
 
         private double SolidVolume(GeometryElement geo, bool checkStyles, int depth)

@@ -58,6 +58,20 @@ function given(kind, d) {
 export const areaOf = (d) => given('area', d)?.si ?? null;
 
 /**
+ * The materials an Element is made of: those its File gives a volume of (d.materialVolumes, a Revit
+ * export's: the layers inside too), else those its faces are drawn in; [NO_MATERIAL] for none.
+ */
+export function materialsOf(d) {
+  const names = Object.keys(d.materialVolumes ?? {});
+  return names.length ? names : d.materials?.length ? d.materials : [NO_MATERIAL];
+}
+/** How much of an Element is of each material, 0 to 1 by name, as its File says; null when it doesn't. */
+export function mixGiven(d) {
+  const each = Object.entries(d.materialVolumes ?? {}), all = each.reduce((n, [, v]) => n + v, 0);
+  return all > 0 ? Object.fromEntries(each.map(([name, v]) => [name, v / all])) : null;
+}
+
+/**
  * An Element's mass: { kg, given: the parameter it is from } or { kg, density }; null when it
  * can't be told: no volume, a material without a density, or several in one shape (d.mix, the share
  * of each in it, is null) that weigh differently.
@@ -66,11 +80,11 @@ export function massOf(d) {
   const said = given('weight', d);
   if (said) return { kg: said.si, given: said.name };
   if (!(d.volume_m3 > 0)) return null;
-  const names = d.materials?.length ? d.materials : [NO_MATERIAL], each = names.map(densityOf);
+  const names = materialsOf(d), each = names.map(densityOf);
   if (each.includes(null)) return null;
   let density = each[0];
   if (each.some((x) => x !== density)) {
-    const { mix } = d;
+    const mix = mixGiven(d) ?? d.mix;
     if (!mix || !names.every((n) => mix[n] > 0)) return null;
     density = names.reduce((n, name, i) => n + mix[name] * each[i], 0);
   }
