@@ -120,7 +120,12 @@ text, and at least two decimals when the text is rounded to whole numbers; a uni
 (m³ and m3, m² and m2, ft³ and CF, lb and lbs: with both in a column it is m³, m², ft³, lb), but values with
 different units in one column, mm beside m too, are not added up, nor worked out in a formula. Besides the file's
 parameters there are **Volume (m³)**, **Area (m²)**, **Surface (m²)** and **Mass (kg)**, as a zone's totals have
-them; an element of several materials has a mass when its Revit export says how much there is of
+them. **Volume (m³)** has as many decimals as its volumes, three at most: 3.6 and 12 are `3.6` and `12.0`, 8.525412
+and 1.2 are `8.525` and `1.200`, 0.0004 is `0.000`. Tiny rounding errors of the computer's arithmetic, in a volume added
+up or cut, are no decimals (3.5999999999999996 is `3.6`). Who needs more decimals chooses them for volumes in
+**Settings**. The totals are worked out from the exact numbers, and the files keep the digits: an Excel cell holds the
+exact number, only shown with the column's decimals, and the CSV has up to six decimals where a number has them (`8.525412`).
+An element of several materials has a mass when its Revit export says how much there is of
 each (the details show it beside the material), or its solids tell, or they weigh the same. Elements with no
 value are not in a column's total: its chip says how many ("5 without"), and so does Excel. The
 first Volume column is the file's own Volume, or, where some elements have no such parameter (an
@@ -686,12 +691,14 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   it, to a cut, on a curved deck, between two files when one is moved (a saved view too); Add cut on
   a slope; the Cuts panel and the pointer saying the same.
 - `viewer/test/quantities-page.test.mjs` (Playwright): Quantities of a Revit export and an IFC
-  together: the volume to start with, how many have none, averages, what Excel says.
+  together: the volume to start with, how many have none, averages, what Excel says; the decimals of Volume (m³)
+  on the page, in Excel and in CSV.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
   and their errors; a cut Element's Parts a row each; columns in the units of Settings: dm³ and
   m² with 1 decimal, mm in cm, a formula as written, the defaults as without Settings; each
-  number added up read once from an element; a unit written two ways one, m³ and m3), CSV for
+  number added up read once from an element; a unit written two ways one, m³ and m3; Volume (m³) with
+  three decimals at most, a number below 0.000001 added up as any other), CSV for
   comma and point regions, and the .xlsx zip (CRCs, parts, cells).
 - `viewer/test/units.test.mjs`: the units of Settings (`src/units.js`): the defaults as before
   (metres with 3 decimals, m² with 2, m³ with zeros dropped), mm, cm, km, cm², dm³, t and g with

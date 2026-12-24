@@ -219,7 +219,8 @@ kept by names such as "1,500 – 2,000 kg": they are found again under the new o
 [issue 7](https://github.com/PomadaBoy/PomadaTools/issues/7): the colour legend in the units and decimals of Settings, what is
 picked in it kept by names Settings do not change; the zones' totals in units Settings do not have (kN, lb, ft³) in
 those, never turned into kg or m³; one unit written two ways (m³, m3) one in Quantities. Decided with it: mm beside m in
-one column of Quantities stays not added up.
+one column of Quantities stays not added up. Decided with [issue 43](https://github.com/PomadaBoy/PomadaTools/issues/43): the
+Volume (m³) column of Quantities has three decimals at most, as Settings start with; Excel and the CSV keep the digits.
 
 ## 1. Clash check: built
 

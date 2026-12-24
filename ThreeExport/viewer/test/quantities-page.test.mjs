@@ -104,3 +104,24 @@ test('months and days in a file\'s own parameter are dates, as the filter takes 
   assert.deepEqual(errors(), []);
   await page.close();
 });
+
+test('Volume (m³) has three decimals at most: a volume cut to 3.5999999999999996 is 3.6 on the page, in Excel and in CSV; 8.525412 is 8.525, and the files keep it; one of 0.0000004 adds up', async () => {
+  const pier = (id, name, volume_m3) => ({ id, name, category: name, solid: box(id * 3, 0, 0, id * 3 + 1, 1, 1), more: { volume_m3 } });
+  /** The column as the page, the CSV and an Excel cell have it; the total last. */
+  const column = async (...volumes) => {
+    const { page, errors } = await open(glb(volumes.map((v, i) => pier(i + 1, `Pier ${i + 1}`, v)), 'Piers'));
+    await page.click('#tb-qto');
+    assert.equal(await page.textContent('#q-table thead th:nth-last-child(2)'), 'Volume (m³)');
+    const shown = await page.$$eval('#q-table tbody tr, #q-table tfoot tr', (rows) => rows.map((r) => r.cells[r.cells.length - 2].textContent));
+    const [csv] = await Promise.all([page.waitForEvent('download'), page.click('#q-csv')]);
+    const lines = fs.readFileSync(await csv.path(), 'utf8').trim().split('\r\n').slice(1).map((l) => l.split(',').at(-1));
+    const [file] = await Promise.all([page.waitForEvent('download'), page.click('#q-xlsx')]);
+    const cells = (await readXlsx(new Uint8Array(fs.readFileSync(await file.path())))).slice(-shown.length).map((r) => { const c = r.at(-1); return c && typeof c === 'object' ? c.v : c; });
+    assert.deepEqual(errors(), []);
+    await page.close();
+    return { shown, lines, cells: cells.map(Number) };
+  };
+  assert.deepEqual(await column(3.5999999999999996, 12), { shown: ['3.6', '12.0', '15.6'], lines: ['3.6', '12.0', '15.6'], cells: [3.6, 12, 15.6] });
+  assert.deepEqual(await column(8.525412, 1.2), { shown: ['8.525', '1.200', '9.725'], lines: ['8.525412', '1.200', '9.725412'], cells: [8.525412, 1.2, 9.725412] });
+  assert.deepEqual((await column(0.0000004, 12)).shown, ['0.000', '12.000', '12.000']);
+});

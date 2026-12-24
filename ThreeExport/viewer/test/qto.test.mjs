@@ -401,3 +401,60 @@ test('Settings > Units: a column of m³ and m3 in the unit chosen, one of cm2 to
   U.resetUnits();
   assert.deepEqual([t.head.map((h) => h.label), t.rows[0].cells], [['Pour (dm³)', 'Face (m²)'], [3500, 0.05]]);
 });
+
+// Volume (m³) of these elements, a row each and their total: as the page, the CSV and an Excel cell have it
+const volumesIn = (list, opts) => {
+  const t = buildQto(list, { groupBy: [], count: false, columns: [{ name: 'Volume (m³)' }], itemize: true }, opts), h = t.head[1];
+  return {
+    page: t.rows.map((r) => cellText(r.cells[1], h)), csv: toCsv(t, 'en').slice(1).trim().split('\r\n').slice(1).map((l) => l.split(',').at(-1)),
+    excel: toSheet(t, 'Quantities').rows.slice(-t.rows.length).map((r) => [r.at(-1).v, r.at(-1).places]),
+  };
+};
+const volumes = (...list) => volumesIn(list.map((volume_m3, i) => ({ id: i + 1, category: 'Walls', volume_m3 })));
+
+test('Volume (m³) has as many decimals as its volumes, three at most, and none for a rounding error of the arithmetic; an Excel cell keeps the number, the CSV its decimals to six', () => {
+  assert.deepEqual(volumes(3.6, 12), { page: ['3.6', '12.0', '15.6'], csv: ['3.6', '12.0', '15.6'], excel: [[3.6, 1], [12, 1], [15.6, 1]] });
+  // a 12 m³ box cut at 3.6 m, and one whose cut is off by more: the volumes as the zones measure them
+  assert.deepEqual(volumes(3.5999999999999996, 12), { page: ['3.6', '12.0', '15.6'], csv: ['3.6', '12.0', '15.6'], excel: [[3.6, 1], [12, 1], [15.6, 1]] });
+  assert.deepEqual([volumes(3.6000001731, 12).page, volumes(9.554999826938193, 12)], [['3.6', '12.0', '15.6'],
+    { page: ['9.555', '12.000', '21.555'], csv: ['9.555', '12.000', '21.555'], excel: [[9.55499982694, 3], [12, 3], [21.5549998269, 3]] }]);
+  assert.deepEqual(volumes(8.525412, 1.2), { page: ['8.525', '1.200', '9.725'], csv: ['8.525412', '1.200', '9.725412'], excel: [[8.525412, 3], [1.2, 3], [9.725412, 3]] });
+  assert.deepEqual(volumes(0.0004), { page: ['0.000', '0.000'], csv: ['0.0004', '0.0004'], excel: [[0.0004, 3], [0.0004, 3]] });
+  assert.deepEqual(volumes(12, 3), { page: ['12', '3', '15'], csv: ['12', '3', '15'], excel: [[12, 0], [3, 0], [15, 0]] });
+  // the total is of the exact numbers, not of what is shown (0.000 three times)
+  assert.deepEqual(volumes(0.0004, 0.0004, 0.0004).page, ['0.000', '0.000', '0.000', '0.001']);
+  // a big one: the CSV has all six decimals of it, as before
+  assert.deepEqual([volumes(12345.678901, 1.5).page, volumes(12345.678901, 1.5).csv], [['12345.679', '1.500', '12347.179'], ['12345.678901', '1.500', '12347.178901']]);
+  // a 5 in the seventh decimal: the sixth is written as before, not rounded the other way
+  assert.deepEqual([volumes(3.1000005).csv[0], volumes(57.6354895).csv[0]], [(3.1000005).toFixed(6), (57.6354895).toFixed(6)]);
+  // average, Min and Max too
+  const of = (agg) => { const t = buildQto([{ volume_m3: 3.5999999999999996 }, { volume_m3: 12 }], { groupBy: [], count: false, columns: [{ name: 'Volume (m³)', agg }] }); return [t.rows[0].cells[0], cellText(t.rows[0].cells[0], t.head[0])]; };
+  assert.deepEqual(['avg', 'min', 'max'].map(of), [[7.8, '7.8'], [3.5999999999999996, '3.6'], [12, '12.0']]);
+});
+
+test('three decimals are for the volumes worked out: a File\'s own parameters have those of their texts, and Settings decide once they are changed', async () => {
+  const U = await import('../src/units.js'), file = (name, text, n) => ({ params: { [name]: text }, paramNumbers: { [name]: n } });
+  const column = (name, ...list) => { const t = buildQto(list, { groupBy: [], count: false, columns: [{ name }] }); return [cellText(t.rows[0].cells[0], t.head[0]), toCsv(t, 'en').trim().split('\r\n').at(-1)]; };
+  assert.deepEqual(column('Volume', file('Volume', '8.525412 m³', 8.525412), file('Volume', '1.20 m³', 1.2)), ['9.725412', '9.725412']);
+  assert.deepEqual(column('Volume (m³)', file('Volume (m³)', '8.525412 m³', 8.525412)), ['8.525412', '8.525412'], 'a File\'s own by that very name');
+  assert.deepEqual(column('Volume', file('Volume', '12345.68 m³', 12345.678901)), ['12345.68', '12345.6789']);
+  assert.deepEqual(column('Surface (m²)', { surface_m2: 8.525412 }, { surface_m2: 1.2 }), ['9.73', '9.725412']);
+  const list = [{ id: 1, volume_m3: 8.525412 }, { id: 2, volume_m3: 1.2 }];
+  U.setUnit('volume', 'm³', 5);
+  const five = volumesIn(list, { convert: U.columnIn });
+  U.setUnit('volume', 'dm³');
+  const litres = volumesIn(list, { convert: U.columnIn });
+  U.resetUnits();
+  assert.deepEqual([five.page, five.csv], [['8.52541', '1.20000', '9.72541'], ['8.525412', '1.20000', '9.725412']]);
+  assert.deepEqual([litres.page, litres.csv], [['8525', '1200', '9725'], ['8525.412', '1200', '9725.412']]);
+});
+
+test('a number worked out that is below 0.000001 has no unit after it (it is "4e-7" as a text): Volume, Area, Surface and Mass add up, and a formula with them', () => {
+  const tiny = 0.0000004, given = (name, unit, n) => ({ params: { [name]: `0.00 ${unit}` }, paramNumbers: { [name]: n } });
+  const all = { 'Volume (m³)': (n) => ({ volume_m3: n }), 'Area (m²)': (n) => given('Area', 'm²', n), 'Surface (m²)': (n) => ({ surface_m2: n }), 'Mass (kg)': (n) => given('Mass', 'kg', n) };
+  for (const [name, d] of Object.entries(all)) {
+    const t = buildQto([d(tiny), d(12)], { groupBy: [], count: false, columns: [{ name }, { name: 'Half', formula: `[${name}] / 2` }] });
+    assert.deepEqual([t.head.map((h) => [h.label, h.numeric, h.mixedUnits, h.error]), t.rows[0].cells], [[[name, true, false, null], ['Half', true, false, null]], [12.0000004, 6.0000002]], name);
+  }
+  assert.deepEqual(volumes(tiny, 12).page, ['0.000', '12.000', '12.000']);
+});

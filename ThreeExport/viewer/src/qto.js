@@ -19,8 +19,8 @@ export const UNIQUE_ID = 'Unique ID';
 export const ELEMENT_KEY = 'Element key';
 /** The volume every element may have (filter.js): the exporter's, in m³. */
 const VOLUME = 'Volume (m³)';
-/** The fields that are numbers, by name: the unit they are in; places: the decimals of one worked out (a volume: as many as it has). */
-const NUMBERS = { [VOLUME]: { unit: 'm³' }, [AREA_FIELD]: { unit: 'm²', places: 2 }, [SURFACE_FIELD]: { unit: 'm²', places: 2 }, [MASS_FIELD]: { unit: 'kg', places: 1 } };
+/** The fields that are numbers, by name: the unit they are in; places: the decimals of one worked out; most: as many as it needs, up to this (a volume: 3, as Settings start with). */
+const NUMBERS = { [VOLUME]: { unit: 'm³', most: 3 }, [AREA_FIELD]: { unit: 'm²', places: 2 }, [SURFACE_FIELD]: { unit: 'm²', places: 2 }, [MASS_FIELD]: { unit: 'kg', places: 1 } };
 export const AGGREGATES = [
   { id: 'sum', label: 'Sum' },
   { id: 'avg', label: 'Average' },
@@ -60,6 +60,21 @@ export function decimalsOf(text, exact = null) {
   return byExact(n, () => thousandsIn(t), exact) === n ? places : 0;
 }
 
+/** The most decimals the CSV writes. */
+const CSV_PLACES = 6;
+/**
+ * The decimals a number worked out needs, from k to most: as many as say the same as the six of the CSV. 3.5999999999999996
+ * needs one (six say 3.600000), 8.525412 all six; one that is not 0 needs as many as don't say 0.
+ */
+function placesOf(n, k, most) {
+  for (; k < most; k++) {
+    const x = n * 10 ** k, whole = Math.round(x);
+    // (0.49, not 0.5: a 5 in the seventh decimal is left to toFixed)
+    if ((whole !== 0 || n === 0) && Math.abs(x - whole) < 0.49 * 10 ** (k - CSV_PLACES)) break;
+  }
+  return k;
+}
+
 /**
  * The exact number of a parameter on an element: the exporter's unrounded value when the
  * file has one (a Part's own share of its Element's own number: d.ownNumbers), else the number
@@ -84,21 +99,26 @@ function pick(numbers, name, text) {
  * What a column holds over these elements: numbers with one unit (added up), or text. A unit written two
  * ways ("m³", "m3") is one (units.js unitName), said as it is written when all write it alike.
  * places: decimals to show, as the display text has them; 2 when the text is rounded to
- * whole numbers but the exact values are not ("86 m²" is 86.37). text: its values are no numbers
+ * whole numbers but the exact values are not ("86 m²" is 86.37); of volumes worked out, as many as they
+ * need, three at most (sixInCsv: some are, and the CSV writes them as exactly as six decimals can). text: its values are no numbers
  * whatever they look like (a date, "12.2026"). numbersOut: an empty list, which gets the number of
  * each of ds (NaN: none).
  */
 export function describeColumn(ds, name, text = false, numbersOut = null) {
-  let numbers = 0, texts = 0, decimals = 0, fractional = false;
-  const units = new Set();
+  let numbers = 0, texts = 0, decimals = 0, fractional = false, sixInCsv = false;
+  const units = new Set(), { places, most } = NUMBERS[name] ?? {};
   for (const d of ds) {
     const v = fieldValue(d, name), key = valueKey(v), n = text ? NaN : numberIn(d, name, v);
     numbersOut?.push(n);
     if (key === NONE) continue;
     if (!Number.isFinite(n)) { texts++; continue; }
     numbers++;
-    units.add(unitOf(key));
-    decimals = Math.max(decimals, decimalsOf(key, n));
+    const workedOut = typeof v === 'number';   // a number, not a text: it has no unit (0.0000004 as a text is "4e-7", and "e-7" would be read as one)
+    units.add(workedOut ? '' : unitOf(key));
+    if (workedOut && most) {
+      sixInCsv = true;
+      decimals = placesOf(n, decimals, most);
+    } else decimals = Math.max(decimals, decimalsOf(key, n));
     if (isFraction(n)) fractional = true;
   }
   const same = new Set([...units].map(unitName)), numeric = numbers > 0 && texts === 0 && same.size <= 1;
@@ -106,7 +126,8 @@ export function describeColumn(ds, name, text = false, numbersOut = null) {
     numeric,
     mixedUnits: same.size > 1,
     unit: numeric ? [...(units.size === 1 ? units : same)][0] ?? '' : '',
-    places: NUMBERS[name]?.places ?? sumPlaces(decimals, fractional),
+    places: places ?? sumPlaces(decimals, fractional),
+    ...(sixInCsv && { sixInCsv }),
   };
 }
 
@@ -245,7 +266,8 @@ export function qtoSpec(raw) {
  *         parameter of dates, which are never added up }
  * Returns {
  *   head: [{ key, kind: 'key'|'count'|'value', name, label, numeric, unit, places, agg, formula, error,
- *            without: how many of ds have no number for a column of numbers: they are not in its total }],
+ *            without: how many of ds have no number for a column of numbers: they are not in its total,
+ *            sixInCsv: volumes worked out are in it (describeColumn) }],
  *   rows: [{ kind: 'group'|'item'|'subtotal'|'total', keys: [text], cells: [number|string|VARIES|null], members: [index into ds] }],
  * }  cells line up with head; keys with the 'key' columns (first in head).
  */
@@ -281,7 +303,7 @@ export function buildQto(ds, spec, opts = {}) {
       // a field's numbers carry no unit; a parameter's unit is its text's
       const to = col.info.numeric && opts.convert?.(NUMBERS[col.name]?.unit ?? col.info.unit);
       if (to) {
-        col.info = { ...col.info, unit: to.unit, places: to.places };
+        col.info = { numeric: true, mixedUnits: false, unit: to.unit, places: to.places };
         col.label = unitIn(col.name) ? col.name.replace(/\([^()]*\)\s*$/, `(${to.unit})`) : `${col.name} (${to.unit})`;
         col.value = (d, i) => numbers[i] * to.scale;
       }
@@ -300,7 +322,7 @@ export function buildQto(ds, spec, opts = {}) {
       key: `c${c.i}`, kind: 'value', name: c.name, numeric: c.info.numeric, unit: c.info.unit, places: c.info.places,
       agg: c.info.numeric ? c.agg : null, formula: c.formula ?? null, error: c.error ?? null, mixedUnits: !!c.info.mixedUnits,
       label: (c.label ?? (c.info.unit && !unitIn(c.name) ? `${c.name} (${c.info.unit})` : c.name)) + ((c.info.numeric && NOT_SUM[c.agg]) || ''),
-      ...(c.info.numeric ? { without: without(ci) } : {}),
+      ...(c.info.numeric ? { without: without(ci) } : {}), ...(c.info.sixInCsv && { sixInCsv: true }),
     })),
   ];
   const cellsOf = (members) => [
@@ -483,7 +505,8 @@ export const decimalSeparator = (locale) => (1.5).toLocaleString(locale).replace
 /**
  * CSV that Excel opens right in the reader's region: ";" between fields where the decimal
  * separator is a comma, else ","; numbers without digit grouping, with the column's decimals, or
- * more where those would change them (0.0042 is not 0.00), to six; UTF-8 with a BOM. idsOf: see forFile.
+ * more where those would change them (0.0042 is not 0.00), to six: by a billionth of the number, or, for volumes
+ * worked out (sixInCsv), by anything six decimals say; UTF-8 with a BOM. idsOf: see forFile.
  */
 export function toCsv(table, locale, idsOf = null) {
   table = forFile(table, idsOf);
@@ -494,7 +517,8 @@ export function toCsv(table, locale, idsOf = null) {
     if (v == null || v === VARIES) return '';
     if (typeof v === 'number') {
       let k = h.kind === 'count' ? 0 : h.places ?? 2;
-      while (k < 6 && Math.abs(Number(v.toFixed(k)) - v) > 1e-9 * Math.abs(v)) k++;
+      if (h.sixInCsv) k = placesOf(v, k, CSV_PLACES);
+      else while (k < CSV_PLACES && Math.abs(Number(v.toFixed(k)) - v) > 1e-9 * Math.abs(v)) k++;
       return v.toFixed(k).replace('.', decimal);
     }
     return quote(String(v));
