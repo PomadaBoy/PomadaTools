@@ -24,7 +24,7 @@ import { NO_ZONE, ownAdds, ownShares } from './zones.js';
  *   { e, at: the point as built, normal } of the face there, or null; pressed(): whether a button
  *   is down, tip(text, ev, colour): the label by the pointer, card: this one, { open(), close(): by
  *   hand }, changed(): the Areas are not in the file yet, update({ now }): what is in the scene made
- *   again from the list, step(step): into the Undo history, dropStep(step): out of it, the steps after it, swatchLabel(name,
+ *   again from the list (placed(): run when it is), step(step): into the Undo history, dropStep(step): out of it, the steps after it, swatchLabel(name,
  *   transparency), picker: the colour picker, { open(target), close(refocus), sync(typing), type(): the type it is open
  *   for }, quantities: { show(groupBy, columns): of the Areas alone, add(column, after) }, sketch:
  *   the Zones' sketch, { form(): it, or null, begin(more), changed(), render(), end() }
@@ -46,21 +46,22 @@ export function areaPanel(v, saved) {
   };
   const noteOn = () => NOTES[areas.by ? 'cut' : 'on'];
 
-  /** After a change: into the Undo history, a note with Undo. */
-  function done(r, more = '') {
+  /** After a change: into the Undo history, a note with Undo. own(): the own values that go with it ([[key, name, value], ...]), asked when the scene has the change. */
+  function done(r, more = '', own = null) {
     if (r.error) { note(`${r.error}.`, null, true); return false; }
     const step = r.step;
     if (!step) return false;
     steps.add(step);
     v.step(step);
     v.changed();
-    v.update();
+    // (while the Elements are being cut the scene comes after that: it may be taken back by then)
+    v.update(own ? { placed() { if (steps.has(step)) step.own = ownParams.give(own()); } } : {});
     note(`${step.text}${typeof more === 'function' ? more() : more}.`, { label: 'Undo', run: () => undo(step, v.dropStep(step)) });
     return true;
   }
   /** A step taken back; false when it is none of the Areas'. since: the steps made after it that stay (by its note's Undo). */
   function undo(step, since = []) {
-    if (!steps.has(step)) return false;
+    if (!steps.delete(step)) return false;
     areas.undo(step);
     if (step.own) ownParams.takeBack(step.own, since);
     v.changed();
@@ -128,10 +129,14 @@ export function areaPanel(v, saved) {
     // a part is kept by a point well inside it: what stands against the face may move a little
     const at = !t.cut && face.at ? new THREE.Vector3(...to3(face.flat.plane, face.at)).add(f.found.c) : f.at;
     const r = areas.add({ ...specOf(x, at, f.normal), cut: t.cut, shape: !!t.like?.shape, by: t.by, split: areas.split }, instead);
-    if (r.area?.split) for (const a of r.step.before.list) if (instead.includes(a.id) && a.part != null) ownParams.copy(areaKey(a), pieceKey(r.area, a.part));
+    let own = null;
+    if (r.area && instead.length) {   // in place of others: with their own values
+      const was = r.step.before.list.filter((a) => instead.includes(a.id)), before = itemsNow(), texts = ofBiggest(was, r.area);
+      own = () => [...texts, ...handedOn(before, [r.area.id], new Map(was.map((a) => [a.id, r.area.id])))];
+    }
     const m = measured(face, type), openings = openingsText(m, type);
     const more = t.by && t.other ? ` (full face ${U.area(measured(t.other, type).net)})` : areas.by && face.curved ? ' (a curved face is marked in full)' : '';
-    done(r, () => `: ${U.area(m.net)}${more}${openings ? `, ${openings}` : ''}${splitText([r.area.id])}`);
+    done(r, () => `: ${U.area(m.net)}${more}${openings ? `, ${openings}` : ''}${splitText([r.area.id])}`, own);
   }
 
   /** What covers a spot of a face (AreaItems.target covered), by name. */
@@ -323,6 +328,103 @@ export function areaPanel(v, saved) {
     return `${plural(mine.length, f.area.shape ? 'shape' : 'piece')}: ${some.length ? `${some.join(', ')} and ${last}` : last}. ${mine.length > 1 || !f.area.shape ? 'Each becomes an area of its own.' : 'It becomes an area.'}${off ? ` Grey: not marked, ${off === 1 ? 'it stays' : 'they stay'} so.` : ''}`;
   }
 
+  // ---------- own values of Areas that become others: a number that adds up (kg, m³) goes on, and counts once ----------
+  /** The own parameters that are such a number. */
+  const addingUp = () => ownParams.defs.filter((d) => d.kind === 'number' && ownAdds(d.name, valueText(d, 1)));
+  const divided = (d, n, of) => ownShares(d.name, valueText(d, n), n, of);
+  const anyOver0 = (list) => list.some((x) => x > 0);
+  /** n added to what now has for key, when that is one of its keys. */
+  const addTo = (now, key, n) => { if (n != null && now.has(key)) now.set(key, now.get(key) == null ? n : Number((now.get(key) + n).toPrecision(14))); };
+  /** What the Zones divide a face on a mark's Element into (AreaItems.zonesOn). */
+  const zonesOf = (mark, face) => items.zonesOn({ x: mark.on, s: mark._s, c: mark._c, side: mark.side, face });
+  /** An item (record) as it is now, for when the scene has changed: whole: the key of all of its Area; zone: the Zone it is a piece in, or of the Part it lies on; null: neither. */
+  const itemNow = (x) => ({ x, key: x.key, whole: x.split ? areaKey({ on: x.of.key, id: x.id }) : x.key, split: x.split, zone: x.split ? x.zoneId : x.on.part ? x.on.zone ?? '' : null, net: x.m.net });
+  /** Those of each Area in the scene, by its id. */
+  function itemsNow() {
+    const out = new Map();
+    for (const x of items.all) { if (!out.has(x.id)) out.set(x.id, []); out.get(x.id).push(itemNow(x)); }
+    return out;
+  }
+  /** What the items (itemNow) of one Area show of such a number, d: each with n (null: none), and mine: whether it is that piece's own. */
+  function shownOf(d, its) {
+    const net = its.map((x) => x.net), whole = its.length ? ownParams.get(its[0].whole, d.name) : null, each = whole != null && anyOver0(net) ? divided(d, whole, net) : null;
+    return its.map((x, i) => { const mine = x.split ? ownParams.get(x.key, d.name) : null; return { ...x, mine: mine != null, n: mine ?? each?.[i] ?? null }; });
+  }
+
+  /**
+   * Those numbers once Areas are all of a face in place of its parts (ids), so that Quantities add up to what they did:
+   * [[key, name, value], ...] of those that change, null for none. before: itemsNow() then; into: an Area that went -> the one in its place.
+   * That one has the sum of what it showed and of what is gone: those Areas, and what it leaves nothing of though it is
+   * still in the list (one on a Part, or the piece of a split one in a Zone). Split at the Zones it has the sum on all of
+   * it; but where one of the numbers was a piece's own, or lay on a Part, each Zone has what was in it.
+   */
+  function handedOn(before, ids, into) {
+    const now = itemsNow(), left = (id) => (into.has(id) ? [] : now.get(id) ?? []), has = (its, x) => its.some((y) => y.key === x.key);
+    const first = (id) => before.get(id) ?? left(id);   // (one that is new: as it is now)
+    const gone = new Map(ids.filter((id) => left(id).length).map((id) => [id, []]));   // an Area, as a rule a full face -> the items of before, of others, it has the place of
+    const changed = [...before].filter(([id, was]) => { const its = left(id); return gone.has(id) || was.length !== its.length || was.some((x, i) => x.key !== its[i].key || Math.abs(x.net - its[i].net) > 1e-6); })
+      .filter(([id]) => into.has(id) || areas.get(id));   // (one taken off since is not this change's)
+    const placeOf = ({ x }) => {
+      if (gone.has(into.get(x.id))) return into.get(x.id);
+      const alike = (list) => [...list].filter((id) => left(id).length && items.mark(id).type === x.type), there = (list) => list.find((id) => items.hasPlaceOf(items.mark(id), x));
+      const full = alike(ids);
+      return there(full) ?? there(alike(now.keys())) ?? full[0] ?? alike(now.keys()).find((id) => items.mark(id).of === x.of);   // (one marked before the full face may have it)
+    };
+    for (const [id, was] of changed) if (!gone.has(id)) for (const x of was.filter((y) => !has(left(id), y))) {
+      const to = placeOf(x);
+      if (to && !gone.has(to)) gone.set(to, []);
+      gone.get(to)?.push(x);
+    }
+    if (!gone.size) return [];
+    return addingUp().flatMap((d) => {
+      const out = new Map(), stay = new Set(), shown = new Map([...[...gone.keys()].map(first), ...changed.map(([, was]) => was)].flatMap((its) => shownOf(d, its).map((x) => [x.key, x])));
+      // what others lost: a number on all of one stays on what is left of it, unless a piece has its own beside it
+      for (const [id, was] of changed) {
+        if (gone.has(id) || into.has(id)) continue;
+        const its = left(id), whole = its.length > 0 && !was.some((x) => shown.get(x.key).mine);
+        if (!whole) out.set(was[0].whole, null);
+        for (const x of was) if (whole) stay.add(x.key); else out.set(x.key, has(its, x) ? shown.get(x.key).n : null);
+        for (const x of its) if (x.split && !has(was, x)) out.set(x.key, null);
+      }
+      for (const [id, list] of gone) {
+        const its = left(id), was = first(id), whole = areaKey(areas.get(id)), more = list.filter((x) => !gone.has(x.x.id));
+        if (!more.length && was.every((x) => has(its, x))) continue;   // it took nothing's place
+        const all = [...was, ...more.filter((x) => !stay.has(x.key))].map((x) => shown.get(x.key)).filter((x) => x.n != null);
+        const byZone = its.some((x) => x.split) && all.some((x) => x.mine || (!x.split && x.zone != null));
+        for (const key of [whole, ...was.map((x) => x.key), ...its.map((x) => x.key)]) out.set(key, null);
+        for (const x of all) {
+          let to = [{ key: whole, net: 1 }];
+          if (byZone) {   // in its Zone, or by m² in those it reached into; where the full face has none of that, with the rest
+            const there = x.zone != null ? [{ zone: x.zone, net: 1 }] : (zonesOf(x.x, x.x.face) ?? []).map((z) => ({ zone: z.zone, net: measured(z.face, areas.type(x.x.type)).net }));
+            to = there.flatMap(({ zone, net }) => its.filter((y) => y.zone === zone).map(({ key }) => ({ key, net })));
+            if (!anyOver0(to.map((y) => y.net))) to = its;
+          }
+          divided(d, x.n, to.map((y) => y.net)).forEach((n, i) => addTo(out, to[i].key, n));
+        }
+      }
+      return [...out].filter(([key, n]) => n !== ownParams.get(key, d.name)).map(([key, n]) => [key, d.name, n]);
+    });
+  }
+
+  /**
+   * The other own values (a text, a date, a price) a new Area takes of those it is in place of (was, still in the scene): the biggest
+   * one's; split at the Zones, on each Part those of the biggest on it. As handedOn's.
+   */
+  function ofBiggest(was, area) {
+    const adding = addingUp().map((d) => d.name), others = ownParams.defs.filter((d) => !adding.includes(d.name)), to = keysOf(area), out = new Map();
+    const take = (from, key) => { for (const { name } of others) { const value = ownParams.get(from, name); if (value != null) out.set(`${key}\n${name}`, [key, name, value]); } };
+    const netOf = (a) => (items.mark(a.id)?.items ?? []).reduce((n, x) => n + x.m.net, 0), biggest = (list, net) => list.reduce((a, b) => (a && net(a) >= net(b) ? a : b), null);
+    const onParts = area.split ? was.filter((a) => a.part != null) : [], big = biggest(was.filter((a) => !onParts.includes(a)), netOf);
+    if (big) {
+      keysOf(big).slice(0, to.length).forEach((k, i) => take(k, to[i]));
+      // (of one split at the Zones, into one that is not: what its biggest piece has of its own)
+      const piece = area.split ? null : biggest(items.mark(big.id)?.items ?? [], (x) => x.m.net);
+      if (piece) take(piece.key, to[0]);
+    }
+    for (const zone of new Set(onParts.map((a) => a.part))) take(areaKey(biggest(onParts.filter((a) => a.part === zone), netOf)), pieceKey(area, zone));
+    return [...out.values()];
+  }
+
   /**
    * The own numbers that add up (kg, m³) of Areas lines have just cut, for the pieces: { names: which parameters,
    * values: [[key, name, value], ...] (null: none) }. Each piece takes, of every Area some of it was, the share its m² are
@@ -331,14 +433,14 @@ export function areaPanel(v, saved) {
    * piece with drawn: the sketch's.
    */
   function sharedNumbers(f, was, made) {
-    const defs = ownParams.defs.filter((d) => d.kind === 'number' && ownAdds(d.name, valueText(d, 1)) && was.some((a) => keysOf(a).some((k) => ownParams.get(k, d.name) != null)));
+    const defs = addingUp().filter((d) => was.some((a) => keysOf(a).some((k) => ownParams.get(k, d.name) != null)));
     if (!defs.length) return { names: [], values: [] };
     const drawn = made.map((m) => m.piece.drawn), had = hadBefore(f.area.old ?? f.area.was, drawn.map((x) => x.face));
-    const markOf = (a) => items.marks.find((m) => m.id === a.id), mark = markOf(was[0]), zoned = [];
+    const mark = items.mark(was[0].id), zoned = [];
     /** The Zones a piece is an item of its own in, with its m² there (not where it was taken off); null when none divides it. */
     const inZones = (i) => {
       if (zoned[i] === undefined) {
-        const { split, not = [] } = made[i].area, list = split && mark ? items.zonesOn({ x: mark.on, s: mark._s, c: mark._c, side: mark.side, face: drawn[i].face }) : null;
+        const { split, not = [] } = made[i].area, list = split && mark ? zonesOf(mark, drawn[i].face) : null;
         zoned[i] = list && new Map(list.filter((z) => !not.includes(z.zone)).map((z) => [z.zone, measured(z.face, f.area.type).net]));
       }
       return zoned[i];
@@ -347,34 +449,30 @@ export function areaPanel(v, saved) {
     const m2 = (i) => (made[i].area.not && inZones(i) ? [...inZones(i).values()].reduce((n, x) => n + x, 0) : drawn[i].area);
     /** How much of a piece was Area a, 0 to 1: of a shape all of those that go on as it. */
     const part = (a, i) => (f.area.shape && drawn.some((x) => x.from === a.id) ? Number(drawn[i].from === a.id) : drawn[i].fresh ? 0 : had[i].find((h) => h.id === a.id)?.part ?? 0);
-    const goesOn = (a, i) => drawn[i].keep && drawn[i].from === a.id, some = (list) => list.some((x) => x > 0);
+    const goesOn = (a, i) => drawn[i].keep && drawn[i].from === a.id;
     const values = defs.flatMap((d) => {
       const now = new Map(made.flatMap((m) => keysOf(m.area).map((k) => [k, null]))), own = (key) => ownParams.get(key, d.name);
-      const add = (key, n) => { if (n != null && now.has(key)) now.set(key, now.get(key) == null ? n : Number((now.get(key) + n).toPrecision(14))); };
-      const divide = (n, of) => ownShares(d.name, valueText(d, n), n, of);
+      const add = (key, n) => addTo(now, key, n), divide = (n, of) => divided(d, n, of);
       // what is set on all of an Area, and on its piece in a Zone, each divided on its own
       const slots = [null, ...zoneIds()];
       for (const a of was) keysOf(a).forEach((key, k) => {
         if (own(key) == null) return;
         const of = made.map((_, i) => part(a, i) * (k ? inZones(i)?.get(slots[k]) ?? 0 : m2(i)));
         // (in a Zone it is not in now: kept for it, with the piece that goes on)
-        const each = some(of) ? divide(own(key), of) : made.map((_, i) => (goesOn(a, i) ? own(key) : null));
+        const each = anyOver0(of) ? divide(own(key), of) : made.map((_, i) => (goesOn(a, i) ? own(key) : null));
         each.forEach((n, i) => add(keysOf(made[i].area)[k], n));
       });
       // a piece of several Areas, one with a number of its own in a Zone: that would hide what the others have there, so
       // each item gets what those it is made of show
-      const shown = was.flatMap((a) => {
-        const its = markOf(a)?.items ?? [], net = its.map((x) => x.m.net), whole = own(areaKey(a)), each = whole != null && some(net) ? divide(whole, net) : null;
-        return its.map((x, j) => { const mine = x.split ? own(x.key) : null; return { a, zone: x.split ? x.zoneId : null, mine: mine != null, n: mine ?? each?.[j] ?? null }; });
-      });
+      const shown = was.flatMap((a) => shownOf(d, (items.mark(a.id)?.items ?? []).map(itemNow)).map((x) => ({ ...x, a })));
       if (shown.some((x) => x.mine) && made.some((_, i) => was.filter((a) => part(a, i) > 0).length > 1)) {
         const to = made.flatMap((m, i) => (inZones(i) ? [...inZones(i)].map(([zone, size]) => ({ i, key: pieceKey(m.area, zone), zone, size })) : [{ i, key: areaKey(m.area), zone: null, size: m2(i) }]));
         for (const t of to) now.set(t.key, null);
         for (const { a, zone, n } of shown) {
           if (n == null) continue;
           // (its Zone taken off on the piece it is in now: with the rest of that)
-          const all = to.map((t) => part(a, t.i) * t.size), there = all.map((x, j) => (zone != null && to[j].zone != null && to[j].zone !== zone ? 0 : x)), of = some(there) ? there : all;
-          if (some(of)) divide(n, of).forEach((x, j) => add(to[j].key, x));
+          const all = to.map((t) => part(a, t.i) * t.size), there = all.map((x, j) => (zone != null && to[j].zone != null && to[j].zone !== zone ? 0 : x)), of = anyOver0(there) ? there : all;
+          if (anyOver0(of)) divide(n, of).forEach((x, j) => add(to[j].key, x));
         }
       }
       return [...now].map(([key, n]) => [key, d.name, n]);
@@ -442,22 +540,24 @@ export function areaPanel(v, saved) {
   // ---------- Areas changed ----------
   /** Areas cut by what stands against their face (by 'elements'), each the part it was clicked in, or all of the face again (null). */
   function setBy(list, by) {
-    const marks = [...new Set(list.map((a) => a.mark))], ids = [], drop = [];
-    let r, left = '';
+    const marks = [...new Set(list.map((a) => a.mark))], ids = [];
+    let r, left = '', own = null;
     if (by) {
       const { ids: can, at, none } = items.byElements(marks, areas.near, (m, p, n) => frames.toOwn(m, p, n));
       if (none.length) left = `${none.map((a) => areaName(a)).join(', ')} ${none.length === 1 ? 'is' : 'are'} covered all over: left as ${none.length === 1 ? 'it is' : 'they are'}`;
       r = areas.setBy(can, by, { at });
     } else {
       // one full face for all of its parts; a piece cut by lines, or a shape, takes in only what is in it
+      const before = itemsNow(), taken = new Map(), last = (id) => (taken.has(id) ? last(taken.get(id)) : id);   // taken: an Area that goes -> the one that takes it in
       for (const a of marks.filter((x) => x.by)) {
-        if (drop.includes(a.id)) continue;
+        if (taken.has(a.id)) continue;
         ids.push(a.id);
-        drop.push(...items.fullOf(a).map((x) => x.id));
+        for (const x of items.fullOf(a)) if (!taken.has(x.id)) taken.set(x.id, a.id);
       }
-      r = areas.setBy(ids, by, { drop });
+      r = areas.setBy(ids, by, { drop: [...taken.keys()] });
+      own = () => handedOn(before, ids.filter((id) => !taken.has(id)), new Map([...taken.keys()].map((id) => [id, last(id)])));
     }
-    if (r.step) done(r, left && `. ${left}`); else if (left) note(`${left}.`, null, true);
+    if (r.step) done(r, left && `. ${left}`, own); else if (left) note(`${left}.`, null, true);
   }
 
   /** Areas given another type, a split one with all its pieces; those on a face that one of that type has already stay as they are: it would count twice. */

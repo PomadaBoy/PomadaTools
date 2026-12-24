@@ -68,7 +68,7 @@ The switch that shows the Parts, the original Elements, or both, as in Revit.
 _Avoid_: part mode
 
 **Own parameter**:
-A parameter added in the viewer, not in any File: text, a number with an optional unit, yes/no, one of a list of values, or a date (a day, or only a month and year). Every Element of every File has it, empty until a value is set. Its name differs from every parameter the Files carry. Values belong to Elements, Parts, Areas and Zones, not to Views: every View shows the same values. An Element wholly inside a Zone shows the Zone's value when it has none of its own. A number that adds up counts once: an Element's is shared by its Parts, a Zone's by what is in it, a split Area's by its pieces, and one cut by lines leaves each of its pieces a share to keep. Save file keeps them by Element key, so they follow an Element into a newer Version.
+A parameter added in the viewer, not in any File: text, a number with an optional unit, yes/no, one of a list of values, or a date (a day, or only a month and year). Every Element of every File has it, empty until a value is set. Its name differs from every parameter the Files carry. Values belong to Elements, Parts, Areas and Zones, not to Views: every View shows the same values. An Element wholly inside a Zone shows the Zone's value when it has none of its own. A number that adds up counts once: an Element's is shared by its Parts, a Zone's by what is in it, a split Area's by its pieces, one cut by lines leaves each of its pieces a share to keep, and one that is the full face has the sum of those it takes the place of. Save file keeps them by Element key, so they follow an Element into a newer Version.
 _Avoid_: custom parameter, user parameter, added parameter
 
 ### Where things are

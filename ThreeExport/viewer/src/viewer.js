@@ -8836,6 +8836,7 @@ function setupFiles() {
 }
 
 // ---------- Areas in the scene (areascene.js; their card: areapanel.js; CONTEXT.md: Area, Area type) ----------
+const whenPlaced = [];   // to run once the Areas are in the scene as the list has them (updateAreas placed)
 /** The Areas made again from the list, in the batches and the indexes; what is drawn and counted follows after. valuesStay: as selectionChanged's. */
 function placeAreas({ valuesStay = false } = {}) {
   for (const a of areaItems.all) { byObject.delete(a.obj); byKey.delete(a.key); }
@@ -8848,6 +8849,7 @@ function placeAreas({ valuesStay = false } = {}) {
     zoneName: (id) => zones.get(id)?.name ?? '',
     fileHere: (k) => here.has(fileOfKey(k)),
   });
+  for (const run of whenPlaced.splice(0)) run();
   const active = filterActive(filter);
   for (const a of areaItems.all) {
     byObject.set(a.obj, a);
@@ -8875,10 +8877,12 @@ function placeAreas({ valuesStay = false } = {}) {
 /**
  * After the list changed, or what it lies on: the Areas drawn at once; what reads them (Filter,
  * Colour by, Quantities, the lists) a moment later, so clicking face after face stays quick on a
- * big model. now: at once too; data: false: the caller does it. While the Parts are being cut,
+ * big model. now: at once too; data: false: the caller does it; placed(): run once they are in the
+ * scene, before their own values are read. While the Parts are being cut,
  * the end of that does all of it (recut). A Zone's Values stay open.
  */
-function updateAreas({ now = false, data = true } = {}) {
+function updateAreas({ now = false, data = true, placed = null } = {}) {
+  if (placed) whenPlaced.push(placed);
   if (cutting || (!areas.list.length && !areaItems.size)) { areaCard.render(); return; }
   placeAreas({ valuesStay: true });
   look.setPartsAndAreas([...parts.all, ...areaItems.all]);

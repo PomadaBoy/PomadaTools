@@ -146,6 +146,8 @@ export class AreaItems {
   get all() { return [...this.byKey.values()]; }
   /** What was marked, each once however the Zones divide it: the marks (above). */
   get marks() { return [...this._marks.values()]; }
+  /** An Area's (its id), or undefined. */
+  mark(id) { return this._marks.get(id); }
   get size() { return this.byKey.size; }
 
   /** The solid of an Element or Part as built, kept for the next question about it, with the faces found on it. */
@@ -498,6 +500,9 @@ export class AreaItems {
   _holds(m, point, n = null) {
     return isOn(m._s, m, [point.x - m._c.x, point.y - m._c.y, point.z - m._c.z], n);
   }
+
+  /** Whether a mark has the place an item (a record, also one not in the scene any more) is at. */
+  hasPlaceOf(m, x) { return this._holds(m, _p.set(...(x.face.at ? to3(x.face.flat.plane, x.face.at) : x.mark._at)).add(x._c)); }
 
   /**
    * What an Area is kept in mind by, for when the point it is found by is covered or cut out in a

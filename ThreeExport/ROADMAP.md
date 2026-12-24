@@ -433,7 +433,8 @@ Decided:
 - Where two faces share a corner in one plane, the area marked first keeps it. Two full faces both do.
 - One element's face counts once for a type: an area on a zone's part and a shape on all of the element
   share it the same way, and an area given a type its face has already stays as it is. With Full face
-  on, a click takes the place of the parts by elements there (a review, December 22, 2026).
+  on, a click takes the place of the parts by elements there (a review, December 22, 2026). Their own
+  numbers that add up go with their m²: the full face has the sum (December 25, 2026).
 - An area whose clicked spot is covered or cut out by a change goes on as what is left of it.
 - A shape marks only what is inside it; the rest of the face stays unmarked. On a face with an Area of
   that type already, the shape cuts that one, so nothing is counted twice.

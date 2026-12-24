@@ -319,7 +319,7 @@ export class OwnParams {
 
   /**
    * Values for keys at once: [[key, name, value], ...], null for none: an Area's numbers shared by the pieces lines cut it
-   * into. No step of its own: takeBack(what this returns) goes with the Undo of what it was for.
+   * into, or those a full face has of others. No step of its own: takeBack(what this returns) goes with the Undo of what it was for.
    */
   give(list) {
     return list.map(([key, name, value]) => {

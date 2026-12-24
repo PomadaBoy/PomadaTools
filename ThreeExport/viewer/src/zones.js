@@ -497,7 +497,7 @@ export function ownAdds(name, text) {
  */
 export const ownShare = (name, text, value, share) => (ownAdds(name, text) ? { text: sharedText(text, value, value * share), value: value * share } : null);
 /**
- * The same divided for good, each share kept as a number of its own (an Area cut by lines): of: how much each takes of it
+ * The same divided for good, each share kept as a number of its own (an Area cut by lines, a full face's in the Zones): of: how much each takes of it
  * (m², 0: nothing). Each share to six digits, the biggest what is left, so that together they are the number again; null
  * for one that takes nothing, and all of it, to the last digit, for one alone. null when each has all of it.
  */
