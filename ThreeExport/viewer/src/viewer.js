@@ -1927,8 +1927,12 @@ panel.addEventListener('keydown', (ev) => {
   const t = ev.target;
   if (t.matches?.('.own-in, .own-rename, .own-unit')) {
     if (ev.key === 'Enter') { ev.preventDefault(); commitOwnInput(t); }
-    // nothing typed in it: Ctrl+Z is the page's, as right after a value was taken with Enter
-    else if (ev.key.toLowerCase() === 'z' && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && t.value === shownIn(t)) { ev.preventDefault(); undoLast(); }
+    // nothing typed in it: Ctrl+Z is the page's, as right after a value was taken with Enter; sketching or in Edit box
+    // a step of that, or nothing when it has none (a sketch with no face clicked yet too)
+    else if (ev.key.toLowerCase() === 'z' && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && t.value === shownIn(t)) {
+      ev.preventDefault();
+      if (!sketchStep(-1) && !boxStep(-1) && !clickModes.is(sketchMode)) undoLast();
+    }
     else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); t.value = t.dataset.orig ?? t.defaultValue; t.removeAttribute('aria-invalid'); t.blur(); }
   }
 });

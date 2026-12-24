@@ -546,3 +546,105 @@ test('Edit sketch left with Esc, then its zones taken away by the Undo in their 
   assert.deepEqual([await drawing(page), await page.evaluate(() => window.viewer.state().hidden)], [null, 0]);
   await s.close();
 });
+
+/** An own parameter's field in Properties. */
+const ownField = (page, name) => page.locator(`#panel .own tr[data-name="${name}"] .own-in`);
+const hasKeyboard = (field) => field.evaluate((f) => f === document.activeElement);
+/** What Ctrl+Z must leave alone in a sketch and in Edit box: own values, the zones, what is hidden. */
+const kept = async (s) => [await s.values(), await s.page.evaluate(() => window.viewer.zones().zones.map((z) => z.name)), await s.page.evaluate(() => window.viewer.state().hidden)];
+
+test('Ctrl+Z in an own parameter\'s field while a sketch is drawn: the sketch a step back, nothing when it has none left; what is typed there first, alone', async () => {
+  const s = await open([boxes('Field', WALLS)], { viewport: { width: 1600, height: 850 } }), { page } = s;
+  const undo = () => page.keyboard.press('Control+z'), field = ownField(page, 'Pour');
+  const drawn = async () => { const d = await drawing(page); return d && [d.lines, d.at]; };
+  await s.heights(2.5, 3.5);   // cuts the wall only
+  await hideAt(s, [20.5, 4, 5]);
+  await s.clickAt([5, 2, 5]);
+  await s.own('Pour', 'P1');
+  const was = await kept(s);
+  assert.deepEqual([was[0], was[1].length, was[2]], [{ 'm1/u-1': { Pour: 'P1' } }, 1, 1]);
+  // no face clicked yet: a sketch without a step
+  await s.card('zones');
+  await page.click('#z-sketch');
+  await field.click();
+  for (let i = 0; i < 3; i++) await undo();
+  await s.settled();
+  assert.deepEqual([await page.evaluate(() => window.viewer.sketch().on), await kept(s)], [true, was]);
+  await s.look([0, 0, 0], [10, 2, 10]);
+  await s.clickAt([5, 2, 5]);
+  await line(s, 3);
+  assert.deepEqual(await drawn(), [1, 0]);
+  await field.click();
+  for (const step of [[0, 2], [0, 1], [0, 0]]) {
+    await undo();
+    assert.deepEqual([await drawn(), await kept(s)], [step, was]);
+  }
+  for (let i = 0; i < 4; i++) await undo();   // no step left: nothing, however often
+  await s.settled();
+  assert.deepEqual([await drawn(), await kept(s), await hasKeyboard(field)], [[0, 0], was, true]);
+  // something typed: the field's own, then the sketch's
+  await line(s, 6);
+  await field.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('x');
+  assert.equal(await field.inputValue(), 'P1x');
+  await undo();
+  assert.deepEqual([await field.inputValue(), await drawn(), await kept(s)], ['P1', [1, 0], was]);
+  await undo();
+  assert.deepEqual([await field.inputValue(), await drawn(), await kept(s)], ['P1', [0, 2], was]);
+  // the sketch left: the last change, as before
+  await page.click('#z-form [data-za="cancel"]');
+  assert.equal(await drawn(), null);
+  await field.click();
+  await undo();
+  assert.deepEqual(await kept(s), [{}, was[1], was[2]]);
+  await s.close();
+});
+
+test('Ctrl+Z in an own parameter\'s field in Edit box: the box a step back, nothing when it has none left; what is typed there first, alone', async () => {
+  const s = await open([boxes('Field2', WALLS)], { viewport: { width: 1600, height: 850 } }), { page } = s;
+  const undo = () => page.keyboard.press('Control+z'), field = ownField(page, 'Pour');
+  const turn = () => page.evaluate(() => { const b = window.viewer.boxEdit(); return b && Math.round(b.angle * 1000) / 1000; });
+  const turnTo = async (text) => { await page.click('#z-box-turn', { clickCount: 3 }); await page.keyboard.type(text); await page.keyboard.press('Enter'); };
+  await hideAt(s, [20.5, 4, 5]);
+  await s.clickAt([5, 2, 5]);
+  await page.click('.pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  await s.card('zones');
+  await page.click('#z-box');
+  await page.click('#z-form button[type="submit"]');
+  await s.settled();
+  await s.own('Pour', 'P1');
+  const was = await kept(s);
+  assert.deepEqual([Object.values(was[0]), was[1].length, was[2]], [[{ Pour: 'P1' }], 1, 1]);
+  await page.click('#z-list [data-za="edit-box"]');
+  assert.equal(await turn(), 0);
+  await turnTo('10');
+  await turnTo('12.5');
+  assert.equal(await turn(), 12.5);
+  await field.click();
+  for (const step of [10, 0]) {
+    await undo();
+    assert.deepEqual([await turn(), await kept(s)], [step, was]);
+  }
+  for (let i = 0; i < 4; i++) await undo();   // no step left: nothing, however often
+  await s.settled();
+  assert.deepEqual([await turn(), await kept(s), await hasKeyboard(field)], [0, was, true]);
+  // something typed: the field's own, then the box's
+  await turnTo('7.5');
+  await field.click();
+  await page.keyboard.press('End');
+  await page.keyboard.type('x');
+  assert.equal(await field.inputValue(), 'P1x');
+  await undo();
+  assert.deepEqual([await field.inputValue(), await turn(), await kept(s)], ['P1', 7.5, was]);
+  await undo();
+  assert.deepEqual([await field.inputValue(), await turn(), await kept(s)], ['P1', 0, was]);
+  // the box left: the last change, as before
+  await page.click('#z-form [data-za="cancel"]');
+  assert.equal(await turn(), null);
+  await field.click();
+  await undo();
+  assert.deepEqual(await kept(s), [{}, was[1], was[2]]);
+  await s.close();
+});
