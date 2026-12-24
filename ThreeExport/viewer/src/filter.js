@@ -98,13 +98,18 @@ function unitAfter(text) {
   if (!m || !/^(?:\d*[.,]?\d+|\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*(?:[.,]\d+)?)$/.test(m[1])) return null;
   return !m[3] || isUnit(m[3]) || (m[2] && /^\p{L}{2,}[\p{L}.²³/ ]*$/u.test(m[3])) ? m[3] : null;
 }
-/** A value's number; exact: the number the file has beside its text, which tells "1,234 m²" (1234) from "1,234 m²" (1.234). */
-function numberIn(v, exact) {
-  const n = parseNumber(v);
-  if (typeof exact !== 'number' || !Number.isFinite(exact) || Math.abs(n - exact) <= 0.005 * Math.abs(exact)) return n;
-  const whole = parseNumber(String(v).trim().replace(/^([-+−]?\d{1,3})[.,](\d{3})(?!\d)/, '$1$2'));
-  return Math.abs(whole - exact) <= 0.005 * Math.abs(exact) ? whole : n;
+const THOUSANDS = /^\s*([-+−]?\d{1,3})[.,](\d{3})(?!\d)/;
+/** Whether a text's number can be read two ways: "1,234 m²" is 1.234 or 1234. */
+export const twoWays = (text) => THOUSANDS.test(text);
+/** Its number with that comma or point setting thousands apart: 1234. */
+export const thousandsIn = (text) => parseNumber(String(text).replace(THOUSANDS, '$1$2'));
+/** Which of a text's two readings the number the file has beside it says: thousands() (thousandsIn) when that alone is near it, else n. */
+export function byExact(n, thousands, exact) {
+  const near = (x) => Math.abs(x - exact) <= 0.005 * Math.abs(exact);
+  return typeof exact === 'number' && Number.isFinite(exact) && !near(n) && near(thousands()) ? thousands() : n;
 }
+/** A value's number; exact: the number the file has beside its text, which tells "1,234 m²" (1234) from "1,234 m²" (1.234). */
+const numberIn = (v, exact) => byExact(parseNumber(v), () => thousandsIn(v), exact);
 const lower = (v) => String(v).trim().toLocaleLowerCase();
 /**
  * What a value's number is to be multiplied by to compare it with a rule's that says its unit (to): "4000 mm"
@@ -202,7 +207,7 @@ export function testRule(d, rule, resolveName = (n) => n) {
 }
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
 /** The exact number beside the text fieldValue gives, or undefined: the file's, or a Part's share of its Element's own number (d.ownNumbers). */
-function exactBeside(d, name) {
+export function exactBeside(d, name) {
   if (has(d.own, name)) return d.ownNumbers?.[name];
   return has(d.params, name) ? d.paramNumbers?.[name] : has(d.typeParams, name) ? d.typeParamNumbers?.[name] : undefined;
 }

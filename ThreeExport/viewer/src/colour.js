@@ -7,9 +7,9 @@
 // Range:  numbers in up to BINS steps with about as many elements each, on a one-hue
 //   ramp, light (low) to dark (high). Equal-width steps would put nearly everything in
 //   the first step whenever one element is much bigger than the rest.
-import { parseNumber, NONE } from './filter.js';
+import { parseNumber, twoWays, thousandsIn, byExact, NONE } from './filter.js';
 import { unitOf } from './text.js';
-import { unitScale, written } from './units.js';
+import { unitScale, written, shown, columnIn, toSI, units as chosen } from './units.js';
 import { readDate, dayNumber, dayOfNumber } from './dates.js';
 
 export const SLOTS = 8;
@@ -21,12 +21,12 @@ export const NOT_A_NUMBER = 'Not a number';
 const natural = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
 // A number as Revit writes one: "8.53 m³", "1,5", "1 234,5", "-3", "25.0280". Codes such as
 // "5.1.3" and sizes such as "25 x 40" are text: after the number comes no digit
-// but a unit's own ("12 m3", "2400 kg/m3").
-const NUMBER_VALUE = /^\s*[-+−]?(?:\d{1,3}(?:[,. ' ]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[.,]\d+)(?:\s*(?:[a-zA-Z€$]+\/)?(?:[kcdm]?m|ft|in|yd)[23](?:\/[a-zA-Z]+)?|\s*[^\d\s.,][^\d]*)?\s*$/;
+// but a unit's own ("12 m3", "2400 kg/m3"). Thousands are set apart by any space (U+00A0, U+2009, U+202F too) or apostrophe.
+const NUMBER_VALUE = /^\s*[-+−]?(?:\d{1,3}(?:[,. '’\u00a0\u2009\u202f]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?|[.,]\d+)(?:\s*(?:[a-zA-Z€$]+\/)?(?:[kcdm]?m|ft|in|yd)[23](?:\/[a-zA-Z]+)?|\s*[^\d\s.,][^\d]*)?\s*$/;
 
 /** The number in a value written as a number (with or without a unit); NaN for anything else. */
 export function numberOf(key) {
-  return NUMBER_VALUE.test(key) ? parseNumber(key.replace(/(\d)[ ' ](?=\d{3}\b)/g, '$1')) : NaN;
+  return NUMBER_VALUE.test(key) ? parseNumber(key.replace(/(\d)[ '’\u00a0\u2009\u202f](?=\d{3}\b)/g, '$1')) : NaN;
 }
 
 /** A date written any of the ways dates.js reads as its day number (days since 1970; a month: its first day), else NaN. */
@@ -42,24 +42,26 @@ export function valueKey(v) {
   return s === '' ? NONE : s;
 }
 
+/** Without what adding and multiplying leave behind the last digits that count: 3.5999999999999996 is 3.6. */
+const tidy = (n, digits = 10) => Number(n.toPrecision(digits));
+
 /**
- * The unit written after the numbers ("8.53 m³" -> "m³"): the one most elements have (counts), when
- * all of them can be turned into it ("3000 mm" beside "4 m"). { unit, scale(key): what a value's number
- * is multiplied by }; unit '' when they can't be, or some have none: the numbers as they are.
+ * The unit written after the numbers ("8.53 m³" -> "m³"): the one most elements have, when
+ * all of them can be turned into it ("3000 mm" beside "4 m"). list: [[text, how many]]. { unit, scales: what
+ * the number of each is multiplied by }; unit '' when they can't be, or some have none: the numbers as they are.
  */
-function commonUnit(keys, counts) {
-  const units = new Map();
-  for (const k of keys) units.set(unitOf(k), (units.get(unitOf(k)) ?? 0) + counts.get(k));
+function commonUnit(list) {
+  const units = new Map(), of = list.map(([text, n]) => { const u = unitOf(text); units.set(u, (units.get(u) ?? 0) + n); return u; });
   const unit = [...units].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
   const scales = new Map([...units.keys()].map((u) => [u, u && unit ? unitScale(u, unit) : u === unit ? 1 : null]));
-  return [...scales.values()].includes(null) ? { unit: '', scale: () => 1 } : { unit, scale: (key) => scales.get(unitOf(key)) };
+  return [...scales.values()].includes(null) ? { unit: '', scales: of.map(() => 1) } : { unit, scales: of.map((u) => scales.get(u)) };
 }
 
 /** Items that have at least one of the keys. */
 const countItems = (items, keys) => items.filter((it) => (Array.isArray(it) ? it : [it]).some((k) => keys.has(k))).length;
 
-/** Rounds for a legend label: enough decimals to tell neighbouring bounds apart. */
-export const formatBound = (x, step) => written(x, boundPlaces(step), true);
+/** Rounds for the name of a step: enough decimals to tell neighbouring bounds apart, and as many more as asked for. */
+export const formatBound = (x, step, more = 0) => written(x, boundPlaces(step) + more, true);
 const boundPlaces = (step) => (step > 0 ? Math.min(4, Math.max(0, Math.ceil(-Math.log10(step)) + 1)) : 2);
 
 // How numbers and dates were written before they were the same everywhere: as the computer's region has
@@ -76,65 +78,98 @@ const oldDay = (x, region) => new Date(x * 86400000).toLocaleDateString(region, 
  *   palette and are shown in that order; dates: the values are dates, a range from earliest to
  *   latest even with few of them, values in time order: true (labelled "2026-12-10") or { day(value) -> day number, label(day number) -> text } (ownparams.js
  *   dateScale: the parameter's format).
+ *   { kind } for a field the viewer works out: 'volume', 'area' or 'weight' (units.js): the numbers among the
+ *   items are in SI, and written as Settings > Units has them; what reads the same then is one value.
+ *   { exact(i) }: the exact number the File has beside item i's text (filter.js byExact), asked for only
+ *   where the text can be read two ways.
  *
  * Returns {
- *   kind: 'values' | 'range', canRange,
- *   entries: [{ label, tone, count, keys?: [..] (Other), lo?, hi? (range) }],
- *   entryOf(key) -> index into entries,
- *   nameNow(name) -> the label now of the step of a range that was called so before; undefined for none (range only)
+ *   kind: 'values' | 'range', canRange, bySettings: whether Settings > Units changes what the rows say,
+ *   entries: [{ label, names, tone, count, keys?: [..] (Other), lo?, hi? (range) }],
+ *   entryOf(value, exact()?) -> index into entries; rowAt(i): that of item i, already known (one value, not an array),
+ *   rowOf(name) -> the index of the row a name kept is of, -1 for none; pickedRows(name -> anything) -> Map index -> that,
+ *   nameNow(name) -> the name now of the step of a range that was called so before; undefined for none (range only)
  * }
+ * names: what a colour picked for the row is kept by. No unit and no decimals of Settings are in them, so it is
+ *   found again whatever those are: a File's text; each of the numbers the viewer worked out that are in the
+ *   row, in SI ("3.6"); a step of a range in the File's unit, or in SI without one ("8.12 – 12").
  * tones: 's1'..'s8', 'x1'.. (generated: extraColour), 'q1'..'q4', 'other', 'none'.
  */
-export function colourScheme(rawItems, mode = 'auto', { order = null, dates = false } = {}) {
-  const items = rawItems.map((it) => (Array.isArray(it)
-    ? [...new Set(it.map(valueKey))].filter((k) => k !== NONE)
-    : valueKey(it)));
+export function colourScheme(rawItems, mode = 'auto', { order = null, dates = false, kind: worked = null, exact = null } = {}) {
+  const scale = dates === true ? { day: dayOf, label: dayOfNumber } : dates || null;
+  // a value -> its id: its text, or that of a number worked out ("\0" before it), or of a text's other reading ("\0" after it)
+  const values = new Map();   // id -> { text: what it is kept by, n: its number (NaN: none), si: worked out, twoWays, thousands: its other reading, id: that one's }
+  const workedId = (n) => `\0${n}`;
+  const idOf = (value, beside, i) => {
+    if (worked && typeof value === 'number' && Number.isFinite(value)) {
+      const n = tidy(value), id = workedId(n);
+      if (!values.has(id)) values.set(id, { text: String(n), n, si: true });
+      return id;
+    }
+    const text = valueKey(value);
+    let v = values.get(text);
+    if (!v) {
+      const n = text === NONE ? NaN : scale ? scale.day(text) : numberOf(text);
+      values.set(text, (v = { text, n, twoWays: !scale && Number.isFinite(n) && twoWays(text) }));
+    }
+    if (!v.twoWays) return text;
+    if (byExact(v.n, () => (v.thousands ??= thousandsIn(text)), beside?.(i)) === v.n) return text;
+    if (!v.id) values.set((v.id = `${text}\0`), { text, n: v.thousands });
+    return v.id;
+  };
+  const items = rawItems.map((it, i) => (Array.isArray(it)
+    ? [...new Set(it.map((x) => idOf(x)))].filter((k) => k !== NONE)
+    : idOf(it, exact, i)));
   const counts = new Map();
   for (const it of items) {
     for (const k of new Set(Array.isArray(it) ? (it.length ? it : [NONE]) : [it])) counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   const keys = [...counts.keys()].filter((k) => k !== NONE);
-  const scale = dates === true ? { day: dayOf, label: dayOfNumber } : dates || null;
   const nums = new Map();
-  for (const k of keys) {
-    const n = scale ? scale.day(k) : numberOf(k);
-    if (Number.isFinite(n)) nums.set(k, n);
-  }
+  for (const k of keys) if (Number.isFinite(values.get(k).n)) nums.set(k, values.get(k).n);
   const distinctNums = new Set(nums.values()).size;
   // range needs two different numbers
-  const canRange = distinctNums >= 2;
+  const canRange = distinctNums >= 2, inSI = !!worked && keys.some((k) => values.get(k).si);
   const allNumeric = keys.length > 0 && nums.size === keys.length;
+  // (told by the values themselves, not by how many of them read the same at the decimals of Settings)
   const kind = mode === 'range' && canRange ? 'range'
-    : mode === 'auto' && canRange && allNumeric && (scale || keys.length > SLOTS) ? 'range' : 'values';
+    : mode === 'auto' && canRange && allNumeric && (scale || new Set(keys.map((k) => values.get(k).text)).size > SLOTS) ? 'range' : 'values';
 
   const entries = [];
-  let nameNow;
+  let nameNow, bySettings = inSI;
   const index = new Map();
+  const namesOf = (ks) => [...new Set(ks.map((k) => values.get(k).text))];
   const add = (entry, ks) => {
     entries.push(entry);
     for (const k of ks) index.set(k, entries.length - 1);
   };
 
   if (kind === 'values') {
+    const rows = new Map();   // what a row says -> { label, ids, count, n }
+    for (const k of keys) {
+      const { text, n, si } = values.get(k), label = si ? shown(worked, n) : text, row = rows.get(label);
+      if (row) { row.ids.push(k); row.count += counts.get(k); } else rows.set(label, { label, ids: [k], count: counts.get(k), n });
+    }
     // the most common values get the palette, the next ones generated colours, each group in
     // natural order; all are shown in natural order. A list's values: in the list's order.
     const rank = order ? new Map(order.map((v, i) => [valueKey(v), i])) : null;
-    const inOrder = scale ? (a, b) => ((nums.get(a) ?? Infinity) - (nums.get(b) ?? Infinity)) || natural(a, b) : natural;   // dates: in time
-    const sorter = rank ? (a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity) || natural(a, b) : inOrder;
-    const byCount = rank ? [...keys].sort(sorter) : [...keys].sort((a, b) => counts.get(b) - counts.get(a) || inOrder(a, b));
-    const tone = new Map();
-    byCount.slice(0, SLOTS).sort(sorter).forEach((k, i) => tone.set(k, `s${i + 1}`));
-    byCount.slice(SLOTS, MAX_VALUES).sort(sorter).forEach((k, i) => tone.set(k, `x${i + 1}`));
-    for (const k of [...tone.keys()].sort(sorter)) add({ label: k, tone: tone.get(k), count: counts.get(k) }, [k]);
-    const rest = byCount.slice(MAX_VALUES).sort(sorter);
+    const size = (r) => (Number.isFinite(r.n) ? r.n : Infinity), byName = (a, b) => natural(a.label, b.label);
+    const inOrder = scale || inSI ? (a, b) => (size(a) === size(b) ? 0 : size(a) - size(b)) || byName(a, b) : byName;   // dates: in time; worked out: by size, whatever the unit
+    const placed = (r) => rank.get(r.label) ?? Infinity;
+    const sorter = rank ? (a, b) => (placed(a) === placed(b) ? 0 : placed(a) - placed(b)) || byName(a, b) : inOrder;
+    const byCount = rank ? [...rows.values()].sort(sorter) : [...rows.values()].sort((a, b) => b.count - a.count || inOrder(a, b));
+    byCount.slice(0, SLOTS).sort(sorter).forEach((r, i) => { r.tone = `s${i + 1}`; });
+    byCount.slice(SLOTS, MAX_VALUES).sort(sorter).forEach((r, i) => { r.tone = `x${i + 1}`; });
+    for (const { label, ids, tone, count } of byCount.slice(0, MAX_VALUES).sort(sorter)) add({ label, names: namesOf(ids), tone, count }, ids);
+    const rest = byCount.slice(MAX_VALUES).sort(sorter), left = rest.flatMap((r) => r.ids);
     if (rest.length) {
-      const n = countItems(items, new Set(rest));
-      add({ label: OTHER, tone: 'other', count: n, keys: rest.map((k) => ({ label: k, count: counts.get(k) })) }, rest);
+      const n = countItems(items, new Set(left));
+      add({ label: OTHER, names: [OTHER], tone: 'other', count: n, keys: rest.map(({ label, count }) => ({ label, count })) }, left);
     }
   } else {
-    const { unit, scale: turn } = scale ? { unit: '', scale: () => 1 } : commonUnit([...nums.keys()], counts);
+    const { unit, scales } = scale || inSI ? { unit: '' } : commonUnit([...nums.keys()].map((k) => [values.get(k).text, counts.get(k)]));
     const suffix = unit ? ` ${unit}` : '';
-    for (const [k, n] of nums) nums.set(k, n * turn(k));
+    if (scales) [...nums].forEach(([k, n], i) => { if (scales[i] !== 1) nums.set(k, tidy(n * scales[i], 12)); });
     // one number per element, sorted: the steps start at the quartiles
     const sorted = [];
     for (const [k, n] of nums) for (let c = counts.get(k); c > 0; c--) sorted.push(n);
@@ -162,15 +197,29 @@ export function colourScheme(rawItems, mode = 'auto', { order = null, dates = fa
       bin.lo = Math.min(bin.lo, n);
       bin.hi = Math.max(bin.hi, n);
     }
-    // labels: the smallest and largest number in each step
-    const named = (bin, bound) => { const lo = bound(bin.lo), hi = bound(bin.hi); return (lo === hi ? lo : `${lo} – ${hi}`) + (scale ? '' : suffix); };
-    for (const bin of bins) bin.label = named(bin, scale ? scale.label : (x) => formatBound(x, step));
+    // a step is called by the smallest and largest number in it
+    const named = (bin, bound, end) => { const lo = bound(bin.lo), hi = bound(bin.hi); return (lo === hi ? lo : `${lo} – ${hi}`) + end; };
+    /** All steps, each number written by write(x, decimals): from this many decimals up, as many as it takes for no two to read the same. */
+    const apart = (places, write, end) => {
+      for (let k = places; ; k++) {
+        const all = bins.map((bin) => named(bin, (x) => write(x, k), end));
+        if (k >= 20 || new Set(all).size === all.length) return all;
+      }
+    };
+    // kept by: as the File writes them, or in SI
+    const names = scale ? bins.map((bin) => named(bin, scale.label, '')) : apart(0, (x, more) => formatBound(x, step, more), suffix);
+    // what is read: in the unit and the decimals of Settings, for a File's numbers as a column of Quantities is
+    const to = unit ? columnIn(unit) : null;
+    const labels = inSI ? apart(chosen[worked].decimals, (x, decimals) => shown(worked, x, { unit: false, decimals }), ` ${chosen[worked].unit}`)
+      : to ? apart(to.places, (x, k) => written(x * to.scale, k, to.trim), ` ${to.unit}`) : names;
+    bySettings ||= !!unit && !!toSI(1, unit);
+    bins.forEach((bin, i) => { bin.label = labels[i]; bin.names = [names[i]]; });
     if (!scale || dates === true) {
       const before = scale ? oldDay : oldBound(step);
       // (a browser and the next one may set thousands apart with another space or apostrophe)
       const alike = (name) => name.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/’/g, "'");
       let old = null;
-      nameNow = (name) => (old ??= new Map(REGIONS.flatMap((r) => bins.map((bin) => [alike(named(bin, (x) => before(x, r))), bin.label])).reverse())).get(alike(name));   // (this computer's region counts first)
+      nameNow = (name) => (old ??= new Map(REGIONS.flatMap((r) => bins.map((bin, i) => [alike(named(bin, (x) => before(x, r), suffix)), names[i]])).reverse())).get(alike(name));   // (this computer's region counts first)
     }
     for (const bin of bins) {
       const ks = bin.keys;
@@ -180,11 +229,27 @@ export function colourScheme(rawItems, mode = 'auto', { order = null, dates = fa
     const text = keys.filter((k) => !nums.has(k)).sort(natural);
     if (text.length) {
       const n = countItems(items, new Set(text));
-      add({ label: NOT_A_NUMBER, tone: 'other', count: n, keys: text.map((k) => ({ label: k, count: counts.get(k) })) }, text);
+      add({ label: NOT_A_NUMBER, names: [NOT_A_NUMBER], tone: 'other', count: n, keys: text.map((k) => ({ label: k, count: counts.get(k) })) }, text);
     }
   }
-  if (counts.has(NONE)) add({ label: NONE, tone: 'none', count: counts.get(NONE) }, [NONE]);
-  return { kind, canRange, entries, entryOf: (value) => index.get(valueKey(value)) ?? index.get(NONE) ?? -1, ...(nameNow && { nameNow }) };
+  if (counts.has(NONE)) add({ label: NONE, names: [NONE], tone: 'none', count: counts.get(NONE) }, [NONE]);
+
+  const rowNamed = new Map(), rowSaying = new Map(entries.map((en, i) => [en.label, i]));
+  entries.forEach((en, i) => { for (const name of en.names) if (!rowNamed.has(name)) rowNamed.set(name, i); });
+  // a number kept that no Element has now, or with more digits than count: the row that says it
+  const kept = (name) => (inSI && kind === 'values' && name.trim() ? tidy(Number(name)) : NaN);
+  const rowOf = (name) => rowNamed.get(name) ?? (Number.isFinite(kept(name)) ? rowSaying.get(shown(worked, kept(name))) : undefined) ?? -1;
+  /** Of several names of one row (values that read the same now), the one most Elements have counts. */
+  const pickedRows = (picked) => {
+    const out = new Map(), most = new Map();
+    for (const [name, what] of Object.entries(picked ?? {})) {
+      const i = rowOf(name), n = counts.get(workedId(kept(name))) ?? 0;
+      if (i >= 0 && !(n <= most.get(i))) { out.set(i, what); most.set(i, n); }
+    }
+    return out;
+  };
+  const rowOfId = (id) => index.get(id) ?? index.get(NONE) ?? -1;
+  return { kind, canRange, bySettings, entries, entryOf: (value, beside) => rowOfId(idOf(value, beside)), rowAt: (i) => rowOfId(items[i]), rowOf, pickedRows, ...(nameNow && { nameNow }) };
 }
 
 // ---------- generated colours ----------
@@ -252,6 +317,12 @@ export const MAX_TRANSPARENCY = 90;
 export function cleanTransparency(v) {
   const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN;
   return Number.isFinite(n) ? Math.min(MAX_TRANSPARENCY, Math.max(0, Math.round(n))) : 0;
+}
+
+/** What is picked for row i of a scheme (a colour, or a transparency; nothing: taken away), in what is kept for its parameter: name -> that. */
+export function pickRow(scheme, i, kept, what) {
+  for (const name of Object.keys(kept)) if (scheme.rowOf(name) === i) delete kept[name];
+  if (what) for (const name of scheme.entries[i].names) kept[name] = what;
 }
 
 // What was picked in the legend for a parameter's values: { colours: value -> '#rrggbb', transparency:

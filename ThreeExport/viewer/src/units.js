@@ -122,9 +122,12 @@ export const lenN = (m, opts) => fmt('length', m, { ...opts, unit: false });
 /** An area (m²) as shown: "12.50 m²". */
 export const area = (m2, opts) => fmt('area', m2, opts);
 /** A volume (m³) as shown, zeros at the end dropped: "8.53 m³". */
-export const volume = (m3, opts) => fmt('volume', m3, { trim: true, ...opts });
+export const volume = (m3, opts) => shown('volume', m3, opts);
 /** A weight (kg) as shown, zeros at the end dropped: "1250 kg". */
-export const weight = (kg, opts) => fmt('weight', kg, { trim: true, ...opts });
+export const weight = (kg, opts) => shown('weight', kg, opts);
+const TRIMMED = new Set(['volume', 'weight']);
+/** An SI value of any kind as that kind is shown, zeros at the end dropped or not: "8.53 m³", "12.50 m²". */
+export const shown = (kind, si, opts) => fmt(kind, si, { trim: TRIMMED.has(kind), ...opts });
 
 /** A length in the unit now for a field to edit: no digit grouping, a decimal point, zeros at the end dropped ("2.5", "2500"). */
 export const lenInput = (m) => lenN(m, { trim: true });
@@ -277,13 +280,14 @@ export function readIn(text, unit = '', bare = unit) {
 
 /**
  * How a column of numbers written in `unit` ("mm", "m²") is added up in the units chosen:
- * { scale, unit, places }; null when `unit` is none of those, or its kind is at its default
- * (then a table keeps each column in the unit the file writes it, as before Settings).
+ * { scale, unit, places, trim: whether zeros at the end are dropped where one is written alone (shown) };
+ * null when `unit` is none of those, or its kind is at its default (then a table keeps each column in the
+ * unit the file writes it, as before Settings).
  */
 export function columnIn(unit) {
   const r = toSI(1, unit);
   if (!r || atDefault(r.kind)) return null;
-  return { scale: r.si * inUnit(r.kind, 1), unit: units[r.kind].unit, places: units[r.kind].decimals };
+  return { scale: r.si * inUnit(r.kind, 1), unit: units[r.kind].unit, places: units[r.kind].decimals, trim: TRIMMED.has(r.kind) };
 }
 
 const UNIT = /^(?:(?:[kcdmµ]?m|ft|in|yd)[²³23]?|k?g|t|tonnes?|lbs?|kips?|[kMGd]?N|[kMG]?Pa|bar|[lL]|gal|ha|CF|CY|SF|SY|LF|h|min|s|°|°C|k?W|%|‰|€|\$|EUR|USD|RSD|din|pcs|kom)$/;

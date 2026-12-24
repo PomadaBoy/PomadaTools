@@ -10,10 +10,10 @@ import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { explodeOffsets } from './explode.js';
 import {
   OPERATORS, FACETS, FIELDS, NONE, emptyFilter, filterActive, matches, searchText, facetValues,
-  operatorNeedsValue, fieldValue, isDate, renameValue, ruleUnread, ruleNote, testRule,
+  operatorNeedsValue, fieldValue, exactBeside, isDate, renameValue, ruleUnread, ruleNote, testRule,
 } from './filter.js';
 import { strays } from './strays.js';
-import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, takePicked, givePicked, renamePicked, MAX_TRANSPARENCY } from './colour.js';
+import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, pickRow, takePicked, givePicked, renamePicked, MAX_TRANSPARENCY } from './colour.js';
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts, sideValues, normaliseAngle } from './cuts.js';
 import { Measure } from './measure.js';
@@ -676,6 +676,7 @@ function unitsChanged() {
   renderMeasures();
   if (selection.current && !panelZone) showPanel(selection.current.obj);   // (a Zone's Values: renderZones)
   renderQtoSoon();
+  if (colour.scheme?.bySettings) { colourElements(); look.recolour(); renderLegend(); }   // (what reads the same now has one row, so one colour)
   if (zoneForm?.kind === 'sketch' && zoneForm.face) drawSketch();
   invalidate();
 }
@@ -3432,7 +3433,7 @@ function renamePickedValues(field, names) {
  */
 function takeOldNames(s) {
   if (!s.nameNow) return;
-  const field = colourField(), now = new Set(s.entries.map((en) => en.label)), ofNow = ofView();
+  const field = colourField(), now = new Set(s.entries.flatMap((en) => en.names)), ofNow = ofView();
   const mine = { colours: customColours[field], transparency: customTransparency[field] };
   for (const picked of [mine, ofNow]) {
     const has = Object.keys({ ...picked?.colours, ...picked?.transparency });
@@ -4085,7 +4086,8 @@ function setupMeasure() {
 // field: parameter name; kind: auto | values | range. Material colours each part of an
 // element by its own material (meshTone); other fields colour the whole element (e.tone).
 // tones: tone -> '#rrggbb'; alphas: tone -> how solid, for the tones picked see-through.
-const colour = { field: '', kind: 'auto', scheme: null, byMesh: false, tones: {}, alphas: {} };
+// through: legend row -> its transparency in percent, for the rows that have one.
+const colour = { field: '', kind: 'auto', scheme: null, byMesh: false, tones: {}, alphas: {}, through: new Map() };
 const meshTone = new Map();
 const TONES = [...Array.from({ length: SLOTS }, (_, i) => `s${i + 1}`), ...Array.from({ length: BINS }, (_, i) => `q${i + 1}`), 'other', 'none'];
 const OTHER_LIST_LIMIT = 200;
@@ -4096,7 +4098,8 @@ function readTones() {
 }
 
 // Colours picked in the legend: parameter -> { value: '#rrggbb' }. Remembered in this browser
-// for every file (the same parameter and value get the same colour), and kept in saved views.
+// for every file (the same parameter and value get the same colour), and kept in saved views. The value is
+// the row's names (colour.js colourScheme), not what it says: that follows the units of Settings.
 const COLOURS_KEY = 'rte-colours';
 /** Only parameter -> { value: '#rrggbb' }; anything else is dropped. */
 function cleanColours(v) {
@@ -4167,7 +4170,7 @@ function rememberTransparency() {
 }
 const pickedTransparency = () => (ofView() ? viewPicked.transparency : customTransparency[colourField()] ?? {});
 /** Legend row i's transparency in percent (0: solid). */
-const transparencyOf = (i) => pickedTransparency()[colour.scheme?.entries[i]?.label] ?? 0;
+const transparencyOf = (i) => colour.through.get(i) ?? 0;
 /** A colour or a transparency picked for the parameter coloured by: Reset colours shows. */
 const anyPicked = () => Object.keys(pickedColours()).length > 0 || Object.keys(pickedTransparency()).length > 0;
 /** A legend row's colour as its swatch shows it ('#rrggbb'). */
@@ -4175,14 +4178,11 @@ const toneHex = (en) => cleanHex(colour.tones[en.tone]) || '#a0a0a0';
 /** What a legend swatch is called, for screen readers. */
 const swatchLabel = (label, t) => `Colour of ${label}${t ? `, ${t} % transparent` : ''}`;
 
-/** How solid each tone in use is (1 - its transparency): only the see-through ones. */
+/** The rows' transparencies, and how solid each tone in use is (1 - its transparency): only the see-through ones. */
 function buildAlphas() {
-  const out = {};
   const s = colour.scheme;
-  if (!s) return out;
-  const picked = pickedTransparency();
-  for (const en of s.entries) if (picked[en.label]) out[en.tone] = 1 - picked[en.label] / 100;
-  return out;
+  colour.through = s ? s.pickedRows(pickedTransparency()) : new Map();
+  return Object.fromEntries([...colour.through].map(([i, t]) => [s.entries[i].tone, 1 - t / 100]));
 }
 
 /** The colour of every tone in use: the page's palette, generated colours, then the picked ones. */
@@ -4190,11 +4190,8 @@ function buildTones() {
   const tones = readTones();
   const s = colour.scheme;
   if (!s) return tones;
-  const picked = pickedColours();
-  for (const en of s.entries) {
-    if (en.tone[0] === 'x') tones[en.tone] = extraColour(Number(en.tone.slice(1)) - 1);
-    if (picked[en.label]) tones[en.tone] = picked[en.label];
-  }
+  for (const en of s.entries) if (en.tone[0] === 'x') tones[en.tone] = extraColour(Number(en.tone.slice(1)) - 1);
+  for (const [i, hex] of s.pickedRows(pickedColours())) tones[s.entries[i].tone] = hex;
   return tones;
 }
 
@@ -4205,8 +4202,8 @@ function pickColour(i, hex) {
   const c = cleanHex(hex);
   if (!s || !s.entries[i] || !c) return;
   const field = colourField();
-  (customColours[field] ??= {})[s.entries[i].label] = c;
-  if (ofView()) viewPicked.colours[s.entries[i].label] = c;
+  pickRow(s, i, (customColours[field] ??= {}), c);
+  if (ofView()) pickRow(s, i, viewPicked.colours, c);
   rememberColours();
   colour.tones[s.entries[i].tone] = c;
   $('#c-reset').hidden = false;
@@ -4219,16 +4216,16 @@ function pickColour(i, hex) {
 
 /** A transparency picked in the legend for entry i, in percent (0: solid): shown at once, remembered. */
 function pickTransparency(i, value) {
-  const en = colour.scheme?.entries[i];
+  const s = colour.scheme, en = s?.entries[i];
   if (!en) return;
   const t = cleanTransparency(value);
   const field = colourField();
   const map = (customTransparency[field] ??= {});
-  if (t) map[en.label] = t; else delete map[en.label];
+  pickRow(s, i, map, t);
   if (!Object.keys(map).length) delete customTransparency[field];
-  if (ofView()) { if (t) viewPicked.transparency[en.label] = t; else delete viewPicked.transparency[en.label]; }
+  if (ofView()) pickRow(s, i, viewPicked.transparency, t);
   rememberTransparency();
-  if (t) colour.alphas[en.tone] = 1 - t / 100; else delete colour.alphas[en.tone];
+  colour.alphas = buildAlphas();
   $('#c-reset').hidden = !anyPicked();
   const sw = document.querySelector(`#c-legend button[data-colour="${i}"]`);
   if (sw) {
@@ -4250,6 +4247,8 @@ function recolourSoon() {
 }
 
 const meshMaterialName = (m) => m.material.name || 'Default';
+/** What kind of number a field the viewer works out is ('volume', 'area', 'weight'), by its name; undefined for any other parameter. */
+const kindWorkedOut = (name) => Object.values(TOTALS).find((t) => t.field === name)?.kind;
 /** An Element's meshes, and a drawing's lines and points: what has a material. */
 const pieces = (e) => (e.lines ? [...e.meshes, ...e.lines] : e.meshes);
 
@@ -4265,19 +4264,23 @@ function colourElements() {
     for (const e of allItems()) { e.tone = null; e.colourEntries = null; }
   } else {
     colour.byMesh = name === 'Material';
-    const keyOf = (e) => (colour.byMesh ? [...new Set(pieces(e).map(meshMaterialName))] : valueKey(fieldValue(e.d, name)));
-    const s = colourScheme(countedItems().map(keyOf), colour.kind, ownColourOpts(name));
+    const kind = kindWorkedOut(name), one = (v) => (Array.isArray(v) ? valueKey(v) : v);
+    const keyOf = (e) => (colour.byMesh ? [...new Set(pieces(e).map(meshMaterialName))] : one(fieldValue(e.d, name)));
+    const counted = countedItems();
+    const s = colourScheme(counted.map(keyOf), colour.kind, { ...ownColourOpts(name), kind, exact: (i) => exactBeside(counted[i].d, name) });
     colour.scheme = s;
     takeOldNames(s);
     // a value only what is not counted has (a cut Element's, Show Parts) is grey
     const toneAt = (i) => (i >= 0 ? s.entries[i].tone : 'none');
-    for (const e of allItems()) {
+    const all = allItems(), at = all === counted ? null : new Map(counted.map((e, i) => [e, i]));   // where one is among those counted: its value is read already
+    for (let k = 0; k < all.length; k++) {
+      const e = all[k], i = at ? at.get(e) : k;
       if (colour.byMesh) {
         for (const m of pieces(e)) meshTone.set(m, toneAt(s.entryOf(meshMaterialName(m))));
         e.tone = null;
         e.colourEntries = [...new Set(keyOf(e).map((k) => s.entryOf(k)))].filter((i) => i >= 0);
       } else {
-        const idx = s.entryOf(keyOf(e));
+        const idx = i === undefined ? s.entryOf(keyOf(e), () => exactBeside(e.d, name)) : s.rowAt(i);
         e.tone = toneAt(idx);
         e.colourEntries = idx >= 0 ? [idx] : [];
       }
