@@ -9,7 +9,8 @@ import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
-import { stationMarks, stationText, autoInterval, pointAlong } from './ifc/alignment.js';
+import { stationMarks, autoInterval, pointAlong } from './ifc/alignment.js';
+import { stationName } from './stations.js';
 import { axisKeys } from './keys.js';
 
 export const AXIS_COLOUR = '#d6336c';
@@ -57,7 +58,7 @@ export class Axes {
         const el = document.createElement('div');
         el.className = `axlabel${m.end ? ' end' : ''}`;
         el.style.visibility = 'hidden';   // until the first frame places it
-        el.textContent = k === 0 ? `${a.name} ${stationText(m.station)}` : stationText(m.station, m.end ? 2 : 0);
+        el.textContent = k === 0 ? `${a.name} ${stationName(m.station)}` : stationName(m.station);
         this.host.appendChild(el);
         labels.push({ el, at: new THREE.Vector3(...at), end: m.end });
       });

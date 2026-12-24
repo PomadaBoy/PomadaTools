@@ -23,7 +23,7 @@
 // Pure: testable in Node.
 import { fileOfKey } from './keys.js';
 import { partKey, NO_ZONE } from './zones.js';
-import { area as areaText, len as lenText } from './units.js';
+import { area as areaText, len as lenText, keptNumber } from './units.js';
 import { cleanTransparency } from './colour.js';
 import { fold, plural } from './text.js';
 
@@ -379,7 +379,7 @@ export function measured(face, type = null) {
   return { net: face.area + kept + coveredKept, openings: Math.max(0, face.openings - kept - coveredKept - covered), kept, covered, coveredKept, gross: face.area + face.openings };
 }
 
-const m2 = (v) => `${v.toFixed(v > 0 && v < 0.1 ? 4 : 2)} m²`;
+const m2 = (v) => `${keptNumber(v, v > 0 && v < 0.1 ? 4 : 2)} m²`;
 
 /**
  * What an Area carries for the details panel, Filter, Colour by and Quantities, as an Element's
@@ -391,7 +391,7 @@ export function areaData(a, { type, face, host, key, zone = '', piece = false, m
   const perimeter = face.border.reduce((n, [p, q]) => n + Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]), 0);
   const m = measured(face, type), params = {}, paramNumbers = {};
   for (const [k, has] of Object.entries(hasNumber(a, type))) if (has) { params[AREA_NUMBERS[k]] = m2(m[k]); paramNumbers[AREA_NUMBERS[k]] = m[k]; }
-  params[AREA_NUMBERS.perimeter] = `${perimeter.toFixed(3)} m`;
+  params[AREA_NUMBERS.perimeter] = `${keptNumber(perimeter, 3)} m`;
   paramNumbers[AREA_NUMBERS.perimeter] = perimeter;
   params.Facing = face.facing;
   params['Host ID'] = String(host.id ?? '');

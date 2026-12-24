@@ -13,7 +13,7 @@
 //         its Element key: two links can hold the same ID
 //   els   every element under it, itself included
 
-import { stationText } from './ifc/alignment.js';
+import { stationName } from './stations.js';
 import { axisKeys } from './keys.js';
 import { nameOf } from './text.js';
 
@@ -46,7 +46,7 @@ function fileNode(rec, list) {
   const keys = axisKeys(rec.key, all);
   const axes = all.map((a, i) => (a.points?.length >= 6 ? {
     key: `x:${keys[i]}`, kind: 'axis', axis: keys[i], label: String(a.name ?? 'Alignment'),
-    sub: `${stationText(a.station ?? 0)} – ${stationText((a.station ?? 0) + (a.length ?? 0))}`, kids: [], els: [], rec,
+    sub: `${stationName(a.station ?? 0)} – ${stationName((a.station ?? 0) + (a.length ?? 0))}`, kids: [], els: [], rec,
   } : null)).filter(Boolean);
   const dwg = /^dwg$/i.test(rec.info?.source ?? '');
   const kids = ifc ? ifcKids(rec, list) : dwg ? byCategory(`d:${rec.key}`, list.map((e) => elementNode(rec, e, false)), rec) : exportKids(rec, list);

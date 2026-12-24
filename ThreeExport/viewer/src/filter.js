@@ -68,20 +68,20 @@ export const FIELDS = {
   Zone: (d) => d.zone,
 };
 
-const isWord = (unit) => /^\p{L}{2,}[\p{L}.²³/ ]*$/u.test(unit);
 const askedFor = new Map();   // a rule's value -> what it asks for: read once, not for every Element
 /**
  * The number a rule's value is, read as every one typed (units.js): { value, unit }; or { error } (why, and
- * how to write it; '' when it is no number at all, a code or a size such as "12A" or "300x600"), and
- * write when it has two marks.
+ * how to write it; '' when it is no number at all, or a size such as "300x600"), and write when it has two
+ * marks. Its unit is one that is known, or any word or letter after a space ("230 V", "12 bags").
  */
 function asked(text) {
   let q = askedFor.get(text);
   if (!q) {
     q = typed(text);
     if (q.unit && !isUnit(q.unit)) {
-      const said = String(text).trim(), apart = /\s/.test(said.slice(0, -q.unit.length).slice(-1));
-      if (!(apart && isWord(q.unit))) q = { error: isWord(q.unit) ? `Not a number. Write ${said.slice(0, -q.unit.length).trim()} ${q.unit}, or ${said.slice(0, -q.unit.length).trim()}` : '' };
+      const { unit } = q, before = String(text).trim().slice(0, -unit.length), number = before.trim();
+      if (!/^[\p{L}%‰°€$]/u.test(unit) || /\s\d|\d\d/.test(unit)) q = { error: '' };
+      else if (number === before) q = { error: `Not a number. Write ${number} ${unit}, or ${number}` };
     }
     if (askedFor.size > 200) askedFor.clear();
     askedFor.set(text, q);
@@ -96,7 +96,7 @@ function asked(text) {
 function unitAfter(text) {
   const m = /^[-+]?(\d[\d.,]*|[.,]\d+)(\s*)(.*)$/s.exec(ungrouped(String(text).trim().replace(/−/g, '-')));
   if (!m || !/^(?:\d*[.,]?\d+|\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*(?:[.,]\d+)?)$/.test(m[1])) return null;
-  return !m[3] || isUnit(m[3]) || (m[2] && isWord(m[3])) ? m[3] : null;
+  return !m[3] || isUnit(m[3]) || (m[2] && /^\p{L}{2,}[\p{L}.²³/ ]*$/u.test(m[3])) ? m[3] : null;
 }
 /** A value's number; exact: the number the file has beside its text, which tells "1,234 m²" (1234) from "1,234 m²" (1.234). */
 function numberIn(v, exact) {
@@ -219,14 +219,16 @@ export const DATE_NOTE = 'These are dates: write 10.12.2027, 2027-12-10, 12.2027
 /**
  * What is wrong with a rule's value and how to write it, to say under the rule; '' when nothing is. dates:
  * the parameter has dates; there(text): whether an Element has that very text, which "equals" finds
- * though it is refused as a number (Filter on value puts a File's own text there).
+ * though it is refused as a number (Filter on value puts a File's own text there); more(value): whether
+ * others, written another way, equal that number.
  */
-export function ruleNote(rule, { dates = false, there = () => false } = {}) {
+export function ruleNote(rule, { dates = false, there = () => false, more = () => false } = {}) {
   if (dates) return ruleUnread(rule) ? DATE_NOTE : '';
   const size = rule.op in SIZE;
   if (!ruleComplete(rule) || !(size || rule.op === 'eq' || rule.op === 'ne')) return '';
   const { error, write } = asked(rule.value);
-  if (error == null || (!size && (!write || there(rule.value)))) return '';
+  if (error == null || (!size && !write)) return '';
+  if (!size && there(rule.value)) return more(write) ? `Only this very text is found. For the number write ${write}.` : '';
   return error ? `${error}.` : 'Not a number. Write one, as 1500 or 2.5 m.';
 }
 

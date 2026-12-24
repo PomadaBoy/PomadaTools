@@ -20,12 +20,13 @@
 // Every change returns a step, which undo(step) takes back; the viewer keeps one Undo history
 // with Hide and Isolate.
 
-import { readIn, exact as formatNumber } from './units.js';
+import { readIn, exact } from './units.js';
 import { DATE_FORMATS, DEFAULT_DATE_FORMAT, dateFormat, isDateFormat, readDate, formatDate, excelDay, isoDay, dayNumber, dayOfNumber } from './dates.js';
 import { fold } from './text.js';
 
-/** A number as it is shown and read back: up to 10 significant digits, a point, no grouping (units.js). */
-export { DATE_FORMATS, formatNumber };
+export { DATE_FORMATS };
+/** A number as it is shown and read back: up to 10 significant digits, a point, no grouping. */
+export { exact as formatNumber } from './units.js';
 
 export const KINDS = ['text', 'number', 'yesno', 'list', 'date'];
 export const KIND_LABELS = { text: 'Text', number: 'Number', yesno: 'Yes / No', list: 'List of values', date: 'Date' };
@@ -43,7 +44,7 @@ const NO = new Set(['no', 'n', 'false', '0', 'ne']);
 export function valueText(def, value) {
   if (value == null) return '';
   switch (def.kind) {
-    case 'number': return `${formatNumber(value)}${def.unit ? ` ${def.unit}` : ''}`;
+    case 'number': return `${exact(value)}${def.unit ? ` ${def.unit}` : ''}`;
     case 'yesno': return value ? 'Yes' : 'No';
     case 'date': return formatDate(value, def.format ?? DEFAULT_DATE_FORMAT);
     default: return String(value);

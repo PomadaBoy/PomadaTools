@@ -1,11 +1,13 @@
 // Numbers in the page (README, Numbers): what is typed in the fields, read the same way in each, and
-// what is refused, said with how to write it. Opens dist/pb-viewer in headless Chromium.
+// what is refused, said with how to write it; what is written, the same in every region, and read back
+// as it was. Opens dist/pb-viewer in headless Chromium.
 // The reading and the writing itself: units.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
+import { build } from 'esbuild';
 import { box, roomsGlb } from './rooms-sample.mjs';
 
 const app = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'pb-viewer', 'index.html');
@@ -75,6 +77,7 @@ test('a filter rule with a number that is refused finds nothing and says why, in
   assert.deepEqual(await rule('ge', '1.234,5'), refused);
   assert.deepEqual(await rule('eq', '1.234,5 m³'), ['0 of 3 elements', 'Two decimal signs. Write 1234.5 m³.', refused[2]]);
   assert.deepEqual(await rule('eq', '1234.5 m³'), ['1 of 3 elements', '', 'Filter: 1 of 3']);
+  assert.deepEqual(await rule('eq', '1,234.5 m³'), ['0 of 3 elements', 'Two decimal signs. Write 1234.5 m³.', refused[2]]);
   assert.deepEqual(await rule('contains', '1.234,5'), ['0 of 3 elements', '', 'Filter: 0 of 3']);
   await rule('ge', '1.234,5');
   await card(page, 'views');
@@ -192,6 +195,156 @@ test('a table imported: cells that can\'t be read are counted before they are le
   assert.deepEqual(await page.evaluate(() => window.viewer.elements().map((e) => e.own)), [{ Load: '1.25 kg' }, { Load: '12 kg' }, { Pour: '12.5 m³' }]);
   await page.click('#own-import [data-oi="close"]');
   assert.deepEqual(await bring('Unique ID,Pour (m³)\r\nrooms-Deck A,1500\r\nrooms-Deck B,1234.5\r\n'), []);
+  assert.deepEqual(errors(), []);
+  await close();
+});
+
+const REGIONS = ['en-US', 'de-DE', 'sr-Latn-RS', 'fr-FR', 'de-CH'];
+
+test('in every region: what is written is the same, and is read back as the same number, for each kind and unit', async () => {
+  const src = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'src');
+  const code = `import * as U from './units.js'; import { cellText, toCsv, decimalSeparator, compileFormula } from './qto.js'; import { parseValue, valueText } from './ownparams.js';
+    import { testRule } from './filter.js'; import { colourScheme } from './colour.js'; import { stationName, stationsOf } from './stations.js';
+    Object.assign(window, { U, cellText, toCsv, decimalSeparator, compileFormula, parseValue, valueText, testRule, colourScheme, stationName, stationsOf });`;
+  const { outputFiles: [{ text }] } = await build({ stdin: { contents: code, resolveDir: src }, bundle: true, write: false, format: 'iife' });
+  const all = await Promise.all(REGIONS.map(async (locale) => {
+    const context = await browser.newContext({ locale }), page = await context.newPage();
+    await page.addScriptTag({ content: text });
+    const r = await page.evaluate(() => {
+      const said = [], wrong = [], near = (a, b, tol) => a != null && Math.abs(a - b) <= tol + 1e-9 * Math.abs(b);
+      const check = (what, back, v, tol) => { said.push(what); if (!near(back, v, tol)) wrong.push([what, back, v]); };
+      const VALUES = [0.0215, 1.5, 12.5, 1234.567, 1500, 98765.4321, 1234567.891];
+      for (const [kind, list] of Object.entries(U.UNITS)) for (const [unit, size, places] of list) {
+        U.setUnit(kind, unit);
+        const own = { kind: 'number', unit }, tol = 0.5001 * 10 ** -places;
+        for (const v of VALUES) {
+          const shown = U.fmt(kind, v), inIt = U.inUnit(kind, v);
+          if (kind === 'length') { check(shown, U.readLength(shown), v, tol * size); check(U.lenN(v), U.readLength(U.lenN(v)), v, tol * size); check(U.lenExact(v), U.readLength(U.lenExact(v)), v, 0); }
+          if (kind === 'area') { check(shown, U.readArea(shown), v, tol * size); check(U.areaInput(v), U.readArea(U.areaInput(v)), v, 0); }
+          check(shown, parseValue(own, shown).value, inIt, tol);                                  // an own parameter's
+          const cell = cellText(inIt, { places });                                                // Quantities
+          check(cell, parseValue(own, cell).value, inIt, tol);
+          check(cell, compileFormula(cell).evaluate(() => 0), inIt, tol);
+          const kept = valueText(own, inIt);
+          check(kept, parseValue(own, kept).value, inIt, 0);
+          // a rule with what is shown finds the element that has it
+          if (!testRule({ params: { P: shown } }, { name: 'P', op: 'eq', value: shown }) || !testRule({ params: { P: shown } }, { name: 'P', op: 'ge', value: cell }) || testRule({ params: { P: shown } }, { name: 'P', op: 'gt', value: cell })) wrong.push(['a rule', shown]);
+        }
+        U.resetUnits();
+      }
+      for (const v of [2500, 1.5, 7850.125]) check(U.density(v), U.readDensity(U.density(v)), v, 0);
+      for (const v of [12.5, -30, 1234.567]) check(U.angle(v), U.readAngle(U.angle(v)), v, 0);
+      for (const v of [1260, 1287.5, 12345.678, -50]) check(stationName(v), stationsOf(stationName(v))?.[0], v, 0);
+      said.push(U.metres(4812345.678), ...colourScheme(['1234.5 kg', '2500 kg', '12000 kg', '1500000 kg'], 'range').entries.map((e) => e.label), ...colourScheme(['2026-12-10', '2027-01-05'], 'range', { dates: true }).entries.map((e) => e.label));
+      const csv = toCsv({ head: [{ label: 'V', kind: 'value', places: 2 }], rows: [{ cells: [1234.5] }] }).trim().split('\r\n')[1];
+      return { said, wrong, csv, sign: decimalSeparator() };
+    });
+    await context.close();
+    return r;
+  }));
+  REGIONS.forEach((locale, i) => {
+    assert.deepEqual(all[i].wrong, [], locale);
+    assert.deepEqual(all[i].said, all[0].said, `${locale} writes as en-US does`);
+  });
+  assert.ok(all[0].said.length > 500 && all[0].said.every((t) => !/\d[,'’\s]\d/.test(t)), 'nothing sets thousands apart');
+  assert.deepEqual(all.map((r) => [r.sign, r.csv]), [['.', '1234.50'], [',', '1234,50'], [',', '1234,50'], [',', '1234,50'], ['.', '1234.50']], 'the CSV alone has the region\'s sign');
+});
+
+test('in every region the page shows the same: details, Quantities, the legend, zones, the limit of a clash check; the table of how numbers are written', async () => {
+  const seen = await Promise.all(REGIONS.map(async (locale) => {
+    const { page, close, errors } = await open([glb(MODEL, 'Decks')], { units: MM, locale });
+    const out = {};
+    await page.click('#tb-qto');
+    await page.fill('#q-col-add', 'Mass (kg)');
+    await page.press('#q-col-add', 'Enter');
+    out.quantities = await page.$$eval('#q-table tfoot td.num', (l) => l.map((x) => x.textContent));
+    await page.click('#q-close');
+    await card(page, 'colour');
+    await page.fill('#c-field', 'Volume');
+    await page.press('#c-field', 'Enter');
+    await page.click('#c-kind button[data-kind="range"]');
+    out.legend = await page.$$eval('#c-legend .v', (l) => l.map((x) => x.textContent));
+    await card(page, 'zones');
+    await page.click('#z-heights');
+    out.heights = [await page.inputValue('#z-from'), await page.inputValue('#z-to')];
+    await page.fill('#z-from', '0');
+    await page.fill('#z-to', '1 500');
+    await page.click('#z-form button[type="submit"]');
+    await page.waitForFunction(() => window.viewer.zones().zones.length === 1);
+    await page.evaluate(() => window.viewer.recut());
+    out.zone = [await page.textContent('#z-list .z-what > span'), await page.textContent('#z-list li .z-tot')];
+    await page.click('#tb-clashes');
+    await page.waitForSelector('#cl-limit');
+    await page.fill('#cl-limit', '1500 mm');
+    await page.press('#cl-limit', 'Tab');
+    await page.selectOption('#cl-form [data-side="a"] [data-src]', { index: 0 });   // the form made again
+    out.limit = await page.inputValue('#cl-limit');
+    await page.press('#cl-limit', 'Tab');
+    out.limitAgain = await page.inputValue('#cl-limit');
+    await page.click('#settings-toggle');
+    await page.click('#numbers summary');
+    out.table = await page.$$eval('#numbers table', (l) => l.map((t) => t.rows.length));
+    assert.deepEqual(errors(), []);
+    await close();
+    return out;
+  }));
+  assert.deepEqual(seen[0], {
+    quantities: ['3', '3246.5', '8116250.0'], legend: ['12 m³', '1235 m³', '2000 m³'], heights: ['0', '500'], zone: ['Heights 0 to 1500 mm', seen[0].zone[1]], limit: '1500 mm', limitAgain: '1500 mm', table: [7, 12],
+  });
+  assert.match(seen[0].zone[1], /^Volume 3246\.5 m³ · .* · Mass 8116250 kg$/);
+  REGIONS.forEach((locale, i) => assert.deepEqual(seen[i], seen[0], locale));
+});
+
+test('colours picked for a range when its steps were named 1,500 – 2,000 are found again, those a view has too', async () => {
+  const { page, close, errors } = await open([glb(MODEL, 'Decks')]);
+  await page.evaluate(() => {
+    localStorage.setItem('rte-colours', JSON.stringify({ Volume: { '1,235 m³': '#112233', '2.000 m³': '#445566', '12 m³': '#778899' } }));
+    localStorage.setItem('rte-transparency', JSON.stringify({ Volume: { '1,235 m³': 40 } }));
+  });
+  await page.reload();
+  await page.setInputFiles('#start-input', [glb(MODEL, 'Decks')]);
+  await page.waitForFunction(() => window.viewer.models().length === 1, null, { timeout: 30000 });
+  await page.waitForSelector('#status', { state: 'hidden' });
+  await card(page, 'colour');
+  await page.fill('#c-field', 'Volume');
+  await page.press('#c-field', 'Enter');
+  await page.click('#c-kind button[data-kind="range"]');
+  assert.deepEqual(await page.evaluate(() => window.viewer.elements().map((e) => e.colours[0])), ['#778899', '#112233', '#445566']);
+  assert.deepEqual(await page.evaluate(() => [JSON.parse(localStorage.getItem('rte-colours')), JSON.parse(localStorage.getItem('rte-transparency'))]),
+    [{ Volume: { '12 m³': '#778899', '1235 m³': '#112233', '2000 m³': '#445566' } }, { Volume: { '1235 m³': 40 } }]);
+  assert.deepEqual(errors(), []);
+  await close();
+});
+
+test('Filter on value with a File\'s own text: the text is found, and it is said when others are equal as a number; Set value shows what was read', async () => {
+  const own = (id, name, x, text, v) => ({ id, name, category: 'Floors', solid: box(x, 0, 0, x + 1, 0.5, 4), params: { Area: text }, numbers: { Area: v } });
+  const { page, close, errors } = await open([glb([own(1, 'A', 0, '1,234.5 m²', 1234.5), own(2, 'B', 2, '1,234.5 m²', 1234.5), own(3, 'C', 4, '7 m²', 7)], 'Decks')]);
+  await card(page, 'filter');
+  await page.click('#f-add');
+  const rule = async (value) => {
+    await page.fill('.rule .r-name', 'Area');
+    await page.fill('.rule .r-val', value);
+    await page.selectOption('.rule .r-op', 'eq');
+    return [await page.textContent('#f-count'), await page.textContent('.rule .r-unread')];
+  };
+  assert.deepEqual(await rule('1,234.5 m²'), ['2 of 3 elements', ''], 'a File writes it so: nothing to say');
+  await card(page, 'files');
+  await page.setInputFiles('#fl-input', [glb([own(4, 'D', 6, '1234.50 m²', 1234.5)], 'Others')]);
+  await page.waitForFunction(() => window.viewer.models().length === 2);
+  await card(page, 'filter');
+  assert.deepEqual(await rule('1,234.5 m²'), ['2 of 4 elements', 'Only this very text is found. For the number write 1234.5 m².']);
+  assert.deepEqual(await rule('1234.5 m²'), ['3 of 4 elements', '']);
+  // Set value: a number in another unit, as it was read
+  await page.setInputFiles('#oi-input', { name: 'a.csv', mimeType: 'text/csv', buffer: Buffer.from('Element ID,Cover (m)\r\n3,0.05\r\n') });
+  await page.click('#own-import [data-oi="go"]');
+  await page.click('#own-import [data-oi="close"]');
+  await page.click('#f-set');
+  await page.fill('#fs-in', '30 mm');
+  await page.click('#fs-go');
+  assert.equal(await page.inputValue('#fs-in'), '0.03');
+  await page.fill('#fs-in', '1.500,5');
+  await page.click('#fs-go');
+  assert.equal(await page.textContent('#fs-note'), 'Cover: Two decimal signs. Write 1500.5.');
   assert.deepEqual(errors(), []);
   await close();
 });

@@ -9,8 +9,8 @@
 //   the first step whenever one element is much bigger than the rest.
 import { parseNumber, NONE } from './filter.js';
 import { unitOf } from './text.js';
-import { unitScale } from './units.js';
-import { readDate, dayNumber } from './dates.js';
+import { unitScale, written } from './units.js';
+import { readDate, dayNumber, dayOfNumber } from './dates.js';
 
 export const SLOTS = 8;
 export const BINS = 4;          // the light-theme ramp has four steps that stay distinct
@@ -33,8 +33,6 @@ export function numberOf(key) {
 export function dayOf(key) {
   return dayNumber(readDate(key)?.key);
 }
-/** A day number as a date in the reader's way of writing dates. */
-export const dateLabel = (day, locale) => new Date(day * 86400000).toLocaleDateString(locale, { timeZone: 'UTC' });
 
 /** Text key of a value: arrays are joined, null / '' -> NONE. */
 export function valueKey(v) {
@@ -61,10 +59,14 @@ function commonUnit(keys, counts) {
 const countItems = (items, keys) => items.filter((it) => (Array.isArray(it) ? it : [it]).some((k) => keys.has(k))).length;
 
 /** Rounds for a legend label: enough decimals to tell neighbouring bounds apart. */
-export function formatBound(x, step, locale) {
-  const decimals = step > 0 ? Math.min(4, Math.max(0, Math.ceil(-Math.log10(step)) + 1)) : 2;
-  return x.toLocaleString(locale, { maximumFractionDigits: decimals, minimumFractionDigits: 0 });
-}
+export const formatBound = (x, step) => written(x, boundPlaces(step), true);
+const boundPlaces = (step) => (step > 0 ? Math.min(4, Math.max(0, Math.ceil(-Math.log10(step)) + 1)) : 2);
+
+// How numbers and dates were written before they were the same everywhere: as the computer's region has
+// them. What was picked for a step of a range is kept by the step's name, here, in a file or in a view.
+const REGIONS = [undefined, 'en-GB', 'en-US', 'de-DE', 'fr-FR', 'sr-Latn-RS', 'hr-HR', 'de-CH', 'sv-SE', 'es-ES', 'it-IT', 'pl-PL', 'cs-CZ', 'sl-SI', 'hu-HU', 'nl-NL'];
+const oldBound = (step) => (x, region) => x.toLocaleString(region, { maximumFractionDigits: boundPlaces(step), minimumFractionDigits: 0 });
+const oldDay = (x, region) => new Date(x * 86400000).toLocaleDateString(region, { timeZone: 'UTC' });
 
 /**
  * items: one value per element, or an array of values (an element with several
@@ -72,18 +74,18 @@ export function formatBound(x, step, locale) {
  * mode: 'auto' (range for numbers with more than SLOTS values), 'values' or 'range'.
  * opts: { order, dates } for an Own parameter: order, a list's values, which take the
  *   palette and are shown in that order; dates: the values are dates, a range from earliest to
- *   latest even with few of them, values in time order: true ("2026-12-10", labelled the
- *   reader's way) or { day(value) -> day number, label(day number) -> text } (ownparams.js
+ *   latest even with few of them, values in time order: true (labelled "2026-12-10") or { day(value) -> day number, label(day number) -> text } (ownparams.js
  *   dateScale: the parameter's format).
  *
  * Returns {
  *   kind: 'values' | 'range', canRange,
  *   entries: [{ label, tone, count, keys?: [..] (Other), lo?, hi? (range) }],
- *   entryOf(key) -> index into entries
+ *   entryOf(key) -> index into entries,
+ *   nameNow(name) -> the label now of the step of a range that was called so before; undefined for none (range only)
  * }
  * tones: 's1'..'s8', 'x1'.. (generated: extraColour), 'q1'..'q4', 'other', 'none'.
  */
-export function colourScheme(rawItems, mode = 'auto', locale = undefined, { order = null, dates = false } = {}) {
+export function colourScheme(rawItems, mode = 'auto', { order = null, dates = false } = {}) {
   const items = rawItems.map((it) => (Array.isArray(it)
     ? [...new Set(it.map(valueKey))].filter((k) => k !== NONE)
     : valueKey(it)));
@@ -92,7 +94,7 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined, { orde
     for (const k of new Set(Array.isArray(it) ? (it.length ? it : [NONE]) : [it])) counts.set(k, (counts.get(k) ?? 0) + 1);
   }
   const keys = [...counts.keys()].filter((k) => k !== NONE);
-  const scale = dates === true ? { day: dayOf, label: (x) => dateLabel(x, locale) } : dates || null;
+  const scale = dates === true ? { day: dayOf, label: dayOfNumber } : dates || null;
   const nums = new Map();
   for (const k of keys) {
     const n = scale ? scale.day(k) : numberOf(k);
@@ -106,6 +108,7 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined, { orde
     : mode === 'auto' && canRange && allNumeric && (scale || keys.length > SLOTS) ? 'range' : 'values';
 
   const entries = [];
+  let nameNow;
   const index = new Map();
   const add = (entry, ks) => {
     entries.push(entry);
@@ -160,10 +163,14 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined, { orde
       bin.hi = Math.max(bin.hi, n);
     }
     // labels: the smallest and largest number in each step
-    const bound = scale ? scale.label : (x) => formatBound(x, step, locale);
-    for (const bin of bins) {
-      const lo = bound(bin.lo), hi = bound(bin.hi);
-      bin.label = (lo === hi ? lo : `${lo} – ${hi}`) + (scale ? '' : suffix);
+    const named = (bin, bound) => { const lo = bound(bin.lo), hi = bound(bin.hi); return (lo === hi ? lo : `${lo} – ${hi}`) + (scale ? '' : suffix); };
+    for (const bin of bins) bin.label = named(bin, scale ? scale.label : (x) => formatBound(x, step));
+    if (!scale || dates === true) {
+      const before = scale ? oldDay : oldBound(step);
+      // (a browser and the next one may set thousands apart with another space or apostrophe)
+      const alike = (name) => name.replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/’/g, "'");
+      let old = null;
+      nameNow = (name) => (old ??= new Map(REGIONS.flatMap((r) => bins.map((bin) => [alike(named(bin, (x) => before(x, r))), bin.label])).reverse())).get(alike(name));   // (this computer's region counts first)
     }
     for (const bin of bins) {
       const ks = bin.keys;
@@ -177,7 +184,7 @@ export function colourScheme(rawItems, mode = 'auto', locale = undefined, { orde
     }
   }
   if (counts.has(NONE)) add({ label: NONE, tone: 'none', count: counts.get(NONE) }, [NONE]);
-  return { kind, canRange, entries, entryOf: (value) => index.get(valueKey(value)) ?? index.get(NONE) ?? -1 };
+  return { kind, canRange, entries, entryOf: (value) => index.get(valueKey(value)) ?? index.get(NONE) ?? -1, ...(nameNow && { nameNow }) };
 }
 
 // ---------- generated colours ----------

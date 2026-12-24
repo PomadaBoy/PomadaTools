@@ -575,7 +575,7 @@ export function areaPanel(v, saved) {
       } else if (t.matches('.a-name') && !done(areas.editType(id, { name: t.value }))) t.value = areas.type(id).name;
       else if (t.matches('.a-min')) {
         const min = t.value.trim() ? U.readArea(t.value) : null, was = areas.type(id).min;
-        if (t.value.trim() && (min == null || min < 0)) { const why = U.whyNot('area', t.value); note(why ? `${why}.` : 'Type a size such as 2.5, or leave it empty: then every opening is deducted.', null, true); }
+        if (t.value.trim() && (min == null || min < 0)) note(U.refused('area', t.value, 'Type a size such as 2.5, or leave it empty: then every opening is deducted.'), null, true);
         else {
           const first = !areas.types.some((x) => x.min);
           // the first limit: Quantities with the Areas' Openings in it also gets what is not deducted

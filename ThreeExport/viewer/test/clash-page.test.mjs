@@ -248,7 +248,7 @@ test('distance and free height; a limit that is none; the elements selected as a
   assert.equal(await label(page), '5.900 m high');
   await page.click('#settings-toggle');
   await page.selectOption('#set-units select >> nth=0', 'mm');
-  assert.equal((await label(page)).replace(/\s/g, ''), '5,900mmhigh');
+  assert.equal((await label(page)).replace(/\s/g, ''), '5900mmhigh');
   await page.keyboard.press('Escape');
 
   // side A: a file; side B: what the filter shows (what a new check starts from while there is one)

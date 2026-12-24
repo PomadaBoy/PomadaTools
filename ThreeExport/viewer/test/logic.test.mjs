@@ -49,6 +49,12 @@ test('a number in a rule is read as every one typed: 1.500 is 1.5; one that is r
   assert.deepEqual([note('gt', '1.234,5'), note('le', '12 37'), note('ge', 'abc'), note('lt', '5kNm'), note('gt', '1.500'), note('gt', '5 m'), note('gt', '12 bags'), note('gt', ''), note('contains', '1.234,5'), note('has', '')],
     ['Two decimal signs. Write 1234.5.', 'Not one number. Write it without spaces, as 1500.', 'Not a number. Write one, as 1500 or 2.5 m.', 'Not a number. Write 5 kNm, or 5.', '', '', '', '', '', '']);
   assert.deepEqual([note('eq', '1.234,5'), note('ne', '1.234,5'), note('eq', '1.234,5', { there: () => true }), note('eq', '5.1.3'), note('eq', '12 37'), note('eq', 'abc')], ['Two decimal signs. Write 1234.5.', 'Two decimal signs. Write 1234.5.', '', '', '', ''], 'an "equals" looks for a text too');
+  // a unit nobody listed is one still, after a space
+  for (const [v, value] of [['230 V', '200 V'], ['16 A', '10 A'], ['9 m/s²', '5 m/s²'], ['0.4 W/(m²·K)', '0.3 W/(m²·K)'], ['25 x', '20 x']]) assert.ok(at(v, 'gt', value) && !at(v, 'lt', value) && note('gt', value) === '', value);
+  assert.equal(note('gt', '200V'), 'Not a number. Write 200 V, or 200.');
+  assert.equal(note('gt', '1e3'), 'Write 1000, not 1e3.');
+  // the very text is found, but not what is equal as a number: that is said too
+  assert.equal(note('eq', '1.234,5 m²', { there: () => true, more: (value) => value === '1234.5 m²' }), 'Only this very text is found. For the number write 1234.5 m².');
   // among dates it is a date that is asked for
   assert.deepEqual([note('gt', '10.12.2026', { dates: true }), note('gt', '1.234,5', { dates: true }), note('eq', '10/12/2026', { dates: true })], ['', DATE_NOTE, DATE_NOTE]);
 });
@@ -377,7 +383,7 @@ test('numberOf: numbers with units are numbers; codes and sizes are text', () =>
 test('range: one big element does not squeeze everything into one step', () => {
   // 140 small volumes and two huge ones, like a bridge with abutments
   const items = [...Array.from({ length: 140 }, (_, i) => `${(0.5 + i * 0.25).toFixed(2)} m³`), '600 m³', '841.641 m³'];
-  const s = colourScheme(items, 'range', 'en-US');
+  const s = colourScheme(items, 'range');
   assert.equal(s.entries.length, BINS);
   for (const e of s.entries) assert.ok(e.count >= 30 && e.count <= 40, `${e.label}: ${e.count}`);
   assert.equal(s.entries.at(-1).hi, 841.641);
@@ -385,7 +391,7 @@ test('range: one big element does not squeeze everything into one step', () => {
 });
 
 test('range: few different numbers give fewer steps, still light to dark', () => {
-  const s = colourScheme(['1', '1', '1', '1', '1', '1', '2', '2'], 'range', 'en-US');
+  const s = colourScheme(['1', '1', '1', '1', '1', '1', '2', '2'], 'range');
   assert.deepEqual(labels(s), ['1', '2']);
   assert.deepEqual(tones(s), ['q1', 'q4']);
   assert.deepEqual(s.entries.map((e) => e.count), [6, 2]);
@@ -400,7 +406,7 @@ test('BOQ positions such as 5.1.3 are codes: shown as values, not a range', () =
 
 test(`range: numbers in up to ${BINS} steps, with the unit and decimal commas`, () => {
   const items = ['0 m³', '2,5 m³', '5 m³', '7.5 m³', '10 m³', '10 m³', '1 m³', '3 m³', '6 m³', null];
-  const s = colourScheme(items, 'range', 'en-US');
+  const s = colourScheme(items, 'range');
   assert.equal(s.kind, 'range');
   assert.deepEqual(labels(s), ['0 – 1 m³', '2.5 – 3 m³', '5 – 6 m³', '7.5 – 10 m³', NONE]);
   assert.deepEqual(tones(s), ['q1', 'q2', 'q3', 'q4', 'none']);
@@ -416,7 +422,7 @@ test('auto: numbers with many values are a range; few values, codes or text stay
   assert.equal(colourScheme(['2.1', '2.2', '2.10', '3']).kind, 'values');      // BOQ positions
   assert.equal(colourScheme(['2.1', '2.2', '2.10', '3']).canRange, true);
   assert.equal(colourScheme([...many, 'n/a']).kind, 'values');                  // not all numbers
-  const forced = colourScheme([...many, 'n/a'], 'range', 'en-US');
+  const forced = colourScheme([...many, 'n/a'], 'range');
   assert.equal(forced.kind, 'range');
   assert.equal(forced.entries.at(-1).label, NOT_A_NUMBER);
   assert.equal(forced.entries.at(-1).tone, 'other');
@@ -424,10 +430,22 @@ test('auto: numbers with many values are a range; few values, codes or text stay
   assert.equal(colourScheme(['5', '5', 'x'], 'range').kind, 'values');
 });
 
+test('a range\'s steps by the names they had when each region wrote its own way: colours picked for them are found again', () => {
+  const s = colourScheme(['1234.5 kg', '2500 kg', '12000 kg', '1500000 kg'], 'range');
+  assert.deepEqual(labels(s), ['1235 kg', '2500 kg', '12000 kg', '1500000 kg']);
+  for (const old of ['1,235 kg', '1.235 kg', '1\u202f235 kg', '1’235 kg', '1\u00a0235 kg']) assert.equal(s.nameNow(old), '1235 kg', old);
+  assert.deepEqual([s.nameNow('1,500,000 kg'), s.nameNow('1,236 kg')], ['1500000 kg', undefined]);
+  // a File's dates: 10/12/2026 in one region, 12/10/2026 in another
+  const d = colourScheme(['2026-12-10', '2027-01-05'], 'range', { dates: true });
+  assert.deepEqual(labels(d), ['2026-12-10', '2027-01-05']);
+  assert.deepEqual(['10/12/2026', '10.12.2026', '12/10/2026', '05/01/2027'].map((x) => d.nameNow(x)), ['2026-12-10', '2026-12-10', '2026-12-10', '2027-01-05']);
+  assert.equal(colourScheme(['a', 'b']).nameNow, undefined, 'values are called what they are');
+});
+
 test('range labels keep enough decimals to tell steps apart', () => {
-  assert.equal(formatBound(0.123456, 0.01, 'en-US'), '0.123');
-  assert.equal(formatBound(1234.5, 300, 'en-US'), '1,235');
-  assert.equal(formatBound(2.5, 2.5, 'en-US'), '2.5');
+  assert.equal(formatBound(0.123456, 0.01), '0.123');
+  assert.equal(formatBound(1234.5, 300), '1235');
+  assert.equal(formatBound(2.5, 2.5), '2.5');
 });
 
 // ---------- cuts and measuring ----------
@@ -543,8 +561,8 @@ test('boxKeptBy: all of a box, none of it, or a plane through it', () => {
 });
 
 test('metres: three decimals', () => {
-  assert.equal(metres(10, 'en-US'), '10.000');
-  assert.equal(metres(1234.5678, 'en-US'), '1,234.568');
+  assert.equal(metres(10), '10.000');
+  assert.equal(metres(1234.5678), '1234.568');
 });
 
 test('toShared: survey coordinates from the exporter map, rotation included', async () => {
@@ -784,11 +802,11 @@ test('a rule that says its unit: values in another one are turned into it; two k
 });
 
 test('a colour range over one parameter in several units: by size, in the unit most have; thousands set apart are no unit', () => {
-  const range = (values) => colourScheme(values, 'range', 'en-GB').entries.map((e) => [e.label, e.count]);
+  const range = (values) => colourScheme(values, 'range').entries.map((e) => [e.label, e.count]);
   assert.deepEqual(range(['3.00 m', '6.00 m', '9.00 m', '2000 mm', '7000 mm', '4.00 m']), [['2 m', 1], ['3 – 4 m', 2], ['6 m', 1], ['7 – 9 m', 2]]);
-  const s = colourScheme(['3.00 m', '2000 mm', '9.00 m'], 'range', 'en-GB');
+  const s = colourScheme(['3.00 m', '2000 mm', '9.00 m'], 'range');
   assert.deepEqual(['2000 mm', '3.00 m', '9.00 m'].map((v) => s.entries[s.entryOf(v)].lo), [2, 3, 9]);
-  assert.deepEqual(range(['1 234 kg', '2 234 kg', '950 kg', '10 234 kg']), [['950 kg', 1], ['1,234 kg', 1], ['2,234 kg', 1], ['10,234 kg', 1]]);
+  assert.deepEqual(range(['1 234 kg', '2 234 kg', '950 kg', '10 234 kg']), [['950 kg', 1], ['1234 kg', 1], ['2234 kg', 1], ['10234 kg', 1]]);
   // units of two kinds: the numbers alone, no unit said
   assert.deepEqual(range(['3 m', '5 kg']), [['3', 1], ['5', 1]]);
 });

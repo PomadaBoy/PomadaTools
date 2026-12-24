@@ -63,9 +63,9 @@ test('groups by category and type, totals the exact values, subtotals only for g
     ['subtotal', 'Walls', 'Total', 3, 1.73, 109.02, 'varies'],
     ['total', 'Total', '', 5, 16.73, 184.02, 'varies'],
   ]);
-  assert.equal(cellText(98.62, t.head[4], 'en'), '98.62');
-  assert.equal(cellText(1234.5, t.head[3], 'de'), '1.234,50');
-  assert.equal(cellText(5, t.head[2], 'en'), '5');
+  assert.equal(cellText(98.62, t.head[4]), '98.62');
+  assert.equal(cellText(1234.5, t.head[3]), '1234.50');
+  assert.equal(cellText(5, t.head[2]), '5');
 });
 
 test('average, min and max; sorting by a column; no grouping is one total row', () => {
@@ -127,9 +127,9 @@ test('one row per element, with its ID, under subtotals; (none) groups last', ()
 test('a formula\'s numbers are read as every one typed: 1.500 is 1.5; two marks, thousands apart and a unit are refused, and it says how to write them', () => {
   const of = (text) => { try { return compileFormula(text).evaluate(() => 10); } catch (err) { return err.message; } };
   assert.deepEqual(['[V] * 1.500', '[V] * 1,500', '[V] * 1500', '[V]*.5', '-[V] - 2,5', '(1500)', '[V] + 5.'].map(of), [15, 15, 15000, 5, -12.5, 1500, 15]);
-  assert.deepEqual(['[V] * 1.500,5', '1,500.5', '[V] * 1.234.567', '[V] * 1 500', "[V] * 1'500", '1\u00a0500,5 + [V]', '2 [V]', '[V] * 12 37', '[V] * 2400 kg/m³', '[V] * 5%', '5.1.3'].map(of), [
+  assert.deepEqual(['[V] * 1.500,5', '1,500.5', '[V] * 1.234.567', '[V] * 1 500', "[V] * 1'500", '1\u00a0500,5 + [V]', '2 [V]', '[V] * 12 37', '[V] * 2400 kg/m³', '[V] * 5%', '5.1.3', '[V] * 1e3'].map(of), [
     'Two decimal signs. Write 1500.5', 'Two decimal signs. Write 1500.5', 'Two decimal signs. Write 1234567', '“1 500” can be one number or two. Write 1500', "Write 1500, not 1'500", '“1 500,5” can be one number or two. Write 1500,5',
-    'Unexpected "V" in the formula', '“12 37” is two numbers. Write + - * or / between them', 'A number has no unit in a formula. Write 2400', 'A number has no unit in a formula. Write 5', '“5.1.3” is no number. Write it as 1500 or 2.5']);
+    'Unexpected "V" in the formula', '“12 37” is two numbers. Write + - * or / between them', 'A number has no unit in a formula. Write 2400', 'A number has no unit in a formula. Write 5', '“5.1.3” is no number. Write it as 1500 or 2.5', 'Write 1000, not 1e3']);
 });
 
 test('formulas: precedence, brackets, decimal commas, missing values, readable errors', () => {
@@ -189,6 +189,8 @@ test("xlsx: a valid zip of the workbook parts; numbers stay numbers with the col
   assert.deepEqual(Object.keys(files).sort(), [
     '[Content_Types].xml', '_rels/.rels', 'xl/_rels/workbook.xml.rels', 'xl/styles.xml', 'xl/workbook.xml', 'xl/worksheets/sheet1.xml',
   ]);
+  assert.match(files['xl/styles.xml'], /formatCode="0"\/>.*formatCode="0\.00"\/>/);
+  assert.doesNotMatch(files['xl/styles.xml'], /#,##0/, 'numbers, shown without thousands');
   const ws = files['xl/worksheets/sheet1.xml'];
   assert.match(ws, /<c r="A1" s="1" t="inlineStr"><is><t>Quantities – Most &lt;A&amp;B&gt;<\/t><\/is><\/c>/);
   assert.match(ws, /<pane ySplit="5" topLeftCell="A6"/);
@@ -221,7 +223,7 @@ test('Settings > Units: a column of lengths, areas, volumes or weights added up 
   assert.ok(Math.abs(total[3] - 184.02) < 1e-9, 'm² with 1 decimal: the same numbers');
   assert.ok(Math.abs(total[4] - 16730) < 1e-9, 'the volume field too');
   assert.ok(Math.abs(total[6] - 16.73 * 2) < 1e-9, 'a formula stays in what its parameters are written in');
-  assert.equal(cellText(total[2], t.head[2], 'en'), '16,730');
+  assert.equal(cellText(total[2], t.head[2]), '16730');
   // lengths written in mm, chosen in cm
   U.setUnit('length', 'cm');
   const w = buildQto([{ id: 9, category: 'Walls', params: { Width: '300 mm' }, paramNumbers: { Width: 300 } }], { groupBy: [], columns: [{ name: 'Width' }] }, { convert: U.columnIn });

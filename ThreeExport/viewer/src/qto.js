@@ -5,7 +5,7 @@
 import { fieldValue, NONE, dateKey } from './filter.js';
 import { compareDates } from './dates.js';
 import { valueKey, numberOf } from './colour.js';
-import { isUnit, typed } from './units.js';
+import { isUnit, typed, written, runOf } from './units.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD } from './amounts.js';
 import { LEADING_NUMBER, unitOf } from './text.js';
 
@@ -108,12 +108,11 @@ export function describeColumn(ds, name, text = false, numbersOut = null) {
 
 /** A formula's number at the start of text, read as every one typed (units.js): { value, length }; null when none is there. Throws an Error that says how to write one that is refused. */
 function formulaNumber(text) {
-  const run = /^[\d.,](?:[\d.,]|(?:['’]|[ \u00a0\u202f]+)(?=\d))*/.exec(text)?.[0] ?? '', said = run.replace(/[\u00a0\u202f]/g, ' ');
+  const run = /^[\d.,]/.test(text) ? runOf(text) : '', t = typed(run);
   if (!/\d/.test(run)) return null;
-  if (/ /.test(said)) throw new Error(/^\d{1,3}(?: \d{3})+(?:[.,]\d*)?$/.test(said) ? `“${said}” can be one number or two. Write ${said.replace(/ /g, '')}` : `“${said}” is two numbers. Write + - * or / between them`);
-  if (/['’]/.test(said)) throw new Error(`Write ${said.replace(/['’]/g, '')}, not ${said}`);
-  const t = typed(run);
-  if (t.error != null) throw new Error(t.error || `“${said}” is no number. Write it as 1500 or 2.5`);
+  if (/ /.test(run)) throw new Error(t.error != null ? `“${run}” is two numbers. Write + - * or / between them` : `“${run}” can be one number or two. Write ${run.replace(/ /g, '')}`);
+  if (/'/.test(run)) throw new Error(`Write ${run.replace(/'/g, '')}, not ${run}`);
+  if (t.error != null) throw new Error(t.error || `“${run}” is no number. Write it as 1500 or 2.5`);
   if (/^\s*[\p{L}%‰°€$]/u.test(text.slice(run.length))) throw new Error(`A number has no unit in a formula. Write ${run}`);
   return { value: t.value, length: run.length };
 }
@@ -448,14 +447,11 @@ export function moveField(spec, from, to) {
   return { ...spec, groupBy, columns, sort };
 }
 
-/** A cell as text for the table: numbers in the reader's format with the column's decimals. */
-export function cellText(v, h, locale) {
+/** A cell as text for the table: numbers with the column's decimals. */
+export function cellText(v, h) {
   if (v == null) return '';
   if (v === VARIES) return 'varies';
-  if (typeof v === 'number') {
-    const places = h.kind === 'count' ? 0 : h.places ?? 2;
-    return v.toLocaleString(locale, { minimumFractionDigits: places, maximumFractionDigits: places });
-  }
+  if (typeof v === 'number') return written(v, h.kind === 'count' ? 0 : h.places ?? 2);
   return String(v);
 }
 
@@ -530,7 +526,7 @@ export function toSheet(table, title, meta = [], idsOf = null) {
     let w = h.label.length;
     for (const r of table.rows) {
       const v = r.cells[i];
-      const len = typeof v === 'number' ? Math.abs(v).toFixed(h.places ?? 0).length + Math.floor(Math.log10(Math.max(1, Math.abs(v))) / 3) + 1 : v == null || v === VARIES ? 0 : String(v).length;
+      const len = typeof v === 'number' ? Math.abs(v).toFixed(h.places ?? 0).length + 1 : v == null || v === VARIES ? 0 : String(v).length;
       w = Math.max(w, len);
     }
     return Math.min(60, Math.max(8, w + 2));

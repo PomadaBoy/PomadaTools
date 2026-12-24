@@ -1426,7 +1426,7 @@ test('+ Sketch: Pick edge, a line along an edge of the face at the offset typed,
   k = await sketch(page);
   assert.equal(k.lines.length, 1);
   for (const [got, want] of k.pieces.map((a, i) => [a, [25, 75][i]])) about(got, want, 1e-3, 'piece');
-  assert.equal(await page.inputValue('#z-sk-len'), '2,5', 'kept');
+  assert.equal(await page.inputValue('#z-sk-len'), '2.5', 'kept, as it was read');
   // a click on the left edge: its line too
   await draw(page, [-4.95, 3]);
   k = await sketch(page);
@@ -1948,7 +1948,7 @@ test('Settings > Units in millimetres: + Heights, a sketch\'s length typed and t
   await frame(page, [slab]);
   await sketchOn(page, 100221);
   await page.waitForFunction(() => window.viewer.sketch()?.step === 1);
-  assert.equal(await page.textContent('#z-sk-step'), 'grid 1,000 mm');
+  assert.equal(await page.textContent('#z-sk-step'), 'grid 1000 mm');
   assert.equal(await page.getAttribute('#z-sk-len', 'placeholder'), 'mm');
   await draw(page, [-3, -2]);
   await aim(page, [2, -1.9]);

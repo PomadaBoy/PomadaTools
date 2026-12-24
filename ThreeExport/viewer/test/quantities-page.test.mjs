@@ -98,8 +98,7 @@ test('months and days in a file\'s own parameter are dates, as the filter takes 
   await page.fill('#c-field', 'Day');
   await page.press('#c-field', 'Enter');
   const legend = () => page.evaluate(() => window.viewer.state().colour.entries.map((e) => e.label));
-  const day = (d) => page.evaluate((s) => new Date(s).toLocaleDateString(undefined, { timeZone: 'UTC' }), d);
-  assert.deepEqual(await legend(), [await day('2026-01-20'), await day('2026-12-10'), await day('2027-01-05')]);
+  assert.deepEqual(await legend(), ['2026-01-20', '2026-12-10', '2027-01-05']);
   await page.click('#c-kind [data-kind="values"]');
   assert.deepEqual(await legend(), ['20.01.2026', '10.12.2026', '05.01.2027']);
   assert.deepEqual(errors(), []);

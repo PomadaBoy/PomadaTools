@@ -248,16 +248,16 @@ test('Filter reads them like any parameter: rules, numbers with their unit, date
 test('Colour by: a list in its own order, yes / no, dates as a range from earliest to latest', () => {
   const { p, ds } = walls();
   const items = (name) => ds.map((d) => valueKey(fieldValue(d, name)));
-  const list = colourScheme(items('Status'), 'auto', 'en', { order: p.def('Status').list });
+  const list = colourScheme(items('Status'), 'auto', { order: p.def('Status').list });
   assert.deepEqual(list.entries.map((e) => [e.label, e.tone, e.count]), [['Poured', 's1', 2], ['Checked', 's2', 1]],
     'the list\'s order, not the most common or the alphabet');
-  const plain = colourScheme(items('Status'), 'auto', 'en');
+  const plain = colourScheme(items('Status'), 'auto');
   assert.deepEqual(plain.entries.map((e) => e.label), ['Checked', 'Poured']);
-  const yn = colourScheme(items('Done'), 'auto', 'en', { order: ['Yes', 'No'] });
+  const yn = colourScheme(items('Done'), 'auto', { order: ['Yes', 'No'] });
   assert.deepEqual(yn.entries.map((e) => e.label), ['Yes', '(none)']);
-  const dates = colourScheme(items('Poured on'), 'auto', 'en-GB', { dates: true });
+  const dates = colourScheme(items('Poured on'), 'auto', { dates: true });
   assert.equal(dates.kind, 'range', 'three dates are already a range');
-  assert.deepEqual(dates.entries.map((e) => e.label), ['01/12/2026', '10/12/2026', '05/01/2027']);
+  assert.deepEqual(dates.entries.map((e) => e.label), ['2026-12-01', '2026-12-10', '2027-01-05']);
   assert.deepEqual(dates.entries.map((e) => e.tone), ['q1', 'q3', 'q4'], 'light to dark: earliest to latest');
   assert.equal(dates.entryOf('2027-01-05'), 2);
 });
@@ -390,12 +390,12 @@ test('dates in other formats and months: Filter compares them in time, Colour by
   assert.deepEqual(['3.1415', '1.2026', '12.2026', '2026/12', '2026/12/10'].map((v) => dateKey(v)), [null, null, '2026-12', '2026-12', '2026-12-10']);
   // Colour by: earliest to latest, labelled in the format; values in time order too
   const items = (name) => ds.map((d) => valueKey(fieldValue(d, name)));
-  const day = colourScheme(items('Day'), 'auto', 'en', { dates: dateScale(p.def('Day')) });
+  const day = colourScheme(items('Day'), 'auto', { dates: dateScale(p.def('Day')) });
   assert.equal(day.kind, 'range');
   assert.deepEqual(day.entries.map((e) => e.label), ['28.02.2026', '10.12.2026', '05.01.2027']);
-  const month = colourScheme(items('Month'), 'auto', 'en', { dates: dateScale(p.def('Month')) });
+  const month = colourScheme(items('Month'), 'auto', { dates: dateScale(p.def('Month')) });
   assert.deepEqual(month.entries.map((e) => e.label), ['02.2026', '12.2026', '01.2027']);
-  const values = colourScheme(items('Day'), 'values', 'en', { dates: dateScale(p.def('Day')) });
+  const values = colourScheme(items('Day'), 'values', { dates: dateScale(p.def('Day')) });
   assert.deepEqual(values.entries.map((e) => e.label), ['28.02.2026', '10.12.2026', '05.01.2027']);
   // Quantities: groups in time order
   assert.deepEqual(buildQto(ds, { groupBy: ['Day'], columns: [] }).rows.map((r) => r.keys[0]), ['28.02.2026', '10.12.2026', '05.01.2027', 'Total']);

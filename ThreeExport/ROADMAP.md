@@ -41,6 +41,8 @@ The last two come after the code review and the split of `viewer.js`.
 - [x] [Replace a file with a newer version](#done-replace-a-file-with-a-newer-version)
 - [x] [Several elements selected](#done-several-selected-with-ctrlclick)
 - [x] [Own parameters](#done-own-parameters), with Excel import and export
+- [x] [How values are written](#done-how-values-are-written-one-table-for-all): one table for all fields, and for
+  all that the viewer shows
 - [x] [Zones and Parts](#3-zones-and-parts-like-revit-parts-built), with sketches and splits along an axis
 - [x] [DWG and DXF files](#5-dwg-and-dxf-files-from-civil-3d-built), Civil 3D's corridor solids with their
   property sets too
@@ -155,7 +157,7 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   element export; taking values from another copy of the file (two people filling in their
   own copies), with BCF; setting a value on a Quantities row (its group).
 
-## Next: how values are written, one table for all
+## Done: how values are written, one table for all
 
 Asked for on December 23, 2026, after the review of the whole viewer (its finding 42), to do once that
 review's repairs are in. In the user's words: "1.500 should be 1.5 kg/m³ and if user wants 1500 kg/m³ he
@@ -210,6 +212,11 @@ Each kind of value (written: always a point, thousands not set apart):
 - **A File's own text** (Revit, IFC, a drawing) is another thing: shown as the File writes it and read as
   before, with the exact number beside it where there is one.
 - **On the page:** a part of Settings that opens, "How to write numbers".
+
+Built on December 24, 2026: one reader and one writer in `viewer/src/units.js` (`typed`, `written`), used by every
+field, the filter's rules, formulas, stations, the import, and all that is shown. Colours picked for a range were
+kept by names such as "1,500 – 2,000 kg": they are found again under the new ones. Left to
+[issue 7](https://github.com/PomadaBoy/PomadaTools/issues/7): the unit and the decimals of the legend, and the zones' totals.
 
 ## 1. Clash check: built
 

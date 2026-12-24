@@ -90,7 +90,7 @@ Where an Element is shown now: as built, moved by Explode.
 _Avoid_: displayed, exploded position
 
 **Units**:
-How the lengths, areas, volumes and weights the viewer measures or works out are written, and what a length typed is read in, chosen in Settings and kept in the browser. Positions stay in metres, stations as 1+260, and a parameter's value as its File writes it.
+How the lengths, areas, volumes and weights the viewer measures or works out are written, and what a length typed is read in, chosen in Settings and kept in the browser. Positions stay in metres, stations as 1+260, and a parameter's value as its File writes it. How a number itself is typed and written (a point, no thousands) is no choice: it is the same everywhere (README, Numbers).
 _Avoid_: project units (Revit's, set in the model; these are the reader's)
 
 ### How elements look

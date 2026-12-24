@@ -16,9 +16,9 @@
 // turned into it), or a new one with its kind guessed from the values. Empty cells leave values as
 // they are. All of it is one Undo step.
 
-import { parseValue, formatNumber } from './ownparams.js';
+import { parseValue } from './ownparams.js';
 import { readDate, excelDay, DEFAULT_DATE_FORMAT } from './dates.js';
-import { isUnit, unitScale, typed } from './units.js';
+import { isUnit, unitScale, typed, exact } from './units.js';
 import { fileOfKey } from './keys.js';
 import { fold } from './text.js';
 
@@ -339,7 +339,7 @@ function numberReader(values, def, from) {
   const apart = new Set(values.map((v) => (typeof v === 'string' && typed(v).write ? /[.,]/.exec(v)[0] : null)));
   return (v) => {
     if (!apart.has(eitherMark(v) ?? '')) return parseValue(def, v, from);
-    const { value } = typed(v), whole = formatNumber(value * 1000), one = formatNumber(value);
+    const { value } = typed(v), whole = exact(value * 1000), one = exact(value);
     return { error: `It can be ${whole} or ${one}. Write ${whole} or ${one}` };
   };
 }
@@ -356,7 +356,7 @@ export function readsAs(plan, choice) {
   const marked = bad.length ? [] : values.filter((v) => typeof v === 'string' && /[.,]/.test(v)), t = marked.length && marked.every(eitherMark) ? typed(marked[0]) : null;
   return {
     unread: bad.length, such: such && String(such).trim(), why: such ? read(such).error : '',
-    like: t && [marked[0].trim(), `${formatNumber(t.value)}${t.unit && ` ${t.unit}`}`],
+    like: t && [marked[0].trim(), `${exact(t.value)}${t.unit && ` ${t.unit}`}`],
   };
 }
 

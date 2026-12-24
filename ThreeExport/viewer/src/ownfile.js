@@ -8,10 +8,10 @@
 // (a list gains the values it lacks), which cannot come (another kind there); all of it, the
 // values too, one Undo step.
 
-import { KIND_LABELS, DATE_FORMATS, cleanDef, valueText, formatNumber } from './ownparams.js';
+import { KIND_LABELS, DATE_FORMATS, cleanDef, valueText } from './ownparams.js';
 import { readDate } from './dates.js';
 import { planImport, applyImport, rowsDiffer } from './ownimport.js';
-import { unitScale } from './units.js';
+import { unitScale, exact } from './units.js';
 import { fold, plural } from './text.js';
 
 const cellText = (v) => (v == null ? '' : String(v).trim());
@@ -29,7 +29,7 @@ const valueHeader = (def) => (def.kind === 'number' && def.unit ? `${def.name} (
 function valueCell(def, v) {
   if (v == null) return null;
   if (def.kind === 'number') {
-    const places = (formatNumber(v).split('.')[1] ?? '').length;
+    const places = (exact(v).split('.')[1] ?? '').length;
     return { v, places: Math.min(6, places) };
   }
   return valueText(def, v);

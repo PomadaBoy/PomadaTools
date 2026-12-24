@@ -483,7 +483,7 @@ test('Add file: an export\'s .glb and .html join the scene; File facet, hide a f
   if (!(await page.isVisible(`${fileRow('m3')} .fl-move`))) await page.click(`${fileRow('m3')} [data-a="move"]`);
   assert.equal(await inputs.nth(0).inputValue(), '20000');
   assert.match(await page.textContent(`${fileRow('m3')} .fl-move label`), /\(mm\)/);
-  assert.match(await page.textContent(`${fileRow('m3')} .fl-sum`), /moved \+20,000 \/ \+0 \/ \+0 mm/);
+  assert.match(await page.textContent(`${fileRow('m3')} .fl-sum`), /moved \+20000 \/ \+0 \/ \+0 mm/);
   await inputs.nth(0).fill('20500');
   await filesOpen(page);
   await page.click(`${fileRow('m3')} [data-a="apply"]`);
@@ -623,7 +623,7 @@ test('Rotate: typed degrees turn a file about its centre, anticlockwise; Pick 2 
     const [p, q] = [centre(start[i].box), centre(quarter[i].box)];
     close([q[0] - c0[0], q[1], q[2] - c0[2]], [p[2] - c0[2], p[1], -(p[0] - c0[0])], 1e-6, `element ${i} anticlockwise`);
   }
-  assert.match(await page.textContent(`${fileRow('m2')} .fl-sum`), /rotated \+90\.000°/);
+  assert.match(await page.textContent(`${fileRow('m2')} .fl-sum`), /rotated \+90°/);
   assert.ok(!/moved/.test(await page.textContent(`${fileRow('m2')} .fl-sum`)), 'not moved');
   // Reset puts it back
   await filesOpen(page);
@@ -659,7 +659,7 @@ test('Rotate: typed degrees turn a file about its centre, anticlockwise; Pick 2 
   await page.waitForFunction(() => /second point on another file/.test(document.querySelector('#fl-note').textContent));
   await clickTowards(page, p2, in2);
   await page.waitForFunction(() => /^Moved and rotated/.test(document.querySelector('#fl-note').textContent));
-  assert.match(await page.textContent('#fl-note'), /by −30\.000°\. The second points are 0\.000 m apart\.$/);
+  assert.match(await page.textContent('#fl-note'), /by −30°\. The second points are 0\.000 m apart\.$/);
   await filesOpen(page);
   await page.click(`${fileRow('m2')} [data-a="eye"]`);
   const laid = await els(page);
@@ -683,7 +683,7 @@ test('Rotate: typed degrees turn a file about its centre, anticlockwise; Pick 2 
   assert.deepEqual([reopened.rotate, reopened.pivot, reopened.move], [placed.rotate, placed.pivot, placed.move]);
   const same = await els(again.page);
   for (const i of [305, 400, 609]) close(same[i].box[0], laid[i].box[0], 1e-9, `reopened in the same place, element ${i}`);
-  assert.match(await again.page.textContent(`${fileRow('m2')} .fl-sum`), /moved .* m, rotated −30\.000°/);
+  assert.match(await again.page.textContent(`${fileRow('m2')} .fl-sum`), /moved .* m, rotated −30°/);
   assert.deepEqual(again.errors(), []);
   await again.page.close();
 });

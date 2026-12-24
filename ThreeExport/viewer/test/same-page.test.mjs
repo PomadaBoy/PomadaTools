@@ -152,19 +152,19 @@ test('a zone\'s Values stay open, an element selected: a unit and a density chan
   await s.heights(1.5, 2);
   await pick(s, 'Low');
   await openValues(s, 'Zone 1');
-  const first = { chip: 'Zone', name: 'Zone 1', what: 'Heights 0.000 to 1.500 m.', volume: '8.3 m³', mass: '20,750 kg' };
+  const first = { chip: 'Zone', name: 'Zone 1', what: 'Heights 0.000 to 1.500 m.', volume: '8.3 m³', mass: '20750 kg' };
   assert.deepEqual(await details(page), first);
 
   await unit(page, 'length', 'mm');
   assert.deepEqual(await details(page), { ...first, what: 'Heights 0 to 1500 mm.' }, 'a length');
   await unit(page, 'volume', 'dm³');
   await unit(page, 'weight', 't');
-  const now = { ...first, what: 'Heights 0 to 1500 mm.', volume: '8,300 dm³', mass: '20.75 t' };
+  const now = { ...first, what: 'Heights 0 to 1500 mm.', volume: '8300 dm³', mass: '20.75 t' };
   assert.deepEqual(await details(page), now, 'a volume and a weight');
   await density(page, 'Concrete', '2000');
   assert.deepEqual(await details(page), { ...now, mass: '16.6 t' }, 'a density');
   await page.click('#set-reset');
-  const m = { ...first, mass: '16,600 kg' };
+  const m = { ...first, mass: '16600 kg' };
   assert.deepEqual(await details(page), m, 'the units as they were');
   await page.click('#settings-toggle');
 
@@ -187,7 +187,7 @@ test('a zone\'s Values stay open, an element selected: a unit and a density chan
   assert.deepEqual([(await details(page)).chip, (await details(page)).name], ['Floors', 'Low']);
   // and those are written again as before
   await unit(page, 'volume', 'dm³');
-  assert.match(await page.textContent('#panel tr[data-f="Volume (m³)"] .val'), /^2,000 dm³/);
+  assert.match(await page.textContent('#panel tr[data-f="Volume (m³)"] .val'), /^2000 dm³/);
   await page.click('#settings-toggle');
   // the zone whose Values are open removed: there is nothing to show of it
   await openValues(s, 'Zone 1');
@@ -239,7 +239,7 @@ test('a zone\'s Values stay open when what is selected goes: a part, an area\'s 
   await s.settled();
   assert.deepEqual(await selected(page), [], 'it is left out now');
   const after = await details(page);
-  assert.deepEqual([after.name, after.mass], ['Zone 1', '8,300 kg']);
+  assert.deepEqual([after.name, after.mass], ['Zone 1', '8300 kg']);
   // a click on the model is the reader's own choice: its details, as before
   await page.click('#settings-toggle');
   await s.card('filter');
@@ -315,10 +315,10 @@ test('a zone\'s Values stay open when a density taken away makes what is selecte
   await page.click('#vis-ghost');
   await pick(s, 'Low');
   await openValues(s, 'Zone 1');
-  assert.equal((await details(page)).mass, '17,750 kg');
+  assert.equal((await details(page)).mass, '17750 kg');
   await density(page, 'HI', '');
   assert.deepEqual(await selected(page), []);
-  assert.deepEqual([(await details(page)).name, (await details(page)).mass], ['Zone 1', '15,750 kg 1 of 3 has none']);
+  assert.deepEqual([(await details(page)).name, (await details(page)).mass], ['Zone 1', '15750 kg 1 of 3 has none']);
   await s.close();
 });
 

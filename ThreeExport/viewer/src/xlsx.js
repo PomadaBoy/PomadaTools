@@ -85,7 +85,7 @@ const numberXf = (places, bold) => 6 + (bold ? MAX_PLACES + 1 : 0) + Math.max(0,
 
 function stylesXml() {
   const fmts = Array.from({ length: MAX_PLACES + 1 }, (_, p) =>
-    `<numFmt numFmtId="${164 + p}" formatCode="${p ? `#,##0.${'0'.repeat(p)}` : '#,##0'}"/>`).join('');
+    `<numFmt numFmtId="${164 + p}" formatCode="${p ? `0.${'0'.repeat(p)}` : '0'}"/>`).join('');
   const num = (bold) => Array.from({ length: MAX_PLACES + 1 }, (_, p) =>
     `<xf numFmtId="${164 + p}" fontId="${bold ? 1 : 0}" fillId="0" borderId="0" xfId="0" applyNumberFormat="1"${bold ? ' applyFont="1"' : ''}/>`).join('');
   return '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' +

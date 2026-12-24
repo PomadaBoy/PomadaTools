@@ -10,7 +10,7 @@ import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { explodeOffsets } from './explode.js';
 import {
   OPERATORS, FACETS, FIELDS, NONE, emptyFilter, filterActive, matches, searchText, facetValues,
-  operatorNeedsValue, fieldValue, isDate, renameValue, ruleUnread, ruleNote,
+  operatorNeedsValue, fieldValue, isDate, renameValue, ruleUnread, ruleNote, testRule,
 } from './filter.js';
 import { strays } from './strays.js';
 import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, takePicked, givePicked, renamePicked, MAX_TRANSPARENCY } from './colour.js';
@@ -27,8 +27,8 @@ import { Batches, GHOST_COLOUR } from './batches.js';
 import { LineBatches, pickThreshold } from './lines.js';
 import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, savedParams, savedZones, savedAreas, savedClashes, savedDensities, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
-import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
-import { readDate, dateFormat } from './dates.js';
+import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
+import { readDate, dateFormat, timeOf, momentOf } from './dates.js';
 import { readBook, sceneIndex, needsKey, rowsDiffer, planImport, applyImport, readsAs } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
 import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneShares, zoneTotals, TOTALS, VOLUME_TOTAL, AREA_TOTAL, zoneCells, solidMeets, boxAgainst, sameBox } from './zones.js';
@@ -175,10 +175,10 @@ async function download(src) {
     if (done) break;
     parts.push(value);
     got += value.length;
-    const mb = (got / 1048576).toFixed(1);
+    const mb = U.written(got / 1048576, 1);
     if (total) statusBar.style.width = `${Math.min(100, Math.round((got / total) * 100))}%`;
     statusText.textContent = total
-      ? `Loading model… ${mb} of ${(total / 1048576).toFixed(1)} MB`
+      ? `Loading model… ${mb} of ${U.written(total / 1048576, 1)} MB`
       : `Loading model… ${mb} MB`;
   }
   const out = new Uint8Array(got);
@@ -694,7 +694,7 @@ function renderDensities() {
   const list = [...materialsNow()].sort(([a], [b]) => (densityOf(a) != null) - (densityOf(b) != null) || a.localeCompare(b));
   $('#dens-count').textContent = list.length ? plural(list.length, 'material') : 'no model yet';
   $('#dens-list').innerHTML = list.map(([name, n]) => {
-    const set = isSet(name) ? String(densityOf(name)) : '';
+    const set = isSet(name) ? U.exact(densityOf(name)) : '';
     return `<li data-m="${esc(name)}"${densityOf(name) == null ? ' class="none"' : ''}><span class="dn">${esc(name)} <small>${plural(n, 'element')}</small></span>` +
       `<input class="field" inputmode="decimal" autocomplete="off" value="${set}" data-orig="${set}" placeholder="${guessDensity(name) ?? 'none'}" aria-label="Density of ${esc(name)}"><span class="unit">kg/m³</span></li>`;
   }).join('');
@@ -711,12 +711,10 @@ function showDensities() {
   $('#densities').scrollIntoView({ block: 'nearest' });
   ($('#dens-list .none input') ?? $('#dens-list input'))?.focus();
 }
-/** Why what is typed for a kind of value (units.js) is refused and how to write it, for a note; else: the field's own words, for what is no number at all or does not fit it. */
-const refused = (kind, text, otherwise) => { const why = U.whyNot(kind, text); return why ? `${why}.` : otherwise; };
 /** A density typed: every mass is worked out again. One that is refused stays in its field, in red, and is said. */
 function takeDensity(field) {
   const name = field.closest('li').dataset.m, text = field.value.trim(), value = text ? U.readDensity(text) : null, wrong = !!text && !isDensity(value);
-  noteIn($('#dens-note'), wrong ? `${name}: ${refused('density', text, value > 0 ? `A density is ${MOST_DENSE} kg/m³ at most.` : 'Type a density in kg/m³, as 2500.')}` : '', null, wrong);
+  noteIn($('#dens-note'), wrong ? `${name}: ${U.refused('density', text, value > 0 ? `A density is ${MOST_DENSE} kg/m³ at most.` : 'Type a density in kg/m³, as 2500.')}` : '', null, wrong);
   markUnread(field, wrong);
   if (wrong || field.value === field.dataset.orig) return;
   if (!setDensity(name, value)) field.value = field.dataset.orig;   // the same number again
@@ -730,7 +728,7 @@ function takeDensity(field) {
     renderQtoSoon();
     renderViews();
     // the row stays where it is, so Tab goes on to the next one
-    field.value = field.dataset.orig = isSet(name) ? String(densityOf(name)) : '';
+    field.value = field.dataset.orig = isSet(name) ? U.exact(densityOf(name)) : '';
     field.closest('li').classList.toggle('none', densityOf(name) == null);
   }
 }
@@ -1379,7 +1377,7 @@ function openCutMove(handle, ev, tool = cuts) {
     e.preventDefault();
     const by = U.readLength(field.value);
     markUnread(field, by == null);
-    if (by == null) { el.querySelector('.own-note').textContent = refused('length', field.value, `Type how far in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`); field.select(); return; }
+    if (by == null) { el.querySelector('.own-note').textContent = U.refused('length', field.value, `Type how far in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`); field.select(); return; }
     tool.moveSide(handle, by);
     closeCutMove();
   });
@@ -1800,8 +1798,8 @@ function selectionList() {
 
 const VOLUME_SOURCES = { computed: ' (computed)', shared: ' (shared)', 'shared by area': ' (shared by area)' };
 const surfaceText = (d) => (d.surface_m2 ? `${U.area(d.surface_m2)} (computed)` : null);
-/** An element's mass and where it is from: "1 250 kg (2500 kg/m³)"; one the file gives: its number only. */
-const massText = (m) => (m ? `${U.weight(m.kg)}${m.density != null ? ` (${m.density.toLocaleString(undefined, { maximumFractionDigits: 0 })} kg/m³)` : ''}` : null);
+/** An element's mass and where it is from: "1250 kg (2500 kg/m³)"; one the file gives: its number only. */
+const massText = (m) => (m ? `${U.weight(m.kg)}${m.density != null ? ` (${U.density(m.density)})` : ''}` : null);
 const volumeText = (d) => (d.volume_m3 ? `${U.volume(d.volume_m3)}${VOLUME_SOURCES[d.volumeSource] ?? ''}` : null);
 
 /** An Area in the details panel: its numbers, its type, its own parameters, and the element it is on. */
@@ -2214,14 +2212,15 @@ function hasDates(name) {
 /** What is wrong with a rule's value and how to write it (filter.js ruleNote); '' when nothing is. The values are looked through only when something may be. */
 function noteOfRule(rule) {
   if (!ruleUnread(rule) && !ruleNote(rule)) return '';
-  const name = resolveName(rule.name.trim());
+  const name = resolveName(rule.name.trim()), hasText = (d, text) => [fieldValue(d, name)].flat().some((v) => fold(v) === fold(text));
   return ruleNote(rule, {
     dates: ownParams.def(name)?.kind === 'date' || hasDates(name),
-    there: (text) => sceneItems().some(({ d }) => [fieldValue(d, name)].flat().some((v) => fold(v) === fold(text))),
+    there: (text) => sceneItems().some(({ d }) => hasText(d, text)),
+    more: (value) => sceneItems().some(({ d }) => !hasText(d, rule.value) && testRule(d, { name, op: 'eq', value })),
   });
 }
 /** The rules of a filter, a saved one too, that can't be read, in words: "Volume ≥ 1.234,5. Two decimal signs. Write 1234.5." */
-const rulesUnread = (f) => (f?.rules ?? []).map((r) => [r, noteOfRule(r)]).filter(([, note]) => note)
+const refusedRules = (f) => (f?.rules ?? []).map((r) => [r, noteOfRule(r)]).filter(([, note]) => note)
   .map(([r, note]) => `${r.name.trim()} ${OPERATORS.find((o) => o.id === r.op)?.label ?? ''} ${r.value}. ${note}`);
 
 /** How many the filter finds, n of all in the scene, and how many of its rules can't be read: what its panel and the top bar say. */
@@ -2459,7 +2458,7 @@ function ownRow(def, i, keys) {
   const id = `own-${i}`;
   const fromText = from ? `${from.text}${from.from}` : '';
   const ph = varies ? ' placeholder="varies"' : from ? ` placeholder="${esc(fromText)}"` : '';
-  const text = (v) => esc(v == null ? '' : def.kind === 'number' ? formatNumber(v) : v);
+  const text = (v) => esc(v == null ? '' : def.kind === 'number' ? U.exact(v) : v);
   let field;
   if (def.kind === 'yesno') {
     const now = value == null ? '' : value ? 'yes' : 'no';
@@ -2782,7 +2781,10 @@ setForm.addEventListener('submit', (ev) => {
   const say = (...a) => noteIn($('#fs-note'), ...a);
   if (!input.value.trim()) { say('Give a value (or Clear).', null, true); input.focus(); return; }
   // on those that match when it is taken: for one not in the list yet, when Add it is clicked
-  if (!takeTyped(def, input.value, say, (v) => setOwnOn(matchingKeys(), def.name, v, say))) input.focus();
+  if (!takeTyped(def, input.value, say, (v) => {
+    setOwnOn(matchingKeys(), def.name, v, say);
+    if (def.kind === 'number' && input.isConnected) input.value = U.exact(v);   // as it was read
+  })) input.focus();
 });
 setForm.addEventListener('click', (ev) => {
   if (ev.target.closest('#fs-clear')) {
@@ -2925,7 +2927,7 @@ async function openImport(file) {
 function readsText(c, { unread, such, why, like }) {
   const itself = /\.csv$/i.test(importing.name) ? ', or import the Excel file (.xlsx) itself' : '';
   if (unread) return `${c.header}: ${plural(unread, 'value')} can’t be read, such as “${such}”: ${unread === 1 ? 'it stays' : 'they stay'} out. ${why}${itself && why !== 'Not a number' ? itself : ''}.`;
-  const whole = formatNumber(U.typed(like[0]).value * 1000);
+  const whole = U.exact(U.typed(like[0]).value * 1000);
   return `${c.header}: “${like[0]}” is read as ${like[1]}. If it is ${whole}, write ${whole}${itself}.`;
 }
 function renderImport() {
@@ -3424,6 +3426,20 @@ function renamePickedValues(field, names) {
   const changed = pickedFor(field).filter((c) => renamePicked(c, names));
   if (changed.length) pickedChanged(changed);
 }
+/**
+ * What was picked for the steps of a range when their names had numbers and dates written as the computer's region has them
+ * ("1,500 – 2,000 kg"), kept in this browser or by the View shown: given to the steps as they are called now.
+ */
+function takeOldNames(s) {
+  if (!s.nameNow) return;
+  const field = colourField(), now = new Set(s.entries.map((en) => en.label)), ofNow = ofView();
+  const mine = { colours: customColours[field], transparency: customTransparency[field] };
+  for (const picked of [mine, ofNow]) {
+    const has = Object.keys({ ...picked?.colours, ...picked?.transparency });
+    const names = has.filter((x) => !now.has(x)).map((x) => [x, s.nameNow(x)]).filter(([, to]) => to && !has.includes(to));
+    if (names.length && renamePicked(picked, names) && picked === mine) { rememberColours(); rememberTransparency(); }
+  }
+}
 /** A Zone's or a File's new name in the filter, the saved views' and the clash checks'. */
 function renameValueEverywhere(facet, from, to) {
   if (renameValue(filter, facet, from, to)) renderRules();
@@ -3729,26 +3745,26 @@ const markUnread = (field, bad) => { if (bad) field.setAttribute('aria-invalid',
 function turnTyped(field, tool, note) {
   const deg = U.readAngle(field.value), bad = deg == null && field.value.trim() !== '';
   markUnread(field, bad);
-  noteIn(note, bad ? refused('angle', field.value, '') : '', null, bad);
+  noteIn(note, bad ? U.refused('angle', field.value, '') : '', null, bad);
   if (deg != null) tool.setBoxAngle(THREE.MathUtils.degToRad(deg));
 }
 /** Then taken (Enter, or the field left): it shows the turn as it was read, or what is no angle is said. */
 function turnTaken(field, tool, note) {
   const text = field.value.trim();
-  if (text && U.readAngle(text) == null) noteIn(note, refused('angle', text, 'Type the turn in degrees, as 12.5.'), null, true);
-  else if (tool.box) field.value = String(degrees(tool.box.angle));
+  if (text && U.readAngle(text) == null) noteIn(note, U.refused('angle', text, 'Type the turn in degrees, as 12.5.'), null, true);
+  else if (tool.box) field.value = degrees(tool.box.angle);
 }
 /** The arrow keys in it: a degree on or back. */
 function turnKeys(ev) {
   const by = { ArrowUp: 1, ArrowDown: -1 }[ev.key], now = U.readAngle(ev.target.value);
   if (!by || now == null) return;
   ev.preventDefault();
-  ev.target.value = String(Math.round((now + by) * 100) / 100);
+  ev.target.value = U.written(now + by, 3, true);
   ev.target.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-/** Degrees with up to two decimals, for the box's turn field. */
-const degrees = (a) => Math.round(THREE.MathUtils.radToDeg(a) * 100) / 100;
+/** A turn (radians) in degrees for the box's turn field, up to 3 decimals. */
+const degrees = (a) => U.written(THREE.MathUtils.radToDeg(a), 3, true);
 
 let cutsKey = '', cutsBefore = 0;
 let cutTyped = null;   // the slider or the turn field being changed by hand now: it is not written over
@@ -3791,7 +3807,7 @@ function renderCuts() {
   }
   if (cuts.box) {
     const turn = list.querySelector('li[data-id="box"] input');
-    if (cutTyped !== turn) turn.value = String(degrees(cuts.box.angle));
+    if (cutTyped !== turn) turn.value = degrees(cuts.box.angle);
   }
   $('#cut-count').textContent = n ? `${n}` : '';
 }
@@ -4250,8 +4266,9 @@ function colourElements() {
   } else {
     colour.byMesh = name === 'Material';
     const keyOf = (e) => (colour.byMesh ? [...new Set(pieces(e).map(meshMaterialName))] : valueKey(fieldValue(e.d, name)));
-    const s = colourScheme(countedItems().map(keyOf), colour.kind, undefined, ownColourOpts(name));
+    const s = colourScheme(countedItems().map(keyOf), colour.kind, ownColourOpts(name));
     colour.scheme = s;
+    takeOldNames(s);
     // a value only what is not counted has (a cut Element's, Show Parts) is grey
     const toneAt = (i) => (i >= 0 ? s.entries[i].tone : 'none');
     for (const e of allItems()) {
@@ -4726,7 +4743,7 @@ function renderQtoChips(t) {
       : `<span>${esc(resolveName(c.name))}</span>`;
     const note = h?.error ? `<span class="q-warn" title="${esc(h.error)}">formula error</span>`
       : h?.mixedUnits ? '<span class="q-warn" title="The values have different units, so they are not added up">mixed units</span>'
-        : h?.without ? `<span class="q-without" title="${esc(`${h.without.toLocaleString()} of ${qto.items.length.toLocaleString()} have no ${h.name}: they are not in its total`)}">${h.without.toLocaleString()} without</span>` : '';
+        : h?.without ? `<span class="q-without" title="${esc(`${h.without} of ${qto.items.length} have no ${h.name}: they are not in its total`)}">${h.without} without</span>` : '';
     const agg = h?.numeric
       ? `<select data-c="${i}" aria-label="${esc(c.name)}: total as">${AGGREGATES.map((a) =>
         `<option value="${a.id}"${a.id === (c.agg ?? 'sum') ? ' selected' : ''}>${a.label}</option>`).join('')}</select>`
@@ -4813,7 +4830,7 @@ function qtoMeta() {
   const which = qto.scope === 'all' || n === of ? `All ${n} ${what}` : `${n} of ${of}: the ${what} shown in the viewer (not those left out, hidden or ghosts)`;
   const meta = [
     [models.length > 1 ? 'Models' : 'Model', models.length > 1 ? models.map((r) => r.name).join(', ') : ownInfo().document ?? ''], ['Revit view', each('view')], ['Exported from Revit', each('exportedAt')],
-    ['Table made', new Date().toLocaleString()], ['Elements', which],
+    ['Table made', momentOf(new Date())], ['Elements', which],
     ['Grouped by', qto.spec.groupBy.map(resolveName).join(', ') || '(not grouped)'],
   ];
   const formulas = qto.spec.columns.filter((c) => c.formula != null);
@@ -5339,7 +5356,7 @@ async function saveWithViews() {
     } else {
       saveFile(blob, name);
     }
-    views.savedAt = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    views.savedAt = timeOf(new Date());
   } catch (err) {
     console.error(err);
     unsaved?.();
@@ -5437,7 +5454,7 @@ const clash = clashPanel({
   esc, noteIn, overlay, marks, camera, controls, elements, models, byKey, look, selection, nameOf: elementName, resolveName, isPhone,
   select: (e) => select(e.obj),
   unselect: () => { if (selection.clear()) selectionChanged(); },
-  filterNow: () => (filterActive(filter) ? viewState.features.find((f) => f.name === 'filter').save().filter : null), rulesUnread,
+  filterNow: () => (filterActive(filter) ? viewState.features.find((f) => f.name === 'filter').save().filter : null), refusedRules,
   isolated: () => look.summary().isolated != null,
   survey: (at) => { const own = frames.own(new THREE.Vector3(...at)); return frames.surveyOf(own) ?? own; },
   free: () => {
@@ -5779,8 +5796,8 @@ function heightShown(y) {
   return (frames.surveyOf(own) ?? own)[2];
 }
 const sceneY = (h) => { const a = heightShown(0), b = heightShown(1); return (h - a) / (b - a); };
-/** A height as shown, in the length unit, for a field and the list: "12.500" (no digit grouping). */
-const heightText = (y) => U.inUnit('length', heightShown(y)).toFixed(U.units.length.decimals);
+/** A height as shown, in the length unit, for a field and the list: "12.500". */
+const heightText = (y) => U.lenN(heightShown(y));
 
 /** The Element keys of the Selection (a Part, an Area: its Element's). */
 const selectedKeys = () => [...new Set(selection.all.map((x) => (x.of ?? x).key))];
@@ -6536,7 +6553,7 @@ function setSelGap(text) {
   if (!f.sel) { zoneNote('Click a line to select it first.', null, true); return; }
   const g = sketchGap(f);
   if (!g) { zoneNote('No parallel edge or line beside it to measure from: drag it instead.', null, true); return; }
-  if (v == null) { lengthWrong(refused('length', text, `Type the distance in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`)); return; }
+  if (v == null) { lengthWrong(U.refused('length', text, `Type the distance in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`)); return; }
   const other = -g.d;   // where the parallel one is, along the stretch's left
   f.lines[f.sel.line] = moveStretch(f.lines[f.sel.line], f.sel.k, other - Math.sign(other) * v);
   sketchChanged();
@@ -6760,7 +6777,7 @@ function pickEdge(pick) {
   const f = zoneForm;
   if (!pick?.on) { zoneNote('Click an edge of the face, or a line drawn.', null, true); return; }
   const d = offsetTyped();
-  if (!d) { lengthWrong(refused('length', f.offsetText ?? '', `Type the offset first, in ${U.lengthWord()} (into the face).`)); $('#z-sk-len')?.focus(); return; }
+  if (!d) { lengthWrong(U.refused('length', f.offsetText ?? '', `Type the offset first, in ${U.lengthWord()} (into the face).`)); $('#z-sk-len')?.focus(); return; }
   const line = pickLine(f, pick, d);
   if (!line) { lengthWrong('At that offset the line is off the face.'); return; }
   lengthRight();
@@ -6856,8 +6873,8 @@ function gridTyped() {
 function setSketchGrid() {
   const typed = gridTyped();
   if (typed === undefined) {
-    const [x, y] = ['#z-sk-gx', '#z-sk-gy'].map((id) => U.whyNot('length', $(id).value));
-    lengthWrong(x || y ? `${x || y}.` : `Type the grid's spacing in ${U.lengthWord()}, as ${U.lenInput(2.5)} (1 mm at least); empty: by the zoom.`, 'grid');
+    const wrong = ['#z-sk-gx', '#z-sk-gy'].map((id) => $(id).value).find((text) => U.whyNot('length', text));
+    lengthWrong(U.refused('length', wrong, `Type the grid's spacing in ${U.lengthWord()}, as ${U.lenInput(2.5)} (1 mm at least); empty: by the zoom.`), 'grid');
     return;
   }
   sketchGridSet = typed;
@@ -6978,7 +6995,7 @@ function sketchTipText(f, p) {
   } else if (p && from) {
     const dir = p.guide?.dir ?? [p.q[0] - from[0], p.q[1] - from[1]];
     if (Math.hypot(...dir) > 1e-9) {
-      text = `${angleIn(f.axes, dir).toFixed(1)}°`;
+      text = U.angle(angleIn(f.axes, dir), 1);
       if (p.guide) text += `  ${p.guide.mark} ${{ edge: 'edge', line: 'line', axis: 'face' }[p.guide.kind]}`;
     }
   }
@@ -7272,7 +7289,7 @@ function placeTyped(p) {
   const n = readTyped(f, text);
   if (!n) {
     const w = U.lengthWord();
-    lengthWrong(refused(rect ? 'size' : 'length', text, rect ? `Type the rectangle's size in ${w}, as ${U.lenInput(3)} × ${U.lenInput(2)}.` : `Type the length in ${w}, as ${U.lenInput(2.5)}.`));
+    lengthWrong(U.refused(rect ? 'size' : 'length', text, rect ? `Type the rectangle's size in ${w}, as ${U.lenInput(3)} × ${U.lenInput(2)}.` : `Type the length in ${w}, as ${U.lenInput(2.5)}.`));
     return true;
   }
   const from = f.at.at(-1);
@@ -7475,7 +7492,7 @@ function boxEditChanged() {
   if (!b || zoneForm?.kind !== 'box') return;
   const size = $('#z-box-size'), turn = $('#z-box-turn'), typing = turn && document.activeElement === turn;
   if (size) size.textContent = boxSize(b);
-  if (turn && !typing) turn.value = String(degrees(b.angle));
+  if (turn && !typing) turn.value = degrees(b.angle);
   if (!boxEdit.drag && !typing) boxRecord();
 }
 
@@ -7703,8 +7720,8 @@ function setupZones() {
     if (zoneForm?.kind === 'heights') {
       const from = U.readLength($('#z-from').value), to = U.readLength($('#z-to').value);
       if (from == null || to == null || from === to) {
-        const why = U.whyNot('length', $('#z-from').value) || U.whyNot('length', $('#z-to').value);
-        zoneNote(why ? `${why}.` : `Type two different heights in ${U.lengthWord()}, as 0 and ${U.lenInput(2.5)}.`, null, true);
+        const wrong = [$('#z-from').value, $('#z-to').value].find((text) => U.whyNot('length', text));
+        zoneNote(U.refused('length', wrong, `Type two different heights in ${U.lengthWord()}, as 0 and ${U.lenInput(2.5)}.`), null, true);
         return;
       }
       addZones([{ kind: 'heights', from: sceneY(Math.min(from, to)), to: sceneY(Math.max(from, to)) }]);
@@ -7720,8 +7737,8 @@ function setupZones() {
           if (!at) { const why = whyNotStations($('#z-st-at').value); zoneNote(why ? `${why}.` : 'Type the stations to cut at, as 1+260; 1+287.5.', null, true); return; }
           specs = splitStations(plan, extent, { at });
         } else {
-          const text = $('#z-st-every').value, every = U.readMetres(text), why = U.whyNot('metres', text);
-          if (every == null) { zoneNote(why ? `${why}.` : 'Type every how many metres to cut, as 10.', null, true); return; }
+          const text = $('#z-st-every').value, every = U.readMetres(text);
+          if (every == null) { zoneNote(U.refused('metres', text, 'Type every how many metres to cut, as 10.'), null, true); return; }
           specs = splitStations(plan, extent, { every });
         }
       } catch (err) { zoneNote(`${err.message}.`, null, true); return; }
@@ -7735,11 +7752,11 @@ function setupZones() {
       try {
         if (how === 'at') {
           const at = U.readLengths($('#z-at').value);
-          if (!at) { zoneNote(refused('lengths', $('#z-at').value, `Type the distances from the start in ${U.lengthWord()}, as ${[12, 24.5, 37].map(U.lenInput).join('; ')}.`), null, true); return; }
+          if (!at) { zoneNote(U.refused('lengths', $('#z-at').value, `Type the distances from the start in ${U.lengthWord()}, as ${[12, 24.5, 37].map(U.lenInput).join('; ')}.`), null, true); return; }
           specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { at });
         } else {
-          const text = $('#z-every').value, every = U.readLength(text), why = U.whyNot('length', text);
-          if (every == null) { zoneNote(why ? `${why}.` : `Type every how far to cut, in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`, null, true); return; }
+          const text = $('#z-every').value, every = U.readLength(text);
+          if (every == null) { zoneNote(U.refused('length', text, `Type every how far to cut, in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`), null, true); return; }
           specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { every });
         }
       } catch (err) { zoneNote(`${err.message}.`, null, true); return; }
@@ -7761,6 +7778,7 @@ function setupZones() {
     if (ev.target.id === 'z-sk-grid' && zoneForm?.kind === 'sketch') { zoneForm.snapGrid = ev.target.checked; ev.target.blur(); }
     if (ev.target.id === 'z-sk-layer' && zoneForm?.kind === 'sketch') { zoneForm.layerAll = ev.target.checked; zoneForm.aim = null; drawSketchAim(null); ev.target.blur(); }
     if ((ev.target.id === 'z-sk-gx' || ev.target.id === 'z-sk-gy') && zoneForm?.kind === 'sketch') setSketchGrid();
+    if (ev.target.id === 'z-sk-len' && zoneForm?.kind === 'sketch' && zoneForm.tool === 'edge' && offsetTyped() != null) ev.target.value = zoneForm.offsetText = U.lenExact(offsetTyped());   // it stays for the next edge
     if (ev.target.id === 'z-axis' && ev.target.value && zoneForm?.kind === 'split') chooseAxis(ev.target.value);
   });
   $('#z-form').addEventListener('input', (ev) => {
@@ -7878,7 +7896,7 @@ let moving = null;
 
 const fileOf = (key) => models.find((r) => r.key === key);
 const fmtMove = (v) => `${v.map((x) => (x >= 0 ? '+' : '−') + U.lenN(Math.abs(x))).join(' / ')} ${U.unitOf('length')}`;
-const fmtDeg = (d) => `${d >= 0 ? '+' : '−'}${Math.abs(d).toFixed(3)}°`;
+const fmtDeg = (d) => `${d >= 0 ? '+' : '−'}${U.angle(Math.abs(d))}`;
 const isMoved = (r) => r.move.some((v) => v !== 0) || !!r.rotate;
 const placedText = (r) => [r.move.some((v) => v !== 0) ? `moved ${fmtMove(r.move)}` : '', r.rotate ? `rotated ${fmtDeg(r.rotate)}` : '']
   .filter(Boolean).join(', ');
@@ -7897,8 +7915,8 @@ function renderFiles() {
     const moved = isMoved(r) ? ` · ${placedText(r)}` : '';
     const axes = r.placedBy === 'survey' ? ['East', 'North', 'Height'] : ['X', 'Y', 'Z'];
     const row = moveOpen === r.key ? `<div class="fl-move">${axes.map((a, k) =>
-      `<label>${a} (${U.unitOf('length')})<input class="field" inputmode="decimal" autocomplete="off" data-axis="${k}" value="${+U.inUnit('length', r.move[k]).toPrecision(12)}"></label>`).join('')}
-      <label title="Anticlockwise seen from above, about the file's centre">Rotate (°)<input class="field" inputmode="decimal" autocomplete="off" data-rotate value="${r.rotate}"></label>
+      `<label>${a} (${U.unitOf('length')})<input class="field" inputmode="decimal" autocomplete="off" data-axis="${k}" value="${U.exact(U.inUnit('length', r.move[k]), 12)}"></label>`).join('')}
+      <label title="Anticlockwise seen from above, about the file's centre">Rotate (°)<input class="field" inputmode="decimal" autocomplete="off" data-rotate value="${U.exact(r.rotate)}"></label>
       <div class="ctl-row">
         <button type="button" class="ghost" data-a="apply" title="Move and rotate it by the numbers above">Apply</button>
         <button type="button" class="ghost" data-a="pick" title="Moves it: click a point on this file, then the same point on another file">Pick 1 point</button>
@@ -8573,7 +8591,7 @@ function renderTree() {
       if (n.kids.length && treeOpen.has(n.key)) walk(n.kids, level + 1);
     }
     if (nodes.length > TREE_LIMIT) {
-      rows.push(`<li class="t-more" style="--lv:${level}">…and ${(nodes.length - TREE_LIMIT).toLocaleString('en')} more here. The filter finds them.</li>`);
+      rows.push(`<li class="t-more" style="--lv:${level}">…and ${nodes.length - TREE_LIMIT} more here. The filter finds them.</li>`);
     }
   };
   walk(tree, 0);
@@ -8690,8 +8708,8 @@ function setupFiles() {
       const read = (x, now, how) => { const v = x.value === x.defaultValue ? now : x.value.trim() ? how(x.value) : 0; markUnread(x, v == null); return v; };
       const ats = [...row.querySelectorAll('input[data-axis]')], by = row.querySelector('input[data-rotate]');
       const v = ats.map((x, k) => read(x, rec.move[k], U.readLength)), turn = read(by, rec.rotate, U.readAngle);
-      if (v.includes(null)) { filesNote.textContent = refused('length', ats[v.indexOf(null)].value, `Type how far to move it in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`); return; }
-      if (turn == null) { filesNote.textContent = refused('angle', by.value, 'Type the rotation in degrees, as 12.5.'); return; }
+      if (v.includes(null)) { filesNote.textContent = U.refused('length', ats[v.indexOf(null)].value, `Type how far to move it in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`); return; }
+      if (turn == null) { filesNote.textContent = U.refused('angle', by.value, 'Type the rotation in degrees, as 12.5.'); return; }
       setMove(rec, v, turn);
     } else if (a === 'reset') {
       setMove(rec, [0, 0, 0], 0);

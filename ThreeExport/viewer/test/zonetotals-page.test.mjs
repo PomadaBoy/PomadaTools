@@ -59,7 +59,7 @@ async function zone(page, from, to) {
 }
 const row = (page) => page.textContent('#z-list li .z-tot');
 const inZone = (page) => page.$$eval('#panel .z-in table.key tr', (l) => Object.fromEntries(l.map((x) => [x.dataset.t, x.querySelector('td').textContent])));
-const area = (v) => `${v.toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} m²`, mass = (v) => `${Math.round(v).toLocaleString('en-GB')} kg`;
+const area = (v) => `${v.toFixed(2)} m²`, mass = (v) => `${Math.round(v)} kg`;
 const pick = async (page, name) => { await card(page, 'filter'); await page.locator('#f-list button', { hasText: name }).first().click(); };
 async function param(page, name, kind, unit, value) {
   await page.click('#panel .own [data-own-act="add"]');
@@ -118,9 +118,10 @@ test('a zone says all that is in it: volume, area, surface, mass, and of how man
   // the element: its surface and its mass, and by what; two materials: by how much there is of each
   const details = () => page.$$eval('#panel table.key tr', (l) => Object.fromEntries(l.map((x) => [x.querySelector('th').textContent, x.querySelector('.val')?.textContent])));
   await pick(page, 'Block');
-  assert.deepEqual([(await details()).Surface, (await details()).Mass], ['6.00 m² (computed)', '1,200 kg (1,200 kg/m³)']);
+  assert.deepEqual([(await details()).Surface, (await details()).Mass], ['6.00 m² (computed)', '1200 kg (1200 kg/m³)']);
   await pick(page, 'Post');
-  assert.deepEqual([(await details()).Surface, (await details()).Mass], ['10.60 m² (computed)', '6,570 kg (2,986 kg/m³)']);
+  assert.equal((await details()).Surface, '10.60 m² (computed)');
+  assert.match((await details()).Mass, /^6570 kg \(2986\.36\d kg\/m³\)$/);   // (the shares are measured on the shapes: to a millionth)
   await page.keyboard.press('Escape');
 
   // Save file, opened by someone else: the same mass; empty again: the guess
@@ -153,11 +154,11 @@ test('a number typed on a zone is all of the zone\'s: shared by volume, once in 
   assert.deepEqual(v['Pier~z1'], { Rebar: '400 kg', Price: '80 €' });
   assert.deepEqual([v.Slab.Rebar, v.Beam.Rebar, v.Block.Rebar, v.Post.Rebar], ['360 kg', '20 kg', '100 kg', '220 kg']);
   assert.deepEqual([v['Pier~'], v.Pier, v.Roof], [{}, {}, {}], 'what is not in it has none');
-  assert.equal((await inZone(page)).Rebar, '1,100 kg');
+  assert.equal((await inZone(page)).Rebar, '1100 kg');
   assert.equal(await field(page, 'Rebar').inputValue(), '1100');
   await page.click('#z-totals summary');
   await page.check('#z-totals-pick input[value="Rebar"]');
-  assert.match(await row(page), / · Rebar 1,100 kg$/);
+  assert.match(await row(page), / · Rebar 1100 kg$/);
   await page.click('#z-qto');
   const total = (name) => page.evaluate((n) => { const q = window.viewer.qto(); return q.rows.at(-1).cells[q.head.indexOf(n)]; }, name);
   assert.equal(await total('Rebar (kg)'), 1100);
@@ -174,7 +175,7 @@ test('a number typed on a zone is all of the zone\'s: shared by volume, once in 
   await type(page, 'Rebar', '300');
   v = await own(page);
   assert.deepEqual([v.Slab.Rebar, v.Beam.Rebar], ['300 kg', '20 kg']);
-  assert.match(await row(page), / · Rebar 1,040 kg$/, 'the row follows a value typed');
+  assert.match(await row(page), / · Rebar 1040 kg$/, 'the row follows a value typed');
   await page.click('#panel .own tr[data-name="Rebar"] [data-own-act="clear"]');
   assert.equal((await own(page)).Slab.Rebar, '360 kg');
 
@@ -195,17 +196,17 @@ test('a Revit slab with layers: its materials with how much of each, those insid
   const materials = () => page.$$eval('#panel .mats li', (l) => l.map((x) => x.querySelector('.val').textContent));
   const weight = () => page.$$eval('#panel table.key tr', (l) => l.find((x) => x.querySelector('th').textContent === 'Mass')?.querySelector('.val').textContent);
   assert.deepEqual(await materials(), ['Concrete · 2 m³', 'Beton C25/30 · 28 m³ (inside)']);
-  assert.equal(await weight(), '75,000 kg (2,500 kg/m³)');
+  assert.equal(await weight(), '75000 kg (2500 kg/m³)');
   await page.click('#settings-toggle');
   await page.click('#densities summary');
   await page.waitForSelector('#dens-list li');   // the browser says it is open a moment after the click
   assert.deepEqual(await page.$$eval('#dens-list li', (l) => l.map((x) => x.dataset.m)), ['Beton C25/30', 'Concrete']);
   await page.locator('#dens-list li[data-m="Concrete"] input').fill('2000');
   await page.locator('#dens-list li[data-m="Concrete"] input').press('Enter');
-  assert.equal(await weight(), '74,000 kg (2,467 kg/m³)');
+  assert.equal(await weight(), '74000 kg (2466.667 kg/m³)');
   await page.click('#settings-toggle');
   await zone(page, -1, 0.75);
-  assert.match(await row(page), / · Mass 18,500 kg$/);
+  assert.match(await row(page), / · Mass 18500 kg$/);
   await pick(page, '· Zone 1');
   assert.deepEqual(await materials(), ['Concrete · 0.5 m³', 'Beton C25/30 · 7 m³ (inside)']);
   assert.deepEqual(errors(), []);

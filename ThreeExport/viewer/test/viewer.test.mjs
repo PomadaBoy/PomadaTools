@@ -2113,9 +2113,9 @@ test('Measure: point to point snaps to corners; the numbers stay real while expl
     await page.click('#settings-toggle');
   };
   await lengthIn('mm');
-  assert.equal(await page.textContent('#m-list li .mt b'), '10,000 mm');
-  assert.equal(await page.textContent('#m-list li .mt span'), 'ΔX 10,000 · ΔY 0 · ΔZ 0');
-  assert.deepEqual(await page.$$eval('.mlabel', (l) => l.map((x) => x.textContent)), ['10,000 mm']);
+  assert.equal(await page.textContent('#m-list li .mt b'), '10000 mm');
+  assert.equal(await page.textContent('#m-list li .mt span'), 'ΔX 10000 · ΔY 0 · ΔZ 0');
+  assert.deepEqual(await page.$$eval('.mlabel', (l) => l.map((x) => x.textContent)), ['10000 mm']);
   await lengthIn('m');
   assert.deepEqual(await page.$$eval('.mlabel', (l) => l.map((x) => x.textContent)), ['10.000 m']);
 
@@ -2168,7 +2168,7 @@ test('Measure: position marker gives survey coordinates', async () => {
   assert.ok(Math.abs(p.at[2] - 16) < 1e-4, `Z ${p.at[2]}`);
   // survey: the model's shared coordinates put the internal origin at E 6 600 000, N 4 700 000, 100 m
   assert.ok(near(p.survey, [6600000 + p.at[0], 4700000 + p.at[1], 100 + p.at[2]]), `survey ${p.survey}`);
-  assert.match(await page.textContent('#marks .mpos'), /^E 6,61\d,\d{3}\.\d{3}\nN 4,70\d,\d{3}\.\d{3}\nZ 116\.000$/);
+  assert.match(await page.textContent('#marks .mpos'), /^E 661\d{4}\.\d{3}\nN 470\d{4}\.\d{3}\nZ 116\.000$/);
   assert.equal(p.text.title, 'Position (survey)');
   assert.deepEqual(errors(), []);
   await page.close();

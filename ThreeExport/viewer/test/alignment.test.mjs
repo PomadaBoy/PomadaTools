@@ -128,13 +128,13 @@ test('alignment in the page: the axis with its stations; its tree row hides it, 
   assert.ok((await page.evaluate(() => window.viewer.stats())).gridCells <= 200);
   await page.click('#fl-tab-tree');
   const row = '#tree li.t-axis';
-  assert.match(await page.textContent(row), /Road axis\s*1\+000\.00 – 1\+190\.00/);
+  assert.match(await page.textContent(row), /Road axis\s*1\+000 – 1\+190$/);
   // zoom to it: the start and end labels and some stations show, none on top of another
   await page.click(`${row} [data-a="pick"]`);
   await page.waitForFunction(() => window.viewer.axes()[0].labelsShown > 3);
   const [ax] = await page.evaluate(() => window.viewer.axes());
   assert.equal(ax.interval, 5);
-  assert.deepEqual([ax.labels[0], ax.labels[1], ax.labels.at(-1)], ['Road axis 1+000.00', '1+005', '1+190.00']);
+  assert.deepEqual([ax.labels[0], ax.labels[1], ax.labels.at(-1)], ['Road axis 1+000', '1+005', '1+190']);
   const boxes = await page.$$eval('.axlabel', (els) => els.filter((e) => e.style.visibility !== 'hidden').map((e) => { const r = e.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; }));
   for (let i = 0; i < boxes.length; i++) for (let j = 0; j < i; j++) {
     const [a, b] = [boxes[i], boxes[j]];

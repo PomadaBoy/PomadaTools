@@ -146,7 +146,7 @@ export function bandOutline({ path, width }) {
   return [...left, ...right.reverse()];
 }
 
-/** A station as a Zone's name has it: 1+260, 1+287.5. */
+/** A station as it is written everywhere, up to 3 decimals: 1+260, 1+287.5. */
 export function stationName(s) {
   if (Math.abs(s - Math.round(s)) < 5e-4) return stationText(Math.round(s), 0);
   return stationText(s, 3).replace(/0+$/, '');
@@ -157,7 +157,7 @@ function oneStation(text) {
   const m = /^(-?)(\d+)\+(\d+(?:[.,]\d*)?)$/.exec(text);
   if (m) return { si: (m[1] ? -1 : 1) * (Number(m[2]) * 1000 + readMetres(m[3])) };
   const si = readMetres(text);
-  return si == null ? { error: whyNot('metres', text) } : { si };
+  return si == null ? { error: /\d\+/.test(text) ? '' : whyNot('metres', text) } : { si };   // ("1+260 m" is no length)
 }
 const typedStations = (text) => typedSeveral(text, oneStation);
 /** Stations typed: "1+260; 1+287.5", "1260 1287,5" or "1.26 km" -> [1260, 1287.5]; null when one is refused ("1 500": one or two) or is no station. */

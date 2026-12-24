@@ -3,9 +3,8 @@
 // the browser, and a parameter's number taken to SI by the unit its text is written in.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { units, setUnit, resetUnits, loadUnits, saveUnits, atDefaults, fmt, len, lenN, area, volume, weight, inUnit, fromUnit, readLength, readLengths, readSize, readAngle, readArea, readDensity, readMetres, readIn, typed, whyNot, areaInput, toSI, UNITS } from '../src/units.js';
+import { units, setUnit, resetUnits, loadUnits, saveUnits, atDefaults, fmt, len, lenN, area, volume, weight, inUnit, fromUnit, readLength, readLengths, readSize, readAngle, readArea, readDensity, readMetres, readIn, typed, whyNot, areaInput, written, exact, lenExact, density, angle, toSI, UNITS } from '../src/units.js';
 
-const L = 'en-US';
 beforeEach(() => resetUnits());
 
 const store = () => {
@@ -15,40 +14,72 @@ const store = () => {
 
 test('the defaults are as before: metres with 3 decimals, m² with 2, m³ with 3 (zeros dropped), kg', () => {
   assert.ok(atDefaults());
-  assert.equal(len(1234.5678, { locale: L }), '1,234.568 m');
-  assert.equal(lenN(10, { locale: L }), '10.000');
-  assert.equal(area(12.5, { locale: L }), '12.50 m²');
-  assert.equal(volume(8.53, { locale: L }), '8.53 m³');
-  assert.equal(volume(8.123456, { locale: L }), '8.123 m³');
-  assert.equal(weight(1250.4, { locale: L }), '1,250 kg');
-  assert.equal(len(-0.0001, { locale: L }), '-0.000 m', 'a tiny negative keeps its sign, as toLocaleString writes it');
-  assert.equal(len(-0, { locale: L }), '0.000 m');
+  assert.equal(len(1234.5678), '1234.568 m');
+  assert.equal(lenN(10), '10.000');
+  assert.equal(area(12.5), '12.50 m²');
+  assert.equal(volume(8.53), '8.53 m³');
+  assert.equal(volume(8.123456), '8.123 m³');
+  assert.equal(weight(1250.4), '1250 kg');
+  assert.equal(len(-0.0001), '-0.000 m', 'a tiny negative keeps its sign, as toLocaleString writes it');
+  assert.equal(len(-0), '0.000 m');
 });
 
 test('another unit: the value in it, with the decimals that unit starts with (the same step where it can)', () => {
   assert.ok(setUnit('length', 'mm'));
   assert.equal(units.length.decimals, 0);
-  assert.equal(len(1.2345, { locale: L }), '1,235 mm');
-  assert.equal(len(0.0215, { locale: L }), '22 mm', 'times 1000, not divided by 0.001 (21.4999…)');
-  assert.equal(len(1.2345, { locale: 'de-DE' }), '1.235 mm');
+  assert.equal(len(1.2345), '1235 mm');
+  assert.equal(len(0.0215), '22 mm', 'times 1000, not divided by 0.001 (21.4999…)');
   setUnit('length', 'cm');
-  assert.equal(len(1.2346, { locale: L }), '123.5 cm');
+  assert.equal(len(1.2346), '123.5 cm');
   setUnit('length', 'km');
-  assert.equal(len(1234.5, { locale: L }), '1.235 km');
+  assert.equal(len(1234.5), '1.235 km');
   setUnit('length', 'mm', 2);
-  assert.equal(len(0.0012345, { locale: L }), '1.23 mm');
+  assert.equal(len(0.0012345), '1.23 mm');
   assert.equal(inUnit('length', 2.5), 2500);
   assert.equal(fromUnit('length', 2500), 2.5);
   setUnit('area', 'cm²');
-  assert.equal(area(1.5, { locale: L }), '15,000 cm²');
+  assert.equal(area(1.5), '15000 cm²');
   setUnit('volume', 'dm³');
-  assert.equal(volume(0.25, { locale: L }), '250 dm³');
+  assert.equal(volume(0.25), '250 dm³');
   setUnit('weight', 't');
-  assert.equal(weight(12345, { locale: L }), '12.345 t');
+  assert.equal(weight(12345), '12.345 t');
   setUnit('weight', 'g');
-  assert.equal(weight(0.5, { locale: L }), '500 g');
-  assert.equal(fmt('length', 1, { decimals: 1, locale: L }), '1,000.0 mm', 'a rough size: decimals of its own');
+  assert.equal(weight(0.5), '500 g');
+  assert.equal(fmt('length', 1, { decimals: 1 }), '1000.0 mm', 'a rough size: decimals of its own');
   assert.ok(!atDefaults());
+});
+
+test('a number written: a point, thousands not set apart, whatever the region; zeros at the end dropped where asked; as exact as typed for a field', () => {
+  assert.deepEqual([written(1234567.891, 2), written(1234567), written(0.5, 3), written(2.5, 3, true), written(1500, 3, true), written(-1234.5, 1), written(-0, 2), written(1.005, 2), written(1e21), written(-1e-9, 3, true)],
+    ['1234567.89', '1234567', '0.500', '2.5', '1500', '-1234.5', '0.00', '1.01', '1000000000000000000000', '0']);
+  assert.deepEqual([density(2500), density(1.5), density(2466.66667), density(0)], ['2500 kg/m³', '1.5 kg/m³', '2466.667 kg/m³', '0 kg/m³']);
+  assert.deepEqual([angle(12.5), angle(-30), angle(0.12345), angle(90, 1)], ['12.5°', '-30°', '0.123°', '90.0°']);
+  assert.deepEqual([exact(0.1 + 0.2), exact(1e-7), exact(7412345678.125, 13), exact(12.5e-9), exact(1500)], ['0.3', '0.0000001', '7412345678.125', '0.0000000125', '1500']);
+  setUnit('length', 'mm');
+  assert.deepEqual([lenExact(1.2345678), lenExact(12.5)], ['1234.5678', '12500']);
+});
+
+test('what is written is read back as the same, for every kind and unit', () => {
+  const near = (a, b, tol, what) => assert.ok(a != null && Math.abs(a - b) <= tol, `${what}: ${a}, not ${b}`);
+  const kinds = { length: [len, readLength, lenExact], area: [area, readArea, areaInput] };
+  for (const [kind, [write, read, field]] of Object.entries(kinds)) for (const [unit, size] of UNITS[kind]) for (const decimals of [0, 3, 6]) {
+    setUnit(kind, unit, decimals);
+    for (const v of [0, 0.0215, 1.5, 12.5, 1234.567, 98765.4321, 1234567.891].flatMap((x) => (kind === 'length' ? [x, -x] : [x]))) {
+      const text = write(v);
+      assert.doesNotMatch(text, /[,'’\s]\d/, text);
+      near(read(text), v, 0.5001 * 10 ** -decimals * size + 1e-9 * Math.abs(v), text);
+      near(read(field(v)), v, 1e-9 * Math.abs(v), field(v));
+    }
+    resetUnits();
+  }
+  // volumes and weights are typed for own parameters and in rules
+  for (const [kind, write, own] of [['volume', volume, 'm³'], ['weight', weight, 'kg']]) for (const [unit, size] of UNITS[kind]) {
+    setUnit(kind, unit, 3);
+    for (const v of [0.5, 1.5, 1234.567, 1234567.891]) near(readIn(write(v), own).value, v, 0.5001e-3 * size + 1e-9 * v, write(v));
+    resetUnits();
+  }
+  for (const v of [2500, 1.5, 7850.125]) near(readDensity(density(v)), v, 1e-9, density(v));
+  for (const v of [12.5, -30, 1234.567]) near(readAngle(angle(v)), v, 1e-9, angle(v));
 });
 
 test('a unit or decimals that are not offered change nothing; decimals stay between 0 and 6', () => {
@@ -158,15 +189,15 @@ test('a field\'s value, a rough size and the unit in words', async () => {
   assert.equal(lenInput(2.5), '2.5');
   assert.equal(lenInput(1234.5678), '1234.568');
   assert.equal(lengthWord(), 'metres');
-  assert.equal(len(45.27, { rough: true, locale: L }), '45.3 m');
-  assert.equal(len(45, { rough: true, locale: L }), '45 m');
+  assert.equal(len(45.27, { rough: true }), '45.3 m');
+  assert.equal(len(45, { rough: true }), '45 m');
   setUnit('length', 'mm');
   assert.equal(lenInput(2.5), '2500');
   assert.equal(lenInput(-0.0004), '0');
   assert.equal(lengthWord(), 'millimetres');
-  assert.equal(len(45.27, { rough: true, locale: L }), '45,270 mm');
+  assert.equal(len(45.27, { rough: true }), '45270 mm');
   setUnit('length', 'km');
-  assert.equal(len(45.27, { rough: true, locale: L }), '0.0453 km');
+  assert.equal(len(45.27, { rough: true }), '0.0453 km');
 });
 
 test('a number typed: a point or a comma is the decimal sign; thousands apart with spaces or apostrophes; two marks are refused, and it says how to write it', () => {
@@ -175,6 +206,7 @@ test('a number typed: a point or a comma is the decimal sign; thousands apart wi
     ['1 500', 1500], ['1\u00a0500', 1500], ['1\u202f500', 1500], ["1'500", 1500], ['1’500', 1500], ['1 500,5', 1500.5], ['1 234 567.8', 1234567.8], ['0.500', 0.5], [' 2,5 m² ', [2.5, 'm²']], ['1 500 kg/m3', [1500, 'kg/m3']], ['12abc', [12, 'abc']]]) assert.deepEqual(read(text), value, text);
   for (const [text, write] of [['1.500,5', '1500.5'], ['1,500.5', '1500.5'], ['1.234.567', '1234567'], ['1,234,567.8', '1234567.8'], ['-1.500,5', '-1500.5'], ['1.500,5 mm', '1500.5 mm']]) assert.equal(read(text), `Two decimal signs. Write ${write}`, text);
   for (const text of ['12 37', '1 50', '1500 200', '0 500', "1'5", '1 500 20', "1 500'200"]) assert.match(read(text), /^Not one number\. Write it without spaces/, text);
+  assert.deepEqual(['1e3', '-2.5E-2 m', '1e400'].map(read), ['Write 1000, not 1e3', 'Write -0.025 m, not -2.5E-2 m', '']);
   for (const text of ['', ' ', 'abc', '.', '-', null, undefined, 'm 5', '5.1.3', '2..5', '1.50.5', '10.12.2026', '1 500.250,5']) assert.equal(read(text), '', String(text));
 });
 
@@ -195,6 +227,9 @@ test('a number for a value kept in a unit of any text: its own, or another of th
   const read = (...a) => { const r = readIn(...a); return r.error ?? r.value; };
   for (const [text, unit, v] of [['12,5', 'm³', 12.5], ['12.5 m³', 'm³', 12.5], ['2 m3', 'm³', 2], ['250 dm³', 'm³', 0.25], ['1200 mm', 'm', 1.2], ['1.5 t', 'kg', 1500], ['2500 kg', 't', 2.5], ['2.5 t/m³', 'kg/m³', 2500], ['12 PCS', 'pcs', 12], ['12 EUR/m²', 'EUR/m2', 12],
     ['50%', '%', 50], ['50 %', '', 50], ['7', '', 7], ['3 M', 'cm', 300]]) assert.equal(read(text, unit), v, `${text} in ${unit}`);
+  // a millipascal is no megapascal; a unit may start with a digit
+  assert.deepEqual([read('5 mPa', 'MPa'), read('5 mN', 'MN'), read('5 kn', 'kN'), read('5 MM', 'mm'), read('5 eur', 'EUR')], ["mPa can't be turned into MPa", "mN can't be turned into MN", 5, 5, 5]);
+  assert.deepEqual([read('1.5 1/m', '1/m'), read('1,5', '1/m'), read('1e3', '')], [1.5, 1.5, 'Write 1000, not 1e3']);
   assert.deepEqual([read('30', 'm', 'mm'), read('30 m', 'm', 'mm'), read('30 cm', 'm', 'mm'), read('5', '', 'kg'), read('5 kg', '', 'kg')], [0.03, 30, 0.3, 5, 5], 'one that says no unit has its column\'s');
   assert.deepEqual([read('12 kg', 'm³'), read('5 m', ''), read('abc', 'm'), read('', 'm'), read('1.500,5', 'm'), read('12 37', '')],
     ["kg can't be turned into m³", 'It has no unit. Write 5', 'Not a number', 'Not a number', 'Two decimal signs. Write 1500.5', 'Not one number. Write it without spaces, as 1500']);

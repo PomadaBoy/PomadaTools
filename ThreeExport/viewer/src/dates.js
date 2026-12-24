@@ -1,7 +1,8 @@
 // Dates as Own parameters keep them (CONTEXT.md, Own parameter), and as Filter, Colour by and
 // Quantities compare them: a day is kept as "YYYY-MM-DD", a month and year as "YYYY-MM". Each
 // date parameter is written one of six ways, its format: a day as 2026-12-10, 10.12.2026 or
-// 2026/12/10; only a month as 2026-12, 12.2026 or 2026/12. Any of the six is read.
+// 2026/12/10; only a month as 2026-12, 12.2026 or 2026/12. Any of the six is read. And how the viewer
+// writes a moment, such as when a table was made: 2026-12-10 16:40.
 
 export const DATE_FORMATS = [
   { id: 'yyyy-mm-dd', label: '2026-12-10', month: false },
@@ -83,6 +84,10 @@ export function dayOfNumber(n) {
   const t = new Date(Math.round(n) * 86400000);
   return isoDay(t.getUTCFullYear(), t.getUTCMonth() + 1, t.getUTCDate());
 }
+
+/** A moment by this computer's clock as the viewer writes it: its time alone, "16:40", and with its day, "2026-12-10 16:40". */
+export const timeOf = (at) => { const t = new Date(at); return `${pad(t.getHours())}:${pad(t.getMinutes())}`; };
+export const momentOf = (at) => { const t = new Date(at); return `${isoDay(t.getFullYear(), t.getMonth() + 1, t.getDate())} ${timeOf(t)}`; };
 
 /** Two dates in time: -1, 0 or 1. A day and a month are compared by their months. */
 export function compareDates(a, b) {

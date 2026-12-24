@@ -11,9 +11,11 @@ import { makeBody } from './body.js';
 import { crossLines } from './clash.js';
 import { Clashes, checkName, grouped, hasBody, KIND, leavesOut, mixed, MOST, nearness, NEARNESS, newAsk, newSide, onSide, seen, STATUSES, STATUS_LABELS, typeOf } from './clashes.js';
 import { runCheck, workersFor } from './clashrun.js';
+import { momentOf } from './dates.js';
 import { filterActive, matches, readFilter } from './filter.js';
 import { fileOfKey } from './keys.js';
 import { numbers } from './partscene.js';
+import { plural } from './text.js';
 import * as U from './units.js';
 import { xlsx } from './xlsx.js';
 
@@ -104,7 +106,6 @@ export function clashPanel(v, saved) {
     return all;
   }
   const filesNow = () => new Map(v.models.map((r) => [r.key, seen(r, contentOf(r))]));
-  const plural = (n, one, many = `${one}s`) => `${n.toLocaleString()} ${n === 1 ? one : many}`;
   const note = (text, button = null, error = false) => v.noteIn($('#cl-note'), text, button, error);
 
   // ---------- the card ----------
@@ -150,7 +151,7 @@ export function clashPanel(v, saved) {
     const was = side.filter || side.without, still = was && asShown(side);
     if (was) { const text = still ? 'What is shown now' : 'What was shown when chosen'; opt('was', side.file && v.models.length > 1 ? `${files().get(side.file) ?? 'A file'}: ${text[0].toLowerCase()}${text.slice(1)}` : text); }
     const n = v.selection.all.filter((e) => !e.area).length;
-    if (n) opt('selected', `Selected (${n.toLocaleString()})`);
+    if (n) opt('selected', `Selected (${n})`);
     if (!still || side.file) opt('shown', 'What is shown now');
     return out.join('');
   }
@@ -177,16 +178,16 @@ export function clashPanel(v, saved) {
     for (const c of s.categories ?? []) if (!counts.has(c)) counts.set(c, 0);
     const list = [...counts].sort(([x], [y]) => x.localeCompare(y)), taken = s.categories && new Set(s.categories);
     const n = checked(form, s).length, ticked = taken ? list.filter(([c]) => taken.has(c)).length : list.length;
-    const part = s.filter || s.without, many = part ? `${n.toLocaleString()} of ${plural(members(newSide({ file: s.file })).length, 'element')}` : plural(n, 'element');
+    const part = s.filter || s.without, many = part ? `${n} of ${plural(members(newSide({ file: s.file })).length, 'element')}` : plural(n, 'element');
     const why = [s.filter && 'by the filter', s.without && 'without what is hidden'].filter(Boolean).join(', ');
     return `<div class="cl-side" role="group" aria-label="Side ${k.toUpperCase()}" data-side="${k}"><span class="cl-ab"><i class="cl-sw ${k}"></i>${k.toUpperCase()}</span>
       <select class="field" data-src aria-label="Side ${k.toUpperCase()}: which elements">${sources(s)}</select>
       ${chosen ? `<p class="note">${plural(n, 'element')}</p>` : `<details class="facet cl-cats"${form.open === k ? ' open' : ''}><summary>${ticked === list.length ? 'All categories' : `${ticked} of ${list.length} categories`} <span class="off">${many}</span></summary>
         <div class="cl-ticks"><div class="ctl-row"><button type="button" class="link" data-ticks="all">All</button><button type="button" class="link" data-ticks="none">None</button></div>
-        ${list.map(([c, m]) => `<label><input type="checkbox" data-cat="${esc(c)}"${!taken || taken.has(c) ? ' checked' : ''}> <span class="nm">${esc(c)}</span> <span class="n">${m.toLocaleString()}</span></label>`).join('')}</div></details>${part ? `<p class="note">${why[0].toUpperCase()}${why.slice(1)}${asShown(s) ? '' : ', as it was when chosen'}</p>${unread(s)}` : ''}`}</div>`;
+        ${list.map(([c, m]) => `<label><input type="checkbox" data-cat="${esc(c)}"${!taken || taken.has(c) ? ' checked' : ''}> <span class="nm">${esc(c)}</span> <span class="n">${m}</span></label>`).join('')}</div></details>${part ? `<p class="note">${why[0].toUpperCase()}${why.slice(1)}${asShown(s) ? '' : ', as it was when chosen'}</p>${unread(s)}` : ''}`}</div>`;
   }
   /** What a Side's filter asks that can't be read (a rule saved when 1.234,5 was a number): said, as it finds nothing. */
-  const unreadOf = (s) => v.rulesUnread(s.filter).map((r) => `A rule of its filter can’t be read: ${r}`);
+  const unreadOf = (s) => v.refusedRules(s.filter).map((r) => `A rule of its filter can’t be read: ${r}`);
   const unread = (s) => unreadOf(s).map((t) => `<p class="note own-note error">${esc(t)}</p>`).join('');
   /** What is left out by hand: the types to choose from, and what is chosen, to put back. */
   function leaveHtml() {
@@ -200,7 +201,7 @@ export function clashPanel(v, saved) {
     }
     const chip = (attr, text) => `<button type="button" class="ghost" ${attr} title="Put it back: check it again">${esc(text)} ×</button>`;
     const chips = [
-      ...form.out.map((o, i) => chip(`data-in="${i}"`, o.type ? `${o.type} (${(types.get(o.type)?.n ?? 0).toLocaleString()})` : `${o.name} ${v.byKey.get(o.key)?.d.id ?? ''}`.trim())),
+      ...form.out.map((o, i) => chip(`data-in="${i}"`, o.type ? `${o.type} (${types.get(o.type)?.n ?? 0})` : `${o.name} ${v.byKey.get(o.key)?.d.id ?? ''}`.trim())),
       ...form.skip.map(([a, b], i) => chip(`data-skip="${i}"`, `${a} × ${b}`)),
     ];
     return `<details class="facet cl-leave"${form.leaving ? ' open' : ''}><summary>Leave out a type</summary>
@@ -211,8 +212,8 @@ export function clashPanel(v, saved) {
   function typesHtml() {
     const asked = (form.find ?? '').trim().toLowerCase(), gone = new Set(form.out.map((o) => o.type));
     const list = [...types].filter(([t]) => !gone.has(t) && t.toLowerCase().includes(asked)).sort(([x], [y]) => x.localeCompare(y));
-    return list.slice(0, TYPES).map(([t, { n, categories }]) => `<button type="button" data-type="${esc(t)}" title="Leave it out"><span class="nm">${esc(t)}</span><span class="cats">${esc([...categories].sort().join(', '))}</span><span class="n">${n.toLocaleString()}</span></button>`).join('')
-      + (list.length > TYPES ? `<p class="note">…and ${(list.length - TYPES).toLocaleString()} more. Type to find one.</p>` : list.length ? '' : `<p class="note">${asked ? 'No type called that.' : 'No type.'}</p>`);
+    return list.slice(0, TYPES).map(([t, { n, categories }]) => `<button type="button" data-type="${esc(t)}" title="Leave it out"><span class="nm">${esc(t)}</span><span class="cats">${esc([...categories].sort().join(', '))}</span><span class="n">${n}</span></button>`).join('')
+      + (list.length > TYPES ? `<p class="note">…and ${list.length - TYPES} more. Type to find one.</p>` : list.length ? '' : `<p class="note">${asked ? 'No type called that.' : 'No type.'}</p>`);
   }
   function renderForm() {
     const el = $('#cl-form');
@@ -283,7 +284,7 @@ export function clashPanel(v, saved) {
     return false;
   }
   /** What the limit's field has can't be read: why, and how to write it. */
-  const limitWrong = () => { const why = U.whyNot('length', form.typed); note(why ? `${why}.` : 'Type a length such as 10 mm, or 4.5 m.', null, true); };
+  const limitWrong = () => note(U.refused('length', form.typed, 'Type a length such as 10 mm, or 4.5 m.'), null, true);
   $('#cl-form').addEventListener('change', (ev) => {
     const t = ev.target, k = t.closest('[data-side]')?.dataset.side;
     if (t.id === 'cl-find' || !form) return;
@@ -390,7 +391,7 @@ export function clashPanel(v, saved) {
         progress: (n, of, found) => {
           hits = found ?? hits;
           $('#cl-prog').value = of ? n / of : 1;
-          $('#cl-busy-text').textContent = `${n.toLocaleString()} of ${plural(of, 'pair')}, ${plural(hits, 'clash', 'clashes')}`;
+          $('#cl-busy-text').textContent = `${n} of ${plural(of, 'pair')}, ${plural(hits, 'clash', 'clashes')}`;
         },
       });
     } catch (err) { console.error(err); error = err; }
@@ -405,11 +406,11 @@ export function clashPanel(v, saved) {
     anew = true;
     v.changed();
     const s = (performance.now() - t0) / 1000, bits = [];
-    if (told.fresh && ran) bits.push(`${told.fresh.toLocaleString()} new`);
-    if (told.back) bits.push(`${told.back.toLocaleString()} back`);
-    if (told.resolved) bits.push(`${told.resolved.toLocaleString()} resolved`);
-    if (told.more) bits.push(`the ${told.more.toLocaleString()} least are not kept (${MOST.toLocaleString()} at most)`);
-    note(`${plural(r.pairs, 'pair')} checked in ${s < 9.95 ? s.toFixed(1) : Math.round(s)} s${told.found ? '' : ': no clash'}${bits.length ? `: ${bits.join(', ')}` : ''}.${[...new Set([...unreadOf(c.a), ...unreadOf(c.b)])].map((t) => ` ${t}`).join('')}`);
+    if (told.fresh && ran) bits.push(`${told.fresh} new`);
+    if (told.back) bits.push(`${told.back} back`);
+    if (told.resolved) bits.push(`${told.resolved} resolved`);
+    if (told.more) bits.push(`the ${told.more} least are not kept (${MOST} at most)`);
+    note(`${plural(r.pairs, 'pair')} checked in ${U.written(s, s < 9.95 ? 1 : 0)} s${told.found ? '' : ': no clash'}${bits.length ? `: ${bits.join(', ')}` : ''}.${[...new Set([...unreadOf(c.a), ...unreadOf(c.b)])].map((t) => ` ${t}`).join('')}`);
     render();
   }
   function named(e) {
@@ -443,18 +444,18 @@ export function clashPanel(v, saved) {
     badge.textContent = left > 999 ? '999+' : String(left);
     if (!c || form || busy) { groups = []; $('#cl-list').innerHTML = ''; return; }
     $('#cl-run').textContent = c.run ? 'Run again' : 'Run';
-    $('#cl-edit').title = `${KIND[c.kind].ask} ${clashLength(c.limit)}`;
+    $('#cl-edit').title = `${KIND[c.kind].ask} ${limitText(c.limit)}`;
     const old = outOfDate(c);
     $('#cl-old').hidden = !old;
     $('#cl-old').textContent = old;
     $('#cl-left').textContent = leftText(c);
     $('#cl-left').hidden = !leftText(c);
     const n = checks.counts(c);
-    $('#cl-status').innerHTML = STATUSES.map((s) => `<button type="button" data-st="${s}" aria-pressed="${on.has(s)}"${n[s] ? '' : ' hidden'}><i class="cl-dot ${s}"></i>${STATUS_LABELS[s]} <b>${n[s].toLocaleString()}</b></button>`).join('');
+    $('#cl-status').innerHTML = STATUSES.map((s) => `<button type="button" data-st="${s}" aria-pressed="${on.has(s)}"${n[s] ? '' : ' hidden'}><i class="cl-dot ${s}"></i>${STATUS_LABELS[s]} <b>${n[s]}</b></button>`).join('');
     const how = { overlap: 0, touch: 0, gap: 0 };
     if (c.kind === 'distance') for (const x of c.items) if (on.has(x.status)) how[nearness(x)]++;
     $('#cl-near').hidden = c.kind !== 'distance' || !c.items.length;
-    $('#cl-near').innerHTML = Object.entries(NEARNESS).map(([k, label]) => `<button type="button" data-near="${k}" aria-pressed="${near.has(k)}">${label} <b>${how[k].toLocaleString()}</b></button>`).join('');
+    $('#cl-near').innerHTML = Object.entries(NEARNESS).map(([k, label]) => `<button type="button" data-near="${k}" aria-pressed="${near.has(k)}">${label} <b>${how[k]}</b></button>`).join('');
     $('#cl-by-row').hidden = !c.items.length;
     const one = mixed(c), ways = Object.keys(GROUPS).filter((k) => (one ? k !== 'a' && k !== 'b' : k !== 'element'));
     if (!ways.includes(by)) by = one ? 'element' : 'a';
@@ -479,7 +480,7 @@ export function clashPanel(v, saved) {
     anew = false;
     if (groups.length === 1 || list.length <= SHORT) for (const g of groups) if (!had.has(g.key)) open.add(g.key);
     for (const g of groups) had.add(g.key);
-    el.innerHTML = groups.map((g, i) => `<section class="cl-g" data-g="${i}"><button type="button" class="cl-gh" aria-expanded="${open.has(g.key)}"><span class="nm">${esc(g.label)}</span><span class="n">${g.items.length.toLocaleString()}</span></button>${open.has(g.key) ? rowsOf(g, c) : ''}</section>`).join('')
+    el.innerHTML = groups.map((g, i) => `<section class="cl-g" data-g="${i}"><button type="button" class="cl-gh" aria-expanded="${open.has(g.key)}"><span class="nm">${esc(g.label)}</span><span class="n">${g.items.length}</span></button>${open.has(g.key) ? rowsOf(g, c) : ''}</section>`).join('')
       || (c.items.length ? `<p class="note">${c.kind === 'distance' && c.items.some((x) => on.has(x.status)) ? 'None listed: Overlap, Touch and Gap above say which are.' : 'None with these statuses.'}</p>` : c.run ? '<p class="note">No clash.</p>' : '');
     root.querySelector('.f-body').scrollTop = at;
   }
@@ -488,7 +489,7 @@ export function clashPanel(v, saved) {
     if (at >= most) rows.push(g.items[at]);
     const cat = by === 'categories' && g.items[0].names;
     return `<div class="cl-gacts"><button type="button" class="link" data-ga="accept">Accept all</button>${cat ? '<button type="button" class="link" data-ga="skip" title="These two categories are not checked against each other any more">Leave out of the check</button>' : ''}</div><ol>${rows.map((x) => row(x, c, g)).join('')}</ol>` +
-      (g.items.length > most ? `<button type="button" class="link" data-ga="more">Show ${Math.min(ROWS, g.items.length - most)} more of ${(g.items.length - most).toLocaleString()}</button>` : '');
+      (g.items.length > most ? `<button type="button" class="link" data-ga="more">Show ${Math.min(ROWS, g.items.length - most)} more of ${g.items.length - most}</button>` : '');
   }
   function row(x, c, g) {
     const here = now?.x === x && now.g === g.key, n = c.items.indexOf(x);
@@ -500,7 +501,7 @@ export function clashPanel(v, saved) {
   /** What of it to leave out: every Element of its type, or itself. */
   function outHtml(x, k, c) {
     const e = v.byKey.get(x[k]), type = e ? e.d.type ?? '' : typeOf(x.names[k]), n = type && new Set([...members(c.a), ...members(c.b)].filter((e) => e.d.type === type)).size;
-    return `<div class="cl-outs" role="group" aria-label="Leave out of the check">${type ? `<button type="button" class="ghost" data-outof="type" data-t="${esc(type)}">All “${esc(type)}” (${n.toLocaleString()})</button>` : ''}<button type="button" class="ghost" data-outof="element">Only this one</button></div>`;
+    return `<div class="cl-outs" role="group" aria-label="Leave out of the check">${type ? `<button type="button" class="ghost" data-outof="type" data-t="${esc(type)}">All “${esc(type)}” (${n})</button>` : ''}<button type="button" class="ghost" data-outof="element">Only this one</button></div>`;
   }
   const itemAt = (el) => checks.shown?.items[Number(el.closest('li[data-n]')?.dataset.n)];
   /** The Clash d further on in the order listed, looked at; its group is opened. */
@@ -699,7 +700,7 @@ export function clashPanel(v, saved) {
     const cells = (k, n) => { const x = e(k); return [n.category, n.name, x?.d.id == null ? '' : String(x.d.id), x?.d.level ?? '', fileOf.get(fileOfKey(k)) ?? '']; };
     const rows = [
       [{ v: `Clashes – ${name}`, style: 'title' }],
-      [{ v: `${KIND[c.kind].ask} ${clashLength(c.limit)} · ${plural(list.length, 'clash', 'clashes')} · run ${c.run ? new Date(c.run.at).toLocaleString() : ''}${leftText(c) && ` · ${leftText(c)}`}`, style: 'muted' }], [],
+      [{ v: `${KIND[c.kind].ask} ${limitText(c.limit)} · ${plural(list.length, 'clash', 'clashes')} · run ${c.run ? momentOf(c.run.at) : ''}${leftText(c) && ` · ${leftText(c)}`}`, style: 'muted' }], [],
       ['No.', 'Status', 'A: category', 'A: name', 'A: ID', 'A: level', 'A: file', 'B: category', 'B: name', 'B: ID', 'B: level', 'B: file'].map((t) => head(t)).concat([`${KIND[c.kind].label} (${unit})`, 'X (m)', 'Y (m)', 'Z (m)'].map((t) => head(t, true)), ['Right through', 'Note', 'Found first'].map((t) => head(t))),
       ...list.map((x, i) => [{ v: i + 1, places: 0 }, STATUS_LABELS[x.status], ...cells(x.a, x.names.a), ...cells(x.b, x.names.b),
         x.value == null ? '' : { v: Math.round((mm ? x.value * 1000 : U.inUnit('length', x.value)) * 1e4) / 1e4, places }, ...v.survey(x.at).map((q) => ({ v: Math.round(q * 1e4) / 1e4, places: 3 })), x.through ? 'yes' : '', x.note, x.since.slice(0, 10)]),

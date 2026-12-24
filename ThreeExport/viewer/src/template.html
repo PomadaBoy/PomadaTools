@@ -101,7 +101,14 @@
   #settings .set-row { display: flex; align-items: center; gap: 10px; }
   #set-units { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px 8px; align-items: center; }
   #settings .note { max-width: 46ch; }
-  #densities { margin: 0; }
+  #densities, #numbers { margin: 0; }
+  /* the table of how numbers are written: narrow, its examples not broken */
+  #numbers table { border-collapse: collapse; margin: 8px 0; width: 100%; font-size: 12px; }
+  #numbers :is(th, td) { padding: 4px 8px 4px 0; border-top: 1px solid var(--line); text-align: left; vertical-align: top; font-weight: 400; }
+  #numbers thead th { border-top: 0; color: var(--muted); }
+  #numbers tbody th { color: var(--ink); }
+  #numbers code { font: 11.5px var(--font-mono); white-space: nowrap; }
+  #numbers code:has(+ code) { margin-right: 6px; }
   #dens-list { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 4px; }
   #dens-list li { display: grid; grid-template-columns: minmax(0, 1fr) 76px auto; gap: 2px 6px; align-items: center; }
   #dens-list .dn { overflow-wrap: anywhere; }
@@ -109,7 +116,6 @@
   #dens-list input { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
   #dens-list .none input { border-color: var(--warn, #d9480f); }
   #dens-list .unit { color: var(--muted); }
-  #dens-list input[aria-invalid="true"], #cut-move input[aria-invalid="true"] { border-color: #c4361f; }
   #dens-note:not(:empty) { margin-top: 6px; max-width: 46ch; }
   /* the chevron that folds the model information away */
   .disclose {
@@ -255,7 +261,7 @@
   .own-f .field { flex: 1; padding: 4px 6px; }
   .own-f .unit, .own-f .varies, .own-kind { color: var(--muted); font-size: 12px; }
   .own-f .varies { font-style: italic; }
-  .own .field[aria-invalid="true"], .fl-move .field[aria-invalid="true"], .z-form .field[aria-invalid="true"] { border-color: #c4361f; }
+  .own .field[aria-invalid="true"], .fl-move .field[aria-invalid="true"], .z-form .field[aria-invalid="true"], #dens-list .field[aria-invalid="true"], #cut-move .field[aria-invalid="true"] { border-color: #c4361f; }
   #cut-list label.turn input[aria-invalid="true"] { outline: 1px solid #c4361f; }
   .own-clear { font-size: 18px; flex: none; }
   /* the calendar: the browser's picker hidden under the button, so it opens there */
@@ -1087,8 +1093,44 @@
     </div></div>
     <h3>Units</h3>
     <div id="set-units"></div>
-    <p class="note">For what the viewer measures and works out, and the lengths you type. Point coordinates stay in metres, stations as 1+260, and parameter values as the file writes them. Kept in this browser, for every PB Viewer page.</p>
+    <p class="note">For what the viewer measures and works out, and the lengths you type. Kept in this browser, for every PB Viewer page.</p>
     <div class="set-row"><button id="set-reset" type="button" class="ghost">Metric defaults: m, m², m³, kg</button></div>
+    <details id="numbers">
+      <summary>How to write numbers</summary>
+      <p class="note">The same in every field, in a filter rule, a formula and an imported table: a point or a comma is the decimal sign. The viewer writes a point, and no thousands. A number that can be read two ways is refused, and a note says how to write it.</p>
+      <table>
+        <thead>
+          <tr><th scope="col">Typed</th><th scope="col">Read as</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row"><code>1500</code></th><td>1500</td></tr>
+          <tr><th scope="row"><code>1.5</code> <code>1,5</code> <code>1.500</code> <code>1,500</code></th><td>1.5</td></tr>
+          <tr><th scope="row"><code>.5</code> <code>-3</code> <code>+3</code></th><td>0.5, -3, 3</td></tr>
+          <tr><th scope="row"><code>1 500</code> <code>1'500</code></th><td>1500; not where several numbers can be typed, such as distances and stations</td></tr>
+          <tr><th scope="row"><code>1.500,5</code> <code>1,500.5</code> <code>1.234.567</code></th><td>refused: write <code>1500.5</code> or <code>1234567</code></td></tr>
+          <tr><th scope="row"><code>12 37</code> <code>12abc</code> <code>1e3</code></th><td>refused</td></tr>
+        </tbody>
+      </table>
+      <table>
+        <thead>
+          <tr><th scope="col">Kind</th><th scope="col">Typed</th><th scope="col">Shown as</th></tr>
+        </thead>
+        <tbody>
+          <tr><th scope="row">Length</th><td><code>2.5</code> <code>2500 mm</code> <code>2.5 m</code></td><td><code>2.500 m</code> <code>12500 mm</code></td></tr>
+          <tr><th scope="row">Area</th><td><code>2.5</code> <code>2500 cm²</code>; not below 0</td><td><code>1250.00 m²</code></td></tr>
+          <tr><th scope="row">Volume</th><td><code>8.5 m³</code> <code>250 dm³</code></td><td><code>1250.5 m³</code></td></tr>
+          <tr><th scope="row">Weight</th><td><code>1500 kg</code> <code>1.5 t</code></td><td><code>12500 kg</code></td></tr>
+          <tr><th scope="row">Density</th><td><code>2500</code> <code>2.5 t/m³</code>; from 0 to 30000</td><td><code>2500 kg/m³</code></td></tr>
+          <tr><th scope="row">Angle</th><td><code>12.5</code> <code>-30°</code></td><td><code>12.5°</code></td></tr>
+          <tr><th scope="row">Station</th><td><code>1+260</code> <code>1287.5</code> <code>0.5 km</code></td><td><code>1+260</code> <code>1+287.5</code></td></tr>
+          <tr><th scope="row">Position</th><td>not typed</td><td><code>4812345.678</code></td></tr>
+          <tr><th scope="row">Own parameter</th><td><code>12.5</code> <code>12.5 m³</code>; in one in m, <code>1200 mm</code> is 1.2</td><td><code>12.5 m³</code></td></tr>
+          <tr><th scope="row">Date</th><td><code>2026-12-10</code> <code>10.12.2026</code> <code>2026/12</code> <code>12.2026</code>; <code>10/12/2026</code> is refused</td><td>as its parameter has it, else <code>2026-12-10</code></td></tr>
+          <tr><th scope="row">Count</th><td>not typed</td><td><code>1234</code></td></tr>
+        </tbody>
+      </table>
+      <p class="note">Without a unit, a length or an area is in the unit chosen above, a station in metres. Positions stay in metres and stations as 1+260, whatever the units are. A formula's numbers have no unit. What a file says is shown as the file writes it. The CSV of Quantities has this computer's decimal sign, so that Excel opens it right.</p>
+    </details>
     <details id="densities">
       <summary>Densities <span id="dens-count"></span></summary>
       <p class="note">An element's mass is the one its file gives, else its volume × the density of its material. Guessed from the material's name until you type one; empty: the guess again. Kept in this browser, and by Save file.</p>

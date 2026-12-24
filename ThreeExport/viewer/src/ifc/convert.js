@@ -111,7 +111,7 @@ function convertOpen(api, W, id, name, onProgress) {
       });
       placed++;
     }
-    if (++count % 2000 === 0) onProgress(`Reading the geometry: ${count.toLocaleString('en')} elements…`);
+    if (++count % 2000 === 0) onProgress(`Reading the geometry: ${count} elements…`);
   });
   for (const [eid, e] of elements) if (!e.parts.length) elements.delete(eid);
   /** The volume (m³) of an element's solids (solid.js): each part's as placed, mirrored or not; 0 when it has none, as a terrain or another open surface. */

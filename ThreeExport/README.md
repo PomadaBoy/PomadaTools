@@ -37,7 +37,7 @@ Colours come from the materials, not from view overrides.
 | Click / tap | inspect an element in **Properties**: parameters, materials, **Copy** ID, **Zoom to**; **Hide**, **Isolate** and **Cut** in a bubble at the clicked point (in the details on phones). What is selected is drawn tinted blue and see-through, so what is behind and inside it shows. <kbd>Ctrl</kbd>+click (on the model, in the filter's list or the model tree) adds an element or, when it is selected already, takes it out; <kbd>Shift</kbd>+click takes one out; Hide, Isolate, Cut, their keys and <kbd>F</kbd> then act on all of them, and a view keeps them. The details then list them with their total volume: click a name for its properties, × takes it out, **Copy IDs** copies their IDs for Revit's *Select by ID* (elements of linked models and IFC files are left out). On phones the details come up from the bottom: close them with ×, a swipe down on their top edge, or the phone's Back button |
 | Right-click | on an element: it is selected (if it is not), and a menu at the pointer has **Zoom to**, **Hide** and **Isolate** (this element, same type, family, category or level, and with several files the same file) and **Cut** (**Add cut**, **Box cut**); **Show all** when something is hidden by hand, also on empty space. The bubble steps aside while the menu is open and comes back when it closes. A right-drag pans, without the menu |
 | ⌄ next to the title | folds the model information away (folded at first on phones). Folded, a long title (several files) is cut off on one line, whole on hover; opened, it shows whole |
-| ⚙ **Settings** (by **Fit model**) | open under the title: **Show the grid** (a view and Save file keep it); the **Theme**: Auto (as the system is set), Light or Dark; **Units**: length in m, cm, mm or km, area in m², cm² or mm², volume in m³, dm³ or cm³, weight in kg, g or t, each with its decimals (a unit chosen starts with the same step: 3 decimals of a metre, 0 of a millimetre). The units are for what the viewer measures and works out (Measure, cuts, file moves, the title card's size, element volumes, the Zones' heights, lines, areas and totals, the sketch) and for lengths typed (in the unit chosen, or with their own: `2500 mm`, `2.5 m`); Quantities adds up a column of lengths, areas, volumes or weights in them once that kind is changed from its default (until then each column stays in the unit the file writes it). Point coordinates stay in metres, stations as `1+260`, and parameter values as the file writes them. The theme and the units are kept in this browser for every PB Viewer page; **Metric defaults** goes back to m, m², m³ and kg. **Densities**: the materials in the scene, how many elements have each, and its density in kg/m³, guessed from its name (concrete and beton 2500, steel and čelik 7850, asphalt 2400, ...) until one is typed (one that can't be read stays in its field, in red, with a note that says how to write it); those whose name says nothing come first, marked. Empty: the guess again. Those typed are kept in this browser for every page, and Save file writes them, so the file weighs the same for everyone |
+| ⚙ **Settings** (by **Fit model**) | open under the title: **Show the grid** (a view and Save file keep it); the **Theme**: Auto (as the system is set), Light or Dark; **Units**: length in m, cm, mm or km, area in m², cm² or mm², volume in m³, dm³ or cm³, weight in kg, g or t, each with its decimals (a unit chosen starts with the same step: 3 decimals of a metre, 0 of a millimetre). **How to write numbers**: the table of what can be typed and how it is shown ([Numbers](#numbers)). The units are for what the viewer measures and works out (Measure, cuts, file moves, the title card's size, element volumes, the Zones' heights, lines, areas and totals, the sketch) and for lengths typed (in the unit chosen, or with their own: `2500 mm`, `2.5 m`); Quantities adds up a column of lengths, areas, volumes or weights in them once that kind is changed from its default (until then each column stays in the unit the file writes it). Point coordinates stay in metres, stations as `1+260`, and parameter values as the file writes them. The theme and the units are kept in this browser for every PB Viewer page; **Metric defaults** goes back to m, m², m³ and kg. **Densities**: the materials in the scene, how many elements have each, and its density in kg/m³, guessed from its name (concrete and beton 2500, steel and čelik 7850, asphalt 2400, ...) until one is typed (one that can't be read stays in its field, in red, with a note that says how to write it); those whose name says nothing come first, marked. Empty: the guess again. Those typed are kept in this browser for every page, and Save file writes them, so the file weighs the same for everyone |
 | Drag / right-drag / scroll | orbit / pan / zoom; double-click or **Fit model** fits the view. With something selected the view turns about its middle, which stays where it is on the screen, and zooming steps by how far it is |
 | <kbd>F</kbd> / <kbd>Esc</kbd> | fit the selection / clear it. One <kbd>Esc</kbd> closes one thing, what is on top: the preview of **Import…**, the colour picker or a ▼ menu, **Settings**; then it ends what clicks are for just now (a sketch, **Edit box**, **Measure**, **Click faces**), closes a zone's **Values**, and last clears the selection, or leaves a clash looked at. In a field of these, an own parameter's, one of **+ Add** or the sketch's length it first takes back what is typed there |
 | **Hide / Isolate** | the bubble at the clicked element, kept clear of the panels over the view (in the details sheet on phones), and the right-click menu. ▼ offers this element, same type, family, category or level, and with several files **Same file**. **Undo** and **Show all** appear in the top bar |
@@ -58,6 +58,40 @@ Colours come from the materials, not from view overrides.
 | **Clashes** | elements that go into each other, come too close, or leave too little height between them. The card opens on a form: side **A** against side **B**, each a file (a linked model in it, or all files) with all its categories or those ticked, the elements selected, or what is shown now: your filter, without what you hid by hand, so what a newer version of a file brings is checked too (with **Isolate** on: those elements only); an element cut by zones is checked, whole, when the filter shows any of its parts. A new check made while a filter is on starts from what it shows, and says how many elements that is. The same file on both sides checks it in itself, for example for walls modelled twice. **Overlap deeper than** 10 mm is what it starts with: how far one element goes into the other, so what only touches is no clash. Something thinner than that is a clash when it is gone right through, or all in the other, and says “through 7 mm”, its thickness: a pipe through a steel web, a board modelled twice; a plate 6 mm into another's edge is none. **Nearer to each other than** finds what is too close, what touches or overlaps included; **Overlap**, **Touch** and **Gap** above the list say which are listed (touching is off to start with), and **Free height less than** measures straight up, for a bridge over a road or the terrain. What belongs in each other is left out unless you untick that: bars, which are always in concrete (they are checked against bars only), insulation on its pipe, and Revit Parts in the element they were made from (when the view exported shows both). **Leave out a type** takes every element of a type off the check, whatever its category (waterproofing, say); **Leave out** beside either element of a clash does the same from the list, for its type or that element only. Their clashes go off the list at once, and are back with their status and note when it is put back (**Edit**, then × beside it). **Check** runs it, in several threads, with its progress and **Stop**. The list is grouped by categories, types, element (in one file: each element with all of its clashes), level or status, the worst first; **Accept all** and **Leave out of the check** act on a whole group. Click a clash (then ↑ and ↓ for the others): its two elements turn orange and purple, the bigger one see-through, everything else a ghost, with a red line where they cross and a label with how deep; the camera goes there, and dragging turns the view about it. Click one of the two for its properties, measure, cut; **Leave clash** at the top, or Esc, brings the model back as it was, exploded too if it was (exploding it yourself ends the look at a clash). Each clash has a status and a note: **New**, **Active** (found before too), **Accepted** (you set it; it stays so) and **Resolved** (no longer found). The check keeps its name: run it again after a file is replaced or moved, and only what changed is new or resolved. The card says when a file was replaced, moved or added since, or is not in the scene. **Excel** writes the clashes listed, with the elements' IDs, levels and files and the point's coordinates. Undo and Ctrl+Z take changes back, a view keeps the clash looked at, and **Save file** keeps the checks and what they found |
 | **Views** | **Save view** keeps what is shown now under a name: the camera, Explode, the filter, the cube, the grid, Colour by, hide and isolate, **Show Parts / Original / Both**, cuts and the section box, measurements, the selected element and the Quantities table. Without a name it is called by the next free number. Click a view to go back to it, in the colours it was saved with (those picked since are kept, and are back when the parameter is chosen again); **Update** replaces it with what is shown now; **Whole model** clears everything but the files and axes switched off, which stay off. **Save file** (also **Save** in the top bar) writes a copy of the page with the views in it, which opens as you leave it now: send that file and whoever opens it sees the same. Chrome and Edge ask where to save it (pick the same file to replace it); other browsers download it. What is changed while the file is being written is not in it, and the note says so. Views not saved in the file yet are lost when the page is closed: the browser asks first |
 | **.glb** (top bar) | the 3D model as glTF binary, for Blender and other tools |
+
+<a id="numbers"></a>**Numbers** are typed and written the same way everywhere: in every field, a filter rule, a formula and an
+imported table (one reader and one writer, `viewer/src/units.js`). The same table is in the page: **Settings**, *How
+to write numbers*.
+
+| typed | read as |
+|---|---|
+| `1500` | 1500 |
+| `1.5`, `1,5`, `1.500`, `1,500` | 1.5: a point or a comma is always the decimal sign |
+| `.5`, `-3`, `+3` | 0.5, -3, 3 |
+| `1 500`, `1'500` | 1500 where one number fits; refused where several do (distances, stations): *write 1500, or 1; 500* |
+| `1.500,5`, `1,500.5`, `1.234.567` | refused: *two decimal signs, write 1500.5* |
+| `12 37`, `12abc`, `1e3` | refused where one number fits |
+
+What is refused changes nothing, and a note says how to write it. The viewer writes a point, whatever the
+computer's region is, and does not set thousands apart, so what it writes can be typed or pasted back:
+
+| kind | typed | written |
+|---|---|---|
+| Length | `2.5` in the unit of Settings, or `2500 mm`, `2.5 m` | `2.500 m`, `12500 mm`, with the decimals of Settings |
+| Area | `2.5`, `2.5 m²`, `2500 cm2`; not below 0 | `1250.00 m²`, with the decimals of Settings |
+| Volume, weight (filter rules, own parameters) | `8.5 m³`, `250 dm³`; `1500 kg`, `1.5 t` | `1250.5 m³`, `12500 kg`, with the decimals of Settings, zeros at the end dropped |
+| Density | `2500`, `2500 kg/m³`, `2.5 t/m³`; 0 to 30000 kg/m³ | `2500 kg/m³`, up to 3 decimals |
+| Angle | `12.5`, `12.5°`, `-30` | `12.5°`, up to 3 decimals |
+| Station | `1+260`, `1+287.5`, `1260`, `1.26 km` | `1+260`, `1+287.5`, up to 3 decimals |
+| Position | | `4812345.678`: metres, 3 decimals |
+| Number of an own parameter | `12.5`, `12.5 m³`; another unit of its kind is turned into it: `1200 mm` in one in m is 1.2 | `12.5 m³`, as many decimals as it has |
+| Date | `2026-12-10`, `10.12.2026`, `2026/12/10`; a month `2026-12`, `12.2026`, `2026/12`; not `10/12/2026` | in its parameter's format; one without a format `2026-12-10`, with the time `2026-12-10 16:40` |
+| Count | | `1234 elements` |
+
+Without a unit, stations and *every … m* along an alignment are in metres, whatever the length unit is. A File's own
+texts are shown as the File writes them, and read with the exact number the File has beside them. The CSV of
+Quantities alone has the region's decimal sign, or Excel would not open it right. Colours picked for a range in the
+legend before this are found again under the steps' new names.
 
 Numeric rules read the number at the start of a value, so `Volume > 8` matches "8.53 m³". The number
 of a rule is written as every one typed (`≤ 1,5`, `> 1500`): one that is refused (`> 1.234,5`, `> 12 37`)
@@ -91,7 +125,7 @@ categories, types and levels are never added up. Text columns show the value whe
 has one, else *varies*. Formula columns use `[Parameter]` names (any case), numbers,
 `+ - * /` and brackets (the numbers without a unit); an element without one of the values is left out of that total.
 The Excel file has the models, view, date (a newer version's own, after Replace) and which elements were counted above the table,
-and keeps numbers as numbers; the CSV uses `;` and decimal commas where the computer's
+and keeps numbers as numbers, shown without thousands set apart; the CSV uses `;` and decimal commas where the computer's
 region writes decimals with a comma, so Excel opens it in columns, and more decimals where
 the table's would round a small number away. The columns and grouping
 are remembered for each model in that browser.
@@ -588,7 +622,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   2 × 2.5 m along x and 2 m along y; 0.01 too fine to draw at that zoom; a wrong spacing noted;
   both empty: by the zoom again.
   Settings in millimetres: + Heights from 98500 to 116000, 100000 and `105 m` typed giving the
-  same Zone as 100 and 105 in metres, the list in each; a sketch's grid of 1,000 mm, 2500 typed
+  same Zone as 100 and 105 in metres, the list in each; a sketch's grid of 1000 mm, 2500 typed
   putting the point 2.5 m on, a wrong length noted in millimetres.
 - `viewer/test/ownfile.test.mjs`: own parameters as an Excel file (`src/ownfile.js`): the sheet
   of definitions, and the values of the elements in the scene when asked; read back, or typed by
@@ -651,10 +685,13 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   offered, kept in and taken back from the browser (nothing kept, a broken or blocked store),
   a parameter's number in SI by the unit of its text; the one reader of every number typed: a point or a comma as the
   decimal sign, thousands apart, two marks refused with how to write them, each kind of value with its units, several
-  lengths, a rectangle's size, an own parameter's number in another unit.
+  lengths, a rectangle's size, an own parameter's number in another unit; the one writer (a point, no thousands),
+  and what it writes read back as the same for every kind and unit.
 - `viewer/test/numbers-page.test.mjs` (Playwright): numbers typed in the page's fields (densities, filter rules and a
   saved view or a clash check with one that is refused, file moves, heights, a clash check's limit, the cuts, a CSV
-  imported): read alike, what is refused said with how to write it, a field that stays showing what was read.
+  imported): read alike, what is refused said with how to write it, a field that stays showing what was read; with the
+  browser's region set to en-US, de-DE, sr-Latn-RS, fr-FR and de-CH: every kind and unit written alike and read back as
+  the same, and the page showing the same; colours picked for a range under its steps' old names found again.
 - `viewer/test/viewer.test.mjs` (Playwright, headless Chromium, `file://`): loading, picking,
   explode and exact Reset, every operator, Isolate/Ghost/Hide, search, facets, the list,
   Copy IDs, Download .glb, hide/isolate from the bubble and the keys, property row actions

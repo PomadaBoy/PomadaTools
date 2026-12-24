@@ -26,7 +26,7 @@ import { fileOfKey } from './keys.js';
 import { prismCells, prismWalls, faceEdges, pieceArea, pieceOverlap } from './sketch.js';
 import { bandOutline } from './stations.js';
 import { numberOf } from './colour.js';
-import { toSI } from './units.js';
+import { toSI, keptNumber } from './units.js';
 import { fold, plural } from './text.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD, areaOf, massOf } from './amounts.js';
 
@@ -496,8 +496,8 @@ export function zoneShares(ds) {
 function sharedText(text, v, x) {
   const t = splitText(text, v);
   let k = t.decimals;
-  while (k < t.decimals + 6 && Math.abs(Number(x.toFixed(k)) - x) > 0.005 * Math.abs(x)) k++;
-  const s = x.toFixed(k);
+  while (k < t.decimals + 6 && Math.abs(Number(keptNumber(x, k)) - x) > 0.005 * Math.abs(x)) k++;
+  const s = keptNumber(x, k);
   return `${t.comma ? s.replace('.', ',') : s}${t.unit ? ` ${t.unit}` : ''}`;
 }
 
