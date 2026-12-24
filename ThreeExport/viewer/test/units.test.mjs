@@ -203,9 +203,9 @@ test('a field\'s value, a rough size and the unit in words', async () => {
 test('a number typed: a point or a comma is the decimal sign; thousands apart with spaces or apostrophes; two marks are refused, and it says how to write it', () => {
   const read = (t) => { const r = typed(t); return r.error ?? (r.unit ? [r.value, r.unit] : r.value); };
   for (const [text, value] of [['1500', 1500], ['1.5', 1.5], ['1,5', 1.5], ['1.500', 1.5], ['1,500', 1.5], ['.5', 0.5], [',5', 0.5], ['5.', 5], ['-3', -3], ['−3', -3], ['+3', 3], ['-0', 0],
-    ['1 500', 1500], ['1\u00a0500', 1500], ['1\u202f500', 1500], ["1'500", 1500], ['1’500', 1500], ['1 500,5', 1500.5], ['1 234 567.8', 1234567.8], ['0.500', 0.5], [' 2,5 m² ', [2.5, 'm²']], ['1 500 kg/m3', [1500, 'kg/m3']], ['12abc', [12, 'abc']]]) assert.deepEqual(read(text), value, text);
+    ['1 500', 1500], ['1\u00a0500', 1500], ['1\u202f500', 1500], ['1\u2009500', 1500], ['-1\u2009234\u2009567,5 kg', [-1234567.5, 'kg']], ["1'500", 1500], ['1’500', 1500], ['1 500,5', 1500.5], ['1 234 567.8', 1234567.8], ['0.500', 0.5], [' 2,5 m² ', [2.5, 'm²']], ['1 500 kg/m3', [1500, 'kg/m3']], ['12abc', [12, 'abc']]]) assert.deepEqual(read(text), value, text);
   for (const [text, write] of [['1.500,5', '1500.5'], ['1,500.5', '1500.5'], ['1.234.567', '1234567'], ['1,234,567.8', '1234567.8'], ['-1.500,5', '-1500.5'], ['1.500,5 mm', '1500.5 mm']]) assert.equal(read(text), `Two decimal signs. Write ${write}`, text);
-  for (const text of ['12 37', '1 50', '1500 200', '0 500', "1'5", '1 500 20', "1 500'200"]) assert.match(read(text), /^Not one number\. Write it without spaces/, text);
+  for (const text of ['12 37', '12\u200937', '1 50', '1500 200', '0 500', "1'5", '1 500 20', "1 500'200"]) assert.match(read(text), /^Not one number\. Write it without spaces/, text);
   assert.deepEqual(['1e3', '-2.5E-2 m', '1e400'].map(read), ['Write 1000, not 1e3', 'Write -0.025 m, not -2.5E-2 m', '']);
   for (const text of ['', ' ', 'abc', '.', '-', null, undefined, 'm 5', '5.1.3', '2..5', '1.50.5', '10.12.2026', '1 500.250,5']) assert.equal(read(text), '', String(text));
 });

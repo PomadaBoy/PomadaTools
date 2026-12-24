@@ -17,8 +17,8 @@ export const LEADING_NUMBER = /^\s*[-+−]?(?:\d{1,3}(?:[,.\u00a0\u2009\u202f '�
 /** What follows the number in a text: "13.80 m³" -> "m³". */
 export const unitOf = (text) => text.replace(LEADING_NUMBER, '').trim();
 
-/** A text that starts with a number, its thousands set apart with spaces or apostrophes ("1 234.5 m³", "12'500"): without those. */
-export const ungrouped = (s) => s.replace(/^([-+]?\d{1,3})((?:[ \u00a0\u202f'’]\d{3})+)(?!\d)/, (_, first, rest) => first + rest.replace(/\D/g, ''));
+/** A text that starts with a number, its thousands set apart with spaces (U+00A0, U+2009, U+202F too) or apostrophes ("1 234.5 m³", "12'500"): without those. */
+export const ungrouped = (s) => s.replace(/^([-+]?\d{1,3})((?:[ \u00a0\u2009\u202f'’]\d{3})+)(?!\d)/, (_, first, rest) => first + rest.replace(/\D/g, ''));
 
 /**
  * The leading number of a display string: "8.53 m³" -> 8.53, "1,5" -> 1.5,

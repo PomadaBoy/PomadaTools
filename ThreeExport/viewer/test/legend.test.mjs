@@ -86,7 +86,7 @@ test('thousands set apart by a File: with any space or an apostrophe, or by a co
   for (const apart of [' ', '\u00a0', '\u202f', '\u2009', "'", '’']) {
     assert.deepEqual(range(['950 kg', `1${apart}234 kg`, `12${apart}234.5 kg`]), [['950 kg', '1234 kg', '12235 kg'], [1, 1, 1]], `“${apart}”`);
   }
-  assert.deepEqual(['1\u2009234,5 kN', '1\u202f234', '12’500 kg'].map(numberOf), [1234.5, 1234, 12500], 'read so wherever a number is read from a text');
+  assert.deepEqual(['1\u2009234,5 kN', '1\u202f234', '12’500 kg', '1\u2009234kg'].map(numberOf), [1234.5, 1234, 12500, 1234], 'read so wherever a number is read from a text');
   assert.deepEqual(range(['950 kg', '1,234 kg', '2.500 kg'], [950, 1234, 2500]), [['950 kg', '1234 kg', '2500 kg'], [1, 1, 1]]);
   assert.deepEqual(range(['950 kg', '1,234 kg'], [950, 1.234]), [['1 kg', '950 kg'], [1, 1]]);
   assert.deepEqual(range(['950 kg', '1,234 kg']), [['1 kg', '950 kg'], [1, 1]], 'no exact number: as it was read');

@@ -32,6 +32,22 @@ test('the mass a file gives wins: Mass, NetWeight, a type\'s; not a weight per m
   assert.deepEqual(massOf({ volume_m3: 2, materials: ['Beton'], params: { Weight: '25 kg/m' }, own: { 'Rebar weight': '500 kg' } }), { kg: 5000, density: 2500 });
 });
 
+test('a mass and an area a file gives as text only, thousands set apart with a thin space: the number they are; as a field in a rule too', () => {
+  const T = '\u2009', kg = (text) => massOf({ params: { Weight: text } })?.kg, m2 = (text) => areaOf({ params: { NetArea: text } });
+  assert.deepEqual([`1${T}234 kg`, `1${T}234${T}567 kg`, `1${T}234,5 kg`, `1${T}234 t`].map(kg), [1234, 1234567, 1234.5, 1234000]);
+  assert.deepEqual([`1${T}234 m²`, `1${T}234${T}567 m²`, `1${T}234.5 m2`].map(m2), [1234, 1234567, 1234.5]);
+  assert.equal(massOf({ typeParams: { Weight: `1${T}234 kg` } }).kg, 1234, 'a type\'s');
+  const over = (field, params) => matches({ d: { params }, text: '' }, { ...emptyFilter(), rules: [{ name: field, op: 'gt', value: '1000' }] });
+  assert.deepEqual([over(MASS_FIELD, { Weight: `1${T}234 kg` }), over(AREA_FIELD, { Area: `1${T}234 m²` })], [true, true]);
+});
+
+test('a mass and an area with the other spaces, the apostrophes or a comma between the thousands, and one with the exact number: as ever', () => {
+  const both = (text, exact) => [massOf({ params: { Weight: `${text} kg` }, paramNumbers: exact && { Weight: exact } })?.kg ?? null, areaOf({ params: { Area: `${text} m²` }, paramNumbers: exact && { Area: exact } })];
+  for (const apart of [' ', '\u00a0', '\u202f', "'", '’']) assert.deepEqual([both(`1${apart}234`), both(`1${apart}234${apart}567`)], [[1234, 1234], [1234567, 1234567]], `“${apart}”`);
+  assert.deepEqual([both('1\u2009234', 1233.7), both('1,234', 1234), both('1,234')], [[1233.7, 1233.7], [1234, 1234], [1.234, 1.234]]);
+  assert.deepEqual(both('-1\u2009234'), [null, null], 'none below zero');
+});
+
 test('densities guessed from names, in English and Serbian; none for a name that says nothing', () => {
   const guess = {
     2500: ['Beton C25/30', 'Concrete - RC Floor SLab C35/45 (MB40)', 'Concrete, Precast Panels - Curb', 'C30/37', 'Reinforced concrete', 'Staklo'],

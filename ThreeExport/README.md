@@ -101,8 +101,9 @@ A rule that says its unit compares in it: `Length < 5 m` finds "4000 mm" too, an
 one the numbers are compared as they are written. A number range in **Colour** over values in mm and
 in m is in the unit most of them have, or in the one chosen in Settings once that kind is changed from its
 default; its numbers get more decimals where two steps would read the same. Both read a file's text with the
-exact number beside it, so "1,234 kg" is 1234 where the file says so; the legend and Quantities take any space or
-apostrophe between the thousands.
+exact number beside it, so "1,234 kg" is 1234 where the file says so. The rules, the legend, Quantities, the Zones'
+totals, and the area and the mass a file gives take a space (a no-break or a thin one too) or an apostrophe between
+the thousands.
 *Equals* a number asks for that number, with a unit or without: `12` is "12.00 m²" but not the
 marks "12A", "12/3" or "012". Dates compare with a day, a month or a year (`< 2027`); a rule says
 when what it is given is no date.
@@ -339,7 +340,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   what has none), and a box 20 km out that keeps its 1234.5 × 16 mm to the micrometre. Writes `tests/out/` (cube, synthetic model, a 28,000-element steel hall
   `stress.html`, `far.html`, and `turned.html` with skewed elements for the section box).
 - `viewer/test/glb.test.mjs`: the Khronos glTF validator and three's GLTFLoader on those files.
-- `viewer/test/logic.test.mjs`: filter operators (Zone as a facet, a rule and in the search), number parsing, explode offsets, colour
+- `viewer/test/logic.test.mjs`: filter operators (Zone as a facet, a rule and in the search), number parsing (thousands set apart
+  by a space, a no-break or a thin one too, or by an apostrophe), explode offsets, colour
   schemes (values, generated colours, Other past 250, ranges, codes), the palette and typed
   Hex / RGB codes, Transparency (whole percents to 90 %, the swatch), cut and measure geometry (handle drag, clipping
   side, Revit axes, the turned section box and how far to turn it; a side dragged put where
@@ -503,7 +505,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   column; a density typed, the element's own surface and mass, Save file; a Revit slab with layers, its materials and their volumes; a number typed on a
   zone or on an area split at the zones, once in every total; the surfaces worked out while the page
   is idle, and at once when a zone comes before that.
-- `viewer/test/amounts.test.mjs`: the area and mass a file gives, whatever it calls them; densities
+- `viewer/test/amounts.test.mjs`: the area and mass a file gives, whatever it calls them, also with a space or
+  an apostrophe between the thousands; densities
   guessed, set, kept and saved; masses, of several materials too; Area, Surface and Mass as fields;
   a Zone's totals, and its number shared (`src/amounts.js`, `src/zones.js`).
 - `viewer/test/outside.test.mjs`: the outside of a shape (`src/outside.js`): solids against each

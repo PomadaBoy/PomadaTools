@@ -37,6 +37,37 @@ test('equals a number: with a unit or none, never a code or a size that starts l
   assert.ok(is('8.53 m³', 'ge', '8.53', { paramNumbers: { P: 8.5254 } }), 'as it is written, not a hair less');
 });
 
+/** Whether a rule finds the text v; more: what the Element has beside it ({ paramNumbers: { P: 1234 } }). */
+const is = (v, op, value, more = {}) => testRule({ params: { P: v }, ...more }, rule('P', op, value));
+
+test('thousands a File sets apart with a thin space: found by the number they are, with a unit or none, below zero with one, a million', () => {
+  const T = '\u2009';
+  for (const more of [{}, { paramNumbers: { P: 1234 } }]) {
+    const asks = [['gt', '1000'], ['lt', '10'], ['eq', '1234'], ['ne', '1234'], ['gt', '1 t']];
+    assert.deepEqual(asks.map(([op, value]) => is(`1${T}234 kg`, op, value, more)), [true, false, true, false, true], more.paramNumbers ? 'the exact number beside it' : 'the text only');
+  }
+  for (const minus of ['-', '−']) assert.deepEqual([is(`${minus}1${T}234 kg`, 'lt', '-1000'), is(`${minus}1${T}234 kg`, 'eq', '-1234'), is(`${minus}1${T}234 kg`, 'gt', '-10')], [true, true, false], minus);
+  assert.deepEqual([is(`1${T}234${T}567 kg`, 'gt', '1000000'), is(`1${T}234${T}567 kg`, 'eq', '1234567'), is(`1${T}234${T}567 kg`, 'lt', '10')], [true, true, false]);
+  assert.deepEqual([is(`1${T}234`, 'gt', '1000'), is(`1${T}234`, 'eq', '1234'), is(`1${T}234`, 'eq', '1 234'), is('1234', 'eq', `1${T}234`), is(`1${T}234`, 'lt', '10')], [true, true, true, true, false], 'no unit');
+  assert.deepEqual([`1${T}234,5 kg`, `12${T}345.25 m²`, `1${T}234kg`].map(parseNumber), [1234.5, 12345.25, 1234]);
+  // a code that starts with such a number: that number to more and less, equal to none, as with a plain space
+  for (const code of ['1 234 56', `1${T}234${T}56`]) assert.deepEqual([is(code, 'eq', code), is(code, 'eq', '1234'), is(code, 'eq', '123456'), is(code, 'gt', '1000'), is(code, 'gt', '1234')], [true, false, false, true, false], code);
+});
+
+test('thousands set apart with the other spaces and the apostrophes, by a comma beside the exact number, codes and the very text: read as ever', () => {
+  for (const apart of [' ', '\u00a0', '\u202f', "'", '’']) {
+    assert.deepEqual([is(`1${apart}234 kg`, 'gt', '1000'), is(`1${apart}234 kg`, 'eq', '1234'), is(`1${apart}234 kg`, 'gt', '1 t'), is(`1${apart}234 kg`, 'lt', '10')], [true, true, true, false], `“${apart}”`);
+    assert.deepEqual([is(`-1${apart}234 kg`, 'lt', '-1000'), is(`1${apart}234${apart}567 kg`, 'eq', '1234567'), is(`1${apart}234`, 'eq', '1234')], [true, true, true], `“${apart}”`);
+  }
+  assert.deepEqual([is('1,234 kg', 'gt', '1000', { paramNumbers: { P: 1234 } }), is('1,234 kg', 'gt', '1000', { paramNumbers: { P: 1.234 } }), is('1,234 kg', 'eq', '1.234')], [true, false, true]);
+  // a group is three digits: "12 34" is a code, whichever space is in it
+  for (const space of [' ', '\u2009']) {
+    for (const code of [`12${space}34`, `1${space}23`, `1${space}2345`]) assert.deepEqual([is(code, 'eq', code), is(code, 'eq', code.replace(/\D/g, '')), is(code, 'gt', '1000')], [true, false, false], code);
+    assert.deepEqual([parseNumber(`12${space}34`), is(`12${space}34`, 'eq', '12')], [12, false]);
+  }
+  for (const text of ['1\u2009234 kg', '1\u2009234', '−1\u2009234 kg', '1\u2009234\u2009567 kg']) assert.deepEqual([is(text, 'eq', text), is(text, 'ne', text), is(text, 'eq', '5')], [true, false, false], text);
+});
+
 test('a number in a rule is read as every one typed: 1.500 is 1.5; one that is refused finds no size, and the rule says how to write it', () => {
   const at = (v, op, value, more = {}) => testRule({ params: { P: v }, ...more }, { name: 'P', op, value });
   const note = (op, value, more) => ruleNote({ name: 'P', op, value }, more);
