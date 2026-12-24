@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
 import * as acad from '@node-projects/acad-ts';
-import { makeDrawing, dxfBytes } from './dwg-sample.mjs';
+import { makeDrawing, makeBigObjectDrawing, dxfBytes, dwgBytes } from './dwg-sample.mjs';
 import { walkDrawing } from '../src/dwg/read.js';
 import { drawingScene } from '../src/dwg/convert.js';
 import { writeGlb } from '../src/ifc/glbwrite.js';
@@ -39,7 +39,9 @@ async function openPage() {
 
 async function addDrawing(page, file, n) {
   await page.setInputFiles('#fl-input', file);
-  await page.waitForFunction((k) => window.viewer.models().length === k, n, { timeout: 60000 });
+  // (one that does not open says so in Files, and is not waited for)
+  await page.waitForFunction((k) => window.viewer.models().length === k || /Could not open/.test(document.querySelector('#fl-note').textContent), n, { timeout: 60000 });
+  assert.doesNotMatch(await page.textContent('#fl-note'), /Could not open/);
   const rec = (await page.evaluate(() => window.viewer.models()))[n - 1];
   const els = (await page.evaluate(() => window.viewer.elements())).filter((e) => e.model === rec.key);
   return { rec, els };
@@ -515,3 +517,24 @@ test('a drawing with a shape left far away: turned, exploded and cut by heights 
   assert.deepEqual(far, near);
   assert.deepEqual(near.heights, ['0.000', '7.000']);
 });
+
+for (const [format, bytesOf] of [['DWG', dwgBytes], ['DXF', dxfBytes]]) {
+  test(`a ${format} with one very big object (200,000 lines saved with it) opens, with all of them`, async () => {
+    // (as many as one call's arguments are too many, for a browser's worker sooner than for Node)
+    const file = path.join(out, `drawing-big.${format.toLowerCase()}`);
+    fs.writeFileSync(file, bytesOf(makeBigObjectDrawing(200_000)));
+    const { page, errors } = await openPage();
+    const { rec, els } = await addDrawing(page, file, 2);
+    assert.deepEqual(els.map((e) => e.type), ['Proxy entity']);
+    assert.deepEqual(els[0].lines.map((l) => l.colour), ['#ff0000', '#0000ff'], 'in the order they were saved');
+    near(els[0].box[1].map((v, i) => v - els[0].box[0][i]), [999, 1, 199], 1e-3, 'as far as they go');
+    // 1 m each
+    await page.click('#fl-tab-tree');
+    await page.click(`#tree li[data-k^="d:${rec.key}/"] .t-name`);   // its one layer opened
+    await page.click(`#tree li[data-k^="e:${rec.key}/"] .t-name`);
+    await page.waitForFunction(() => /Length/.test(document.querySelector('#panel')?.textContent ?? ''));
+    assert.match(await page.textContent('#panel'), /Length\s*200000 m/);
+    assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);   // the internet is shut off
+    await page.close();
+  });
+}

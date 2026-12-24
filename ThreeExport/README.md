@@ -214,7 +214,8 @@ and points are clicked a few pixels off too, hidden, ghosted and coloured like a
 Measure snaps to their ends. Elements on layers switched off or frozen start hidden (**Show all**
 shows them). The **Tree** goes file, layer, element. Civil 3D objects come as the shapes Civil 3D
 saved with them (proxy graphics), one element per object and per layer its parts are on (a
-surface's triangles, its border); their annotation (section and profile views, bands, labels,
+surface's triangles, its border), however many shapes one has (a corridor can have tens of
+thousands); their annotation (section and profile views, bands, labels,
 tables) is left out. A surface saved with a style that shows only contours comes as its
 contours, and Files says so: give it a style that shows triangles in Civil 3D and save again.
 A drawing saved with `PROXYGRAPHICS` off holds no shapes of them, only a box where each is, or its
@@ -725,7 +726,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   without units read again in millimetres, replaced by a newer version (its units kept, what is new
   on a layer switched off hidden), saved, and the saved page added to another with its survey
   switch as it was, a line 900 km from the rest left out of the view (Files says so) and framed when
-  only it shows; zones from a drawing of pours: + Sketch in the open,
+  only it shows; an object with 200,000 lines saved with it, in a DWG and in a DXF, opened with
+  all of them; zones from a drawing of pours: + Sketch in the open,
   Pick line over a closed outline's side naming its layer, a click laying it on the grid's level
   (its plan area), nothing there a note, Every line on its layer taking both outlines and the
   line (not another layer's), Finish making a zone of each outline dividing every element it

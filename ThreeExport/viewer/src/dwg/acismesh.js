@@ -335,13 +335,12 @@ function faceRings(map, loops, sag, facing) {
     const ring = uv.map((q, i) => ({ uv: q, p: pts[i] }));
     if (w[0] || w[1]) round.push({ ring, w, pts: l.pts }); else plain.push(ring);
   }
-  let outer;
-  const holes = [];
+  let outer, holes = plain;
   if (!round.length) {
     if (!plain.length) return null;
     plain.sort((x, y) => Math.abs(area2(y.map((q) => q.uv))) - Math.abs(area2(x.map((q) => q.uv))));
     outer = plain[0];
-    holes.push(...plain.slice(1));
+    holes = plain.slice(1);
   } else {
     const d = round[0].w[0] ? 0 : 1, period = d === 0 ? map.periodU : map.periodV;
     if (round.some((r) => r.w[1 - d] || Math.abs(r.w[d]) !== 1)) return null;
@@ -349,7 +348,6 @@ function faceRings(map, loops, sag, facing) {
     else if (round.length === 1 && d === 0 && map.poles.length) outer = cap(map, round[0], sag, facing);
     else return null;
     if (!outer) return null;
-    holes.push(...plain);
   }
   // holes into the outer ring's stretch of a periodic parameter
   for (const h of holes) {
@@ -396,7 +394,8 @@ function band(map, a, b, d, period, w, sag) {
   const ring = a.map((q) => ({ uv: q.uv, p: q.p }));
   ring.push(aClose);
   for (const s of seam) ring.push({ uv: s.q, p: s.p });
-  ring.push(...bRing, bClose);
+  for (const q of bRing) ring.push(q);
+  ring.push(bClose);
   for (let k = seam.length - 1; k >= 0; k--) ring.push({ uv: withD(seam[k].q, d, seam[k].q[d] - period * w), p: seam[k].p });
   return ring;
 }
@@ -624,6 +623,13 @@ function topology(tris) {
   return { SH, key, edges, link, unlink };
 }
 
+/** How far a face's vertices go in u and in v: [least u, most u, least v, most v]. */
+function extentOf(U, V) {
+  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
+  for (let i = 0; i < U.length; i++) { u0 = Math.min(u0, U[i]); u1 = Math.max(u1, U[i]); v0 = Math.min(v0, V[i]); v1 = Math.max(v1, V[i]); }
+  return [u0, u1, v0, v1];
+}
+
 /**
  * The surface's metric at the middle of the face (from its derivatives there), as coordinates
  * X, Y of a vertex in which lengths are near the surface's own. null where it degenerates.
@@ -633,7 +639,8 @@ function metricOf(map, U, V) {
   let um = 0, vm = 0;
   for (let i = 0; i < n; i++) { um += U[i]; vm += V[i]; }
   um /= n; vm /= n;
-  const h = 1e-6 * (Math.max(...U) - Math.min(...U) + Math.max(...V) - Math.min(...V) || 1);
+  const [u0, u1, v0, v1] = extentOf(U, V);
+  const h = 1e-6 * (u1 - u0 + v1 - v0 || 1);
   const p0 = map.at(um, vm), su = sub(map.at(um + h, vm), p0).map((x) => x / h), sv = sub(map.at(um, vm + h), p0).map((x) => x / h);
   const E = dot(su, su), F = dot(su, sv), G = dot(sv, sv);
   if (!(E > 0 && E * G - F * F > 0)) return null;
@@ -647,8 +654,7 @@ function metricOf(map, U, V) {
  * extent.
  */
 function stepsOf(map, U, V, sag) {
-  let u0 = Infinity, u1 = -Infinity, v0 = Infinity, v1 = -Infinity;
-  for (let i = 0; i < U.length; i++) { u0 = Math.min(u0, U[i]); u1 = Math.max(u1, U[i]); v0 = Math.min(v0, V[i]); v1 = Math.max(v1, V[i]); }
+  const [u0, u1, v0, v1] = extentOf(U, V);
   const eu = u1 - u0, ev = v1 - v0;
   if (!(eu > 0 && ev > 0)) return null;
   const G = 7, samples = [];

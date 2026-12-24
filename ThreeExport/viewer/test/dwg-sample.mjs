@@ -58,6 +58,30 @@ export function makeDrawing({ dx = 0, dy = 0, units = 6 } = {}) {
   return doc;
 }
 
+/**
+ * A drawing with one object that has this many lines of 1 m saved with it (its proxy graphics), the
+ * first half red, the others blue: a proxy entity, which acad-ts writes and reads as it reads a
+ * Civil 3D object.
+ */
+export function makeBigObjectDrawing(lines) {
+  const doc = new acad.CadDocument();
+  doc.header.insUnits = 6;
+  const object = new acad.ProxyEntity();
+  object.version = acad.ACadVersion.AC1032;
+  const colour = (index) => object.proxyGeometries.push(new acad.ProxyScalarGeometry(acad.GraphicsType.SubentColor, index));
+  for (let i = 0; i < lines; i++) {
+    if (i === 0) colour(1);
+    if (i === lines / 2) colour(5);
+    // (its record as a file has it, two points: acad-ts is slow to make so many)
+    const x = i % 1000, y = Math.floor(i / 1000), record = new DataView(new ArrayBuffer(52));
+    record.setInt32(0, 2, true);
+    [x, y, 0, x, y, 1].forEach((v, k) => record.setFloat64(4 + 8 * k, v, true));
+    object.proxyGeometries.push(new acad.ProxyRawGeometry(acad.GraphicsType.Polyline, new Uint8Array(record.buffer)));
+  }
+  doc.entities.add(object);
+  return doc;
+}
+
 export function dxfBytes(doc) {
   const chunks = [];
   acad.DxfWriter.writeToStream({ write: (s) => chunks.push(s) }, doc, false);

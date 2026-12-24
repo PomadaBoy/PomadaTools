@@ -42,6 +42,7 @@ export function formatOf(bytes) {
 export function readDrawing(acad, bytes) {
   const format = formatOf(bytes);
   if (!format) throw new Error('not a DWG or DXF file');
+  fixManyShapes(acad);
   if (format === 'dxf') fixDxfReading(acad);
   else keepPropertySets(acad);
   const cfg = format === 'dwg' ? new acad.DwgReaderConfiguration() : new acad.DxfReaderConfiguration();
@@ -56,6 +57,26 @@ export function readDrawing(acad, bytes) {
     ? acad.DwgReader.readFromStreamWithConfig(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength), cfg, notify)
     : acad.DxfReader.readFromStreamWithConfig(bytes, cfg, notify);
   return { doc, format, damaged };
+}
+
+/**
+ * acad-ts 3.10 gives an object the shapes saved with it in one call, each shape an argument: tens
+ * of thousands of them (a corridor's lines) are too many for a browser's worker, and the drawing
+ * did not open ("Maximum call stack size exceeded"). They are added one after the other instead,
+ * at the same moment: it is the last thing its _build does.
+ */
+function fixManyShapes(acad) {
+  const proto = acad.CadEntityTemplate?.prototype;
+  const build = proto?._build;
+  if (!build || proto.pbManyShapes) return;
+  proto._build = function (builder) {
+    const graphics = this.proxyGraphics;
+    this.proxyGraphics = null; // so that it adds none itself
+    try { build.call(this, builder); } finally { this.proxyGraphics = graphics; }
+    if (graphics == null || builder.ignoreProxyGraphics) return;
+    for (const shape of acad.ProxyGeometryReader.readGeometries(graphics)) this.cadObject.proxyGeometries.push(shape);
+  };
+  proto.pbManyShapes = true;
 }
 
 /**
@@ -328,7 +349,8 @@ function splinePoints(e) {
   if (!points.length) points = [...(fit.length ? fit : c)];
   if ((e.isClosed || e.isPeriodic) && points.length > 2) {
     const a = points[0], b = points[points.length - 1];
-    const size = Math.max(...points.map((p) => Math.hypot(p.x - a.x, p.y - a.y, (p.z ?? 0) - (a.z ?? 0))));
+    let size = 0;
+    for (const p of points) size = Math.max(size, Math.hypot(p.x - a.x, p.y - a.y, (p.z ?? 0) - (a.z ?? 0)));
     if (Math.hypot(b.x - a.x, b.y - a.y, (b.z ?? 0) - (a.z ?? 0)) <= 1e-9 * size) points.pop();
     points.push(a);
   }
