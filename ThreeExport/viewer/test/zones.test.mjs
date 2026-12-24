@@ -148,6 +148,11 @@ test('what a Part carries: its Zone, its share of the volume, the numbers that a
   assert.deepEqual([a.typeParamNumbers, a.typeParams, b.typeParamNumbers.Weight], [{ Weight: 1200, Height: 3 }, { Weight: '1200 kg', Height: '3 m' }, 3600]);
   assert.deepEqual([a.params.Area, a.params.Width, a.params.Mark, 'Width' in a.paramNumbers], ['3 m²', '300 mm', '12', false]);
   assert.deepEqual([far.typeParamNumbers.Weight, far.params.Area], [4800, '12 m²'], 'the Element keeps its own');
+  // which of them are shared, its own and its type's apart: one name can be a number of the type and a text of the element
+  assert.deepEqual([a.shared, a.sharedOfType], [['Volume', 'Load', 'Area'], ['Weight']]);
+  const both = partData({ params: { Weight: 'see type', Load: '8 kg' }, paramNumbers: { Load: 8 }, typeParams: { Weight: '100 kg', Load: 'see element' }, typeParamNumbers: { Weight: 100 } }, { zone: 'A', share: 0.25 });
+  assert.deepEqual([both.shared, both.sharedOfType, both.params.Weight, both.typeParams.Weight], [['Load'], ['Weight'], 'see type', '25 kg']);
+  assert.deepEqual(partData({ volume_m3: 5 }, { zone: 'A', share: 0.5 }).sharedOfType, [], 'no type');
   // an own number of the Element: its share of one that adds up, in its own decimals or as many as it takes; a price, a
   // percentage, a number alone, pieces and a size are whole on every Part
   const own = (name, v, unit, share = 0.4) => ownShare(name, `${v}${unit ? ` ${unit}` : ''}`, v, share)?.text ?? null;

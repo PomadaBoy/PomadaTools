@@ -12,6 +12,9 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 export const APP = path.join(here, '..', 'dist', 'pb-viewer', 'index.html');
 const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
+/** A shape without its last face: not closed. */
+const opened = (g) => ({ ...g, indices: g.indices.slice(0, -6) });
+
 /** What a test file needs, its files in tests/out/<name>: { dir, up, down, boxes, open, save }. */
 export function pages(name) {
   const dir = path.join(here, '..', '..', 'tests', 'out', name);
@@ -22,19 +25,21 @@ export function pages(name) {
     async down() { await browser?.close(); },
     /**
      * An export of boxes, metres, y up: els [{ id, name, category, at, size, volume (null: none), params,
-     * numbers, uid }]; file: its file's name when that is not the document's. The path of its .glb.
+     * numbers, uid, material (Concrete), open: a face of it is missing, typeRef: its type in types ([{ params, numbers }], one of
+     * the extras) }]; file: its file's name when that is not the document's. The path of its .glb.
      */
     boxes(document, els, { file = document, ...extras } = {}) {
       const p = path.join(dir, `${file}.glb`);
       fs.writeFileSync(p, writeGlb({
         name: document, rootExtras: { source: 'Revit', document, view: '3D', units: 'm', upAxis: 'Y', elementCount: els.length, revitOffsetMetres: [0, 0, 0], ...extras },
-        geometries: els.map(({ at: [x, y, z], size: [a, b, c] }) => box(x, y, z, x + a, y + b, z + c)),
+        geometries: els.map(({ at: [x, y, z], size: [a, b, c], open }) => { const g = box(x, y, z, x + a, y + b, z + c); return open ? opened(g) : g; }),
         materials: [{ name: 'Concrete', rgb: [180, 180, 180], alpha: 1 }],
         elements: els.map((e, i) => ({
           name: e.name, category: e.category ?? 'Walls', parts: [{ geometry: i, material: 0, matrix: null }],
           extras: {
-            id: e.id, uniqueId: e.uid ?? `u-${e.id}`, category: e.category ?? 'Walls', family: 'Box', type: e.name, level: 'L1', materials: ['Concrete'],
+            id: e.id, uniqueId: e.uid ?? `u-${e.id}`, category: e.category ?? 'Walls', family: 'Box', type: e.name, level: 'L1', materials: [e.material ?? 'Concrete'],
             ...(e.volume === null ? {} : { volume_m3: e.volume ?? e.size[0] * e.size[1] * e.size[2] }), params: e.params ?? {}, paramNumbers: e.numbers ?? {},
+            ...(e.typeRef === undefined ? {} : { typeRef: e.typeRef }),
           },
         })),
       }).glb);

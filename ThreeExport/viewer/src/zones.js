@@ -565,12 +565,12 @@ export const NO_ZONE = '(no zone)';
  * area, mass, lengths that add up) shared; everything else as the Element has it. volume: the
  * Part's own, used when the Element has no volume of its own. item: how a list of single
  * Parts names it, "843064 · Zone 1". A number of its type (a weight of each) is shared as one of
- * its own; so is one a file has as text only (exported before the exact numbers came).
+ * its own; so is one a file has as text only (exported before the exact numbers came). shared,
+ * sharedOfType: the names of those shared, its own and its type's (one name can be in both).
  */
 export function partData(d, { zone, share, volume = null, by = 'volume' }) {
-  const shared = [];
   const share1 = (texts, exact) => {
-    const params = { ...(texts ?? {}) }, numbers = { ...(exact ?? {}) };
+    const params = { ...(texts ?? {}) }, numbers = { ...(exact ?? {}) }, shared = [];
     for (const [name, text] of Object.entries(params)) {
       if (!adds(name, text)) continue;
       const v = finite(numbers[name]) ? numbers[name] : numberOf(String(text));
@@ -579,12 +579,12 @@ export function partData(d, { zone, share, volume = null, by = 'volume' }) {
       params[name] = sharedText(text, v, v * share);
       shared.push(name);
     }
-    return [params, numbers];
+    return [params, numbers, shared];
   };
-  const [params, paramNumbers] = share1(d.params, d.paramNumbers), [typeParams, typeParamNumbers] = share1(d.typeParams, d.typeParamNumbers);
+  const [params, paramNumbers, shared] = share1(d.params, d.paramNumbers), [typeParams, typeParamNumbers, sharedOfType] = share1(d.typeParams, d.typeParamNumbers);
   const own = finite(d.volume_m3) && d.volume_m3 > 0 ? d.volume_m3 * share : volume;
   return {
-    ...d, params, paramNumbers, ...(d.typeParams ? { typeParams, typeParamNumbers } : {}), zone, share, shared, item: `${d.id} · ${zone || NO_ZONE}`,
+    ...d, params, paramNumbers, ...(d.typeParams ? { typeParams, typeParamNumbers } : {}), zone, share, shared, sharedOfType, item: `${d.id} · ${zone || NO_ZONE}`,
     volume_m3: own, volumeSource: by === 'area' ? 'shared by area' : 'shared',
     ...(d.materialVolumes ? { materialVolumes: Object.fromEntries(Object.entries(d.materialVolumes).map(([m, v]) => [m, v * share])) } : {}),
   };

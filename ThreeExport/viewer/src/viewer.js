@@ -672,7 +672,7 @@ function unitsChanged() {
   clash.redraw();
   measure?.relabel();
   renderMeasures();
-  if (selection.current) showPanel(selection.current.obj);
+  if (selection.current && !panelZone) showPanel(selection.current.obj);   // (a Zone's Values: renderZones)
   renderQtoSoon();
   if (zoneForm?.kind === 'sketch' && zoneForm.face) drawSketch();
   invalidate();
@@ -714,8 +714,8 @@ function takeDensity(field) {
   else {
     keepDensities();
     densitiesDirty = true;
-    if (filterActive(filter)) applyFilter();
-    if (colourField()) applyColour();
+    if (filterActive(filter)) applyFilter({ valuesStay: true });
+    if (colourField()) applyColour({ valuesStay: true });
     renderZones();
     if (selection.current && !panelZone) showPanel(selection.current.obj);
     renderQtoSoon();
@@ -1077,20 +1077,18 @@ function select(obj, point = null, normal = null, how = 'only') {
   } else if (at && selection.current === e) showPick(e);   // the selected element clicked again: the bar moves there
 }
 
-/** The Selection changed: the highlight, the inspect panel, the bar, the list and the tree show it. */
-function selectionChanged() {
+/**
+ * The Selection changed: the highlight, the inspect panel, the bar, the list and the tree show it.
+ * valuesStay: a Zone or a Density changed, and what was selected went by it: a Zone's Values stay open.
+ */
+function selectionChanged({ valuesStay = false } = {}) {
   clearRow();
   highlight();
-  const e = selection.current;
-  if (e) {
-    // drawing, the bar over the face would take the clicks; choosing what a sketch cuts, the details too
-    if (zoneForm?.picking) hidePanel(); else showPanel(e.obj);
-    if (clickModes.is(sketchMode)) hidePick(); else showPick(e);
-  } else {
-    hidePanel();
-    hidePick();
-  }
-  document.body.classList.toggle('inspecting', !!e && !panel.hidden);
+  const e = selection.current, stays = valuesStay && !!panelZone;
+  // drawing, the bar over the face would take the clicks; choosing what a sketch cuts, the details too
+  if (!stays) { if (e && !zoneForm?.picking) showPanel(e.obj); else hidePanel(); }
+  if (e && !clickModes.is(sketchMode)) showPick(e); else hidePick();
+  if (!stays) document.body.classList.toggle('inspecting', !!e && !panel.hidden);
   findPivot();
   markListSelection();
   markTreeSelection();
@@ -1654,16 +1652,17 @@ function swatches(obj) {
       `<li><span class="sw"></span><span class="val">${esc(name)}${much(name)} (inside)</span></li>`).join('');
 }
 
-/** A Part's numbers shared from its Element (zones.js partData) are marked so. */
+/** A Part's numbers shared from its Element (zones.js partData), its type's too, are marked so. */
 const sharedMark = (d) => (d.volumeSource === 'shared by area' ? ' (shared by area)' : ' (shared)');
-const sharedText = (d, k, v) => (d?.shared?.includes(k) ? `${v}${sharedMark(d)}` : v);
+/** How the details write a parameter's value: those of names, a Part's d.shared or d.sharedOfType, marked. */
+const marking = (d, names) => (k, v) => (names?.includes(k) ? `${v}${sharedMark(d)}` : v);
 
-function table(obj, d = null) {
-  return Object.keys(obj ?? {}).sort((a, b) => a.localeCompare(b)).map((k) => propRow(k, k, sharedText(d, k, obj[k]), obj[k])).join('');
+function table(obj, text) {
+  return Object.keys(obj ?? {}).sort((a, b) => a.localeCompare(b)).map((k) => propRow(k, k, text(k, obj[k]), obj[k])).join('');
 }
 
 /** IFC parameters ("Pset_WallCommon.IsExternal") in one fold per property set. */
-function setFolds(params, label = '', d = null) {
+function setFolds(params, label, text) {
   const groups = new Map();
   for (const k of Object.keys(params ?? {})) {
     const dot = k.indexOf('.');
@@ -1673,7 +1672,7 @@ function setFolds(params, label = '', d = null) {
   }
   return [...groups].sort(([a], [b]) => (b === 'IFC') - (a === 'IFC') || a.localeCompare(b)).map(([g, keys]) =>
     `<details><summary>${esc(label)}${esc(g)} <span>${keys.length}</span></summary><table>${keys.sort((a, b) => a.localeCompare(b))
-      .map((k) => propRow(k.slice(g.length + 1) || k, k, sharedText(d, k, params[k]), params[k])).join('')}</table></details>`).join('');
+      .map((k) => propRow(k.slice(g.length + 1) || k, k, text(k, params[k]), params[k])).join('')}</table></details>`).join('');
 }
 
 /** Whether a Drawing's Element has property sets (Civil 3D's, or the user's): shown set by set, as an IFC element's. */
@@ -1772,6 +1771,7 @@ function showPanel(obj) {
     ['File', 'File', models.length > 1 ? d.file : null],
   ]).filter(([, , v]) => v != null && v !== '');
   const nInst = Object.keys(d.params ?? {}).length, nType = Object.keys(d.typeParams ?? {}).length;
+  const ofElement = marking(d, d.shared), ofType = marking(d, d.sharedOfType);
   // an IFC element is known by its GlobalId; a Revit one by its element ID
   const [idLabel, idValue] = ifc ? ['GlobalId', d.uniqueId] : ['Element ID', d.id];
   const materials = ifc
@@ -1798,9 +1798,9 @@ function showPanel(obj) {
     ${ownGroup()}
     <table class="key">${rows.map((r) => propRow(...r)).join('')}</table>
     ${materials ? `<h3>Materials</h3><ul class="mats">${materials}</ul>` : ''}
-    ${ifc ? setFolds(d.params, '', d) + setFolds(d.typeParams, 'Type: ') : `
-    ${hasPropertySets(item) ? setFolds(d.params, '', d) : `<details><summary>Instance parameters <span>${nInst}</span></summary><table>${table(d.params, d)}</table></details>
-    <details><summary>Type parameters <span>${nType}</span></summary><table>${table(d.typeParams)}</table></details>`}`}
+    ${ifc ? setFolds(d.params, '', ofElement) + setFolds(d.typeParams, 'Type: ', ofType) : `
+    ${hasPropertySets(item) ? setFolds(d.params, '', ofElement) : `<details><summary>Instance parameters <span>${nInst}</span></summary><table>${table(d.params, ofElement)}</table></details>
+    <details><summary>Type parameters <span>${nType}</span></summary><table>${table(d.typeParams, ofType)}</table></details>`}`}
     <p class="uid">${esc(ifc ? `${d.category} #${d.id}` : d.uniqueId)}</p>
     </div>`;
   panel.hidden = false;
@@ -2097,6 +2097,8 @@ function hasDates(name) {
   return dated.get(name);
 }
 
+/** How many the filter finds, n of all in the scene: what its panel and the top bar say. */
+let filterCount = { n: 0, all: 0 };
 /** Which elements and Parts match the filter (e.match: each on its own values), and the counts of those in the scene. */
 function countMatches() {
   const active = filterActive(filter);
@@ -2104,15 +2106,16 @@ function countMatches() {
   for (const e of allItems()) e.match = !active || matches(e, filter, resolveName);
   const shown = sceneItems();
   const n = shown.reduce((k, e) => k + (e.match ? 1 : 0), 0);
+  filterCount = { n, all: shown.length };
   $('#f-count').textContent = active ? `${n} of ${shown.length} ${countedWord()}` : `${shown.length} ${countedWord()}`;
   const badge = $('#tb-filter-n');
   badge.hidden = !active;
   badge.textContent = String(n);
   setCount();
 }
-function applyFilter() {
+function applyFilter({ valuesStay = false } = {}) {
   countMatches();
-  applyVisibility();
+  applyVisibility({ valuesStay });
 }
 const applyFilterSoon = debounce(applyFilter, 120);
 
@@ -2136,14 +2139,15 @@ const look = new Look(elements, {
 let visibilityDraws = 0;   // for the tests: showing a view draws once
 /**
  * Shows, hides and ghosts every element from the filter result, colour and the hand-made hide /
- * isolate. follow: Explode follows what is shown (false: the caller moves the elements).
+ * isolate. follow: Explode follows what is shown (false: the caller moves the elements). valuesStay:
+ * as selectionChanged's.
  */
-function applyVisibility({ follow = true } = {}) {
+function applyVisibility({ follow = true, valuesStay = false } = {}) {
   visibilityDraws++;
   syncParts();
   look.setFilter({ active: filterActive(filter), mode: resultMode });
   look.refresh();
-  if (selection.keep((e) => look.of(e) === 'shown')) selectionChanged();   // hidden: no longer selected
+  if (selection.keep((e) => look.of(e) === 'shown')) selectionChanged({ valuesStay });   // hidden: no longer selected
   axes.update();
   renderList();
   renderVisibility();
@@ -2966,10 +2970,9 @@ function renderVisibility() {
   const handMade = v.hidden + v.off > 0 || v.isolated != null;
   const active = filterActive(filter);
   $('#vis').hidden = !handMade && !active && !colour.scheme && !cuts.count && !look.focused;
-  const filtered = active ? [...elements, ...areaItems.all] : [];
   $('#vis-text').textContent = [
     look.focused && 'Clash: the rest as ghosts',
-    active && `Filter: ${filtered.filter((e) => e.match).length} of ${filtered.length}`,
+    active && `Filter: ${filterCount.n} of ${filterCount.all}`,
     colour.scheme && `Colour: ${resolveName(colour.field.trim())}`,
     v.isolated != null && `Isolated: ${n(v.isolated)}`,
     h && `Hidden: ${n(h)}`,
@@ -4085,9 +4088,9 @@ function colourElements() {
   colour.tones = buildTones();
   colour.alphas = buildAlphas();
 }
-function applyColour() {
+function applyColour({ valuesStay = false } = {}) {
   colourElements();
-  applyVisibility();   // draws the new colours; with the cube on, elements without a value are ghosts
+  applyVisibility({ valuesStay });   // draws the new colours; with the cube on, elements without a value are ghosts
   renderLegend();
 }
 
@@ -5443,6 +5446,7 @@ function closeZonePanel() {
   ownBeforePanel();
   panelZone = null;
   if (selection.current) showPanel(selection.current.obj); else hidePanel();
+  document.body.classList.toggle('inspecting', !panel.hidden);   // (what was selected may be gone since)
 }
 
 /**
@@ -5470,13 +5474,13 @@ function recut({ status = null } = {}) {
       const gone = new Set(r.gone);
       for (const p of r.gone) { byObject.delete(p.obj); byKey.delete(p.key); }
       look.away(r.gone);
-      if (selection.keep((x) => !gone.has(x))) selectionChanged();
+      if (selection.keep((x) => !gone.has(x))) selectionChanged({ valuesStay: true });
     }
     for (const p of r.made) { byObject.set(p.obj, p); byKey.set(p.key, p); }
     if (r.meshesOut.length) batches.remove(r.meshesOut);
     if (r.meshesIn.length) batches.build(r.meshesIn);
     cutting = false;
-    placeAreas();   // on the Parts as they are cut now
+    placeAreas({ valuesStay: true });   // on the Parts as they are cut now
     look.setPartsAndAreas([...parts.all, ...areaItems.all]);
     giveLater(turn === laterTurn);
     // Filter, Colour by and Quantities read the Parts and the Zones' names (partscene.js)
@@ -5493,8 +5497,8 @@ function recut({ status = null } = {}) {
     measureSketches();
     renderZones();
     areaCard.render();
-    applyVisibility();
-    if (selection.current) showPanel(selection.current.obj);   // a renamed Zone, a Part's new share
+    applyVisibility({ valuesStay: true });
+    if (selection.current && !panelZone) showPanel(selection.current.obj);   // a renamed Zone, a Part's new share (a Zone's Values: renderZones)
     invalidate(2);
   }).catch((err) => {
     console.error(err);
@@ -5811,11 +5815,15 @@ function renderZones() {
   renderZoneForm();
   drawZoneOutline();
   buildZoneLabels(totals);
-  // the Zone in the details panel: renamed, or gone
+  // the Zone in the details panel: renamed, moved, in other units, or gone
   if (panelZone) {
     const z = zones.get(panelZone);
     if (!z) closeZonePanel();
-    else { panel.querySelector('.p-body h2').textContent = z.name; renderZoneTotals(totals); }
+    else {
+      panel.querySelector('.p-body h2').textContent = z.name;
+      panel.querySelector('.z-panel-what').textContent = `${zoneWhat(z)}.`;
+      renderZoneTotals(totals);
+    }
   }
 }
 
@@ -8429,8 +8437,8 @@ function setupFiles() {
 }
 
 // ---------- Areas in the scene (areascene.js; their card: areapanel.js; CONTEXT.md: Area, Area type) ----------
-/** The Areas made again from the list, in the batches and the indexes; what is drawn and counted follows after. */
-function placeAreas() {
+/** The Areas made again from the list, in the batches and the indexes; what is drawn and counted follows after. valuesStay: as selectionChanged's. */
+function placeAreas({ valuesStay = false } = {}) {
   for (const a of areaItems.all) { byObject.delete(a.obj); byKey.delete(a.key); }
   const drawn = areaItems.all.flatMap((a) => a.meshes), edges = areaItems.all.flatMap((a) => a.outline ?? []);
   const here = new Set(models.map((r) => r.key));
@@ -8460,7 +8468,7 @@ function placeAreas() {
     const gone = new Set(r.gone);
     look.forget(r.gone);
     for (const a of r.gone) rowElements.delete(a);
-    if (selection.keep((x) => !gone.has(x))) selectionChanged();
+    if (selection.keep((x) => !gone.has(x))) selectionChanged({ valuesStay });
   }
   return r;
 }
