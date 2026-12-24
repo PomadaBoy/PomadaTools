@@ -7,7 +7,7 @@
 // A mode is { name, start?(...args), end?(), mayEnd?(), click?(ev), dblclick?(ev), hover?(ev, onHandle),
 // leave?(), key?(ev), escape?() }. start and end set up and clear what the mode shows (its notes,
 // the preview line). mayEnd: false when the reader keeps it on, asked before another mode takes its
-// place (a drawing that would be lost). key: a key pressed outside a field, true when the mode took it.
+// place, or its card is closed with × (a drawing that would be lost). key: a key pressed outside a field, true when the mode took it.
 
 export class ClickModes {
   /** select: the default mode, on at first and whenever another ends. */
@@ -72,6 +72,6 @@ export class ClickModes {
   /** The pointer left the model. */
   leave() { this.current.leave?.(); }
 
-  /** Escape (once the colour picker and menus are closed): the mode that is on takes it. */
+  /** An Escape that closed nothing else first (the Import preview, the colour picker, a menu, Settings, a Zone's Values, a Clash looked at): the mode that is on takes it. */
   escape() { this.current.escape?.(); }
 }

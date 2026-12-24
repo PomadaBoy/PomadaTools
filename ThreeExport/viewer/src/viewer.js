@@ -697,10 +697,13 @@ function renderDensities() {
       `<input class="field" inputmode="decimal" autocomplete="off" value="${set}" data-orig="${set}" placeholder="${guessDensity(name) ?? 'none'}" aria-label="Density of ${esc(name)}"><span class="unit">kg/m³</span></li>`;
   }).join('');
 }
+function showSettings(open) {
+  $('#settings').hidden = !open;
+  $('#settings-toggle').setAttribute('aria-expanded', String(open));
+}
 /** Settings opened at the densities. */
 function showDensities() {
-  $('#settings').hidden = false;
-  $('#settings-toggle').setAttribute('aria-expanded', 'true');
+  showSettings(true);
   $('#densities').open = true;
   renderDensities();
   $('#densities').scrollIntoView({ block: 'nearest' });
@@ -733,11 +736,7 @@ function setupSettings() {
   try { t = localStorage.getItem(THEME_KEY); } catch { /* storage blocked */ }
   if (t) setTheme(t, false);
   renderUnits();
-  const toggle = $('#settings-toggle'), card = $('#settings');
-  toggle.addEventListener('click', () => {
-    card.hidden = !card.hidden;
-    toggle.setAttribute('aria-expanded', String(!card.hidden));
-  });
+  $('#settings-toggle').addEventListener('click', () => showSettings($('#settings').hidden));
   $('#set-grid').addEventListener('change', (ev) => {
     showGrid(ev.target.checked);
     ev.target.blur();   // the keys back to the model
@@ -1569,9 +1568,61 @@ $('#fit').addEventListener('click', () => model && fit(model));
 let chord = null;
 /** A field that takes what is typed: then the keys are its own. A tick, a slider or a button takes none of the viewer's. */
 const typedIn = (el) => !!el.closest?.('textarea, select, input') && !el.matches('[type="checkbox"], [type="radio"], [type="range"], [type="button"], [type="submit"]');
+/** The card that lies over the rest, and how it closes: the Import preview, else Settings; null when neither is open. */
+function cardOnTop() {
+  if (!importCard.hidden) return { el: importCard, close: closeImport };
+  return $('#settings').hidden ? null : { el: $('#settings'), close: () => showSettings(false) };
+}
+/** Ctrl+Z with such a card open: an import just made, whose note is in the card, is taken back; nothing else. */
+function undoInCard() {
+  if (!importCard.hidden && importing?.step && undoHistory.at(-1) === importing.step) undoLast();
+}
+/** Esc with the colour picker or a ▼ menu open closes that; false when neither is. */
+function closePopup() {
+  if (!cpick.hidden) closeColourPicker(true);
+  else if (!pickMenu.hidden) closePickMenu(true);
+  else return false;
+  return true;
+}
+/**
+ * Esc in a field without a use of its own for it. In one of the card on top, or of a Zone's Values, what is
+ * typed is taken back and the field left. The card closes, unless that was all there was to do; a field
+ * behind it keeps its text.
+ */
+function escapeField(ev, card) {
+  const field = ev.target;
+  if (!card && !(panelZone && panel.contains(field))) return;
+  ev.preventDefault();   // a search field would empty itself
+  if (!card || card.el.contains(field)) {
+    const was = field.dataset.orig ?? field.defaultValue, typed = was != null && field.value !== was;   // (null: a list to choose from)
+    if (typed) field.value = was;
+    field.blur();
+    if (typed) return;
+  }
+  card?.close();
+}
 window.addEventListener('keydown', (ev) => {
-  if (typedIn(ev.target)) return;
+  const card = cardOnTop();
+  if (typedIn(ev.target)) {
+    // (one that takes Esc itself has let go of the keyboard by now)
+    if (ev.key === 'Escape' && document.activeElement === ev.target) escapeField(ev, card);
+    return;
+  }
   const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+  if (card) {
+    chord = null;
+    if (k === 'Escape') {
+      if (card.el === importCard || !closePopup()) card.close();   // those open over Settings
+      return;
+    }
+    // nothing behind the card is hidden, deleted or undone, in a sketch neither
+    if ((ev.ctrlKey || ev.metaKey) && (k === 'z' || k === 'y')) {
+      ev.preventDefault();   // (nor by the browser: what was typed in some field before)
+      if (k === 'z' && !ev.shiftKey && !ev.altKey) undoInCard();
+      return;
+    }
+    if (['h', 'i', 'Delete', 'Backspace'].includes(k)) return;
+  }
   if (k === 'Escape' && cutAlign) { ev.preventDefault(); endAlign(); return; }   // Align to a face left, nothing else
   // keys the click mode that is on takes (a sketch: Enter, Backspace)
   if (!ev.ctrlKey && !ev.metaKey && !ev.altKey && clickModes.key(ev)) { ev.preventDefault(); return; }
@@ -1594,9 +1645,9 @@ window.addEventListener('keydown', (ev) => {
   // drawing a sketch or editing a box, Hide, Isolate and Delete are away, as the bar with them is
   const drawing = clickModes.is(sketchMode) || clickModes.is(boxEditMode);
   if ((k === 'h' || k === 'i') && model && !drawing) { chord = { key: k, t: performance.now() }; return; }
-  if (k === 'Escape') {
-    if (!cpick.hidden) closeColourPicker(true);
-    else if (!pickMenu.hidden) closePickMenu(true);
+  if (k === 'Escape' && !closePopup()) {
+    // a Zone's Values, unless a click mode is on (its own first) or Properties are folded away
+    if (panelZone && clickModes.is(selectMode) && panel.getClientRects().length) closeZonePanel();
     else if (!(clickModes.is(selectMode) && !selection.size && clash.leave())) clickModes.escape();
   }
   if (k === 'f' && model) fit(selection.size ? selectionBox() : model);
@@ -1931,7 +1982,8 @@ panel.addEventListener('keydown', (ev) => {
     // a step of that, or nothing when it has none (a sketch with no face clicked yet too)
     else if (ev.key.toLowerCase() === 'z' && (ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && t.value === shownIn(t)) {
       ev.preventDefault();
-      if (!sketchStep(-1) && !boxStep(-1) && !clickModes.is(sketchMode)) undoLast();
+      if (cardOnTop()) undoInCard();
+      else if (!sketchStep(-1) && !boxStep(-1) && !clickModes.is(sketchMode)) undoLast();
     }
     else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); t.value = t.dataset.orig ?? t.defaultValue; t.removeAttribute('aria-invalid'); t.blur(); }
   }
@@ -2673,7 +2725,8 @@ function setOwnOn(keys, name, value, say) {
 
 // ---------- import: values from an Excel or CSV table (ownimport.js), a preview first ----------
 const importCard = $('#own-import');
-let importing = null;   // { name, plan, choices, done }
+let importing = null;   // { name, plan, choices, done, step: what was imported, for Undo }
+function closeImport() { importCard.hidden = true; importing = null; }
 const isSheetFile = (f) => /\.(xlsx|csv)$/i.test(f.name);
 $('#oi-input').addEventListener('change', (ev) => {
   const f = ev.target.files?.[0];
@@ -2764,6 +2817,7 @@ function goParams() {
   importing.done = true;
   renderImport();
   if (!r.step) { said(`Nothing changed: this model has these already.${more}`); return; }
+  importing.step = r.step;
   ownDone(r.step, null, true, more, said);
 }
 
@@ -2850,6 +2904,7 @@ importCard.addEventListener('change', (ev) => {
   }
   const c = importing?.choices[i];
   if (!c) return;
+  if (t.matches('.oi-name, .oi-unit')) t.defaultValue = t.value;   // taken: Esc goes back to it
   if (t.matches('.oi-into')) {
     if (t.value === 'skip') c.action = 'skip';
     else if (t.value === 'new') {
@@ -2870,7 +2925,7 @@ importCard.addEventListener('change', (ev) => {
 importCard.addEventListener('click', (ev) => {
   const b = ev.target.closest('[data-oi]');
   if (!b) return;
-  if (b.dataset.oi === 'close') { importCard.hidden = true; importing = null; return; }
+  if (b.dataset.oi === 'close') { closeImport(); return; }
   if (b.dataset.oi !== 'go' || !importing) return;
   if (importing.mode === 'params') { goParams(); return; }
   // the names typed but not yet left
@@ -2892,10 +2947,11 @@ importCard.addEventListener('click', (ev) => {
     return;
   }
   importing.done = true;
+  importing.step = r.step;
   renderImport();
   ownDone(r.step, null, true, more, said);
 });
-$('#oi-close').addEventListener('click', () => { importCard.hidden = true; importing = null; });
+$('#oi-close').addEventListener('click', closeImport);
 
 /**
  * Values or definitions changed: the search text of the Elements with keys (all: null), the
@@ -6292,11 +6348,11 @@ function sketchGap(f) {
 
 /** Modify: the line selected moved square to itself so that its distance to the parallel edge or line shown is the one typed. */
 function setSelGap(text) {
-  const f = zoneForm, v = U.readLength(text);
+  const f = zoneForm, [v] = readTyped(f, text) ?? [];
   if (!f.sel) { zoneNote('Click a line to select it first.', null, true); return; }
   const g = sketchGap(f);
   if (!g) { zoneNote('No parallel edge or line beside it to measure from: drag it instead.', null, true); return; }
-  if (v == null || v < 0) { zoneNote(`Type the distance in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`, null, true); return; }
+  if (v == null) { lengthWrong(`Type the distance in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`); return; }
   const other = -g.d;   // where the parallel one is, along the stretch's left
   f.lines[f.sel.line] = moveStretch(f.lines[f.sel.line], f.sel.k, other - Math.sign(other) * v);
   sketchChanged();
@@ -6411,9 +6467,8 @@ viewport.addEventListener('pointercancel', endSketchDrag);
 /** Pick edge's offset as typed (in the length unit, or with its own), in metres: null when nothing or no length is typed. */
 const offsetTyped = () => U.readLength(zoneForm?.offsetText ?? '');
 
-/** The line Pick edge would add for pick at the offset typed: { points, closed }; null when there is none (no offset, or off the face). */
-function pickLine(f, pick) {
-  const d = offsetTyped();
+/** The line Pick edge would add for pick at the offset typed (or d, in metres): { points, closed }; null when there is none (no offset, or off the face). */
+function pickLine(f, pick, d = offsetTyped()) {
   if (!pick?.on || !d) return null;
   const pts = offsetLine(pick.chain.points, pick.side * d, pick.chain.closed);
   if (pick.chain.closed) return { points: pts, closed: true };
@@ -6521,9 +6576,10 @@ function pickEdge(pick) {
   const f = zoneForm;
   if (!pick?.on) { zoneNote('Click an edge of the face, or a line drawn.', null, true); return; }
   const d = offsetTyped();
-  if (!d) { zoneNote(`Type the offset first, in ${U.lengthWord()} (into the face).`, null, true); $('#z-sk-len')?.focus(); return; }
-  const line = pickLine(f, pick);
-  if (!line) { zoneNote('At that offset the line is off the face.', null, true); return; }
+  if (!d) { lengthWrong(`Type the offset first, in ${U.lengthWord()} (into the face).`); $('#z-sk-len')?.focus(); return; }
+  const line = pickLine(f, pick, d);
+  if (!line) { lengthWrong('At that offset the line is off the face.'); return; }
+  lengthRight();
   f.lines.push(line);
   sketchChanged();
   drawSketchAim(pick);
@@ -6605,19 +6661,22 @@ function stepAlong(f, d) {
   return ax >= ay ? f.step[0] : f.step[1];
 }
 
-/** The grid's spacing typed in the sketch form (X and Y; one alone is both), or none: by the zoom again. A spacing typed turns Snap to the grid on. */
+/** The grid's spacing as typed in the sketch form, [x, y] in metres (one alone is both); null when none is: by the zoom; undefined when one can't be read. */
+function gridTyped() {
+  const [tx, ty] = ['#z-sk-gx', '#z-sk-gy'].map((id) => $(id).value.trim());
+  if (!tx && !ty) return null;
+  const x = tx ? U.readLength(tx) : null, y = ty ? U.readLength(ty) : null;
+  return (tx && !(x >= 0.001)) || (ty && !(y >= 0.001)) ? undefined : [x ?? y, y ?? x];
+}
+/** The grid's spacing typed taken, or none: by the zoom again. A spacing typed turns Snap to the grid on. */
 function setSketchGrid() {
-  const tx = $('#z-sk-gx').value.trim(), ty = $('#z-sk-gy').value.trim();
-  if (!tx && !ty) sketchGridSet = null;
-  else {
-    const x = tx ? U.readLength(tx) : null, y = ty ? U.readLength(ty) : null;
-    if ((tx && !(x >= 0.001)) || (ty && !(y >= 0.001))) {
-      zoneNote(`Type the grid's spacing in ${U.lengthWord()}, as ${U.lenInput(2.5)} (1 mm at least); empty: by the zoom.`, null, true);
-      return;
-    }
-    sketchGridSet = [x ?? y, y ?? x];
-    zoneForm.snapGrid = true;
+  const typed = gridTyped();
+  if (typed === undefined) {
+    lengthWrong(`Type the grid's spacing in ${U.lengthWord()}, as ${U.lenInput(2.5)} (1 mm at least); empty: by the zoom.`, 'grid');
+    return;
   }
+  sketchGridSet = typed;
+  if (typed) zoneForm.snapGrid = true;
   // the form stays as it is (the other field may be next); the grid and its label on the next frame
   $('#z-sk-grid').checked = zoneForm.snapGrid;
   invalidate();
@@ -6965,6 +7024,30 @@ function endSketchLine() {
   sketchChanged();
 }
 
+// The red note about a length typed in the sketch's form: { text, of: 'length' (its field over the
+// drawing: a size, an offset, a distance too) or 'grid' (its spacing) }, or null.
+let lengthNote = null;
+/** Says in red what is wrong with a length typed, or still missing for it. */
+function lengthWrong(text, of = 'length') {
+  lengthNote = { text, of };
+  zoneNote(text, null, true);
+}
+/** A right length typed, or taken: that note goes, if it is still the one there. */
+function lengthRight(of = 'length') {
+  if (lengthNote?.of !== of) return;
+  if ($(zoneForm?.goal?.note ?? '#z-note').textContent === lengthNote.text) zoneNote('');
+  lengthNote = null;
+}
+/**
+ * What is typed in the sketch's length field, in metres, for the tool that is on: [length], or a rectangle's
+ * [width, height] ([side]: a square); null when it can't take it (Pick edge: an offset off the face, too).
+ */
+function readTyped(f, text) {
+  const n = f.tool === 'rect' ? U.readSize(text) : [U.readLength(text)];
+  const takes = { modify: (x) => x != null && x >= 0, edge: (x) => !!x && (!f.aim?.on || !!pickLine(f, f.aim, x)) }[f.tool] ?? ((x) => x > 0);
+  return n?.every(takes) ? n : null;
+}
+
 /** The first click: the face to draw on, of the Element clicked (a Part: its Element's). */
 function pickSketchFace(ev) {
   const s = surfaceAt(ev);
@@ -7000,15 +7083,15 @@ function placeTyped(p) {
   const text = field?.value.trim();
   if (!text) return false;
   const rect = f.tool === 'rect';
-  const n = rect ? U.readSize(text) : [U.readLength(text)];
-  if (!n || n.some((x) => !(x > 0))) {
+  const n = readTyped(f, text);
+  if (!n) {
     const w = U.lengthWord();
-    zoneNote(rect ? `Type the rectangle's size in ${w}, as ${U.lenInput(3)} × ${U.lenInput(2)}.` : `Type the length in ${w}, as ${U.lenInput(2.5)}.`, null, true);
+    lengthWrong(rect ? `Type the rectangle's size in ${w}, as ${U.lenInput(3)} × ${U.lenInput(2)}.` : `Type the length in ${w}, as ${U.lenInput(2.5)}.`);
     return true;
   }
   const from = f.at.at(-1);
   if (!from) return false;
-  if (!p) { zoneNote('Point the way to go on the face, then Enter, or click there.', null, true); return true; }
+  if (!p) { lengthWrong('Point the way to go on the face, then Enter, or click there.'); return true; }
   if (rect) {
     const x = f.rectX, y = [-x[1], x[0]], d = [p.q[0] - from[0], p.q[1] - from[1]];
     const sx = d[0] * x[0] + d[1] * x[1] < 0 ? -1 : 1, sy = d[0] * y[0] + d[1] * y[1] < 0 ? -1 : 1;
@@ -7018,12 +7101,13 @@ function placeTyped(p) {
   } else {
     let dir = p.guide?.dir ?? [p.q[0] - from[0], p.q[1] - from[1]];
     const l = Math.hypot(...dir);
-    if (!(l > 1e-9)) { zoneNote('Point the way to go on the face, then Enter, or click there.', null, true); return true; }
+    if (!(l > 1e-9)) { lengthWrong('Point the way to go on the face, then Enter, or click there.'); return true; }
     dir = [dir[0] / l, dir[1] / l];
     f.at.push([from[0] + n[0] * dir[0], from[1] + n[0] * dir[1]]);
   }
   field.value = '';
   field.blur();
+  lengthRight();
   sketchChanged();
   drawSketchAim(null);
   return true;
@@ -7232,7 +7316,7 @@ function finishBoxEdit() {
 
 const sketchMode = {
   name: 'sketch',
-  /** Another mode would lose the drawing: asked, when there is one (Edit sketch: when it was changed). */
+  /** Another mode, or × on the Zones card, would lose the drawing: asked, when there is one (Edit sketch: when it was changed). */
   mayEnd() {
     const f = zoneForm, h = f?.history;
     if (f?.kind !== 'sketch' || !(f.lines.length || f.at.length > 1) || (f.edit && h?.states[h.at] === h?.states[0])) return true;
@@ -7320,6 +7404,7 @@ const sketchMode = {
   key(ev) {
     const f = zoneForm;
     if (!f?.face) return false;
+    if (ev.key === 'Enter' && ev.target.closest?.('[data-za="finish"]')) return false;   // Tab went to it: the button's own press
     if (f.picking) {
       if (ev.key !== 'Enter') return false;
       f.picking = false;
@@ -7365,7 +7450,11 @@ const numberOf = (text) => { const x = Number(String(text).trim().replace(',', '
 
 function setupZones() {
   const card = $('#zones');
-  $('#z-close').addEventListener('click', () => togglePanel($('#tb-zones'), card, false));
+  $('#z-close').addEventListener('click', () => {
+    // × ends a sketch too, unless the reader keeps its lines
+    if (clickModes.is(sketchMode) && !clickModes.makeRoom()) return;
+    togglePanel($('#tb-zones'), card, false);
+  });
   $('#z-show').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-show]');
     if (b) setShow(b.dataset.show);
@@ -7478,8 +7567,11 @@ function setupZones() {
     if (ev.target.id === 'z-axis' && ev.target.value && zoneForm?.kind === 'split') chooseAxis(ev.target.value);
   });
   $('#z-form').addEventListener('input', (ev) => {
-    if (ev.target.id !== 'z-sk-len' || zoneForm?.kind !== 'sketch') return;
+    if (zoneForm?.kind !== 'sketch') return;
+    if ((ev.target.id === 'z-sk-gx' || ev.target.id === 'z-sk-gy') && gridTyped() !== undefined) lengthRight('grid');
+    if (ev.target.id !== 'z-sk-len') return;
     if (zoneForm.tool === 'edge') zoneForm.offsetText = ev.target.value;
+    if (readTyped(zoneForm, ev.target.value)) lengthRight();
     if (zoneForm.aim) drawSketchAim(zoneForm.aim);
   });
   $('#z-form').addEventListener('keydown', (ev) => {
@@ -7488,7 +7580,7 @@ function setupZones() {
       ev.preventDefault();
       if (zoneForm.tool === 'edge') { ev.target.blur(); if (zoneForm.aim?.on) pickEdge(zoneForm.aim); }
       else if (zoneForm.tool === 'modify') { const text = ev.target.value; ev.target.value = ''; ev.target.blur(); setSelGap(text); }
-      else if (!placeTyped(zoneForm.aim)) zoneNote('Click the first point on the face, then type the length.', null, true);
+      else if (!placeTyped(zoneForm.aim)) lengthWrong('Click the first point on the face, then type the length.');
     } else if (ev.key === 'Escape') {
       ev.preventDefault();
       ev.target.value = '';
