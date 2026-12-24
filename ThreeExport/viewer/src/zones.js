@@ -486,7 +486,7 @@ const SIZE_LENGTH = /height|thick|width|depth|cover|level|elevation|diameter|rad
  */
 const ownUnitAdds = (name, unit) => (unit === 'm' && !SIZE_LENGTH.test(name)) || unitAdds(name, unit);
 /** The same by its text. */
-function ownAdds(name, text) {
+export function ownAdds(name, text) {
   const t = splitText(text);
   return !!t && ownUnitAdds(name, t.unit);
 }
@@ -496,6 +496,19 @@ function ownAdds(name, text) {
  * { text, value }; null when each has all of it.
  */
 export const ownShare = (name, text, value, share) => (ownAdds(name, text) ? { text: sharedText(text, value, value * share), value: value * share } : null);
+/**
+ * The same divided for good, each share kept as a number of its own (an Area cut by lines): of: how much each takes of it
+ * (m², 0: nothing). Each share to six digits, the biggest what is left, so that together they are the number again; null
+ * for one that takes nothing, and all of it, to the last digit, for one alone. null when each has all of it.
+ */
+export function ownShares(name, text, value, of) {
+  if (!ownAdds(name, text)) return null;
+  const all = of.reduce((n, m) => n + m, 0), big = of.indexOf(Math.max(...of));
+  const out = of.map((m) => (m > 0 ? Number(ownShare(name, text, value, m / all).value.toPrecision(6)) : null));
+  const rest = out.reduce((n, x, i) => (i === big ? n : n + (x ?? 0)), 0);
+  out[big] = rest ? Number((value - rest).toPrecision(14)) : value;
+  return out;
+}
 /** How much of a Zone's own number each thing in it takes, by volume: one without a volume none; all alike when none has one. ds: their data. */
 export function zoneShares(ds) {
   const each = ds.map((d) => (finite(d.volume_m3) && d.volume_m3 > 0 ? d.volume_m3 : 0)), all = each.reduce((n, v) => n + v, 0);

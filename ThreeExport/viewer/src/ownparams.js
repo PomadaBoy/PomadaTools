@@ -312,9 +312,39 @@ export class OwnParams {
     return { step: { kind: 'remove', def: copyDef(def), at, values, count: values.length, text: `Deleted ${def.name}` } };
   }
 
-  /** Gives `to` the values `from` has, as a new piece of an Area takes them. No step: they go with what was made. */
-  copy(from, to) {
-    for (const [name, v] of this._values.get(from) ?? []) this._put(to, name, v);
+  /** Gives `to` the values `from` has, as a new piece of an Area takes them; except: names left out. No step: they go with what was made. */
+  copy(from, to, except = []) {
+    for (const [name, v] of this._values.get(from) ?? []) if (!except.includes(name)) this._put(to, name, v);
+  }
+
+  /**
+   * Values for keys at once: [[key, name, value], ...], null for none: an Area's numbers shared by the pieces lines cut it
+   * into. No step of its own: takeBack(what this returns) goes with the Undo of what it was for.
+   */
+  give(list) {
+    return list.map(([key, name, value]) => {
+      const def = this.def(name), old = this.get(key, name);
+      if (def) this._put(key, def.name, value);
+      return { key, def, name, old, value };
+    });
+  }
+  /**
+   * Those values as they were before give(), also where others were given since: they were for what is no longer there.
+   * since: the steps made after it that can still be taken back. The first of them that would put back a value given goes
+   * back to what was before that instead.
+   */
+  takeBack(before, since = []) {
+    const steps = since.flatMap((s) => (s?.kind === 'batch' ? s.steps : [s])).filter((s) => s?.kind === 'values' || s?.kind === 'remove');
+    for (const x of before) {
+      const def = this._of(x), name = def?.name ?? x.def?.name;
+      if (def) this._put(x.key, def.name, x.old);
+      for (const s of steps) {
+        const had = s.def?.name === name && (s.kind === 'values' ? s.before : s.values).find(([key]) => key === x.key);
+        if (!had) continue;
+        if (had[1] === x.value) had[1] = x.old;
+        break;
+      }
+    }
   }
 
   /**

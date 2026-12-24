@@ -203,23 +203,24 @@ export class Areas {
    * [{ from: the id of the Area it was of, keep: it goes on as that one, p }], cut: the lines
    * (null: whole). An Area that goes on as none of them is gone. With from null and like, an id:
    * a shape new on the face, an Area like that one. Returns { step, added: [{ area, from: the
-   * Area it is of, or null }] }.
+   * Area it is of, or null }], made: [{ area, piece: that of pieces }], all of them }.
    */
   cut(ids, pieces, cut) {
     const of = this.list.filter((a) => ids.includes(a.id));
-    const lines = cleanCut(cut), added = [], after = new Map(of.map((a) => [a.id, []]));
+    const lines = cleanCut(cut), added = [], all = [], after = new Map(of.map((a) => [a.id, []]));
     const take = (a, id, p) => { const { cut: _, shape, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
     const mine = pieces.filter((x) => after.has(x.from ?? x.like));
-    if (!of.length || !mine.length) return { step: null, added };
+    if (!of.length || !mine.length) return { step: null, added, made: all };
     for (const x of [...mine].sort((a, b) => !!b.keep - !!a.keep)) {   // the one going on first, then those new beside it
       const a = this.get(x.from ?? x.like), made = take(a, x.keep ? a.id : `a${this._next++}`, x.p);
       after.get(a.id).push(made);
+      all.push({ area: made, piece: x });
       if (!x.keep) added.push({ area: made, from: x.from == null ? null : a });
     }
     const now = [...after.values()].flat();
     const text = !lines ? `${namesOf(now)} is the whole face again`
       : of.some((a) => a.shape) ? `Drew ${namesOf(of)} again${namesOf(now) === namesOf(of) ? '' : `: now ${namesOf(now)}`}` : of.some((a) => a.cut) ? `Cut ${namesOf(of)} again: now ${namesOf(now)}` : `Cut ${namesOf(of)} into ${namesOf(now)}`;
-    return { ...this._step(text, () => { this.list = this.list.flatMap((a) => after.get(a.id) ?? [a]); }), added };
+    return { ...this._step(text, () => { this.list = this.list.flatMap((a) => after.get(a.id) ?? [a]); }), added, made: all };
   }
 
   /**

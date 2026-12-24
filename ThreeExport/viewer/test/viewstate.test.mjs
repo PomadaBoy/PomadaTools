@@ -323,3 +323,28 @@ test('isolated alone: Isolate ends without the File and starts again with it; jo
   c.view.give(s3);
   assert.equal(c.view.capture().isolated, null);
 });
+
+test('the Files and axes a View switches are in the Look\'s step with what it hides; a View the page opens on makes none of them', () => {
+  const a = scene(), axis = a.live.axes.items[0];
+  Object.defineProperty(axis, 'hidden', { get() { return !this.on; }, set(off) { this.on = !off; } });   // as axes.js has it
+  const on = () => [a.live.models.map((m) => !m.hidden), axis.on, a.live.look.summary().hidden], steps = () => a.live.look.summary().undo;
+  const view = { hidden: ['m1/e0'], off: [], isolated: null, files: { hidden: ['m2'] }, axes: { off: ['m2:Road'] } };
+  a.view.apply(view);
+  assert.deepEqual([on(), steps()], [[[true, false], false, 1], 1]);
+  a.view.apply(view);
+  assert.equal(steps(), 1, 'the same again: no step');
+  a.live.look.undo();
+  assert.deepEqual([on(), steps()], [[[true, true], true, 0], 0]);
+  // one that says nothing of what is hidden: that stays
+  a.live.look.hide([el(a, 'm1/e1')]);
+  a.view.apply({ files: { hidden: ['m1'] } });
+  assert.deepEqual([on(), steps()], [[[false, true], true, 1], 2]);
+  a.live.look.undo();
+  assert.deepEqual(on(), [[true, true], true, 1]);
+  // Whole model leaves Files and axes: no step for them
+  a.live.look.undo();
+  a.view.apply(a.view.home());
+  assert.equal(steps(), 0);
+  a.view.apply({ files: view.files, axes: view.axes, hidden: [], off: [], isolated: null }, { start: true });
+  assert.deepEqual([on(), steps()], [[[true, false], false, 0], 0]);
+});

@@ -66,7 +66,10 @@ export class Axes {
       tickLines.renderOrder = 10;
       group.add(tickLines);
       this.overlay.add(group);
-      const item = { key: keys[i], rec, name: a.name, station: a.station, length: a.length, interval, points: a.points, along: a.along, group, labels, on: true };
+      const item = {
+        key: keys[i], rec, name: a.name, station: a.station, length: a.length, interval, points: a.points, along: a.along, group, labels, on: true,
+        get hidden() { return !this.on; }, set hidden(off) { this.on = !off; },   // as a File's: the Look switches it, a step to undo
+      };
       this.items.push(item);
       this.follow(rec);
     });

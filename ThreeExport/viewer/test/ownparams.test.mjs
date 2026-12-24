@@ -428,3 +428,47 @@ test('Undo of an older change: what was given since stays; a parameter renamed s
   own.undo(unit);
   assert.deepEqual([own.def('Cast').unit, own.undo(name), own.def('Pour').unit], ['m³', ['Cast', 'Pour'], 'm³']);
 });
+
+test('numbers shared by an Area\'s pieces: given at once, and taken back as they were, also over a value typed since and a new name', () => {
+  const p = new OwnParams();
+  p.define({ name: 'Paint', kind: 'number', unit: 'kg' });
+  p.define({ name: 'Status', kind: 'text' });
+  p.set(['a1'], 'Paint', 100);
+  p.set(['a1'], 'Status', 'done');
+  p.copy('a1', 'a2', ['Paint']);
+  assert.deepEqual([p.row('a2'), p.count('Paint')], [{ Status: 'done' }, 1]);
+  const before = p.give([['a1', 'Paint', 60], ['a2', 'Paint', 40]]);
+  assert.deepEqual([p.row('a1').Paint, p.row('a2').Paint], ['60 kg', '40 kg']);
+  const typed = p.set(['a1'], 'Paint', 70);
+  p.rename('Paint', 'Coat');
+  p.takeBack(before);
+  assert.deepEqual([p.row('a1').Coat, p.get('a2', 'Coat')], ['100 kg', null]);
+  assert.deepEqual(p.undo(typed), [], 'what was typed for a piece that is gone: nothing to take back');
+  assert.equal(p.get('a1', 'Coat'), 100);
+  // the parameter deleted and back: another definition of that name
+  const more = p.give([['a1', 'Coat', 5]]), gone = p.remove('Coat');
+  p.undo(gone.step);
+  p.takeBack(more);
+  assert.equal(p.get('a1', 'Coat'), 100);
+});
+
+test('numbers shared by an Area\'s pieces, taken back while later steps stay: the first of them for a piece goes back to what was before the sharing', () => {
+  const fresh = () => { const p = new OwnParams(); p.define({ name: 'Paint', kind: 'number', unit: 'kg' }); p.set(['a1'], 'Paint', 100); return { p, before: p.give([['a1', 'Paint', 60], ['a2', 'Paint', 40]]) }; };
+  // the old number typed back
+  const one = fresh(), typed = one.p.set(['a1'], 'Paint', 100);
+  one.p.takeBack(one.before, [typed]);
+  one.p.undo(typed);
+  assert.equal(one.p.get('a1', 'Paint'), 100);
+  // the parameter deleted: back with what there was
+  const two = fresh(), gone = two.p.remove('Paint').step;
+  two.p.takeBack(two.before, ['look', gone]);
+  two.p.undo(gone);
+  assert.deepEqual([two.p.get('a1', 'Paint'), two.p.get('a2', 'Paint')], [100, null]);
+  // typed twice, in an import too: only the first of them knew the shared one
+  const three = fresh(), first = three.p.set(['a1'], 'Paint', 70), last = three.p.set(['a1'], 'Paint', 100);
+  three.p.takeBack(three.before, [{ kind: 'batch', steps: [first] }, last]);
+  three.p.undo(last);
+  assert.equal(three.p.get('a1', 'Paint'), 70);
+  three.p.undo(first);
+  assert.equal(three.p.get('a1', 'Paint'), 100);
+});

@@ -240,7 +240,7 @@ export class Look {
     this._unhide(list);
   }
 
-  /** Switches a File ({ hidden }) off or on; what is hidden by hand in it stays so. False, and no step to undo, when it is so already. */
+  /** Switches a File ({ hidden }), or an alignment's axis (axes.js), off or on; what is hidden by hand in it stays so. False, and no step to undo, when it is so already. */
   switchFile(file, off) {
     if (!!file.hidden === off) return false;
     this._remember([file]);
@@ -323,7 +323,7 @@ export class Look {
 
   /**
    * Takes back the last step. False when there is none, or nothing to see: it was only about Parts that are
-   * gone, or Files switched back since (by the eye in Files, a View).
+   * gone, or Files switched back since.
    */
   undo() {
     const last = this._undo.pop();
@@ -337,7 +337,7 @@ export class Look {
     return files.length > 0 || !(any || last.files.length) || !sameView(was, this.snapshot());
   }
 
-  /** The step to undo what comes next. files: the Files it switches; the others are not the step's. */
+  /** The step to undo what comes next. files: the Files (and axes) it switches; the others are not the step's. */
   _remember(files = []) {
     this._undo.push({
       hidden: new Set(this._hidden), off: new Set(this._off), isolated: this._isolated && new Set(this._isolated),
@@ -378,12 +378,15 @@ export class Look {
   }
 
   /**
-   * Shows what a saved view hid by hand: { hidden, off, isolated } as snapshot() gives them.
-   * One step to undo, only when something changes. Returns whether it changed.
+   * Shows what a saved view hid by hand: { hidden, off, isolated } as snapshot() gives them. files: the
+   * Files (and axes) the view is about to switch, which are in the same step. One step to undo, only when something
+   * changes. Returns whether it does.
    */
-  restore({ hidden = [], off = [], isolated = null }) {
-    if (sameView(this.snapshot(), { hidden, off, isolated })) return false;
-    this._remember();
+  restore({ hidden = [], off = [], isolated = null }, files = []) {
+    const same = sameView(this.snapshot(), { hidden, off, isolated });
+    if (same && !files.length) return false;
+    this._remember(files);
+    if (same) return true;
     this._hidden = new Set(hidden);
     this._off = new Set(off);
     this._isolated = isolated ? new Set(isolated) : null;

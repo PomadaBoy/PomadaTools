@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { triangles, to3, sketchPlane, ringArea } from '../src/sketch.js';
-import { cutFace, matchPieces, matchShapes, pieceAt, inPiece } from '../src/facecut.js';
+import { cutFace, hadBefore, matchPieces, matchShapes, pieceAt, inPiece } from '../src/facecut.js';
 
 const near = (a, b, tol = 1e-6, what = '') => assert.ok(Math.abs(a - b) <= tol, `${what} ${a} is not ${b}`);
 const line = (...points) => ({ points, closed: false });
@@ -134,4 +134,14 @@ test('shapes drawn: what is inside is marked and nothing else; drawn anew each g
   const big = marked(cut(shape(...rect(0, 0, 10, 3))), [null, 'a1']);
   assert.deepEqual(big.map((x) => x.inside), [false, true]);
   assert.deepEqual(says(big, cut(shape(...rect(0, 0, 3, 3)))), ['a1', '-']);
+});
+
+test('how much of each new piece was which Area: all of one, some of two, none of what was not marked, not a hair of the one beside it', () => {
+  const w = face(rect(0, 0, 6, 3)), cut = (...lines) => cutFace(w, lines).pieces, sorted = (l) => l.map((x) => x.map((h) => [h.id, +h.part.toFixed(6)]));
+  const [left, right] = cut(line([2, 0], [2, 3])), was = [{ id: 'a1', piece: right.piece }, { id: 'a2', piece: left.piece }];   // 12 and 6 m²
+  assert.deepEqual(sorted(hadBefore([{ id: 'a1', piece: null }], [left, right])), [[['a1', 1]], [['a1', 1]]]);
+  assert.deepEqual(sorted(hadBefore(was, [left, right])), [[['a2', 1]], [['a1', 1]]]);
+  // the line moved from 2 to 3 m: the left piece has 6 of its 9 m² from a2 and 3 from a1
+  assert.deepEqual(sorted(hadBefore(was, cut(line([3, 0], [3, 3]))).map((x) => [...x].sort((p, q) => q.part - p.part))).sort((p, q) => q.length - p.length), [[['a2', 0.666667], ['a1', 0.333333]], [['a1', 1]]]);
+  assert.deepEqual(sorted(hadBefore([{ id: null, piece: left.piece }, was[0]], cut())), [[['a1', 0.666667]]]);
 });

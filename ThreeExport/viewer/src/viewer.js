@@ -1100,7 +1100,7 @@ function select(obj, point = null, normal = null, how = 'only') {
 
 /**
  * The Selection changed: the highlight, the inspect panel, the bar, the list and the tree show it.
- * valuesStay: a Zone or a Density changed, and what was selected went by it: a Zone's Values stay open.
+ * valuesStay: a Zone, a Density or an Area changed, and what was selected went by it: a Zone's Values stay open.
  */
 function selectionChanged({ valuesStay = false } = {}) {
   clearRow();
@@ -1747,7 +1747,7 @@ function swatches(obj) {
 }
 
 /** A Part's numbers shared from its Element (zones.js partData), its type's too, are marked so. */
-const sharedMark = (d) => (d.volumeSource === 'shared by area' ? ' (shared by area)' : ' (shared)');
+const sharedWord = (d) => (d.volumeSource === 'shared by area' ? 'shared by area' : 'shared'), sharedMark = (d) => ` (${sharedWord(d)})`;
 /** How the details write a parameter's value: those of names, a Part's d.shared or d.sharedOfType, marked. */
 const marking = (d, names) => (k, v) => (names?.includes(k) ? `${v}${sharedMark(d)}` : v);
 
@@ -1799,8 +1799,16 @@ function selectionList() {
 
 const VOLUME_SOURCES = { computed: ' (computed)', shared: ' (shared)', 'shared by area': ' (shared by area)' };
 const surfaceText = (d) => (d.surface_m2 ? `${U.area(d.surface_m2)} (computed)` : null);
-/** An element's mass and where it is from: "1250 kg (2500 kg/m³)"; one the file gives: its number only. */
-const massText = (m) => (m ? `${U.weight(m.kg)}${m.density != null ? ` (${U.density(m.density)})` : ''}` : null);
+/** An element's mass and where it is from: "1250 kg (2500 kg/m³)", a Part's "(shared, 2500 kg/m³)"; one the file gives, or an own one: its number only, a share of it "(shared)". */
+const massText = (m, shared) => { const from = [shared, m?.density != null && U.density(m.density)].filter(Boolean).join(', '); return m && `${U.weight(m.kg)}${from && ` (${from})`}`; };
+/** Whether what x weighs (massOf) is its share of what something else does: 'shared' or 'shared by area' as its volume is, or its Zone's own number; '' for its own. */
+function massShared(x, m) {
+  const { d } = x, mark = sharedWord(d);
+  if (m?.given == null) return m && d.share != null ? mark : '';
+  if (!(m.given in (d.own ?? {}))) return d.shared?.includes(m.given) || d.sharedOfType?.includes(m.given) ? mark : '';
+  const taken = d.ownNumbers?.[m.given] != null && takes(x, ownParams.def(m.given));
+  return !taken || taken.share == null ? '' : taken.from ? 'shared' : mark;
+}
 const volumeText = (d) => (d.volume_m3 ? `${U.volume(d.volume_m3)}${VOLUME_SOURCES[d.volumeSource] ?? ''}` : null);
 
 /** An Area in the details panel: its numbers, its type, its own parameters, and the element it is on. */
@@ -1844,16 +1852,14 @@ function showAreaPanel(item) {
   if (copyIds) copyIds.onclick = () => copyRevitIds(copyIds, copyIds.querySelector('span'), selection.all, 'Copy IDs');
 }
 
-function showPanel(obj) {
-  const d = obj.userData;
-  const item = byObject.get(obj);
-  if (item?.area) { showAreaPanel(item); return; }
-  const ifc = /^ifc$/i.test(item?.model.source ?? '');
+const isIfc = (item) => /^ifc$/i.test(item?.model.source ?? '');
+/** What the details say of an Element or a Part above its parameters, what there is of it: [[label, field, shown, the raw value], ...]. */
+function keyRows(d, item) {
   // a Part's Zone (none: the rest of a cut Element), or the Zone an Element lies wholly in
   const zoneRow = item?.part ? ['Zone', 'Zone', d.zone || '(none: the rest of the element)']
     : item?.zone ? ['Zone', 'Zone', zones.get(item.zone)?.name] : ['Zone', 'Zone', null];
-  const mass = massOf(d), amounts = [['Surface', SURFACE_FIELD, surfaceText(d), d.surface_m2], ['Mass', MASS_FIELD, massText(mass), mass?.kg]];
-  const rows = (ifc ? [
+  const mass = massOf(d), amounts = [['Surface', SURFACE_FIELD, surfaceText(d), d.surface_m2], ['Mass', MASS_FIELD, massText(mass, item ? massShared(item, mass) : ''), mass?.kg]];
+  return (isIfc(item) ? [
     ['IFC class', 'Category', d.category], ['Name', 'IFC.Name', d.name], ['Type', 'Type', d.type], ['Level', 'Level', d.level],
     ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3], ...amounts, zoneRow,
     ['File', 'File', models.length > 1 ? d.file : null],
@@ -1864,6 +1870,28 @@ function showPanel(obj) {
     ['Linked model', 'Link', d.link],
     ['File', 'File', models.length > 1 ? d.file : null],
   ]).filter(([, , v]) => v != null && v !== '');
+}
+/**
+ * The Mass in the details as it is now, and nothing else in them: an own Mass or Weight was typed, cleared, imported or taken
+ * back. A row that is there stays, with its new text: a click on its buttons may be what left the field.
+ */
+function renderMass() {
+  const e = selection.current, body = e && !e.area && !panelZone && panel.querySelector('.p-body > table.key')?.tBodies[0];
+  if (!body) return;
+  const rows = keyRows(e.d, e), i = rows.findIndex(([, field]) => field === MASS_FIELD), was = [...body.rows].find((tr) => tr.dataset.f === MASS_FIELD);
+  if (i < 0) { was?.remove(); return; }
+  const [, , shown, raw] = rows[i];
+  if (was) { was.dataset.v = raw; was.querySelector('.val').textContent = shown; return; }
+  const made = document.createElement('tbody');
+  made.innerHTML = propRow(...rows[i]);
+  body.insertBefore(made.rows[0], body.rows[i] ?? null);
+}
+
+function showPanel(obj) {
+  const d = obj.userData;
+  const item = byObject.get(obj);
+  if (item?.area) { showAreaPanel(item); return; }
+  const ifc = isIfc(item);
   const nInst = Object.keys(d.params ?? {}).length, nType = Object.keys(d.typeParams ?? {}).length;
   const ofElement = marking(d, d.shared), ofType = marking(d, d.sharedOfType);
   // an IFC element is known by its GlobalId; a Revit one by its element ID
@@ -1874,6 +1902,7 @@ function showPanel(obj) {
   const several = selection.size > 1 ? selectionList() : '';
   ownBeforePanel();
   panelZone = null;
+  const rows = keyRows(d, item);   // (with what was still being typed: a Mass)
   panel.innerHTML = `
     <header class="p-head">
       <div class="p-grip" aria-hidden="true"></div>
@@ -2041,6 +2070,10 @@ panel.addEventListener('keydown', (ev) => {
       ev.preventDefault();
       if (cardOnTop()) undoInCard();
       else if (!sketchStep(-1) && !boxStep(-1) && !clickModes.is(sketchMode)) undoLast();
+    }
+    // and Ctrl+Y (Ctrl+Shift+Z) a step on in those; without them it is the field's, for what was typed and taken back there
+    else if ((ev.key.toLowerCase() === 'y' || (ev.key.toLowerCase() === 'z' && ev.shiftKey)) && (ev.ctrlKey || ev.metaKey) && !ev.altKey && t.value === shownIn(t)) {
+      if (!cardOnTop() && (sketchStep(1) || boxStep(1))) ev.preventDefault();
     }
     else if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); t.value = t.dataset.orig ?? t.defaultValue; t.removeAttribute('aria-invalid'); t.blur(); }
   }
@@ -2301,7 +2334,7 @@ function isolateElements(list, files = []) {
   applyVisibility();
   if (files.length) renderFiles();
 }
-/** A file ticked off or on in the Tree. */
+/** A file ticked off or on in the Tree, or switched by its eye in Files. */
 function switchFile(rec, off) {
   look.switchFile(rec, off);
   applyVisibility();
@@ -2344,7 +2377,7 @@ function undoLook() {
   if (eyes() !== were) renderFiles();
   return true;
 }
-/** The visibility bar's Undo: the last step of Hide, Isolate or a file's tick, one with nothing to see skipped (Ctrl+Z takes back the last change of any kind). */
+/** The visibility bar's Undo: the last step of Hide, Isolate, a file or an alignment switched, or a view, one with nothing to see skipped (Ctrl+Z takes back the last change of any kind). */
 function undoVisibility() {
   let done = false;
   while (!done && look.summary().undo) {
@@ -2354,7 +2387,7 @@ function undoVisibility() {
   }
 }
 
-// ---------- one Undo history: Hide / Isolate and a file's tick (the Look's steps), own parameters, Zones, a sketch left, Areas, clashes and files ----------
+// ---------- one Undo history: Hide / Isolate, a file switched and an alignment's tick (the Look's steps), own parameters, Zones, a drawing left, Areas, clashes and files ----------
 const LOOK_STEP = 'look';
 const undoHistory = [];
 look.onStep = () => { undoHistory.push(LOOK_STEP); if (undoHistory.length > 200) undoHistory.shift(); };
@@ -2393,7 +2426,7 @@ function undoLast() {
     const h = undoHistory.pop();
     if (h === LOOK_STEP) { if (undoLook()) return; continue; }
     if (h.file) { if (h.kind === 'out' ? removedFiles.some((f) => f.key === h.file) : fileOf(h.file)?.previous) { undoFile(h); return; } continue; }
-    if (h.sketch) { if (reopenSketch(h)) return; continue; }
+    if (h.left) { if (reopenSketch(h)) return; continue; }
     if (zoneSteps.has(h)) { undoZone(h); sayUndone($('#z-note')); return; }
     if (areaCard.undo(h)) { sayUndone($('#a-note')); return; }
     if (clash.undo(h)) { sayUndone($('#cl-note')); return; }
@@ -2527,6 +2560,8 @@ function renderOwn() {
   // what is typed and not taken yet stays: in the field with the focus, and in + Add's form
   const row = now?.matches('.own-in') ? now.closest('tr[data-name]')?.dataset.name : null, was = row != null && now.value !== shownIn(now) ? { value: now.value, at: now.selectionStart } : null;
   const adding = [...el.querySelectorAll('.own-add [name]')].map((f) => [f.name, f.value]);
+  // a button Tab went to from the field just left: the same one again
+  const nameOfRow = (x) => x.closest('[data-name]')?.dataset.name ?? null, does = (b) => b.dataset.ownAct ?? b.dataset.a, button = now?.matches('button') ? { row: nameOfRow(now), does: does(now) } : null;
   ownDrawing = true;
   try { el.outerHTML = ownGroup(); } finally { ownDrawing = false; }
   for (const [name, value] of adding) { const f = panel.querySelector(`.own-add [name="${name}"]`); if (f) f.value = value; }
@@ -2534,6 +2569,7 @@ function renderOwn() {
   const field = row != null ? [...panel.querySelectorAll('.own tr[data-name]')].find((tr) => tr.dataset.name === row)?.querySelector('.own-in') : null;
   if (field && was) field.value = was.value;
   (field ?? (focused ? document.getElementById(focused) : null))?.focus();
+  if (button) [...panel.querySelectorAll('.own button')].find((b) => does(b) === button.does && nameOfRow(b) === button.row)?.focus({ preventScroll: true });
   if (field && was?.at != null) try { field.setSelectionRange(was.at, was.at); } catch { /* a list or a number's */ }
 }
 /** What a field showed before anything was typed: its value, a line's end left out as a field of one line does. */
@@ -3054,6 +3090,7 @@ function ownChanged(keys = null, defsChanged = false) {
   if (coloured) colourElements();
   if (filtered || coloured) applyVisibility(); else renderQtoSoon();
   if (coloured) renderLegend();
+  renderMass();
   renderOwn();
   renderViews();
   if (zones.list.length) renderZones();   // what is in a Zone adds up otherwise now
@@ -5412,7 +5449,7 @@ function setupViews() {
   if (!pageSource) { $('#v-file').hidden = true; $('#tb-save').hidden = true; }
   renderViews();
   // the file opens as it was left, with its views listed
-  if (saved?.start) viewState.apply(saved.start, { animate: false });
+  if (saved?.start) viewState.apply(saved.start, { animate: false, start: true });
   if (views.list.length) togglePanel($('#tb-views'), $('#views'), true);
 }
 
@@ -5428,6 +5465,7 @@ const parts = new Parts();
 const areaCard = areaPanel({
   esc, noteIn, look, selection, selectionChanged, frames, clickModes, zones, ownParams, overlay, viewport, panel, invalidate, nameOf: elementName, select, swatchLabel,
   itemAt: (ev) => byObject.get(elementAt(ev)?.obj),
+  element: (key) => elements.find((e) => e.key === key),
   faceHit: (ev) => {
     rayFrom(ev);
     const hit = firstHit();
@@ -5439,7 +5477,7 @@ const areaCard = areaPanel({
   changed: () => { areasDirty = true; renderViews(); },
   update: updateAreas,
   step: (s) => { undoHistory.push(s); },
-  dropStep: (s) => { const at = undoHistory.indexOf(s); if (at >= 0) undoHistory.splice(at, 1); },
+  dropStep: (s) => { const at = undoHistory.indexOf(s); if (at < 0) return []; undoHistory.splice(at, 1); return undoHistory.slice(at); },
   picker: { open: openColourPicker, close: closeColourPicker, sync: syncPicker, type: () => cpTarget?.type ?? null },
   quantities: { show: showQuantitiesOfAreas, add: addQtoColumn },
   sketch: {
@@ -6445,7 +6483,7 @@ function sketchSize(f) {
  * it, cut(f, lines): the pieces ({ pieces, lines, extensions, joined }), ok(f): whether Finish
  * makes something of them, text(f): what, rows(f): more of the form under Finish, looks(f, piece):
  * 'made', 'left' (it stays as it is) or 'none' (not drawn), finish(f), leave(): the pointer is
- * gone, ended().
+ * gone, ended(), keep(f): what it is drawn on, for the step a drawing left is (without: the Zones' own, sketchLeftStep).
  */
 const zoneSketch = {
   word: 'zone',
@@ -7370,6 +7408,14 @@ function finishZones(f) {
   zoneDone(r.step, dividesText(r.added, cuts));   // one that crosses none of it is said, not asked about
 }
 
+/** The flat face of an Element that lies on a plane (in the Scene, as built) at its origin; null when there is none any more. */
+function faceOn(e, pl) {
+  const { s: solid, c } = asBuiltSolid(e), face = faceOf(solid, pl.origin.map((x, i) => x - c.getComponent(i)), normalOf(pl));
+  if (!face?.tris.length) return null;
+  face.plane.origin = face.plane.origin.map((x, i) => x + c.getComponent(i));
+  return face;
+}
+
 /**
  * Edit Sketch: the drawing a sketched Zone came from, open again on its face with its lines
  * (Modify on, to move them); Finish cuts again (zones.js editSketch), Esc leaves it as it was. True
@@ -7383,10 +7429,8 @@ function editSketchOf(name) {
   if (z0.on) {
     e = elements.find((x) => x.key === z0.on);
     if (!e) { zoneNote(`The element ${name} was drawn on is not in the scene.`, null, true); return; }
-    const { s: solid, c } = asBuiltSolid(e);
-    face = faceOf(solid, pl.origin.map((x, i) => x - c.getComponent(i)), normalOf(pl));
-    if (!face?.tris.length) { zoneNote(`The face ${name} was drawn on is not on its element any more.`, null, true); return; }
-    face.plane.origin = face.plane.origin.map((x, i) => x + c.getComponent(i));
+    face = faceOn(e, pl);
+    if (!face) { zoneNote(`The face ${name} was drawn on is not on its element any more.`, null, true); return; }
   } else face = planeFace({ origin: [...pl.origin], u: [...pl.u], v: [...pl.v] });   // drawn in the open
   clickModes.end(sketchMode);
   zoneForm = {
@@ -7399,25 +7443,64 @@ function editSketchOf(name) {
 }
 
 /**
- * Edit sketch about to be left with Esc: the step for Ctrl+Z to open it again with the lines changed, or
- * null when it is as it was opened. A line half drawn, which the Esc before took away, counts: when that is
- * all there was, the step is to where it was still there. (One point alone is no line yet.)
+ * A drawing about to be left with Esc or Cancel (left): the step for Ctrl+Z to open it again with its lines, or
+ * null when nothing is drawn in it, or it is as it was opened. A line half drawn counts, also one that the Esc
+ * before took away: when that is all there was, the step is to where it was still there. (One point alone is no
+ * line yet.) { left, history, cuts, tool, sketch: the one edited, else null and on: the key of the Element drawn on
+ * (null in the open), plane: the drawing's in that one's File, area: what the Areas keep of theirs (goal.keep) }.
  */
-function sketchLeftStep(f) {
-  if (!f?.edit || !f.history) return null;
-  const { states, at } = f.history, same = states[at] === states[0];
-  if (same && !(at > 0 && JSON.parse(states[at - 1]).at.length > 1)) return null;
-  return { sketch: f.edit, history: { states, at: same ? at - 1 : at }, cuts: f.cuts };
+function sketchLeftStep(f, left) {
+  if (f?.kind !== 'sketch' || !f.face || !f.history) return null;
+  const { states, at: k } = f.history, first = JSON.parse(states[0]), now = JSON.parse(states[k]), lines = (st) => JSON.stringify([st.lines, st.joined]);
+  let at = now.at.length > 1 || lines(now) !== lines(first) ? k : -1;
+  if (at < 0 && !now.at.length && k > 0 && JSON.parse(states[k - 1]).at.length > 1) at = k - 1;
+  if (at < 0) return null;
+  const step = { left, history: { states, at }, cuts: f.cuts, tool: f.tool, sketch: f.edit ?? null };
+  if (f.edit) return step;
+  return { ...step, on: f.e?.key ?? null, plane: planeIn(f.e?.model, f.face.plane), ...(f.goal.keep ? { area: f.goal.keep(f) } : {}) };
 }
-/** Ctrl+Z after that: Edit sketch open again with those lines and its own steps, the Zones as they are. False when they are not in the list any more. */
+/** A plane in the Scene as a File's own coordinates have it, and back: a drawing goes with its File when that is moved. rec undefined (drawn in the open): as it is. */
+function planeIn(rec, { origin, u, v }) {
+  if (!rec) return { origin, u, v };
+  const own = (n) => frames.toOwn(rec, new THREE.Vector3(...origin), new THREE.Vector3(...n));
+  return { origin: own(u).p, u: own(u).n, v: own(v).n };
+}
+function planeFrom(rec, { origin, u, v }) {
+  if (!rec) return { origin, u, v };
+  const there = (n) => frames.fromOwn(rec, origin, n);
+  return { origin: there(u).p.toArray(), u: there(u).n.toArray(), v: there(v).n.toArray() };
+}
+/** A drawing's steps ({ states, at }) as they are on another plane laid on the one they were drawn on; the same ones when it is the same. */
+function stepsOn(history, from, to) {
+  if (['origin', 'u', 'v'].every((k) => from[k].every((x, i) => Math.abs(x - to[k][i]) < 1e-7))) return history;
+  const at = (q) => to2(to, to3(from, q)), zero = at([0, 0]), way = (d) => at(d).map((x, i) => x - zero[i]);
+  return { at: history.at, states: history.states.map((s) => {
+    const st = JSON.parse(s);
+    return JSON.stringify({ ...st, lines: st.lines.map((l) => ({ ...l, points: l.points.map(at) })), at: st.at.map(at), ...(st.rectX ? { rectX: way(st.rectX) } : {}) });
+  }) };
+}
+/** Ctrl+Z after that: it is open again, with those lines and its own steps; the Zones and the Areas are as they are. False when the Zones edited are not in the list any more. */
 function reopenSketch(step) {
-  if (!zones.list.some((z) => z.sketch === step.sketch)) return false;
-  togglePanel($('#tb-zones'), $('#zones'), true);
-  if (!editSketchOf(step.sketch)) return true;   // its face is gone: said under the list
+  const { sketch: edited, area, left } = step;
+  if (edited && !zones.list.some((z) => z.sketch === edited)) return false;
+  if (!area) togglePanel($('#tb-zones'), $('#zones'), true);
+  const open = edited ? editSketchOf(edited) : area ? areaCard.drawAgain(area) : sketchAgain(step);
+  if (!open) return true;   // what it was drawn on is gone: said in its card
   document.activeElement?.blur();   // a field of Properties: the keys are the sketch's now
-  Object.assign(zoneForm, { history: step.history, cuts: step.cuts });
+  Object.assign(zoneForm, { cuts: step.cuts, ...(edited ? { history: step.history } : { history: stepsOn(step.history, planeFrom(zoneForm.e?.model, step.plane), zoneForm.face.plane), tool: step.tool }) });
   sketchStep(0);
-  zoneNote(`Undone: ${step.sketch} left with Esc. Finish keeps its lines.`);
+  zoneNote(area ? `Undone: the lines left with ${left}. Finish keeps them.` : `Undone: ${edited ?? 'the sketch'} left with ${left}. Finish keeps its lines.`);
+  return true;
+}
+/** A new Sketch left, open again on the face it was begun on, or in the open; false when that is gone: a note says so. */
+function sketchAgain({ on, plane }) {
+  const e = on ? elements.find((x) => x.key === on) : null;
+  if (on && !e) { zoneNote('The element the sketch was drawn on is not in the scene.', null, true); return false; }
+  const face = e ? faceOn(e, planeFrom(e.model, plane)) : planeFace(plane);
+  if (!face) { zoneNote('The face the sketch was drawn on is not on its element any more.', null, true); return false; }
+  clickModes.end(sketchMode);
+  zoneForm = { ...newSketch(), e, face, axes: faceAxes(face) };
+  clickModes.start(sketchMode);
   return true;
 }
 
@@ -7655,7 +7738,7 @@ const sketchMode = {
     if (f?.picking) { f.picking = false; pickingChanged(); return; }
     if (f?.sel) { f.sel = null; drawSketch(); renderZoneForm(); return; }
     if (f?.face && f.at.length) { f.at = []; sketchChanged(); lengthRight(); measure?.preview(null); return; }   // (a length typed goes with the form made again)
-    const left = sketchLeftStep(f);
+    const left = sketchLeftStep(f, 'Esc');
     clickModes.end(sketchMode);
     if (left) undoHistory.push(left);
   },
@@ -7831,11 +7914,13 @@ function setupZones() {
     if (c && zoneForm) { chooseCut(c.dataset.cut); return; }
     if (ev.target.closest('[data-za="pick-cut"]') && clicksDraw(zoneForm)) { zoneForm.cuts = 'sel'; zoneForm.picking = !zoneForm.picking; pickingChanged(); return; }
     if (ev.target.closest('[data-za="cancel"]')) {
+      const left = sketchLeftStep(zoneForm, 'Cancel');
       clickModes.end(zonePickMode);
       clickModes.end(sketchMode);
       clickModes.end(boxEditMode);
       zoneForm = null;
       renderZoneForm();
+      if (left) undoHistory.push(left);
     }
   });
   $('#z-form').addEventListener('input', (ev) => {   // Edit box's turn, in degrees
@@ -8657,11 +8742,11 @@ function setupTree() {
     if (!n) return;
     if (n.kind === 'axis') {
       const a = axes.get(n.axis);
-      if (a) a.on = cb.checked;
+      if (a) look.switchFile(a, !cb.checked);
       views.dirty = true;
       applyVisibility();
-    } else if (n.kind === 'file') switchFile(n.rec, !cb.checked);
-    else if (cb.checked) revealElements(n.els);
+    } else if (n.kind === 'file' && (n.rec.hidden || !cb.checked)) switchFile(n.rec, !cb.checked);
+    else if (cb.checked) revealElements(n.els);   // a file that is on too: all of it was isolated away, or hidden by hand
     else hideElements(n.els);
   });
   // arrows move between rows; right and left open and close a branch
@@ -8697,11 +8782,8 @@ function setupFiles() {
     const rec = b && fileOf(b.closest('li[data-key]')?.dataset.key);
     if (!rec) return;
     const a = b.dataset.a;
-    if (a === 'eye') {
-      rec.hidden = !rec.hidden;
-      applyVisibility();
-      renderFiles();
-    } else if (a === 'zoom') {
+    if (a === 'eye') switchFile(rec, !rec.hidden);
+    else if (a === 'zoom') {
       zoomToElements(elements.slice(rec.first, rec.first + rec.count));
     } else if (a === 'move') {
       moveOpen = moveOpen === rec.key ? null : rec.key;
@@ -8794,16 +8876,16 @@ function placeAreas({ valuesStay = false } = {}) {
  * After the list changed, or what it lies on: the Areas drawn at once; what reads them (Filter,
  * Colour by, Quantities, the lists) a moment later, so clicking face after face stays quick on a
  * big model. now: at once too; data: false: the caller does it. While the Parts are being cut,
- * the end of that does all of it (recut).
+ * the end of that does all of it (recut). A Zone's Values stay open.
  */
 function updateAreas({ now = false, data = true } = {}) {
   if (cutting || (!areas.list.length && !areaItems.size)) { areaCard.render(); return; }
-  placeAreas();
+  placeAreas({ valuesStay: true });
   look.setPartsAndAreas([...parts.all, ...areaItems.all]);
   giveLater(false);
   look.refreshThese(areaItems.all);
   areaCard.render();
-  if (selection.current?.area) showPanel(selection.current.obj);   // its type, its numbers
+  if (selection.current?.area && !panelZone) showPanel(selection.current.obj);   // its type, its numbers
   if (now) areaDataNow(); else if (data) areaDataSoon();
   invalidate(2);
 }
@@ -8812,7 +8894,7 @@ function areaDataNow() {
   resolveOwnClashes();   // an own parameter called as one of the Areas' numbers
   countMatches();
   if (colourField()) { colourElements(); renderLegend(); }
-  applyVisibility();
+  applyVisibility({ valuesStay: true });
 }
 const areaDataSoon = debounce(areaDataNow, 250);
 

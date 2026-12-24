@@ -2,7 +2,7 @@
 // needs, the list kept with one Undo per change and saved, and what a Part carries.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Zones, zoneCells, zoneWalls, boxAgainst, zonesFor, splitAlong, partData, ownShare, partKey, solidMeets } from '../src/zones.js';
+import { Zones, zoneCells, zoneWalls, boxAgainst, zonesFor, splitAlong, partData, ownShare, ownShares, partKey, solidMeets } from '../src/zones.js';
 import { solidOf, divide, volume, SHAVE } from '../src/split.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -443,4 +443,14 @@ test('zoneTotals: the same total as the column of Quantities: a number a File ha
   assert.deepEqual([sums.get('Load'), sums.get('Rebar').si, sums.get('Type load')], [{ unit: 'kN', sum: 17.25, places: 2, n: 3 }, 158, undefined]);
   const t = buildQto(items.map(({ d }) => ({ ...d, zone: 'Zone 1' })), { groupBy: ['Zone'], columns: [{ name: 'Load' }, { name: 'Rebar' }], count: false });
   assert.deepEqual([t.rows[0].cells, t.head[1].unit, t.head[1].places], [['Zone 1', 17.25, 158], 'kN', 2]);
+});
+
+test('an own number divided for good: the shares are it again together, to the last digit; one that takes all keeps it as typed; none for what does not add up', () => {
+  assert.deepEqual(ownShares('Paint', '100 kg', 100, [60, 40]), [60, 40]);
+  assert.deepEqual(ownShares('Paint', '100 kg', 100, [59.99999761, 40.00000238]), [60, 40], 'm² of single precision');
+  assert.deepEqual(ownShares('Paint', '100 kg', 100, [1, 2, 0]), [33.3333, 66.6667, null]);
+  assert.deepEqual(ownShares('Paint', '41.2345678 kg', 41.2345678, [0, 7]), [null, 41.2345678]);
+  assert.deepEqual(ownShares('Primer', '0.05 m³', 0.05, [1, 1, 1]).sort(), [0.0166666, 0.0166667, 0.0166667]);
+  for (const [of, v] of [[[3, 3.5, 3.5, 0.07], 1234567.89], [[1e-5, 10], 100], [[7, 11, 13, 17], 0.123456789]]) near(ownShares('Steel', `${v} t`, v, of).reduce((n, x) => n + x, 0), v, 1e-9 * v);
+  assert.deepEqual([['Price', '12 €', 12], ['Waste', '10 %', 10], ['Coats', '2', 2], ['Cover', '0.05 m', 0.05]].map((x) => ownShares(...x, [1, 1])), [null, null, null, null]);
 });

@@ -35,7 +35,7 @@ import { qtoSpec } from './qto.js';
  * features: in the order they take a View (and describe it):
  *   [{ name, save, set?, show?, home?, describe?, only?, take?, give? }]
  *   save()             its keys of what is shown now
- *   set(s)             takes its keys from View s, before the scene is drawn; true when s had them
+ *   set(s, { start })  takes its keys from View s, before the scene is drawn; true when s had them; start: the page opens on it
  *   show(s, opts)      after the scene is drawn (the camera, the selection)
  *   home()             its keys of the Whole model (none: Whole model leaves it as it is)
  *   describe(s)        words for the list of views
@@ -61,11 +61,14 @@ export class ViewState {
     return Object.assign({}, ...this.features.map((f) => f.home?.() ?? {}));
   }
 
-  /** Shows View s: every feature takes its state, the scene is drawn once. animate: fly the camera there. */
-  apply(s, { animate = true } = {}) {
+  /**
+   * Shows View s: every feature takes its state, the scene is drawn once. animate: fly the camera there. start: the page
+   * opens on it, its Files and axes as they were left: no step to undo.
+   */
+  apply(s, { animate = true, start = false } = {}) {
     if (!s || typeof s !== 'object') return;
     const changed = new Set();
-    for (const f of this.features) if (f.set?.(s)) changed.add(f.name);
+    for (const f of this.features) if (f.set?.(s, { start })) changed.add(f.name);
     this.draw(changed, { animate });
     for (const f of this.features) f.show?.(s, { animate });
   }
@@ -189,6 +192,11 @@ export function viewFeatures(v) {
     v.measuresShown?.();
   };
   const axesOff = () => v.axes.items.filter((a) => !a.on).map((a) => a.key);
+  /** Whether View s has a File off (null: it says nothing of Files), and an axis. */
+  const fileOff = (s, r) => (Array.isArray(s.files?.hidden) ? s.files.hidden.includes(r.key) : null);
+  const axisOff = (s, a) => Array.isArray(s.axes?.off) && s.axes.off.includes(a.key);
+  /** The Files and the axes that View s switches off or on (below, files and axes): they are in the Look's step. */
+  const switched = (s) => [...v.models.filter((r) => { const off = fileOff(s, r); return off !== null && off !== !!r.hidden; }), ...v.axes.items.filter((a) => axisOff(s, a) === a.on)];
 
   return [
     {
@@ -281,13 +289,14 @@ export function viewFeatures(v) {
         const { hidden, off, isolated } = v.look.snapshot();
         return { hidden: keys(hidden), off: keys(off), isolated: isolated && keys(isolated) };
       },
-      set(s) {
-        if (!(s.hidden || s.off || 'isolated' in s)) return false;
+      set(s, { start = false } = {}) {
+        const has = !!(s.hidden || s.off || 'isolated' in s);
         // isolated, but none of them in the scene: Isolate is off rather than everything hidden
         const iso = Array.isArray(s.isolated) ? elementsOf(s.isolated) : null;
-        // a step to undo only when the view changes what is hidden or isolated
-        v.look.restore({ hidden: elementsOf(s.hidden), off: elementsOf(s.off), isolated: iso && (iso.length || !s.isolated.length) ? iso : null });
-        return true;
+        const look = has ? { hidden: elementsOf(s.hidden), off: elementsOf(s.off), isolated: iso && (iso.length || !s.isolated.length) ? iso : null } : v.look.snapshot();
+        // a step to undo only when the view changes what is hidden or isolated, or switches a File or an axis
+        v.look.restore(look, start ? [] : switched(s));
+        return has;
       },
       home: () => ({ hidden: [], off: [], isolated: null }),
       describe: (s) => [...(s.isolated ? ['isolated'] : []), ...(s.hidden?.length || s.off?.length ? ['hidden'] : [])],
@@ -404,7 +413,7 @@ export function viewFeatures(v) {
       save: () => ({ files: { hidden: v.models.filter((r) => r.hidden).map((r) => r.key) } }),
       set(s) {
         if (!Array.isArray(s.files?.hidden)) return false;
-        for (const r of v.models) r.hidden = s.files.hidden.includes(r.key);
+        for (const r of v.models) r.hidden = fileOff(s, r);
         return true;
       },
       only(s, present) {
@@ -415,8 +424,7 @@ export function viewFeatures(v) {
       name: 'axes',
       save: () => { const off = axesOff(); return off.length ? { axes: { off } } : {}; },
       set(s) {
-        const off = Array.isArray(s.axes?.off) ? s.axes.off : [];
-        for (const a of v.axes.items) a.on = !off.includes(a.key);
+        for (const a of v.axes.items) a.on = !axisOff(s, a);
         return true;
       },
       // Whole model leaves them as they are, like the Files' eyes

@@ -351,7 +351,7 @@ test('Isolate in the Tree on a file that is off: Undo switches it off again; on 
   await s.close();
 });
 
-test('a file ticked off in the Tree and switched on by its eye in Files: that step has nothing left to do, Undo takes the one before', async () => {
+test('a file ticked off in the Tree and switched on by its eye in Files: two steps, taken back one by one', async () => {
   const s = await open([boxes('Eye', WALLS), boxes('Eye2', OTHER)]), { page } = s;
   const tick = await openTree(s);
   const eye = async () => { await page.click('#fl-tab-files'); await page.click('#fl-list li[data-key="m2"] [data-a="eye"]'); await page.click('#fl-tab-tree'); };
@@ -360,6 +360,10 @@ test('a file ticked off in the Tree and switched on by its eye in Files: that st
     await tick('Eye2');
     await eye();
     assert.deepEqual(await onNow(page), [[true, true], 1]);
+    await undo();
+    assert.deepEqual(await onNow(page), [[true, false], 1], 'the eye');
+    await undo();
+    assert.deepEqual(await onNow(page), [[true, true], 1], 'the tick');
     await undo();
     assert.deepEqual(await onNow(page), [[true, true], 0]);
   }
@@ -592,12 +596,18 @@ test('Ctrl+Z in an own parameter\'s field while a sketch is drawn: the sketch a 
   assert.deepEqual([await field.inputValue(), await drawn(), await kept(s)], ['P1', [1, 0], was]);
   await undo();
   assert.deepEqual([await field.inputValue(), await drawn(), await kept(s)], ['P1', [0, 2], was]);
-  // the sketch left: the last change, as before
+  // the sketch left with that line in it: Ctrl+Z in the field brings it back; left with nothing in it, it takes back the last change, as before
   await page.click('#z-form [data-za="cancel"]');
   assert.equal(await drawn(), null);
   await field.click();
   await undo();
-  assert.deepEqual(await kept(s), [{}, was[1], was[2]]);
+  assert.deepEqual([await drawn(), await kept(s)], [[0, 2], was]);
+  for (let i = 0; i < 2; i++) await undo();
+  await page.click('#z-form [data-za="cancel"]');
+  await s.clickAt([5, 2, 5]);
+  await field.click();
+  await undo();
+  assert.deepEqual([await drawn(), await kept(s)], [null, [{}, was[1], was[2]]]);
   await s.close();
 });
 

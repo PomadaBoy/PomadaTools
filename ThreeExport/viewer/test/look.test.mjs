@@ -621,3 +621,20 @@ test('a File switched back elsewhere since: its step has nothing to undo, one th
   assert.equal(look.undo(), true);
   assert.deepEqual([model.hidden, look.snapshot().isolated], [true, null]);
 });
+
+test('a view that switches Files too: one step with what it hides; Files alone are a step as well, and what is hidden stays', () => {
+  const { look, els } = scene(3), f = els[0].model, axis = { on: true, get hidden() { return !this.on; }, set hidden(off) { this.on = !off; } };
+  look.hide([els[1]]);
+  const view = look.snapshot(), steps = look.summary().undo;
+  assert.equal(look.restore(view, []), false, 'nothing of it is new');
+  assert.equal(look.restore(view, [f, axis]), true);
+  f.hidden = true;
+  axis.on = false;
+  assert.equal(look.summary().undo, steps + 1);
+  assert.equal(look.undo(), true);
+  assert.deepEqual([!!f.hidden, axis.on, look.summary().hidden], [false, true, 1]);
+  assert.equal(look.restore({ hidden: [] }, [f]), true);
+  f.hidden = true;
+  look.undo();
+  assert.deepEqual([!!f.hidden, look.summary().hidden, look.summary().undo], [false, 1, steps]);
+});

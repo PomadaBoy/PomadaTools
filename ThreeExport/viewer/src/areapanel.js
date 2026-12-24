@@ -10,26 +10,27 @@ import { AREA_NUMBERS, areaKey, areaName, Areas, limitText, measured, pieceKey }
 import { plural } from './text.js';
 import { aboutNothing, AreaItems } from './areascene.js';
 import { swatchBackground } from './colour.js';
-import { cutFace, matchPieces, matchShapes } from './facecut.js';
+import { cutFace, hadBefore, matchPieces, matchShapes } from './facecut.js';
 import { ICONS } from './icons.js';
+import { valueText } from './ownparams.js';
 import { faceAxes, normalOf, to3 } from './sketch.js';
 import * as U from './units.js';
-import { NO_ZONE } from './zones.js';
+import { NO_ZONE, ownAdds, ownShares } from './zones.js';
 
 /**
  * v: what the card needs of the viewer: esc, noteIn, look, selection, selectionChanged(), frames,
  *   clickModes, zones (the store), ownParams, overlay, viewport, panel: the details panel's element,
- *   invalidate(), nameOf(item), select(obj or null), itemAt(ev): the item under the pointer, faceHit(ev):
+ *   invalidate(), nameOf(item), select(obj or null), itemAt(ev): the item under the pointer, element(key), faceHit(ev):
  *   { e, at: the point as built, normal } of the face there, or null; pressed(): whether a button
  *   is down, tip(text, ev, colour): the label by the pointer, card: this one, { open(), close(): by
  *   hand }, changed(): the Areas are not in the file yet, update({ now }): what is in the scene made
- *   again from the list, step(step): into the Undo history, dropStep(step), swatchLabel(name,
+ *   again from the list, step(step): into the Undo history, dropStep(step): out of it, the steps after it, swatchLabel(name,
  *   transparency), picker: the colour picker, { open(target), close(refocus), sync(typing), type(): the type it is open
  *   for }, quantities: { show(groupBy, columns): of the Areas alone, add(column, after) }, sketch:
  *   the Zones' sketch, { form(): it, or null, begin(more), changed(), render(), end() }
  * saved: areas.js save()'s.
  * Returns { areas: the store, items: AreaItems, mode, opened(open), setup(), render(), undo(step),
- *   selected(), remove(list), keysOf(area), news(), typeRow(list), numberRows(item) }.
+ *   drawAgain(kept): a drawing left, selected(), remove(list), keysOf(area), news(), typeRow(list), numberRows(item) }.
  */
 export function areaPanel(v, saved) {
   const { esc, noteIn, look, selection, selectionChanged, frames, clickModes, zones, ownParams, overlay, viewport, invalidate, nameOf } = v;
@@ -54,13 +55,14 @@ export function areaPanel(v, saved) {
     v.step(step);
     v.changed();
     v.update();
-    note(`${step.text}${typeof more === 'function' ? more() : more}.`, { label: 'Undo', run: () => { v.dropStep(step); undo(step); } });
+    note(`${step.text}${typeof more === 'function' ? more() : more}.`, { label: 'Undo', run: () => undo(step, v.dropStep(step)) });
     return true;
   }
-  /** A step taken back; false when it is none of the Areas'. */
-  function undo(step) {
+  /** A step taken back; false when it is none of the Areas'. since: the steps made after it that stay (by its note's Undo). */
+  function undo(step, since = []) {
     if (!steps.has(step)) return false;
     areas.undo(step);
+    if (step.own) ownParams.takeBack(step.own, since);
     v.changed();
     v.update();
     note(`Undone: ${step.text}.`);
@@ -74,7 +76,9 @@ export function areaPanel(v, saved) {
   /** A Zone's name by its id; '' or null: of what is in none. */
   const zoneNamed = (id) => zones.get(id)?.name ?? NO_ZONE;
   /** Every key own values of an Area may be kept by: its own, and its pieces' in the Zones there are. */
-  const keysOf = (a) => [areaKey(a), ...(a.split ? ['', ...zones.list.map((z) => z.id)].map((z) => pieceKey(a, z)) : [])];
+  const keysOf = (a) => [areaKey(a), ...(a.split ? zoneIds().map((z) => pieceKey(a, z)) : [])];
+  /** The Zones there are, by id, '' for what is in none first. */
+  const zoneIds = () => ['', ...zones.list.map((z) => z.id)];
   /** How much of a face is in each Zone (AreaItems.zonesOn), in words: "Zone 1 5.20 m², Zone 2 3.10 m²"; '' when all of it is in one. */
   function zonesText(list, type, sep = ', ', most = 4) {
     if (!(list?.length > 1)) return '';
@@ -282,6 +286,29 @@ export function areaPanel(v, saved) {
     v.sketch.changed();
   }
 
+  /** A drawing left with Esc or Cancel, open again (kept: goal.keep's): on its Area, or on the face it was begun on. False when that is not there any more: a note says so. */
+  function drawAgain(kept) {
+    if ($('#areas').hidden) v.card.open();
+    const gone = () => { note('What it was drawn on is not there any more.', null, true); return false; };
+    if (kept.ids) {
+      const a = items.marks.find((m) => kept.ids.includes(m.id));
+      if (!a?.base.flat) return gone();
+      begin({ area: {} });
+      drawOnArea(a);
+      return true;
+    }
+    const { spec } = kept, e = v.element(spec.on), x = spec.part == null ? e : e?.parts?.find((p) => (p.zone ?? '') === spec.part);
+    if (!x) return gone();
+    const { p: at, n: normal } = frames.fromOwn(x.model, spec.p, spec.n), found = items.faceAt(x, at, normal);
+    if (!found?.face.flat) return gone();
+    areas.use(kept.type);
+    const t = items.target(found, areas.active, at, { by: spec.by ?? null, near: areas.near, toDraw: true }), there = t.mark ?? t.like;
+    if (!there && !t.face) return gone();
+    begin({ area: { draw: true } });
+    if (there) drawOnArea(there); else drawOnFace({ found, at, normal }, t);
+    return true;
+  }
+
   /** Whether a piece of the face is marked at Finish: of an Area there, or a shape new on it. */
   const willMark = (x) => x.from != null || !!x.fresh;
 
@@ -296,7 +323,66 @@ export function areaPanel(v, saved) {
     return `${plural(mine.length, f.area.shape ? 'shape' : 'piece')}: ${some.length ? `${some.join(', ')} and ${last}` : last}. ${mine.length > 1 || !f.area.shape ? 'Each becomes an area of its own.' : 'It becomes an area.'}${off ? ` Grey: not marked, ${off === 1 ? 'it stays' : 'they stay'} so.` : ''}`;
   }
 
-  /** Finish: the Areas on the face are its pieces now; the ones new take the type and own values of the one they were part of. */
+  /**
+   * The own numbers that add up (kg, m³) of Areas lines have just cut, for the pieces: { names: which parameters,
+   * values: [[key, name, value], ...] (null: none) }. Each piece takes, of every Area some of it was, the share its m² are
+   * of that one's (zones.js ownShares): together they are what was there, also with the lines moved or taken away. A
+   * shape's go on with it, wherever it is drawn now. was: those Areas, still in the scene; made: areas.js cut's, each
+   * piece with drawn: the sketch's.
+   */
+  function sharedNumbers(f, was, made) {
+    const defs = ownParams.defs.filter((d) => d.kind === 'number' && ownAdds(d.name, valueText(d, 1)) && was.some((a) => keysOf(a).some((k) => ownParams.get(k, d.name) != null)));
+    if (!defs.length) return { names: [], values: [] };
+    const drawn = made.map((m) => m.piece.drawn), had = hadBefore(f.area.old ?? f.area.was, drawn.map((x) => x.face));
+    const markOf = (a) => items.marks.find((m) => m.id === a.id), mark = markOf(was[0]), zoned = [];
+    /** The Zones a piece is an item of its own in, with its m² there (not where it was taken off); null when none divides it. */
+    const inZones = (i) => {
+      if (zoned[i] === undefined) {
+        const { split, not = [] } = made[i].area, list = split && mark ? items.zonesOn({ x: mark.on, s: mark._s, c: mark._c, side: mark.side, face: drawn[i].face }) : null;
+        zoned[i] = list && new Map(list.filter((z) => !not.includes(z.zone)).map((z) => [z.zone, measured(z.face, f.area.type).net]));
+      }
+      return zoned[i];
+    };
+    /** The m² of a piece that count. */
+    const m2 = (i) => (made[i].area.not && inZones(i) ? [...inZones(i).values()].reduce((n, x) => n + x, 0) : drawn[i].area);
+    /** How much of a piece was Area a, 0 to 1: of a shape all of those that go on as it. */
+    const part = (a, i) => (f.area.shape && drawn.some((x) => x.from === a.id) ? Number(drawn[i].from === a.id) : drawn[i].fresh ? 0 : had[i].find((h) => h.id === a.id)?.part ?? 0);
+    const goesOn = (a, i) => drawn[i].keep && drawn[i].from === a.id, some = (list) => list.some((x) => x > 0);
+    const values = defs.flatMap((d) => {
+      const now = new Map(made.flatMap((m) => keysOf(m.area).map((k) => [k, null]))), own = (key) => ownParams.get(key, d.name);
+      const add = (key, n) => { if (n != null && now.has(key)) now.set(key, now.get(key) == null ? n : Number((now.get(key) + n).toPrecision(14))); };
+      const divide = (n, of) => ownShares(d.name, valueText(d, n), n, of);
+      // what is set on all of an Area, and on its piece in a Zone, each divided on its own
+      const slots = [null, ...zoneIds()];
+      for (const a of was) keysOf(a).forEach((key, k) => {
+        if (own(key) == null) return;
+        const of = made.map((_, i) => part(a, i) * (k ? inZones(i)?.get(slots[k]) ?? 0 : m2(i)));
+        // (in a Zone it is not in now: kept for it, with the piece that goes on)
+        const each = some(of) ? divide(own(key), of) : made.map((_, i) => (goesOn(a, i) ? own(key) : null));
+        each.forEach((n, i) => add(keysOf(made[i].area)[k], n));
+      });
+      // a piece of several Areas, one with a number of its own in a Zone: that would hide what the others have there, so
+      // each item gets what those it is made of show
+      const shown = was.flatMap((a) => {
+        const its = markOf(a)?.items ?? [], net = its.map((x) => x.m.net), whole = own(areaKey(a)), each = whole != null && some(net) ? divide(whole, net) : null;
+        return its.map((x, j) => { const mine = x.split ? own(x.key) : null; return { a, zone: x.split ? x.zoneId : null, mine: mine != null, n: mine ?? each?.[j] ?? null }; });
+      });
+      if (shown.some((x) => x.mine) && made.some((_, i) => was.filter((a) => part(a, i) > 0).length > 1)) {
+        const to = made.flatMap((m, i) => (inZones(i) ? [...inZones(i)].map(([zone, size]) => ({ i, key: pieceKey(m.area, zone), zone, size })) : [{ i, key: areaKey(m.area), zone: null, size: m2(i) }]));
+        for (const t of to) now.set(t.key, null);
+        for (const { a, zone, n } of shown) {
+          if (n == null) continue;
+          // (its Zone taken off on the piece it is in now: with the rest of that)
+          const all = to.map((t) => part(a, t.i) * t.size), there = all.map((x, j) => (zone != null && to[j].zone != null && to[j].zone !== zone ? 0 : x)), of = some(there) ? there : all;
+          if (some(of)) divide(n, of).forEach((x, j) => add(to[j].key, x));
+        }
+      }
+      return [...now].map(([key, n]) => [key, d.name, n]);
+    });
+    return { names: defs.map((d) => d.name), values };
+  }
+
+  /** Finish: the Areas on the face are its pieces now; the ones new take the type and own values of the one they were part of, of a number that adds up each its share (sharedNumbers). */
   function finish(f) {
     if (!goal.ok(f)) { note(f.area.shape ? 'Draw a closed shape first.' : 'Draw a line across the area first.', null, true); return; }
     const { was, model: rec, shape, spec, type } = f.area, pl = f.face.plane, n = new THREE.Vector3(...normalOf(pl));
@@ -312,11 +398,13 @@ export function areaPanel(v, saved) {
       done(r, () => `: ${made.map((x) => U.area(x.area)).join(', ')}${splitText(r.areas.map((a) => a.id))}`);
       return;
     }
-    const pieces = made.map((x) => ({ from: x.from, keep: x.keep, p: own(x.at), ...(x.fresh ? { like: was[0].id } : {}) }));
-    const r = areas.cut(was.map((x) => x.id), pieces, cut);
+    const pieces = made.map((x) => ({ from: x.from, keep: x.keep, p: own(x.at), drawn: x, ...(x.fresh ? { like: was[0].id } : {}) }));
+    const there = was.map((x) => areas.get(x.id)).filter(Boolean), r = areas.cut(was.map((x) => x.id), pieces, cut);
     v.sketch.end();
     if (!r.step) { note(pieces.length ? 'That area is not in the list any more.' : 'Nothing of it would be left marked: it stays as it was.', null, true); return; }
-    for (const x of r.added) if (x.from) { const to = keysOf(x.area); keysOf(x.from).forEach((k, i) => ownParams.copy(k, to[i])); }
+    const shared = sharedNumbers(f, there, r.made);
+    for (const x of r.added) if (x.from) { const to = keysOf(x.area); keysOf(x.from).forEach((k, i) => ownParams.copy(k, to[i], shared.names)); }
+    r.step.own = ownParams.give(shared.values);
     done(r, cut && !shape ? '. Click a piece to see it; Delete takes it off' : '');
   }
 
@@ -338,7 +426,7 @@ export function areaPanel(v, saved) {
     },
     cut(f, lines) {
       const r = cutFace(f.area.whole, lines), of = f.area.shape ? matchShapes(f.area.old, r.pieces) : matchPieces(f.area.was, r.pieces);
-      return { ...r, joined: 0, pieces: r.pieces.map((x, i) => ({ ...x.piece, area: measured(x, f.area.type).net, at: x.at, inside: x.inside, ...of[i] })) };
+      return { ...r, joined: 0, pieces: r.pieces.map((x, i) => ({ ...x.piece, area: measured(x, f.area.type).net, at: x.at, inside: x.inside, face: x, ...of[i] })) };
     },
     // two pieces or more, or one whole again; of shapes one
     ok: (f) => { const p = f.result?.pieces ?? []; return f.area.shape ? p.some(willMark) : p.length > 1 || !!f.area.cut; },
@@ -346,6 +434,7 @@ export function areaPanel(v, saved) {
     rows: (f) => (f.area.zoned ? `<div class="ctl-row"><label title="Zones divide this face: a shape across them becomes a piece for each zone"><input type="checkbox" id="z-sk-split"${areas.split ? ' checked' : ''}> Split at zones</label></div>` : ''),
     looks: (f, x) => (willMark(x) ? 'made' : f.area.shape && !x.inside ? 'none' : 'left'),
     finish,
+    keep: ({ area }) => (area.spec ? { spec: area.spec, type: area.type.id } : { ids: area.was.map((x) => x.id) }),
     leave: () => mode.leave(),
     ended() { mode.leave(); note(NOTES.off); },
   };
@@ -670,5 +759,5 @@ export function areaPanel(v, saved) {
   const numberRows = (item) => Object.entries(AREA_NUMBERS).filter(([, name]) => item.d.params[name] != null)
     .map(([k, name]) => [k === 'coveredKept' ? 'Covered, not deducted' : name, name, k === 'perimeter' ? U.len(item.d.paramNumbers[name]) : U.area(item.m[k]), item.d.params[name]]);
 
-  return { areas, items, mode, opened, setup, render, undo, selected, remove, keysOf, news, typeRow, numberRows };
+  return { areas, items, mode, opened, setup, render, undo, drawAgain, selected, remove, keysOf, news, typeRow, numberRows };
 }

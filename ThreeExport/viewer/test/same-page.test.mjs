@@ -287,6 +287,43 @@ test('a zone\'s Values stay open with an area selected, and when a box zone is t
   await s.close();
 });
 
+test('a zone\'s Values stay open when an Area changes: the limit for openings, its type, its mark taken back; closed, the Area\'s details are as they are now', async () => {
+  const s = await open([boxes('Areas', PARTS)]), { page } = s;
+  await s.heights(0, 1.5);
+  await s.card('areas');
+  await s.look([0, 0, 0], [10, 3, 11]);
+  await s.clickAt([5, 2.5, 0.3]);
+  await page.waitForFunction(() => window.viewer.areas().length === 1);
+  await page.fill('#a-types li[data-id="t1"] .a-min', '2.5');
+  await page.press('#a-types li[data-id="t1"] .a-min', 'Enter');
+  const pickArea = async () => {
+    await page.evaluate(() => document.activeElement?.blur());
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(420);
+    await s.clickAt([5, 2.5, 0.3]);
+    assert.equal((await details(page)).chip, 'Area');
+  };
+  await pickArea();
+  await page.selectOption('#a-type', 't2');
+  const [area] = await selected(page);
+  await openValues(s, 'Zone 1');
+  const was = await details(page);
+  const undo = async () => { await page.evaluate(() => document.activeElement?.blur()); await page.keyboard.press('Control+z'); await page.waitForTimeout(400); };   // (what reads the Areas follows a moment later)
+  await undo();
+  assert.deepEqual([await details(page), await selected(page)], [was, [area]], 'its type');
+  await undo();
+  assert.deepEqual([await details(page), await selected(page)], [was, [area]], 'the limit');
+  await page.click('#close');
+  assert.deepEqual([(await details(page)).chip, /^Formwork/.test((await details(page)).name), await page.$$eval('#panel tr[data-f="Openings not deducted"]', (l) => l.length)], ['Area', true, 0]);
+  // the Area itself gone: the Values stay, and closed there are no details
+  await openValues(s, 'Zone 1');
+  await undo();
+  assert.deepEqual([await details(page), await selected(page)], [was, []], 'its mark');
+  await page.click('#close');
+  assert.deepEqual([await page.isVisible('#panel'), await page.evaluate(() => document.body.classList.contains('inspecting'))], [false, false]);
+  await s.close();
+});
+
 test('a zone\'s Values stay open when a zone moved takes what is selected out of the filter', async () => {
   const s = await open([boxes('Filtered', PARTS)]), { page } = s;
   // the block lies wholly in both: it is in the one higher in the list

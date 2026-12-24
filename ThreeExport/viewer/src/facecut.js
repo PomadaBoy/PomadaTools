@@ -152,6 +152,13 @@ function overlaps(was) {
   return (x) => { const b = boxOf(x.piece.outline); return was.map((w, i) => (!boxes[i] ? x.area : apart(boxes[i], b, 0) ? 0 : pieceOverlap(x.piece, w.piece))); };
 }
 
+const HAIR = 1e-3;   // m²: pieces that have less in common only lie beside each other
+/** How much of each new piece was which Area: for each of now ([{ piece, area }]) [{ id, part: 0 to 1 }]; was: as matchPieces and matchShapes take it. */
+export function hadBefore(was, now) {
+  const over = overlaps(was);
+  return now.map((x) => over(x).flatMap((o, i) => (was[i].id != null && (o > HAIR || o > x.area / 2) ? [{ id: was[i].id, part: Math.min(1, o / x.area) }] : [])));
+}
+
 /** Of the new pieces of one Area ({ from, most, keep }) the one that is most of it goes on as that Area. */
 function keepMost(out) {
   const best = new Map();
