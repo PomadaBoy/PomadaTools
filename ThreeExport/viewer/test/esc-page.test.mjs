@@ -1,6 +1,7 @@
 // Esc, × and Enter do what they say: one Esc closes one thing, what is on top (the Import preview, Settings,
-// a Zone's Values), and the keys of the model behind it wait; × on the Zones card ends the Sketch, asked
-// about when it has lines; a red note about a length goes once a right one is typed; Enter presses Finish.
+// a Zone's Values), and the keys of the model behind it wait; the Zones or Areas card closed by hand, with ×
+// or its button on the rail, ends what was begun from it, asked about when lines or a box changed would be
+// lost; a red note about a length goes once a right one is typed; Enter presses Finish.
 //   node build.mjs && node --test test/esc-page.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
@@ -272,6 +273,36 @@ test('Esc closes a Zone\'s Values and leaves the Selection; the next clears it; 
   await s.close();
 });
 
+test('Esc in a field of + Add in an Element\'s details takes back what is typed and leaves the field; the next Esc clears the Selection', async () => {
+  const s = await open([boxes('AddEsc', WALLS)]), { page } = s;
+  const field = (name) => page.locator(`#panel .own-add [name="${name}"]`);
+  const inField = () => page.evaluate(() => !!document.activeElement.closest('.own-add'));
+  const add = async () => { await s.clickAt([5, 2, 5]); await page.click('#panel [data-own-act="add"]'); };
+  await add();   // the keyboard goes to its name
+  await page.keyboard.type('Pour');
+  await esc(page);
+  assert.deepEqual([await field('name').inputValue(), await inField(), await selected(page)], ['', false, 1]);
+  await esc(page);
+  assert.equal(await selected(page), null);
+  // another field of it: the name typed before stays; nothing typed, and a list to choose from: left too
+  await page.waitForTimeout(350);
+  await add();
+  await page.keyboard.type('Weight');
+  await field('kind').selectOption('number');
+  await field('unit').click();
+  await page.keyboard.type('kg');
+  await esc(page);
+  assert.deepEqual([await field('name').inputValue(), await field('unit').inputValue(), await inField(), await selected(page)], ['Weight', '', false, 1]);
+  for (const name of ['unit', 'kind']) {
+    await field(name).focus();
+    await esc(page);
+    assert.deepEqual([await field('kind').inputValue(), await inField(), await selected(page)], ['number', false, 1], name);
+  }
+  await esc(page);
+  assert.deepEqual([await selected(page), await defs(page)], [null, []]);
+  await s.close();
+});
+
 // ---------- the Sketch ----------
 /** + Sketch on the slab's top. */
 async function sketch(s) {
@@ -297,6 +328,9 @@ async function tabTo(page, za) {
   for (let i = 0; i < 120 && await on() !== za; i++) await page.keyboard.press('Tab');
   assert.equal(await on(), za);
 }
+/** What the page asks before what was drawn or changed is lost. */
+const LOST = 'Leave the drawing? Its lines are lost; Finish keeps them.', CHANGED = 'Leave the drawing? What you changed in it is lost; Finish keeps it.';
+const BOX_CHANGED = 'Leave the box? What you changed in it is lost; Finish keeps it.';
 /** What the page asked, and what is answered: yes false is Cancel. */
 function questions(page) {
   const q = { asked: [], yes: false };
@@ -306,7 +340,6 @@ function questions(page) {
 
 test('× on the Zones card ends the Sketch: at once without a line, after a question with one; to keep drawing leaves all as it was', async () => {
   const s = await open([boxes('Cross', WALLS)]), { page } = s, q = questions(page);
-  const LOST = 'Leave the drawing? Its lines are lost; Finish keeps them.';
   const closed = async () => [await page.isVisible('#zones'), await drawing(page)];
   // no face yet; a face; one point, no line yet; a line taken back
   await s.card('zones');
@@ -366,13 +399,191 @@ test('× on the Zones card in Edit sketch: the zones as they were before it, ask
   await page.click('#z-form [data-tool="line"]');
   await line(s, 6);
   await page.click('#z-close');
-  assert.deepEqual([q.asked, await page.isVisible('#zones'), await drawing(page)], [['Leave the drawing? What you changed in it is lost; Finish keeps it.'], true, { lines: 2, at: 0, tool: 'line' }]);
+  assert.deepEqual([q.asked, await page.isVisible('#zones'), await drawing(page)], [[CHANGED], true, { lines: 2, at: 0, tool: 'line' }]);
   q.yes = true;
   await page.click('#z-close');
   await s.settled();
   assert.deepEqual([q.asked.length, await page.isVisible('#zones'), await drawing(page), await zoneAreas(page)], [2, false, null, [30, 70]]);
   await edit();
   assert.equal((await drawing(page)).lines, 1, 'its line as it was drawn');
+  await s.close();
+});
+
+test('the Zones button on the rail, pressed to close the card, ends the Sketch as × does; another card opened leaves it on, unasked', async () => {
+  const s = await open([boxes('Rail', WALLS)]), { page } = s, q = questions(page);
+  const now = async () => [await page.isVisible('#zones'), await drawing(page)];
+  await sketch(s);
+  await page.click('#tb-zones');
+  assert.deepEqual([q.asked, await now()], [[], [false, null]], 'without a line: at once');
+  await s.clickAt([5, 2, 5]);
+  assert.equal(await selected(page), 1, 'clicks select again');
+  await esc(page);
+
+  // a line, and another half drawn
+  await sketch(s);
+  await line(s, 3);
+  await line(s, 6, false);
+  const was = { lines: 1, at: 2, tool: 'line' };
+  await page.click('#tb-zones');
+  assert.deepEqual([q.asked, await now()], [[LOST], [true, was]]);
+  assert.equal(await page.getAttribute('#tb-zones', 'aria-expanded'), 'true');
+  // Files in its place, and the button to open the card again: the drawing goes on
+  await page.click('#tb-files');
+  assert.deepEqual([q.asked.length, await now()], [1, [false, was]]);
+  await page.click('#tb-zones');
+  assert.deepEqual([q.asked.length, await now()], [1, [true, was]]);
+  await page.keyboard.press('Enter');
+  await line(s, 8);
+  assert.equal((await drawing(page)).lines, 3);
+  q.yes = true;
+  await page.click('#tb-zones');
+  assert.deepEqual([q.asked.length, await now(), await zoneAreas(page)], [2, [false, null], []]);
+  await s.clickAt([5, 2, 5]);
+  assert.equal(await selected(page), 1);
+  await s.close();
+});
+
+/** The two ways to close a card by hand: its × and its button on the rail. */
+const CLOSE = { zones: ['#z-close', '#tb-zones'], areas: ['#a-close', '#tb-areas'] };
+
+test('× on the Zones card and its button on the rail end + Split while its points are picked: clicks select again', async () => {
+  const s = await open([boxes('CloseSplit', WALLS)]), { page } = s, q = questions(page);
+  const picking = () => page.evaluate(() => document.querySelector('#viewport').classList.contains('picking'));
+  for (const close of CLOSE.zones) {
+    for (const points of [[], [[3, 2, 3]]]) {
+      await s.card('zones');
+      await page.click('#z-split');
+      for (const p of points) await s.clickAt(p);
+      assert.equal(await picking(), true);
+      await page.click(close);
+      assert.deepEqual([await page.isVisible('#zones'), await picking()], [false, false], `${close}, ${points.length} picked`);
+      await page.waitForTimeout(350);   // (two clicks soon after each other fit the view)
+      await s.clickAt([5, 2, 5]);
+      assert.equal(await selected(page), 1);
+      await esc(page);
+      await s.card('zones');
+      assert.equal(await page.isHidden('#z-form'), true, 'nothing of it is left in the card');
+    }
+  }
+  assert.deepEqual(q.asked, []);
+  await s.close();
+});
+
+test('× on the Zones card and its button on the rail end Edit box, after a question when the box was changed; the zone stays as it was', async () => {
+  const s = await open([boxes('CloseBox', WALLS)]), { page } = s, q = questions(page);
+  const zone = () => page.evaluate(() => { const [{ min, max, angle }] = window.viewer.zones().zones; return { min, max, angle }; });
+  const box = () => page.evaluate(() => { const b = window.viewer.boxEdit(); return b && { min: b.min, max: b.max, angle: Math.round(b.angle * 1000) / 1000 }; });
+  const now = async () => [await page.isVisible('#zones'), await box()];
+  const edit = async () => { await s.card('zones'); await page.click('#z-list [data-za="edit-box"]'); };
+  const turnTo = async (deg) => { await page.click('#z-box-turn', { clickCount: 3 }); await page.keyboard.type(deg); };
+  await s.boxCut([5, 2, 5]);
+  await s.card('zones');
+  await page.click('#z-box');
+  await page.click('#z-form button[type="submit"]');
+  await s.settled();
+  await page.click('#vis-cuts');
+  const was = await zone();
+  for (const close of CLOSE.zones) {
+    q.yes = false;
+    q.asked.length = 0;
+    // as it was opened; changed and taken back again, with Ctrl+Z or by hand
+    await edit();
+    await page.click(close);
+    assert.deepEqual([q.asked, await now()], [[], [false, null]], close);
+    for (const back of [() => page.keyboard.press('Control+z'), async () => { await turnTo('0'); await page.keyboard.press('Tab'); }]) {
+      await edit();
+      await turnTo('10');
+      await page.keyboard.press('Tab');
+      await page.locator(':focus').blur();
+      await back();
+      assert.equal((await box()).angle, 0);
+      await page.click(close);
+      assert.deepEqual([q.asked, await now()], [[], [false, null]], `${close}, taken back`);
+    }
+    // turned with the arrow keys, the keyboard still in the field
+    await edit();
+    await page.click('#z-box-turn');
+    await page.keyboard.press('ArrowUp');
+    await page.click(close);
+    assert.deepEqual([q.asked, (await now())[1]?.angle], [[BOX_CHANGED], 1], `${close}, arrow keys`);
+    await page.click('#z-form [data-za="cancel"]');
+    q.asked.length = 0;
+    // typed, the keyboard still in the field: kept, then left
+    await edit();
+    await turnTo('10');
+    const turned = await box();
+    assert.equal(turned.angle, 10);
+    await page.click(close);
+    assert.deepEqual([q.asked, await now()], [[BOX_CHANGED], [true, turned]], `${close}, kept`);
+    await turnTo('20');
+    assert.equal((await box()).angle, 20, 'and on with it');
+    q.yes = true;
+    await page.click(close);
+    assert.deepEqual([q.asked, await now(), await zone()], [[BOX_CHANGED, BOX_CHANGED], [false, null], was], `${close}, left`);
+    await page.waitForTimeout(350);
+    await s.clickAt([5, 2, 5]);
+    assert.equal(await selected(page), 1, 'clicks select again');
+    await esc(page);
+    await s.card('zones');
+    assert.equal(await page.isHidden('#z-form'), true, 'nothing of it is left in the card');
+  }
+  await s.close();
+});
+
+test('× on the Areas card and its button on the rail ask before a drawing with lines in it is lost; without lines it ends at once', async () => {
+  const s = await open([boxes('CloseAreas', WALLS)]), { page } = s, q = questions(page);
+  const now = async () => [await page.isVisible('#areas'), await drawing(page)];
+  const areas = () => page.evaluate(() => window.viewer.areas().map((a) => Math.round(a.net)).sort((a, b) => a - b));
+  const cut = async () => { await s.card('areas'); await page.click('#a-cut'); await s.clickAt([5, 2, 5]); };
+  await s.card('areas');
+  await s.look([0, 0, 0], [10, 2, 10]);
+  await s.clickAt([5, 2, 5]);
+  await page.waitForFunction(() => window.viewer.areas().length === 1);
+  await page.click('#a-mark');   // Click faces off
+  for (const close of CLOSE.areas) {
+    q.asked.length = 0;
+    // no area picked yet; picked, no line; one point
+    await s.card('areas');
+    await page.click('#a-cut');
+    await page.click(close);
+    assert.deepEqual([q.asked, await now()], [[], [false, null]], close);
+    for (const points of [[], [[3, 2, 3]]]) {
+      await cut();
+      for (const p of points) await s.clickAt(p);
+      assert.deepEqual(await drawing(page), { lines: 0, at: points.length, tool: 'line' });
+      await page.click(close);
+      assert.deepEqual([q.asked, await now()], [[], [false, null]], `${close}, ${points.length} points`);
+    }
+    // a line, and another half drawn: kept, then left
+    await cut();
+    await line(s, 3);
+    await line(s, 6, false);
+    q.yes = false;
+    await page.click(close);
+    assert.deepEqual([q.asked, await now()], [[LOST], [true, { lines: 1, at: 2, tool: 'line' }]], `${close}, kept`);
+    await page.keyboard.press('Enter');
+    q.yes = true;
+    await page.click(close);
+    assert.deepEqual([q.asked, await now(), await areas()], [[LOST, LOST], [false, null], [100]], `${close}, left`);
+  }
+  // lines it has already: asked about when they were changed
+  await cut();
+  await line(s, 3);
+  await page.click('#z-form [data-za="finish"]');
+  await s.settled();
+  assert.deepEqual(await areas(), [30, 70]);
+  for (const close of CLOSE.areas) {
+    q.asked.length = 0;
+    await cut();
+    assert.deepEqual(await drawing(page), { lines: 1, at: 0, tool: 'modify' });
+    await page.click(close);
+    assert.deepEqual([q.asked, await now()], [[], [false, null]], `${close}, as it was opened`);
+    await cut();
+    await page.click('#z-form [data-tool="line"]');
+    await line(s, 6);
+    await page.click(close);
+    assert.deepEqual([q.asked, await now(), await areas()], [[CHANGED], [false, null], [30, 70]], `${close}, changed`);
+  }
   await s.close();
 });
 
@@ -497,6 +708,60 @@ test('Sketch: a red note about a length goes as soon as a right one is typed, an
   assert.match(await red(page), /^Type the grid's spacing/, 'a right distance is no right spacing');
   await retype('2', page.locator('#z-sk-gx'));
   assert.equal(await red(page), '');
+  await s.close();
+});
+
+test('Sketch: Esc in the length field takes its red note away with the wrong text; a red note about something else stays', async () => {
+  const s = await open([boxes('RedEsc', WALLS)]), { page } = s, field = page.locator('#z-sk-len');
+  const wrong = async (text) => { await field.click(); await page.keyboard.type(text); await page.keyboard.press('Enter'); };
+  await sketch(s);
+  await s.clickAt([3, 2, 1]);
+  await wrong('2..5');
+  assert.match(await red(page), /^Type the length/);
+  await esc(page);
+  assert.deepEqual([await red(page), await field.inputValue(), await drawing(page)], ['', '', { lines: 0, at: 1, tool: 'line' }]);
+  await s.clickAt([3, 2, 7]);
+  assert.deepEqual([await red(page), (await drawing(page)).at], ['', 2], 'on by clicks');
+  await page.keyboard.press('Enter');
+  // refused by a click, the keyboard on the model then: Esc drops the point, and the text with it
+  await s.clickAt([6, 2, 1]);
+  await page.keyboard.type('2..5');
+  await s.clickAt([6, 2, 7]);
+  assert.match(await red(page), /^Type the length/);
+  await esc(page);
+  assert.deepEqual([await red(page), await field.inputValue(), (await drawing(page)).at], ['', '', 0]);
+  // a rectangle's size, and Pick edge's offset
+  await page.click('#z-form [data-tool="rect"]');
+  await s.clickAt([5, 2, 2]);
+  await wrong('3 x');
+  assert.match(await red(page), /^Type the rectangle's size/);
+  await esc(page);
+  assert.deepEqual([await red(page), await field.inputValue()], ['', '']);
+  await page.click('#z-form [data-tool="edge"]');
+  await pointTo(page, [5, 2, 9.95]);
+  await wrong('50');
+  assert.equal(await red(page), 'At that offset the line is off the face.');
+  await field.click();
+  await esc(page);
+  assert.deepEqual([await red(page), await field.inputValue()], ['', '']);
+  // the grid's spacing, and what a tool says: not the length's
+  await page.click('#z-form [data-tool="line"]');
+  await page.locator('#z-sk-gx').click();
+  await page.keyboard.type('abc');
+  await page.keyboard.press('Enter');
+  assert.match(await red(page), /^Type the grid's spacing/);
+  await field.click();
+  await page.keyboard.type('2..');
+  await esc(page);
+  assert.match(await red(page), /^Type the grid's spacing/);
+  await page.click('#z-form [data-tool="dwg"]');
+  await s.clickAt([6, 2, 6]);
+  assert.match(await red(page), /^Add a drawing/);
+  await page.click('#z-form [data-tool="line"]');
+  await field.click();
+  await page.keyboard.type('2..');
+  await esc(page);
+  assert.match(await red(page), /^Add a drawing/);
   await s.close();
 });
 

@@ -21,10 +21,10 @@ import { NO_ZONE } from './zones.js';
  *   clickModes, zones (the store), ownParams, overlay, viewport, panel: the details panel's element,
  *   invalidate(), nameOf(item), select(obj or null), itemAt(ev): the item under the pointer, faceHit(ev):
  *   { e, at: the point as built, normal } of the face there, or null; pressed(): whether a button
- *   is down, tip(text, ev, colour): the label by the pointer, card(open): this card, changed(): the
- *   Areas are not in the file yet, update({ now }): what is in the scene made again from the list,
- *   step(step): into the Undo history, dropStep(step), swatchLabel(name, transparency), picker:
- *   the colour picker, { open(target), close(refocus), sync(typing), type(): the type it is open
+ *   is down, tip(text, ev, colour): the label by the pointer, card: this one, { open(), close(): by
+ *   hand }, changed(): the Areas are not in the file yet, update({ now }): what is in the scene made
+ *   again from the list, step(step): into the Undo history, dropStep(step), swatchLabel(name,
+ *   transparency), picker: the colour picker, { open(target), close(refocus), sync(typing), type(): the type it is open
  *   for }, quantities: { show(groupBy, columns): of the Areas alone, add(column, after) }, sketch:
  *   the Zones' sketch, { form(): it, or null, begin(more), changed(), render(), end() }
  * saved: areas.js save()'s.
@@ -225,7 +225,7 @@ export function areaPanel(v, saved) {
 
   /** The sketch's tools in the Areas card, for what the next click picks. */
   function begin(more) {
-    if ($('#areas').hidden) v.card(true);
+    if ($('#areas').hidden) v.card.open();
     v.sketch.begin({ goal, ...more });
   }
 
@@ -533,7 +533,7 @@ export function areaPanel(v, saved) {
 
   /** The card's buttons and fields, and those of the details panel; once, when the page is ready. */
   function setup() {
-    $('#a-close').addEventListener('click', () => v.card(false));
+    $('#a-close').addEventListener('click', v.card.close);
     $('#a-mark').addEventListener('click', () => { if (!clickModes.end(mode)) clickModes.start(mode); });
     $('#a-cut').addEventListener('click', () => {
       const one = selected();

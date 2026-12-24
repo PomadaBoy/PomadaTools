@@ -7,7 +7,7 @@
 // A mode is { name, start?(...args), end?(), mayEnd?(), click?(ev), dblclick?(ev), hover?(ev, onHandle),
 // leave?(), key?(ev), escape?() }. start and end set up and clear what the mode shows (its notes,
 // the preview line). mayEnd: false when the reader keeps it on, asked before another mode takes its
-// place, or its card is closed with × (a drawing that would be lost). key: a key pressed outside a field, true when the mode took it.
+// place, or its card is closed by hand (a drawing that would be lost). key: a key pressed outside a field, true when the mode took it.
 
 export class ClickModes {
   /** select: the default mode, on at first and whenever another ends. */

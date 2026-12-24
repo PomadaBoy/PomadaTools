@@ -201,8 +201,9 @@ test('Quantities add the pieces up; hidden and exploded with the element, their 
   await copy.page.close();
 });
 
-test('closing the card ends the cutting; + Sketch in Zones draws in its own card as before', async () => {
+test('closing the card ends the cutting, its line let go; + Sketch in Zones draws in its own card as before', async () => {
   const { page, errors } = await cutAt(4);
+  page.once('dialog', (d) => d.accept());   // the line is lost: asked (esc-page.test.mjs)
   await page.click('#a-close');
   assert.equal(await sketch(page), null);
   assert.deepEqual(await sizes(page), [['A1', 100]]);

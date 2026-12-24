@@ -31,7 +31,7 @@ import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText
 import { readDate, dateFormat } from './dates.js';
 import { readBook, sceneIndex, needsKey, rowsDiffer, planImport, applyImport } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
-import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneShares, zoneTotals, TOTALS, VOLUME_TOTAL, AREA_TOTAL, zoneCells, solidMeets, boxAgainst } from './zones.js';
+import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneShares, zoneTotals, TOTALS, VOLUME_TOTAL, AREA_TOTAL, zoneCells, solidMeets, boxAgainst, sameBox } from './zones.js';
 import { zoneLength, faceArea } from './zonesize.js';
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid, surfaceOf, mixOf } from './partscene.js';
@@ -1622,13 +1622,13 @@ function closePopup() {
   return true;
 }
 /**
- * Esc in a field without a use of its own for it. In one of the card on top, or of a Zone's Values, what is
- * typed is taken back and the field left. The card closes, unless that was all there was to do; a field
+ * Esc in a field without a use of its own for it. In one of the card on top, of a Zone's Values or of + Add,
+ * what is typed is taken back and the field left. The card closes, unless that was all there was to do; a field
  * behind it keeps its text.
  */
 function escapeField(ev, card) {
   const field = ev.target;
-  if (!card && !(panelZone && panel.contains(field))) return;
+  if (!card && !(panelZone ? panel : panel.querySelector('.own-add'))?.contains(field)) return;
   ev.preventDefault();   // a search field would empty itself
   if (!card || card.el.contains(field)) {
     const was = field.dataset.orig ?? field.defaultValue, typed = was != null && field.value !== was;   // (null: a list to choose from)
@@ -3575,13 +3575,13 @@ function setPanel(button, section, open) {
   button.setAttribute('aria-expanded', String(open));
   if (was !== open) PANEL_HOOKS[section.id]?.(open);
 }
-/** Whether opening a card leaves a drawing alone, or the reader lets it go: Measure and Areas take the clicks; one drawn on an Area is in that card, which another takes the place of (closing it by hand ends the drawing, as Cancel does). */
+/** Whether opening a card leaves a drawing alone, or the reader lets it go: Measure and Areas take the clicks; one drawn on an Area is in that card, which another takes the place of (closed by hand: closeCard). */
 function drawingStays(section) {
   if (!clickModes.is(sketchMode) || !section.hidden) return true;
   const inAreas = zoneForm?.goal?.card === '#areas', docked = section !== qtoEl || isPhone();
   return !(section.id === 'measure' || section.id === 'areas' || (inAreas && docked)) || clickModes.makeRoom();
 }
-function togglePanel(button, section, open = section.hidden) {
+function togglePanel(button, section, open) {
   if (open && !drawingStays(section)) return;
   // one tool panel at a time in the dock (Quantities, along the bottom, apart); phones: one of any
   if (open) {
@@ -3593,6 +3593,19 @@ function togglePanel(button, section, open = section.hidden) {
     }
   }
   setPanel(button, section, open);
+}
+/**
+ * A card closed by hand, with its × or its button on the rail: what clicks on the model do from it (a sketch
+ * drawn, on an Area too, + Split's points picked, Edit box) ends as well, unless the reader keeps the lines
+ * drawn or the box changed; then the card stays open. (Another mode still takes Edit box's place unasked.)
+ */
+function closeCard(button, section) {
+  const itsModes = { zones: [sketchMode, zonePickMode, boxEditMode], areas: [sketchMode] }[section.id];
+  if (itsModes?.some((m) => clickModes.is(m))) {
+    if (boxChanged() && !window.confirm('Leave the box? What you changed in it is lost; Finish keeps it.')) return;
+    if (!clickModes.makeRoom()) return;
+  }
+  togglePanel(button, section, false);
 }
 
 // the dock: open while a card shows in it (the 3D view makes room); its width dragged at its edge, kept in this browser
@@ -5363,7 +5376,7 @@ const areaCard = areaPanel({
   },
   pressed: () => !!down,
   tip: showTip,
-  card: (open) => togglePanel($('#tb-areas'), $('#areas'), open),
+  card: { open: () => togglePanel($('#tb-areas'), $('#areas'), true), close: () => closeCard($('#tb-areas'), $('#areas')) },
   changed: () => { areasDirty = true; renderViews(); },
   update: updateAreas,
   step: (s) => { undoHistory.push(s); },
@@ -7407,6 +7420,13 @@ function boxStep(by) {
   return true;
 }
 
+/** Whether the box edited is another now than when it was opened (its steps don't have a turn still being typed). */
+function boxChanged() {
+  const f = zoneForm, b = boxEdit.box;
+  if (f?.kind !== 'box' || !f.history || !b) return false;
+  return !sameBox(JSON.parse(f.history.states[0]), { min: b.box.min.toArray(), max: b.box.max.toArray(), angle: b.angle });
+}
+
 /** The box being edited changed: its size and turn in the form; drawn again. */
 function boxEditChanged() {
   invalidate(2);
@@ -7448,11 +7468,13 @@ function finishBoxEdit() {
 
 const sketchMode = {
   name: 'sketch',
-  /** Another mode, or × on the Zones card, would lose the drawing: asked, when there is one (Edit sketch: when it was changed). */
+  /** Another mode, or its card closed by hand, would lose the drawing: asked, when there is one (opened with lines, as Edit sketch and an Area's are: when it was changed). */
   mayEnd() {
     const f = zoneForm, h = f?.history;
-    if (f?.kind !== 'sketch' || !(f.lines.length || f.at.length > 1) || (f.edit && h?.states[h.at] === h?.states[0])) return true;
-    return window.confirm(f.edit ? 'Leave the drawing? What you changed in it is lost; Finish keeps it.' : 'Leave the drawing? Its lines are lost; Finish keeps them.');
+    if (f?.kind !== 'sketch' || !(f.lines.length || f.at.length > 1)) return true;
+    const had = JSON.parse(h.states[0]).lines.length > 0;
+    if (had && h.states[h.at] === h.states[0]) return true;
+    return window.confirm(had ? 'Leave the drawing? What you changed in it is lost; Finish keeps it.' : 'Leave the drawing? Its lines are lost; Finish keeps them.');
   },
   start() {
     viewport.classList.add('picking');
@@ -7570,7 +7592,7 @@ const sketchMode = {
     const f = zoneForm;
     if (f?.picking) { f.picking = false; pickingChanged(); return; }
     if (f?.sel) { f.sel = null; drawSketch(); renderZoneForm(); return; }
-    if (f?.face && f.at.length) { f.at = []; sketchChanged(); measure?.preview(null); return; }
+    if (f?.face && f.at.length) { f.at = []; sketchChanged(); lengthRight(); measure?.preview(null); return; }   // (a length typed goes with the form made again)
     const left = sketchLeftStep(f);
     clickModes.end(sketchMode);
     if (left) undoHistory.push(left);
@@ -7581,12 +7603,7 @@ const NO_BOX = 'Make a Box cut first: select elements, then Cut, then Box cut. I
 const numberOf = (text) => { const x = Number(String(text).trim().replace(',', '.')); return String(text).trim() && Number.isFinite(x) ? x : null; };
 
 function setupZones() {
-  const card = $('#zones');
-  $('#z-close').addEventListener('click', () => {
-    // × ends a sketch too, unless the reader keeps its lines
-    if (clickModes.is(sketchMode) && !clickModes.makeRoom()) return;
-    togglePanel($('#tb-zones'), card, false);
-  });
+  $('#z-close').addEventListener('click', () => closeCard($('#tb-zones'), $('#zones')));
   $('#z-show').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-show]');
     if (b) setShow(b.dataset.show);
@@ -7717,6 +7734,7 @@ function setupZones() {
       ev.preventDefault();
       ev.target.value = '';
       if (zoneForm.tool === 'edge') zoneForm.offsetText = '';
+      lengthRight();   // nothing wrong is left in it
       ev.target.blur();
       drawSketchAim(zoneForm.aim);
     }
@@ -8757,7 +8775,7 @@ function setupTools() {
   areaCard.setup();
   for (const b of document.querySelectorAll('.tool[aria-controls]')) {   // the rail's and the top bar's (Quantities)
     const section = document.getElementById(b.getAttribute('aria-controls'));
-    b.addEventListener('click', () => togglePanel(b, section));
+    b.addEventListener('click', () => (section.hidden ? togglePanel(b, section, true) : closeCard(b, section)));
   }
   $('#f-close').addEventListener('click', () => togglePanel($('#tb-filter'), $('#filter'), false));
   $('#c-close').addEventListener('click', () => togglePanel($('#tb-colour'), $('#colour'), false));

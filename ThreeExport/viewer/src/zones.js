@@ -233,6 +233,10 @@ function cleanZone(z) {
 
 const idNumber = (id) => Number(String(id).slice(1)) || 0;
 
+/** Whether two boxes ({ min, max, angle }) are one, to a nanometre: one turned there and back is. */
+export const sameBox = (a, b) => [0, 1, 2].every((k) => Math.abs(a.min[k] - b.min[k]) < 1e-9 && Math.abs(a.max[k] - b.max[k]) < 1e-9) &&
+  Math.abs((a.angle ?? 0) - (b.angle ?? 0)) < 1e-9;
+
 /** The Zones of the scene, in order, and the Parts visibility switch. Every change is one step for Undo. */
 export class Zones {
   constructor(saved = null) {
@@ -392,8 +396,8 @@ export class Zones {
     if (!z || z.kind !== 'box') return { step: null };
     const next = cleanZone({ ...z, min, max, angle, only: only === undefined ? z.only : only && [...new Set(only)] });
     if (!next) return { step: null };
-    const near = (a, b) => Math.abs(a - b) < 1e-9, keys = (x) => (x.only ? [...x.only].sort().join() : null);
-    if (keys(next) === keys(z) && [0, 1, 2].every((k) => near(next.min[k], z.min[k]) && near(next.max[k], z.max[k])) && near(next.angle, z.angle ?? 0)) return { step: null };
+    const keys = (x) => (x.only ? [...x.only].sort().join() : null);
+    if (keys(next) === keys(z) && sameBox(next, z)) return { step: null };
     const before = [...this.list];
     this.list = before.map((x) => (x === z ? next : x));
     return { step: { kind: 'box', before, after: [...this.list], text: `Edited ${z.name}'s box` } };
