@@ -9,7 +9,7 @@
 //   the first step whenever one element is much bigger than the rest.
 import { parseNumber, twoWays, thousandsIn, byExact, NONE } from './filter.js';
 import { unitOf } from './text.js';
-import { unitScale, written, shown, columnIn, toSI, units as chosen } from './units.js';
+import { unitScale, written, shown, columnIn, toSI, unitName, units as chosen } from './units.js';
 import { readDate, dayNumber, dayOfNumber } from './dates.js';
 
 export const SLOTS = 8;
@@ -49,12 +49,15 @@ const tidy = (n, digits = 10) => Number(n.toPrecision(digits));
  * The unit written after the numbers ("8.53 m³" -> "m³"): the one most elements have, when
  * all of them can be turned into it ("3000 mm" beside "4 m"). list: [[text, how many]]. { unit, scales: what
  * the number of each is multiplied by }; unit '' when they can't be, or some have none: the numbers as they are.
+ * said: the unit to read, as a column of Quantities has it: one name for one written two ways (m³ and m3, lb and lbs).
  */
 function commonUnit(list) {
   const units = new Map(), of = list.map(([text, n]) => { const u = unitOf(text); units.set(u, (units.get(u) ?? 0) + n); return u; });
   const unit = [...units].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
   const scales = new Map([...units.keys()].map((u) => [u, u && unit ? unitScale(u, unit) : u === unit ? 1 : null]));
-  return [...scales.values()].includes(null) ? { unit: '', scales: of.map(() => 1) } : { unit, scales: of.map((u) => scales.get(u)) };
+  const ways = [...units.keys()].filter((u) => unitName(u) === unitName(unit));
+  if ([...scales.values()].includes(null)) return { unit: '', said: ways.length === units.size ? unitName(unit) : '', scales: of.map(() => 1) };
+  return { unit, said: ways.length > 1 ? unitName(unit) : unit, scales: of.map((u) => scales.get(u)) };
 }
 
 /** Items that have at least one of the keys. */
@@ -167,7 +170,7 @@ export function colourScheme(rawItems, mode = 'auto', { order = null, dates = fa
       add({ label: OTHER, names: [OTHER], tone: 'other', count: n, keys: rest.map(({ label, count }) => ({ label, count })) }, left);
     }
   } else {
-    const { unit, scales } = scale || inSI ? { unit: '' } : commonUnit([...nums.keys()].map((k) => [values.get(k).text, counts.get(k)]));
+    const { unit, said, scales } = scale || inSI ? { unit: '' } : commonUnit([...nums.keys()].map((k) => [values.get(k).text, counts.get(k)]));
     const suffix = unit ? ` ${unit}` : '';
     if (scales) [...nums].forEach(([k, n], i) => { if (scales[i] !== 1) nums.set(k, tidy(n * scales[i], 12)); });
     // one number per element, sorted: the steps start at the quartiles
@@ -209,10 +212,10 @@ export function colourScheme(rawItems, mode = 'auto', { order = null, dates = fa
     // kept by: as the File writes them, or in SI
     const names = scale ? bins.map((bin) => named(bin, scale.label, '')) : apart(0, (x, more) => formatBound(x, step, more), suffix);
     // what is read: in the unit and the decimals of Settings, for a File's numbers as a column of Quantities is
-    const to = unit ? columnIn(unit) : null;
+    const to = said ? columnIn(said) : null;
     const labels = inSI ? apart(chosen[worked].decimals, (x, decimals) => shown(worked, x, { unit: false, decimals }), ` ${chosen[worked].unit}`)
-      : to ? apart(to.places, (x, k) => written(x * to.scale, k, to.trim), ` ${to.unit}`) : names;
-    bySettings ||= !!unit && !!toSI(1, unit);
+      : to ? apart(to.places, (x, k) => written(x * to.scale, k, to.trim), ` ${to.unit}`) : said && said !== unit ? apart(0, (x, more) => formatBound(x, step, more), ` ${said}`) : names;
+    bySettings ||= !!said && !!toSI(1, unitName(said));
     bins.forEach((bin, i) => { bin.label = labels[i]; bin.names = [names[i]]; });
     if (!scale || dates === true) {
       const before = scale ? oldDay : oldBound(step);

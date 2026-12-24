@@ -192,6 +192,16 @@ export function typed(text) {
 
 // a unit as the table has it: "m2" is m²
 const squared = (unit) => String(unit ?? '').trim().replace(/([a-z])([23])(?!\d)/gi, (_, letter, n) => letter + (n === '2' ? '²' : '³'));
+// the other names of one unit
+const SAME = new Map(Object.entries({
+  CF: 'ft³', CY: 'yd³', SF: 'ft²', SY: 'yd²', LF: 'ft', "'": 'ft', '′': 'ft', '"': 'in', '″': 'in',
+  lbs: 'lb', kips: 'kip', tons: 'ton', acres: 'acre', tonne: 't', tonnes: 't', l: 'L',
+}));
+/**
+ * A unit by one name, whichever way it is written: "m3" is m³, "CF" and "ft3" are ft³, "lbs" is lb; any other text
+ * as it is. For adding up what is in one unit: a rule, a mass and an import know the units of IN_SI, and no more.
+ */
+export const unitName = (unit) => { const u = squared(unit); return SAME.get(u) ?? u; };
 const NONE_OF = {
   length: 'length: write it in mm, cm, dm, m or km', area: 'area: write it in mm², cm², dm² or m²',
   density: 'density: write it in kg/m³, t/m³ or g/cm³', angle: 'angle: write it in degrees',
@@ -285,10 +295,18 @@ export function readIn(text, unit = '', bare = unit) {
  * unit the file writes it, as before Settings).
  */
 export function columnIn(unit) {
-  const r = toSI(1, unit);
+  const r = toSI(1, unitName(unit));
   if (!r || atDefault(r.kind)) return null;
   return { scale: r.si * inUnit(r.kind, 1), unit: units[r.kind].unit, places: units[r.kind].decimals, trim: TRIMMED.has(r.kind) };
 }
+
+/**
+ * The decimals a sum of numbers written in texts is shown with: as many as the texts have (decimals: the most of
+ * them), and 2 when those are rounded to whole numbers but the numbers are not (fractional: "86 m²" is 86.37).
+ */
+export const sumPlaces = (decimals, fractional) => Math.min(6, decimals > 0 ? decimals : fractional ? 2 : 0);
+/** Whether a number is no whole one. */
+export const isFraction = (n) => Math.abs(n - Math.round(n)) > 1e-9 * Math.max(1, Math.abs(n));
 
 const UNIT = /^(?:(?:[kcdmµ]?m|ft|in|yd)[²³23]?|k?g|t|tonnes?|lbs?|kips?|[kMGd]?N|[kMG]?Pa|bar|[lL]|gal|ha|CF|CY|SF|SY|LF|h|min|s|°|°C|k?W|%|‰|€|\$|EUR|USD|RSD|din|pcs|kom)$/;
 /** Whether a text is a unit, or units multiplied or divided: "m³", "kg/m³", "kN·m"; "gross" and "planned" are none. */

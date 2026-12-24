@@ -215,8 +215,11 @@ Each kind of value (written: always a point, thousands not set apart):
 
 Built on December 24, 2026: one reader and one writer in `viewer/src/units.js` (`typed`, `written`), used by every
 field, the filter's rules, formulas, stations, the import, and all that is shown. Colours picked for a range were
-kept by names such as "1,500 – 2,000 kg": they are found again under the new ones. Left to
-[issue 7](https://github.com/PomadaBoy/PomadaTools/issues/7): the unit and the decimals of the legend, and the zones' totals.
+kept by names such as "1,500 – 2,000 kg": they are found again under the new ones. The rest with
+[issue 7](https://github.com/PomadaBoy/PomadaTools/issues/7): the colour legend in the units and decimals of Settings, what is
+picked in it kept by names Settings do not change; the zones' totals in units Settings do not have (kN, lb, ft³) in
+those, never turned into kg or m³; one unit written two ways (m³, m3) one in Quantities. Decided with it: mm beside m in
+one column of Quantities stays not added up.
 
 ## 1. Clash check: built
 

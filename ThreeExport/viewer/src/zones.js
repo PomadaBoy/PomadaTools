@@ -26,7 +26,7 @@ import { fileOfKey } from './keys.js';
 import { prismCells, prismWalls, faceEdges, pieceArea, pieceOverlap } from './sketch.js';
 import { bandOutline } from './stations.js';
 import { numberOf } from './colour.js';
-import { toSI, keptNumber } from './units.js';
+import { toSI, keptNumber, unitName, sumPlaces, isFraction } from './units.js';
 import { fold, plural } from './text.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD, areaOf, massOf } from './amounts.js';
 
@@ -440,15 +440,20 @@ const MASS_UNITS = /^(k?g|t|tonnes?|[kMd]?N|lbs?|lbf|kips?|tons?|tonf)$/;
 const LENGTH_UNITS = /^([cdmk]?m|ft|in|yd|LF|['"′″])$/;
 const ADDING_LENGTH = /length|perimeter|duljina|dužina|obim/i;
 
+/** "1 250,5 m²" -> { num: "1250,5", unit: "m²" }: without what sets its thousands apart, a plain minus; null when it doesn't start with a number. */
+function numberAndUnit(text) {
+  const m = /^\s*([-+−]?[\d.,\s'’]*\d)\s*(\S.*)?$/.exec(String(text ?? ''));
+  return m && { num: m[1].replace(/[\s'’+]/g, '').replace('−', '-'), unit: (m[2] ?? '').trim() };
+}
 /**
  * "12,50 m²" -> { unit: "m²", comma: true, decimals: 2 }; null when it is no number. Which of
  * "." and "," is the decimal point: the reading nearer the exact value v ("12.000 m³" next to 12
  * is twelve, next to 12000 twelve thousand).
  */
 function splitText(text, v = null) {
-  const m = /^\s*(-?[\d.,\s']*\d)\s*(\S.*)?$/.exec(String(text ?? ''));
-  if (!m) return null;
-  const num = m[1].replace(/[\s']/g, '');
+  const parts = numberAndUnit(text);
+  if (!parts) return null;
+  const { num, unit } = parts;
   const read = (point) => {
     const at = num.lastIndexOf(point);
     const other = point === '.' ? ',' : '.';
@@ -461,25 +466,30 @@ function splitText(text, v = null) {
   const ways = [read('.'), read(',')].filter((w) => w && Number.isFinite(w.value));
   if (!ways.length) return null;
   const best = finite(v) ? ways.reduce((a, b) => (Math.abs(b.value - v) < Math.abs(a.value - v) ? b : a)) : ways[0];
-  return { unit: (m[2] ?? '').trim(), comma: best.comma, decimals: best.decimals };
+  return { unit, comma: best.comma, decimals: best.decimals };
 }
 
-/** Whether a number parameter adds up over Parts: a volume, an area, a mass or weight, or a length that is one (Length, Perimeter). */
+/** Whether a number parameter in a unit adds up over Parts: a volume, an area, a mass or weight, or a length that is one (Length, Perimeter). */
+const unitAdds = (name, unit) => VOLUME_UNITS.test(unit) || AREA_UNITS.test(unit) || MASS_UNITS.test(unit) || (LENGTH_UNITS.test(unit) && ADDING_LENGTH.test(name));
+/** The same by its text. */
 function adds(name, text) {
   const t = splitText(text);
-  if (!t) return false;
-  if (VOLUME_UNITS.test(t.unit) || AREA_UNITS.test(t.unit) || MASS_UNITS.test(t.unit)) return true;
-  return LENGTH_UNITS.test(t.unit) && ADDING_LENGTH.test(name);
+  return !!t && unitAdds(name, t.unit);
 }
 
 // a length that is a size, the same on every Part: an own "Cover, m" is no length along the Element
 const SIZE_LENGTH = /height|thick|width|depth|cover|level|elevation|diameter|radius|offset|spacing|visina|debljina|širina|sirina|dubina|zaštitni|zastitni|kota|prečnik|precnik|razmak/i;
 /**
- * Whether an own number adds up (text: with its unit): a volume, an area, a mass, and metres
+ * Whether an own number in a unit adds up: a volume, an area, a mass, and metres
  * unless the name says they are a size (Height, Cover); a length in another unit only when the
  * name says it is one. Not a price, a percentage or a number without a unit.
  */
-const ownAdds = (name, text) => (splitText(text)?.unit === 'm' && !SIZE_LENGTH.test(name)) || adds(name, text);
+const ownUnitAdds = (name, unit) => (unit === 'm' && !SIZE_LENGTH.test(name)) || unitAdds(name, unit);
+/** The same by its text. */
+function ownAdds(name, text) {
+  const t = splitText(text);
+  return !!t && ownUnitAdds(name, t.unit);
+}
 /**
  * An own number of a cut Element, of a Zone or of a split Area (CONTEXT.md, Own parameter) as
  * one of its Parts, of what is in it or of its pieces takes it: its share of one that adds up,
@@ -511,52 +521,114 @@ export const TOTALS = {
 };
 const NAMED = new Set(Object.keys(TOTALS).map(fold));
 
-const filed = new WeakMap();   // the paramNumbers of an Element or a Part -> filedSums: what a File says does not change
-/** The numbers a File gives (not the own ones) that add up over Parts, in SI: [[name, kind, si]]. */
-function filedSums({ params, paramNumbers }) {
-  if (!paramNumbers) return [];
-  let out = filed.get(paramNumbers);
-  if (!out) filed.set(paramNumbers, (out = Object.entries(paramNumbers).map(([name, v]) => summed(name, params?.[name], v, adds)).filter(Boolean)));
-  return out;
+const known = new Map();   // a name and a unit -> whatIs: the same few again and again in a model
+/**
+ * What a number under a name in a unit is, for the totals: { kind, size: one of its unit in SI } in a unit of Settings'
+ * kinds, { is: its unit by one name (units.js unitName) } in another, { not: true } when it does not add up over
+ * Parts; null when the name is one of TOTALS. own: an own parameter's.
+ */
+function whatIs(name, unit, own) {
+  const key = `${own ? 'own' : ''}\0${name}\0${unit}`;
+  let w = known.get(key);
+  if (w !== undefined) return w;
+  const is = unitName(unit), si = toSI(1, is);
+  if (NAMED.has(fold(name))) w = null;
+  else if (!(own ? ownUnitAdds : unitAdds)(name, unit)) w = { not: true };
+  else w = si ? { is: si.kind, kind: si.kind, size: si.si } : { is };
+  if (known.size > 5000) known.clear();
+  known.set(key, w);
+  return w;
 }
-/** A number that adds up (by `up`: adds or ownAdds), in SI: [name, kind, si]; null when it doesn't, or its name is one of TOTALS. */
-function summed(name, text, v, up) {
-  if (NAMED.has(fold(name)) || !finite(v) || !up(name, text)) return null;
-  const si = toSI(v, splitText(text, v).unit);
-  return si && [name, si.kind, si.si];
+/**
+ * A number for the totals: { name, is: what it is in (its kind, or its unit by one name), v: in SI, or as it is }, with
+ * { unit: as written, decimals: of its text } in a unit Settings do not have; { name, not: true } when it does not add up; null for none.
+ */
+function counted(name, text, v, own = false) {
+  const t = finite(v) ? numberAndUnit(text) : null, w = t && whatIs(name, t.unit, own);
+  if (!w) return null;
+  if (w.not) return { name, not: true };
+  if (/[.,].*[.,]/.test(t.num) && !splitText(text)) return null;   // a code: 5.1.3
+  return w.kind ? { name, is: w.is, v: v * w.size } : { name, is: w.is, v, unit: t.unit, decimals: splitText(text, v).decimals };
+}
+
+const NONE_COUNTED = { sums: [], rest: [] };
+const filed = new WeakMap();   // the params of an Element or a Part, or of its type -> filedNumbers: what a File says does not change
+const inRest = new Set();      // the names some number that does not add up is under
+/** The numbers a File gives (texts: its parameters; numbers: the exact ones beside them), as counted has them: { sums: those that add up over Parts, rest: the others }. */
+function filedNumbers(texts, numbers) {
+  if (!texts) return NONE_COUNTED;
+  let out = filed.get(texts);
+  if (!out) {
+    out = { sums: [], rest: [] };
+    for (const name of Object.keys(texts)) {
+      const text = texts[name], exact = numbers?.[name];
+      // (most texts start with a letter, past "9": no number)
+      if (!finite(exact) && !(typeof text === 'string' && (text.charCodeAt(0) <= 57 || text[0] === '−'))) continue;
+      const x = counted(name, text, finite(exact) ? exact : numberOf(String(text)));
+      if (x) (x.not ? out.rest : out.sums).push(x);
+      if (x?.not) inRest.add(name);
+    }
+    filed.set(texts, out);
+  }
+  return out;
 }
 
 /**
  * What each Zone holds, added up: its Parts and the Elements wholly in it. items: [{ zone (its
- * id), d (the Part's or the Element's data) }]. Returns Map zone id -> { n, sums }, sums: name ->
- * { kind, si, n: of how many of its n }: TOTALS, then each number that adds up over Parts (a
- * volume, an area, a mass, a length such as Length or Perimeter; see adds; own: true for an own
- * parameter's) in SI by the unit its text is written in (units.js toSI). A parameter named as one
- * of TOTALS is that again and is left out; one whose items are of different kinds (m² here, m
- * there) too.
+ * id), d (the Part's or the Element's data) }]; others(): the data of what is in no Zone, asked for only when a total
+ * is in a unit Settings do not have. Returns Map zone id -> { n, sums }, sums: name -> a total, n: of how many of the
+ * Zone's n: TOTALS, then each number that adds up over Parts (a volume, an area, a mass, a length such as Length or
+ * Perimeter; see unitAdds; own: true for an own parameter's):
+ *   { kind, si, n }            in SI by the unit its text is written in (units.js toSI)
+ *   { unit, sum, places, n }   in a unit Settings do not have (kN, lb, ft³), the one its texts are written in, with
+ *                              the decimals its column in Quantities by zone has
+ *   { mixed: true, n }         under that name are units that can't be added up (kN and kg, m² here and m there, kN
+ *                              and kN/m or none), in this Zone or another: no sum, as that column has none
+ * A parameter named as one of TOTALS is that again and is left out. One that is the type's on some counts there too,
+ * once an Element has it itself.
  */
-export function zoneTotals(items) {
-  const out = new Map();
-  const odd = new Set();
+export function zoneTotals(items, others = () => []) {
+  const out = new Map(), names = new Map();   // names: over all Zones: { is, mixed, units: as written, decimals, fractional }
+  const note = (all, x) => { all.units.add(x.unit); all.decimals = Math.max(all.decimals, x.decimals); all.fractional ||= isFraction(x.v); };
+  const put = (z, name, is, v, x = null, own = false) => {
+    let t = z.sums.get(name);
+    if (!t) {
+      let all = names.get(name);
+      if (!all) names.set(name, (all = { is, mixed: false, units: new Set(), decimals: 0, fractional: false }));
+      z.sums.set(name, (t = { all, v: 0, n: 0, own }));
+    }
+    t.v += v;
+    t.n++;
+    if (t.all.is !== is) t.all.mixed = true;
+    if (x?.unit != null) note(t.all, x);
+  };
+  const given = Object.entries(TOTALS);
+  const ownOf = (d) => Object.keys(d.own ?? {}).map((name) => counted(name, d.own[name], d.ownNumbers?.[name] ?? numberOf(d.own[name]), true)).filter((x) => x && !x.not);
   for (const { zone, d } of items) {
     if (!zone) continue;
     let z = out.get(zone);
     if (!z) out.set(zone, (z = { n: 0, sums: new Map() }));
     z.n++;
-    const put = (name, kind, si, own = false) => {
-      const t = z.sums.get(name);
-      if (!t) z.sums.set(name, { kind, si, n: 1, ...(own ? { own } : {}) });
-      else if (t.kind !== kind) odd.add(name);
-      else { t.si += si; t.n++; }
-    };
-    for (const [name, { kind, of }] of Object.entries(TOTALS)) { const v = of(d); if (finite(v) && v > 0) put(name, kind, v); }
-    for (const [name, kind, si] of filedSums(d)) put(name, kind, si);
-    for (const [name, text] of Object.entries(d.own ?? {})) {
-      const own = summed(name, text, d.ownNumbers?.[name] ?? numberOf(text), ownAdds);
-      if (own) put(...own, true);
-    }
+    for (const [name, { kind, of }] of given) { const v = of(d); if (finite(v) && v > 0) put(z, name, kind, v); }
+    for (const x of filedNumbers(d.params, d.paramNumbers).sums) put(z, x.name, x.is, x.v, x);
+    for (const x of ownOf(d)) put(z, x.name, x.is, x.v, x, true);
   }
-  for (const z of out.values()) for (const name of odd) z.sums.delete(name);
+  /** The type's numbers under names there is a total of, where the Element has none of its own by that name. */
+  const ofType = (d, which, of) => { for (const x of filedNumbers(d.typeParams, d.typeParamNumbers)[which]) if (names.has(x.name) && !Object.hasOwn(d.params ?? {}, x.name)) of(x); };
+  for (const { zone, d } of items) if (zone) ofType(d, 'sums', (x) => put(out.get(zone), x.name, x.is, x.v, x));
+  // numbers under the same names that do not add up
+  const spoils = (x) => { const all = names.get(x.name); if (all) all.mixed = true; };
+  if ([...names.keys()].some((name) => inRest.has(name))) for (const { zone, d } of items) if (zone) { filedNumbers(d.params, d.paramNumbers).rest.forEach(spoils); ofType(d, 'rest', spoils); }
+  // what is in no Zone: a row of its own in Quantities by zone, in the same columns
+  const asWritten = new Map([...names].filter(([, all]) => all.units.size));
+  const beside = (x) => { const all = asWritten.get(x.name); if (all) { if (all.is === x.is) note(all, x); else all.mixed = true; } };
+  if (asWritten.size) for (const d of others()) {
+    for (const which of ['sums', 'rest']) { filedNumbers(d.params, d.paramNumbers)[which].forEach(beside); ofType(d, which, beside); }
+    ownOf(d).forEach(beside);
+  }
+  const told = ({ is, mixed, units, decimals, fractional }, v) => (mixed ? { mixed } : !units.size ? { kind: is, si: v }
+    : { unit: units.size === 1 ? [...units][0] : is, sum: Number(v.toPrecision(12)), places: sumPlaces(decimals, fractional) });
+  for (const { sums } of out.values()) for (const [name, { all, v, n, own }] of sums) sums.set(name, { ...told(all, v), n, ...(own ? { own } : {}) });
   return out;
 }
 

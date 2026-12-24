@@ -67,6 +67,16 @@ test('a File\'s own text: a row of its own as the File writes it; a range as a c
   assert.deepEqual(labels(colourScheme(['5 kN', '7.5 kN'], 'range')), ['5 kN', '7.5 kN'], 'no unit of Settings');
 });
 
+test('a range of one unit written two ways is in that unit, as a column of Quantities; kept by the names it had', () => {
+  const of = (list) => { const s = colourScheme(list, 'range'); return [labels(s), s.entries.map((e) => e.names[0])]; };
+  assert.deepEqual(of(['10 lb', '20 lbs', '30 lb', '40 lbs']), [['10 lb', '20 lb', '30 lb', '40 lb'], ['10', '20', '30', '40']]);
+  assert.deepEqual(of(['1 m3', '2 m³', '3 m3']), [['1 m³', '2 m³', '3 m³'], ['1 m3', '2 m3', '3 m3']]);
+  assert.deepEqual(of(['1 CF', '2 CF']), [['1 CF', '2 CF'], ['1 CF', '2 CF']]);
+  assert.deepEqual(of(['1 kN', '2 kg']), [['1', '2'], ['1', '2']]);
+  setUnit('volume', 'dm³');
+  assert.deepEqual(of(['1 m3', '2 m³', '3 m3']), [['1000 dm³', '2000 dm³', '3000 dm³'], ['1 m3', '2 m3', '3 m3']]);
+});
+
 test('steps in the File\'s unit never read the same either', () => {
   assert.deepEqual(labels(colourScheme(['1.000001 kN', '1.000002 kN', '5000 kN'], 'range')), ['1.000001 kN', '1.000002 kN', '5000 kN']);
 });

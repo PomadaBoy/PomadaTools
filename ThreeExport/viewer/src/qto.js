@@ -2,12 +2,12 @@
 // (Category, Type ...) and totals the number parameters of each group, like a Revit
 // schedule. Totals use the exporter's exact values (paramNumbers / typeParamNumbers):
 // Revit's display text is rounded ("86 m²"), so summing it would drift from Revit.
-import { fieldValue, NONE, dateKey } from './filter.js';
+import { fieldValue, NONE, dateKey, byExact, thousandsIn } from './filter.js';
 import { compareDates } from './dates.js';
 import { valueKey, numberOf } from './colour.js';
-import { isUnit, typed, written, runOf } from './units.js';
+import { isUnit, typed, written, runOf, unitName, sumPlaces, isFraction } from './units.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD } from './amounts.js';
-import { LEADING_NUMBER, unitOf } from './text.js';
+import { LEADING_NUMBER, unitOf, parseNumber } from './text.js';
 
 export { unitOf };
 
@@ -43,8 +43,8 @@ const natural = (a, b) => collator.compare(String(a), String(b));
 // dates in time ("10.12.2026" before "05.01.2027"), the rest in natural order
 const byTime = (a, b) => { const x = dateKey(a), y = x && dateKey(b); return y ? compareDates(x, y) : 0; };
 const byKey = (a, b) => (a === NONE) - (b === NONE) || byTime(a, b) || natural(a, b);
-/** Decimals written in a display value: "0.10 m³" -> 2, "86 m²" -> 0, "1.234,5" -> 1. */
-export function decimalsOf(text) {
+/** Decimals written in a display value: "0.10 m³" -> 2, "86 m²" -> 0, "1.234,5" -> 1; exact: its number, by which "1,234 m²" has 3 (1.234) or none (1234). */
+export function decimalsOf(text, exact = null) {
   const m = String(text).match(LEADING_NUMBER);
   if (!m) return 0;
   const t = m[0].trim();
@@ -54,7 +54,10 @@ export function decimalsOf(text) {
   const other = sep === '.' ? ',' : '.';
   // one kind of separator written more than once groups thousands ("1.234.567")
   if (!t.includes(other) && t.split(sep).length > 2) return 0;
-  return t.length - last - 1;
+  const places = t.length - last - 1;
+  if (places !== 3 || !(Math.abs(exact) > 990)) return places;   // (only a thousand and more has them set apart)
+  const n = parseNumber(t);
+  return byExact(n, () => thousandsIn(t), exact) === n ? places : 0;
 }
 
 /**
@@ -78,7 +81,8 @@ function pick(numbers, name, text) {
 }
 
 /**
- * What a column holds over these elements: numbers with one unit (added up), or text.
+ * What a column holds over these elements: numbers with one unit (added up), or text. A unit written two
+ * ways ("m³", "m3") is one (units.js unitName), said as it is written when all write it alike.
  * places: decimals to show, as the display text has them; 2 when the text is rounded to
  * whole numbers but the exact values are not ("86 m²" is 86.37). text: its values are no numbers
  * whatever they look like (a date, "12.2026"). numbersOut: an empty list, which gets the number of
@@ -94,15 +98,15 @@ export function describeColumn(ds, name, text = false, numbersOut = null) {
     if (!Number.isFinite(n)) { texts++; continue; }
     numbers++;
     units.add(unitOf(key));
-    decimals = Math.max(decimals, decimalsOf(key));
-    if (Math.abs(n - Math.round(n)) > 1e-9 * Math.max(1, Math.abs(n))) fractional = true;
+    decimals = Math.max(decimals, decimalsOf(key, n));
+    if (isFraction(n)) fractional = true;
   }
-  const numeric = numbers > 0 && texts === 0 && units.size <= 1;
+  const same = new Set([...units].map(unitName)), numeric = numbers > 0 && texts === 0 && same.size <= 1;
   return {
     numeric,
-    mixedUnits: units.size > 1,
-    unit: numeric ? [...units][0] ?? '' : '',
-    places: NUMBERS[name]?.places ?? Math.min(6, decimals > 0 ? decimals : fractional ? 2 : 0),
+    mixedUnits: same.size > 1,
+    unit: numeric ? [...(units.size === 1 ? units : same)][0] ?? '' : '',
+    places: NUMBERS[name]?.places ?? sumPlaces(decimals, fractional),
   };
 }
 

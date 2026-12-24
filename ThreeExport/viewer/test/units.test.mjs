@@ -248,3 +248,20 @@ test('several lengths need a ";" or a space between them, and no thousands set a
   assert.deepEqual(['12.5', '12,5', '-30', '−7,25°', '0', ' 90 ° '].map(readAngle), [12.5, 12.5, -30, -7.25, 0, 90]);
   for (const text of ['', 'left', '12;5', '1.2.3', '5 m']) assert.equal(readAngle(text), null, text);
 });
+
+test('one unit written two ways is one: m3 and m³, CF and ft³, lbs and lb; two units are two', async () => {
+  const { unitName } = await import('../src/units.js');
+  for (const [unit, ...ways] of [['m³', 'm3', 'm³', ' m3 '], ['m²', 'm2'], ['cm²', 'cm2'], ['ft³', 'ft3', 'CF'], ['yd³', 'CY'], ['ft²', 'SF', 'ft2'], ['yd²', 'SY'], ['ft', 'LF'], ['lb', 'lbs'], ['kip', 'kips'], ['ton', 'tons'], ['acre', 'acres'], ['t', 'tonne', 'tonnes'], ['kg/m³', 'kg/m3'], ['kN', 'kN'], ['', ''], ['constructor', 'constructor']]) {
+    for (const way of ways) assert.equal(unitName(way), unit, way);
+  }
+  assert.equal(new Set(['m', 'mm', 'kg', 't', 'ton', 'tonf', 'lb', 'lbf', 'N', 'kN', 'm³', 'ft³', 'L'].map(unitName)).size, 13);
+});
+
+test('units that Settings do not have are none for rules, masses and imports, as before', async () => {
+  const { massOf } = await import('../src/amounts.js'), { testRule } = await import('../src/filter.js'), { readIn } = await import('../src/units.js');
+  for (const unit of ['kN', 'N', 'lb', 'lbs', 'ft³', 'CF', 'CY', 'ft', 'km²', 'acre']) assert.equal(toSI(5, unit), null, unit);
+  assert.equal(massOf({ params: { Weight: '100 lbs' }, paramNumbers: { Weight: 100 } }), null);
+  assert.equal(massOf({ params: { Weight: '100 kN' }, paramNumbers: { Weight: 100 } }), null);
+  assert.equal(testRule({ params: { Load: '12 kN' }, paramNumbers: { Load: 12 } }, { name: 'Load', op: 'gt', value: '5 kg' }), true, 'a unit nobody can turn into the other: the numbers, as before');
+  assert.equal(readIn('5 lbs', 'lb').error, 'lbs can\'t be turned into lb');
+});

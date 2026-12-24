@@ -42,6 +42,9 @@ test('decimals and units come from the display text', () => {
   assert.equal(decimalsOf('1.234,5 m'), 1);
   assert.equal(decimalsOf('1,5'), 1);
   assert.equal(decimalsOf('1.234.567'), 0);
+  // the exact number says whether three digits are decimals or the end of a thousand
+  assert.deepEqual([decimalsOf('1,250 kN', 1250), decimalsOf('1.250 kN', 1.25), decimalsOf('1,250 kN'), decimalsOf('-1,250 kN', -1250), decimalsOf('1250.125 kN', 1250.125)], [0, 3, 3, 0, 3]);
+  assert.equal(describeColumn([{ params: { L: '1,250 kN' }, paramNumbers: { L: 1250 } }, { params: { L: '7.25 kN' }, paramNumbers: { L: 7.25 } }], 'L').places, 2);
   assert.equal(unitOf('171.60 m³'), 'm³');
   assert.equal(unitOf('1 234,5 cm³'), 'cm³');
   assert.equal(unitOf('0.1200'), '');
@@ -370,4 +373,31 @@ test('a table reads each number it adds up once from an element: a mass is long 
   assert.deepEqual(t.rows.at(-1).cells, ['Total', 3, 12.35, 4, 17.5]);
   assert.deepEqual(t.head.map((h) => [h.label, h.numeric, h.places, h.without]), [['Category', undefined, undefined, undefined], ['Count', true, 0, undefined], ['Surface (m²)', true, 2, 1], ['Volume (m³), max', true, 1, 1], ['Weight each (kg)', true, 1, 1]]);
   assert.deepEqual([1, 2, 3].map((id) => [reads[`surface_m2 ${id}`], reads[`volume_m3 ${id}`]]), [[1, 1], [1, 1], [1, 1]]);
+});
+
+test('m³ and m3 are one unit, m² and m2 too: added up, in a formula, in Excel and in CSV; m³ is written when a column has both', () => {
+  const d = (Pour, Face, n) => ({ category: 'Floors', params: { Pour, Face }, paramNumbers: { Pour: n, Face: n } }), spec = { groupBy: [], count: false, columns: [{ name: 'Pour' }, { name: 'Face' }, { name: 'Cost', formula: '[Pour] * 100' }] };
+  const t = buildQto([d('12.50 m³', '3 m2', 12.5), d('7.5 m3', '4 m²', 7.5)], spec);
+  assert.deepEqual([t.head.map((h) => [h.label, h.unit, h.places, h.mixedUnits, h.error]), t.rows[0].cells],
+    [[['Pour (m³)', 'm³', 2, false, null], ['Face (m²)', 'm²', 2, false, null], ['Cost', '', 2, false, null]], [20, 20, 2000]]);
+  assert.deepEqual(toCsv(t, 'en').slice(1).split('\r\n').slice(0, 2), ['Pour (m³),Face (m²),Cost', '20.00,20.00,2000.00']);
+  const sheet = toSheet(t, 'Quantities').rows;
+  assert.deepEqual([sheet.at(-2).map((c) => c.v), sheet.at(-1).map((c) => c.v)], [['Pour (m³)', 'Face (m²)', 'Cost'], [20, 20, 2000]]);
+  // one way alone: as it is written
+  assert.deepEqual(buildQto([d('12.5 m3', '3 m2', 12.5)], spec).head.map((h) => h.label), ['Pour (m3)', 'Face (m2)', 'Cost']);
+  // thousands set apart by any space or apostrophe are no part of the unit
+  assert.deepEqual(['1\u2009234 kN', '1\u202f234 kN', '1’234 kN'].map((Load) => { const c = describeColumn([{ params: { Load }, paramNumbers: { Load: 1234 } }, { params: { Load: '5 kN' } }], 'Load'); return [c.numeric, c.unit, c.places]; }), Array(3).fill([true, 'kN', 0]));
+  // the others that are one
+  const load = (...texts) => describeColumn(texts.map((Load) => ({ params: { Load } })), 'Load');
+  assert.deepEqual([load('10 CF', '5 ft3', '5 ft³').unit, load('10 lbs', '5 lb').unit, load('10 lbs').unit], ['ft³', 'lb', 'lbs']);
+  assert.deepEqual([load('10 kN', '5 kg').mixedUnits, load('3 mm', '5 m').mixedUnits, load('3 ft³', '5 m³').mixedUnits, load('3 kg', '5').mixedUnits], [true, true, true, true]);
+});
+
+test('Settings > Units: a column of m³ and m3 in the unit chosen, one of cm2 too', async () => {
+  const U = await import('../src/units.js');
+  U.setUnit('volume', 'dm³');
+  U.setUnit('area', 'm²', 3);
+  const t = buildQto([{ params: { Pour: '1.5 m³', Face: '500 cm2' } }, { params: { Pour: '2 m3' } }], { groupBy: [], count: false, columns: [{ name: 'Pour' }, { name: 'Face' }] }, { convert: U.columnIn });
+  U.resetUnits();
+  assert.deepEqual([t.head.map((h) => h.label), t.rows[0].cells], [['Pour (dm³)', 'Face (m²)'], [3500, 0.05]]);
 });

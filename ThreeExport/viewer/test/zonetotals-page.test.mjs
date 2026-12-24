@@ -4,6 +4,7 @@
 // dist/pb-viewer in headless Chromium. The sums themselves: amounts.test.mjs, outside.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
@@ -258,4 +259,62 @@ test('the surfaces are worked out while the page is idle, of a file added later 
     assert.equal((await w.page.evaluate(() => window.viewer.stats().surfaces.done)), 0);
     assert.match(await row(w.page), new RegExp(`Surface ${area(SURFACE)}`));
   } finally { await w.close(); }
+});
+
+// a zone up to 4 m halves the pier; slab and beam lie wholly in it; the roof is in none
+const load = (id, name, solid, volume, params) => ({ id, name, category: 'Generic Models', solid, params: Object.fromEntries(Object.entries(params).map(([k, [t]]) => [k, t])), numbers: Object.fromEntries(Object.entries(params).map(([k, [, n]]) => [k, n])), more: { volume_m3: volume } });
+const LOADS = [
+  load(1, 'Pier', box(0, 0, 0, 1, 8, 1), 8, { 'Crane load': ['25 kN', 25], Fill: ['40 ft³', 40], Strap: ['10 lbs', 10], Odd: ['3 kN', 3], Pour: ['8 m3', 8] }),
+  load(2, 'Slab', box(3, 0, 0, 6, 0.3, 4), 3.6, { 'Crane load': ['7.25 kN', 7.2468], Fill: ['5 CF', 5], Strap: ['4 lb', 4], Odd: ['20 kg', 20], Pour: ['3.6 m³', 3.6] }),
+  load(3, 'Beam', box(8, 0, 0, 8.2, 0.2, 5), 0.2, { 'Crane load': ['1,250 kN', 1250], Fill: ['2 ft3', 2], Strap: ['1 lbs', 1], Odd: ['1 kN', 1], Outside: ['4 kN', 4], Line: ['6’500 kN', 6500], Pour: ['0.2 m3', 0.2] }),
+  load(4, 'Roof', box(3, 9, 0, 6, 9.3, 4), 3.6, { 'Crane load': ['9.125 kN', 9.125], Outside: ['3 kg', 3], Pour: ['3.6 m³', 3.6] }),
+];
+test('numbers in kN, lb and ft³ are added up in their own unit, the same in the zone\'s row, in its Values and in Quantities by zone; kN and kg under one name are said', async () => {
+  const { page, close, errors } = await open({ model: LOADS });
+  await zone(page, -1, 4);
+  const want = { 'Crane load': '1269.747 kN', Fill: '27 ft³', Strap: '10 lb', Odd: 'in different units', Outside: 'in different units', Line: '6500 kN', Pour: '7.8 m³' };
+  await page.click('#z-totals summary');
+  for (const n of ['Volume', 'Area', 'Surface', 'Mass']) if (await page.isVisible(`#z-totals-pick input[value="${n}"]`)) await page.uncheck(`#z-totals-pick input[value="${n}"]`);
+  for (const n of Object.keys(want)) await page.check(`#z-totals-pick input[value="${n}"]`);
+  assert.deepEqual((await row(page)).split(' · ').sort(), Object.entries(want).map(([k, t]) => `${k} ${t}`).sort());
+  await page.click('#z-list [data-za="values"]');
+  await page.click('#panel .z-in details summary');
+  assert.deepEqual(await page.$$eval('#panel .z-in details tr', (l) => Object.fromEntries(l.map((x) => [x.dataset.t, x.querySelector('td').textContent]))), want);
+  // Quantities by zone: the numbers in the cells, the units in the head
+  await page.click('#z-qto');
+  const table = () => page.evaluate(() => {
+    const text = (l) => [...l].map((x) => x.textContent), head = text(document.querySelectorAll('#q-table thead th button'));
+    const cells = text([...document.querySelectorAll('#q-table tbody tr')].find((tr) => tr.cells[0].textContent === 'Zone 1').cells);
+    return Object.fromEntries(head.map((h, i) => [h, cells[i]]));
+  });
+  const q = await table();
+  assert.deepEqual([q['Crane load (kN)'], q['Fill (ft³)'], q['Strap (lb)'], q['Line (kN)'], Number(q['Pour (m³)'])], ['1269.747', '27', '10', '6500', 7.8]);
+  assert.ok('Odd' in q && 'Outside' in q, 'no unit in the head, no sum');
+  assert.deepEqual(await page.$$eval('#q-cols .q-warn', (l) => l.map((x) => [x.closest('.q-chip').querySelector('span').textContent, x.textContent])), [['Odd', 'mixed units'], ['Outside', 'mixed units']]);
+  await page.click('#q-close');
+
+  // an own number in kN set on the zone: all of it, once
+  await param(page, 'Prop load', 'number', 'kN', '12.5');
+  assert.match((await inZone(page))['Prop load'], /^12\.50* kN$/);
+  assert.deepEqual(errors(), []);
+  await close();
+});
+
+test('m³ beside m3 in Quantities: one column in m³, a formula too, in CSV as well; in dm³ after Settings', async () => {
+  const { page, close, errors } = await open({ model: LOADS });
+  await page.click('#tb-qto');
+  await page.fill('#q-col-add', 'Pour');
+  await page.press('#q-col-add', 'Enter');
+  const heads = () => page.$$eval('#q-table thead th button', (l) => l.map((x) => x.textContent)), total = () => page.$$eval('#q-table tfoot td', (l) => l.map((x) => x.textContent));
+  const at = async (name) => (await total())[(await heads()).indexOf(name)];
+  assert.equal(await at('Pour (m³)'), '15.4');
+  assert.equal(await page.isVisible('#q-cols .q-warn'), false);
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#q-csv')]);
+  const csv = fs.readFileSync(await dl.path(), 'utf8').split('\r\n');
+  assert.ok(csv[0].split(',').includes('Pour (m³)') && csv.some((l) => /^Total.*,15\.4/.test(l)), csv.join('\n'));
+  await page.click('#settings-toggle');
+  await page.selectOption('#set-units select[data-kind="volume"][data-what="unit"]', 'dm³');
+  assert.equal(await at('Pour (dm³)'), '15400');
+  assert.deepEqual(errors(), []);
+  await close();
 });

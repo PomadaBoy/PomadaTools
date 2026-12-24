@@ -347,7 +347,7 @@ test('a box Zone edited (Edit box): its box and turn change, the same Zone (id, 
   assert.deepEqual([zones.get('z2').min, zones.get('z2').max, zones.get('z2').angle, zones.get('z2').name], [[0, 0, 0], [4, 3, 2], 0, 'Pour A']);
 });
 
-test('zoneTotals: what each Zone holds added up, each number in SI by the unit of its text; Volume the exporter\'s; mixed kinds left out', async () => {
+test('zoneTotals: what each Zone holds added up, each number in SI by the unit of its text; Volume the exporter\'s; mixed kinds said', async () => {
   const { zoneTotals, VOLUME_TOTAL } = await import('../src/zones.js');
   const d = (vol, params) => ({
     volume_m3: vol,
@@ -375,11 +375,72 @@ test('zoneTotals: what each Zone holds added up, each number in SI by the unit o
   assert.equal(z1.sums.get('Mark'), undefined);
   assert.deepEqual(si(z2, VOLUME_TOTAL), ['volume', 0.25], 'only those that have a volume');
   assert.deepEqual(si(z2, 'Perimeter'), ['length', 12]);
-  assert.equal(z2.sums.get('Run length'), undefined, 'm² on one, m on another: left out');
+  assert.deepEqual(z2.sums.get('Run length'), { mixed: true, n: 2 }, 'm² on one, m on another: no sum');
   // again, after an own value was typed: the file's numbers are kept from before, the own ones read each time
   items[1].d.own = { Formwork: '12 m²' };
   assert.deepEqual(si(zoneTotals(items).get('z1'), 'Formwork'), ['area', 12]);
   items[1].d.own = { Formwork: '20 m²' };
   const again = zoneTotals(items).get('z1');
   assert.deepEqual([si(again, 'Formwork'), si(again, 'Area'), si(again, 'Mass')], [['area', 20], ['area', 60], ['weight', 2000]]);
+});
+
+/** An element, or a part, by its parameters: { name: [text, its exact number] }. */
+const item = (zone, params, more = {}) => ({ zone, d: { params: Object.fromEntries(Object.entries(params).map(([k, [text]]) => [k, text])), paramNumbers: Object.fromEntries(Object.entries(params).filter(([, x]) => x.length > 1).map(([k, [, n]]) => [k, n])), ...more } });
+
+test('zoneTotals: every unit shared between Parts is added up, in its own unit, by the exact numbers, with as many decimals as the texts have', async () => {
+  const { zoneTotals } = await import('../src/zones.js');
+  const UNITS = ['N', 'kN', 'MN', 'dN', 'lb', 'lbs', 'lbf', 'kip', 'kips', 'ton', 'tons', 'tonf', 'ft³', 'ft3', 'in³', 'yd³', 'CF', 'CY', 'gal', 'ft²', 'in²', 'yd²', 'SF', 'SY', 'acre', 'acres', 'km²', 'ft', 'in', 'yd', 'LF'];
+  for (const unit of UNITS) {
+    const d = { volume_m3: 1, params: { 'Load length': `12.5 ${unit}` }, paramNumbers: { 'Load length': 12.5 } };
+    const parts = [0.4, 0.6].map((share) => ({ zone: 'z1', d: partData(d, { zone: 'A', share }) }));
+    assert.deepEqual(parts.map((p) => p.d.shared), [['Load length'], ['Load length']], unit);
+    assert.deepEqual(zoneTotals(parts).get('z1').sums.get('Load length'), { unit, sum: 12.5, places: 1, n: 2 }, unit);
+  }
+  // units of Settings by any name: in SI, as the others
+  for (const [text, kind, si] of [['5 cm2', 'area', 5e-4], ['5 dm3', 'volume', 5e-3], ['5 tonnes', 'weight', 5000], ['5 l', 'volume', 5e-3]]) {
+    const t = zoneTotals([item('z1', { Amount: [text, 5] })]).get('z1').sums.get('Amount');
+    assert.deepEqual([t.kind, Number(t.si.toPrecision(12))], [kind, si], text);
+  }
+  const of = (...items) => zoneTotals(items).get('z1').sums.get('Load');
+  assert.deepEqual(of(item('z1', { Load: ['12.50 kN', 12.4967] }), item('z1', { Load: ['3.1 kN', 3.1] })), { unit: 'kN', sum: 15.5967, places: 2, n: 2 });
+  assert.deepEqual(of(item('z1', { Load: ['86 kN', 86.37] })), { unit: 'kN', sum: 86.37, places: 2, n: 1 }, 'a text rounded to a whole number, as in Quantities');
+  assert.deepEqual(of(item('z1', { Load: ['1,234 lb', 1234] }), item('z1', { Load: ['766 lb', 766] })), { unit: 'lb', sum: 2000, places: 0, n: 2 }, 'thousands are no decimals');
+  // what is in no Zone: not in the sum, but in the column of Quantities by zone: its decimals, and another unit there
+  const beside = (zoned, ...others) => zoneTotals([zoned], () => others.map((x) => x.d)).get('z1').sums.get('Load');
+  assert.deepEqual(beside(item('z1', { Load: ['88 kN', 87.7] }), item(null, { Load: ['12.3 kN', 12.3] })), { unit: 'kN', sum: 87.7, places: 1, n: 1 });
+  assert.deepEqual(beside(item('z1', { Load: ['5 kN', 5] }), item(null, { Load: ['9 kg', 9] })), { mixed: true, n: 1 });
+  assert.deepEqual(beside(item('z1', { Load: ['5 kN', 5] }), item(null, { Load: ['9 kN/m', 9] })), { mixed: true, n: 1 });
+  assert.equal(beside({ zone: 'z1', d: { own: { Load: '5 kN' } } }, { d: { own: { Load: '2.125 kN' } } }).places, 3);
+  // thousands and signs as files write them: shared between Parts, and added up
+  for (const [text, n] of [['1’234 kN', 1234], ['1\u2009234 kN', 1234], ['−2.5 kN', -2.5], ['+5 kN', 5]]) {
+    const d = partData({ params: { Load: text }, paramNumbers: { Load: n } }, { zone: 'A', share: 0.5 });
+    assert.deepEqual([d.shared, d.paramNumbers.Load], [['Load'], n / 2], text);
+    assert.equal(of(item('z1', { Load: [text, n] }), item('z1', { Load: ['5.5 kN', 5.5] })).sum, n + 5.5, text);
+  }
+  // an own number
+  assert.deepEqual(of({ zone: 'z1', d: { params: {}, own: { Load: '5 kN' }, ownNumbers: { Load: 5 } } }, { zone: 'z1', d: { params: {}, own: { Load: '7.5 kN' } } }), { unit: 'kN', sum: 12.5, places: 1, n: 2, own: true });
+});
+
+test('zoneTotals: one unit written two ways is one; units that can\'t be added up under one name are said, in every Zone', async () => {
+  const { zoneTotals } = await import('../src/zones.js');
+  const load = (...items) => { const all = zoneTotals(items); return [...all.values()].map((z) => z.sums.get('Load')); };
+  assert.deepEqual(load(item('z1', { Load: ['10 lbs', 10] }), item('z1', { Load: ['5 lb', 5] })), [{ unit: 'lb', sum: 15, places: 0, n: 2 }]);
+  assert.deepEqual(load(item('z1', { Load: ['1 CF', 1] }), item('z1', { Load: ['2 ft3', 2] }), item('z1', { Load: ['3 ft³', 3] })), [{ unit: 'ft³', sum: 6, places: 0, n: 3 }]);
+  assert.deepEqual(load(item('z1', { Load: ['1 m3', 1] }), item('z1', { Load: ['2 m³', 2] })), [{ kind: 'volume', si: 3, n: 2 }]);
+  assert.deepEqual(load(item('z1', { Load: ['10 kN', 10] }), item('z1', { Load: ['5 kg', 5] })), [{ mixed: true, n: 2 }]);
+  assert.deepEqual(load(item('z1', { Load: ['10 ft³', 10] }), item('z1', { Load: ['5 m³', 5] })), [{ mixed: true, n: 2 }]);
+  // a number that does not add up beside them, or one without a unit
+  for (const [a, b] of [['10 kN', '3 kN/m'], ['10 kN', '4'], ['10 kN', '4 daN'], ['5 m²', '3 m'], ['5 kg', '3 %']]) assert.deepEqual(load(item('z1', { Load: [a] }), item('z1', { Load: [b] })), [{ mixed: true, n: 1 }], `${a}, ${b}`);
+  assert.deepEqual(load(item('z1', { Load: ['10 kN', 10] }), item('z1', { Load: ['25 x 40'] })), [{ unit: 'kN', sum: 10, places: 0, n: 1 }], 'a text is no number in another unit');
+  assert.deepEqual(load(item('z1', { Load: ['10 kN', 10] }), item('z2', { Load: ['5 kg', 5] })), [{ mixed: true, n: 1 }, { mixed: true, n: 1 }], 'as the one column of Quantities by zone');
+});
+
+test('zoneTotals: the same total as the column of Quantities: a number a File has as text only, one that is the type\'s on some', async () => {
+  const { zoneTotals } = await import('../src/zones.js'), { buildQto } = await import('../src/qto.js');
+  const items = [item('z1', { Load: ['12.5 kN', 12.5], Rebar: ['100 kg', 100] }), item('z1', { Load: ['3.25 kN'], Rebar: ['50 kg'] }),
+    item('z1', { Mark: ['A1'] }, { typeParams: { Load: '1.5 kN', Rebar: '8 kg', 'Type load': '9 kN' }, typeParamNumbers: { Load: 1.5, Rebar: 8, 'Type load': 9 } })];
+  const { sums } = zoneTotals(items).get('z1');
+  assert.deepEqual([sums.get('Load'), sums.get('Rebar').si, sums.get('Type load')], [{ unit: 'kN', sum: 17.25, places: 2, n: 3 }, 158, undefined]);
+  const t = buildQto(items.map(({ d }) => ({ ...d, zone: 'Zone 1' })), { groupBy: ['Zone'], columns: [{ name: 'Load' }, { name: 'Rebar' }], count: false });
+  assert.deepEqual([t.rows[0].cells, t.head[1].unit, t.head[1].places], [['Zone 1', 17.25, 158], 'kN', 2]);
 });

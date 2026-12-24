@@ -5638,7 +5638,7 @@ function renderZoneTotals({ byZone } = totalsNow()) {
   if (!z) { el.innerHTML = '<p class="note">Nothing is in it.</p>'; return; }
   const n = { part: [...parts.byKey.values()].filter((p) => p.zone === panelZone).length };
   n.whole = z.n - n.part;
-  const row = (name, t, some = '') => `<tr data-t="${esc(name)}"><th>${esc(name)}</th><td>${t ? TOTAL_FORMAT[t.kind](t.si) : '–'}${some && ` <small>${some}</small>`}</td></tr>`;
+  const row = (name, t, some = '') => `<tr data-t="${esc(name)}"><th>${esc(name)}</th><td>${t ? esc(totalText(t)) : '–'}${some && ` <small>${some}</small>`}</td></tr>`;
   const without = (name) => { const k = z.n - (z.sums.get(name)?.n ?? 0); return k ? `${k === z.n ? 'none has one' : `${k} of ${z.n} ${k === 1 ? 'has' : 'have'} none`}` : ''; };
   const names = [...z.sums.keys()].filter((k) => !(k in TOTALS)).sort((a, b) => a.localeCompare(b)), own = names.filter((k) => z.sums.get(k).own), rest = names.filter((k) => !z.sums.get(k).own);
   el.innerHTML = `<h3>In this zone: ${[n.part ? plural(n.part, 'part') : '', n.whole ? plural(n.whole, 'whole element') : ''].filter(Boolean).join(', ')}</h3>
@@ -5988,14 +5988,15 @@ function pickTotal(name, on) {
   if (on) totalsPicked.push(name);
   try { localStorage.setItem(TOTALS_KEY, JSON.stringify(totalsPicked)); } catch { /* private window */ }
 }
-const TOTAL_FORMAT = { length: U.len, area: U.area, volume: U.volume, weight: U.weight };
+/** A total (zones.js zoneTotals) as it reads: in the unit and decimals of Settings, or in the unit it is written in ("12.5 kN"). */
+const totalText = (t) => (t.mixed ? 'in different units' : t.unit ? `${U.written(t.sum, t.places)} ${t.unit}` : U.shown(t.kind, t.si));
 
 /** What the Zones hold, added up: zone id -> { n, sums }, and the names any of them has: TOTALS first, then the own parameters'. */
 function totalsNow() {
   const items = [];
   for (const p of parts.byKey.values()) if (p.zone) items.push({ zone: p.zone, d: p.d });
   for (const e of elements) if (e.zone) items.push({ zone: e.zone, d: e.d });
-  const byZone = zoneTotals(items);
+  const byZone = zoneTotals(items, () => [...parts.byKey.values(), ...elements.filter((e) => !e.parts)].filter((x) => !x.zone).map((x) => x.d));
   const names = new Map(), order = Object.keys(TOTALS);   // name -> where it goes
   for (const z of byZone.values()) for (const [k, { own }] of z.sums) names.set(k, k in TOTALS ? order.indexOf(k) : own ? order.length : order.length + 1);
   return { byZone, names: [...names].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(([k]) => k) };
@@ -6032,7 +6033,7 @@ function renderZones() {
     const n = [c.parts ? plural(c.parts, 'part') : '', c.whole ? `${plural(c.whole, 'whole element')}` : ''].filter(Boolean).join(', ') || 'nothing in it';
     const held = totals.byZone.get(z.id), sums = held?.sums, without = (k) => (k in TOTALS ? held.n - sums.get(k).n : 0);
     const tot = sums ? totals.names.filter((k) => totalsPicked.includes(k) && sums.has(k))
-      .map((k) => `${k} ${TOTAL_FORMAT[sums.get(k).kind](sums.get(k).si)}${without(k) ? ` (${without(k)} without)` : ''}`).join(' · ') : '';
+      .map((k) => `${k} ${totalText(sums.get(k))}${without(k) ? ` (${without(k)} without)` : ''}`).join(' · ') : '';
     const which = z.only ? `only its ${plural(z.only.length, 'element')}` : 'every element it crosses';
     return `<li data-id="${z.id}"${z.id === zoneShown ? ' aria-current="true"' : ''}>` +
       `<input class="z-name" value="${esc(z.name)}" aria-label="Name of ${esc(z.name)}" maxlength="60" autocomplete="off">` +
