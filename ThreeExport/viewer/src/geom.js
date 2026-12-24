@@ -204,3 +204,14 @@ export function keptBy(planes, p, eps = 1e-4) {
   for (const pl of planes) if (pl.distanceToPoint(p) < -eps) return false;
   return true;
 }
+
+/** What clipping planes keep of a box, as keptBy its points: true, all of it; false, none; null, a plane goes through it (or planes leave it out only together). */
+export function boxKeptBy(planes, { min, max }, eps = 1e-4) {
+  let all = true;
+  for (const { normal: n, constant } of planes) {
+    // the box's corners furthest along the normal and furthest back
+    if ((n.x > 0 ? max : min).x * n.x + (n.y > 0 ? max : min).y * n.y + (n.z > 0 ? max : min).z * n.z + constant < -eps) return false;
+    if ((n.x > 0 ? min : max).x * n.x + (n.y > 0 ? min : max).y * n.y + (n.z > 0 ? min : max).z * n.z + constant < -eps) all = false;
+  }
+  return all || null;
+}

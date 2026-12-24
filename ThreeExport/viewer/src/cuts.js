@@ -6,7 +6,7 @@
 // own frame, turned by box.angle (radians, anticlockwise seen from above) about the viewer's
 // origin; in the scene: R(angle) * local.
 import * as THREE from 'three';
-import { axisParam, keptBy } from './geom.js';
+import { axisParam, boxKeptBy, keptBy } from './geom.js';
 
 const HANDLE = 0xeb6834;     // orange arrows: stand out on grey concrete and on the colour palette
 const LINE = 0x1f6feb;
@@ -101,6 +101,8 @@ export class Cuts {
   get count() { return this.items.length + (this.box ? 1 : 0); }
 
   isKept(p) { return keptBy(this.planes, p); }
+  /** Whether a box as drawn is all kept (true) or all cut away (false); null: a cut may go through it. */
+  isBoxKept(box) { return boxKeptBy(this.planes, box); }
 
   /** How far a line from p goes (dir: a unit vector) until a cut: to the plane as it was put, not the hair it leaves (SNUG). Infinity when none is in its way. */
   reach(p, dir) {

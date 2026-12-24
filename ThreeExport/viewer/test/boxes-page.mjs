@@ -24,7 +24,7 @@ export function pages(name) {
     async up() { fs.mkdirSync(dir, { recursive: true }); browser = await chromium.launch({ args }); },
     async down() { await browser?.close(); },
     /**
-     * An export of boxes, metres, y up: els [{ id, name, category, at, size, volume (null: none), params,
+     * An export of boxes, metres, y up: els [{ id, name, category, at, size (or solid: another shape, with its volume), volume (null: none), params,
      * numbers, uid, material (Concrete), open: a face of it is missing, typeRef: its type in types ([{ params, numbers }], one of
      * the extras) }]; file: its file's name when that is not the document's. The path of its .glb.
      */
@@ -32,7 +32,7 @@ export function pages(name) {
       const p = path.join(dir, `${file}.glb`);
       fs.writeFileSync(p, writeGlb({
         name: document, rootExtras: { source: 'Revit', document, view: '3D', units: 'm', upAxis: 'Y', elementCount: els.length, revitOffsetMetres: [0, 0, 0], ...extras },
-        geometries: els.map(({ at: [x, y, z], size: [a, b, c], open }) => { const g = box(x, y, z, x + a, y + b, z + c); return open ? opened(g) : g; }),
+        geometries: els.map(({ at: [x, y, z] = [], size: [a, b, c] = [], open, solid }) => { const g = solid ?? box(x, y, z, x + a, y + b, z + c); return open ? opened(g) : g; }),
         materials: [{ name: 'Concrete', rgb: [180, 180, 180], alpha: 1 }],
         elements: els.map((e, i) => ({
           name: e.name, category: e.category ?? 'Walls', parts: [{ geometry: i, material: 0, matrix: null }],
@@ -80,6 +80,28 @@ function on(page) {
       await page.waitForTimeout(60);
     },
     look: (min, max) => page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [min, max]),
+    /** The section box as it is now: [min, max] in its own frame. */
+    boxNow: async () => (await page.evaluate(() => window.viewer.state())).cuts.box,
+    /** Where one of the section box's arrows is on the screen. */
+    boxArrow: async (axis, side) => (await page.evaluate(() => window.viewer.handles())).find((h) => h.kind === 'box' && h.axis === axis && h.side === side).at,
+    /** Box cut around what is at a point of the model; nothing selected then. */
+    async boxCut(p) {
+      await v.clickAt(p);
+      await page.click('#pick .pk-more[data-act="cut"]');
+      await page.click('#pk-menu [data-scope="box"]');
+      await page.keyboard.press('Escape');
+    },
+    /** A side of the section box put at x (metres, in its frame): its arrow, in sight now, clicked and the length typed. */
+    async boxSide(axis, side, x) {
+      const k = 'xyz'.indexOf(axis), at = side === 'max' ? 1 : 0;
+      await page.waitForTimeout(450);   // (two clicks soon after each other at one place fit the view)
+      const was = (await v.boxNow())[at][k];
+      await page.mouse.click(...await v.boxArrow(axis, side));
+      await page.fill('#cut-move input', (side === 'max' ? x - was : was - x).toFixed(9));
+      await page.press('#cut-move input', 'Enter');
+      const now = (await v.boxNow())[at][k];
+      assert.ok(Math.abs(now - x) < 1e-6, `the ${side} ${axis} side at ${now}, asked for ${x}`);
+    },
     /** The zones cut, and what follows a moment later drawn. */
     async settled() { await page.evaluate(() => window.viewer.recut()); await page.waitForTimeout(320); },
     /** + Heights from a to b (metres). */

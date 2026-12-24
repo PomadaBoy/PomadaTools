@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { chromium } from 'playwright';
-import { box, prism, rect, roomsGlb } from './rooms-sample.mjs';
+import { box, plan, rect, roomsGlb } from './rooms-sample.mjs';
 
 const app = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'pb-viewer', 'index.html');
 const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
@@ -15,12 +15,6 @@ let browser;
 before(async () => { browser = await chromium.launch({ args }); });
 after(async () => { await browser?.close(); });
 
-/** An outline in plan ([[x, z], ...], anticlockwise in x and -z) from y0 up to y1. */
-function plan(outline, y0, y1) {
-  const g = prism(outline.map(([x, z]) => [x, -z]), [], y0, y1);
-  const lay = (a) => a.map((_, i) => (i % 3 === 0 ? a[i] : i % 3 === 1 ? a[i + 1] : -a[i - 1]));   // (x, y, z) -> (x, z, -y)
-  return { positions: lay(g.positions), normals: lay(g.normals), indices: g.indices };
-}
 // a deck 10 x 8 m with a slab beside it, a column, and further off a strip 20 x 4 m turned 30 degrees
 const [c, s] = [Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)];
 const YARD = [

@@ -416,7 +416,7 @@ test('range labels keep enough decimals to tell steps apart', () => {
 
 // ---------- cuts and measuring ----------
 import { Vector3, Plane } from 'three';
-import { axisParam, snapNormal, nearestWithin, keptBy } from '../src/geom.js';
+import { axisParam, snapNormal, nearestWithin, keptBy, boxKeptBy } from '../src/geom.js';
 import { metres } from '../src/units.js';
 import { toRevit } from '../src/frames.js';
 
@@ -512,6 +512,18 @@ test('keptBy: three.js keeps the side the plane normal points to', () => {
   assert.equal(keptBy([keepAboveZero, keepBelowTwo], new Vector3(0, 3, 0)), false);
   assert.equal(keptBy([keepAboveZero], new Vector3(0, -0.5, 0)), false);
   assert.equal(keptBy([], new Vector3(9, 9, 9)), true);
+});
+
+test('boxKeptBy: all of a box, none of it, or a plane through it', () => {
+  const box = { min: new Vector3(0, 0, 0), max: new Vector3(4, 1, 2) }, s = Math.SQRT1_2;
+  const cut = (n, constant) => new Plane(new Vector3(...n), constant);
+  assert.equal(boxKeptBy([], box), true);
+  assert.equal(boxKeptBy([cut([1, 0, 0], 0), cut([0, -1, 0], 1)], box), true, 'planes on its faces, outside');
+  assert.equal(boxKeptBy([cut([1, 0, 0], -4.1)], box), false);
+  assert.equal(boxKeptBy([cut([1, 0, 0], 1), cut([-1, 0, 0], -5)], box), false, 'one is enough');
+  assert.equal(boxKeptBy([cut([1, 0, 0], -2)], box), null);
+  // along a slope: x + z over 0, over 6.1 and over 3
+  assert.deepEqual([0, -6.1 * s, -3 * s].map((c) => boxKeptBy([cut([s, 0, s], c)], box)), [true, false, null]);
 });
 
 test('metres: three decimals', () => {

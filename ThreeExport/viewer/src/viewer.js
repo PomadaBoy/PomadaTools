@@ -401,7 +401,7 @@ function boxAround(list, boxOf) {
   return box;
 }
 
-/** After files are added: the scene's size, the header and the grid follow all of them. */
+/** After files are added, moved, replaced or taken out: the scene's size, the header and the grid follow all of them. */
 function sceneChanged() {
   const box = boxAround(elements, (e) => e.box0);
   box.union(axes.box());
@@ -417,6 +417,7 @@ function sceneChanged() {
   const cells = Math.ceil((span * 1.4) / step);
   gridSpec = { size: cells * step, cells, y: box.min.y - 0.01 };
   applyTheme();
+  dropAlignOutline();   // of a File moved, replaced or taken out
   if (started) clash.refresh();
   if (started && zones.list.length) recut();
   else if (started) updateAreas({ data: false });   // what the callers do after
@@ -836,7 +837,7 @@ function fit(obj, animate = true, keepDir = false) {
     invalidate(2);
     return;
   }
-  flight = { t: 0, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos: to, toTgt: sphere.center.clone() };
+  startFlight(to, sphere.center.clone());
 }
 
 /** Puts the camera at `toPos` looking at `toTgt`; animate: flies there. */
@@ -848,8 +849,25 @@ function flyTo(toPos, toTgt, animate = true) {
     controls.target.copy(toTgt);
     controls.update();
   } else {
-    flight = { t: 0, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos, toTgt };
+    startFlight(toPos, toTgt);
   }
+}
+
+/** The camera flies from where it is to `toPos`, looking at `toTgt`: half a second, however many frames the PC draws in it. */
+function startFlight(toPos, toTgt) {
+  flight = { start: performance.now(), duration: 500, fromPos: camera.position.clone(), fromTgt: controls.target.clone(), toPos, toTgt };
+}
+
+/** Moves the camera a step of its flight; true while it flies. */
+function stepFlight(now) {
+  const f = flight;
+  if (!f) return false;
+  const t = Math.min(Math.max((now - f.start) / f.duration, 0), 1);   // (a frame's time can be a little before the click that came in it)
+  const k = ease(t);
+  camera.position.lerpVectors(f.fromPos, f.toPos, k);
+  controls.target.lerpVectors(f.fromTgt, f.toTgt, k);
+  if (t >= 1) flight = null;
+  return true;
 }
 
 /** Highlighted (look.js): the Selection and the elements of the take-off row clicked last. */
@@ -1288,8 +1306,15 @@ function faceEdgesAt(s) {
 
 /** The edge a side dragged snapped to, drawn orange over the model; null: none. */
 let snapEdge = null;
-/** Which face a surface under the pointer is on: its Element and its plane, in a word. */
-const faceKey = (s) => `${s.e.key}|${s.normal.toArray().map((x) => x.toFixed(6))}|${s.normal.dot(s.hit).toFixed(6)}`;
+/**
+ * Which face a surface under the pointer is on, in a word: its Element and its plane, and the shape
+ * it is of (a newer Version brings another under the same key) and where that is drawn (its File
+ * moved, or Explode, along the face leaves the plane as it was).
+ */
+const faceKey = (s) => {
+  const { uuid, matrixWorld } = (s.e.part ? s.e.of : s.e).obj;
+  return `${s.e.key}|${uuid}|${matrixWorld.elements}|${s.normal.toArray().map((x) => x.toFixed(6))}|${s.normal.dot(s.hit).toFixed(6)}`;
+};
 /** Orange lines over everything, for what a side goes to: points two by two. */
 function overLines(points) {
   const l = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0xeb6834, depthTest: false, transparent: true }));
@@ -1380,19 +1405,22 @@ function startAlign(tool, handle, ev, kind = 'face') {
 }
 function endAlign() {
   if (!cutAlign) return;
-  if (cutAlign.outline) { overlay.remove(cutAlign.outline); cutAlign.outline.geometry.dispose(); }
+  dropAlignOutline();
   if (cutAlign.kind === 'fit') measure?.preview(null);
   cutAlign.tip.remove();
   cutAlign = null;
   invalidate();
 }
+/** While Align waits: the outline of the face under the pointer taken away. The pointer's next move over the model draws it again, where the face is then. */
+function dropAlignOutline() {
+  if (!cutAlign) return;
+  if (cutAlign.outline) { overlay.remove(cutAlign.outline); cutAlign.outline.geometry.dispose(); invalidate(); }
+  cutAlign.outline = cutAlign.key = null;
+}
 
-/**
- * Where an Element (or Part) ends along an arrow, as drawn: { v, point }, the furthest of its
- * points out along it (a max side) or back (a min side), and that point.
- */
-function elementEnd(e, handle) {
-  const dir = handle.dir(), sign = handle.side === 'max' ? 1 : -1, p = new THREE.Vector3();
+/** The corner of an Element (or Part), as drawn, of which most(point) is the most: { point, most }; null without a shape. */
+function cornerOf(e, most) {
+  const p = new THREE.Vector3();
   let best = -Infinity, point = null;
   for (const m of pieces(e)) {
     const pos = m.geometry?.getAttribute('position');
@@ -1400,11 +1428,19 @@ function elementEnd(e, handle) {
     m.updateWorldMatrix(true, false);
     for (let i = 0; i < pos.count; i++) {
       p.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
-      const x = sign * p.dot(dir);
+      const x = most(p);
       if (x > best) { best = x; point = p.clone(); }
     }
   }
-  return point ? { v: sign * best, point } : null;
+  return point && { point, most: best };
+}
+/**
+ * Where an Element (or Part) ends along an arrow, as drawn: { v, point }, the furthest of its
+ * points out along it (a max side) or back (a min side), and that point.
+ */
+function elementEnd(e, handle) {
+  const dir = handle.dir(), sign = handle.side === 'max' ? 1 : -1, end = cornerOf(e, (p) => sign * p.dot(dir));
+  return end && { v: sign * end.most, point: end.point };
 }
 
 /** Fit to an element: what the Element under the pointer does for the side waiting: { ok, why, v, point }. */
@@ -1457,7 +1493,7 @@ function alignHover(ev) {
   }
   const key = s?.e && fits.ok ? faceKey(s) : null;
   if (key === cutAlign.key) return;
-  if (cutAlign.outline) { overlay.remove(cutAlign.outline); cutAlign.outline.geometry.dispose(); cutAlign.outline = null; }
+  dropAlignOutline();
   cutAlign.key = key;
   if (key) {
     // the face: the element's triangles in that plane, joined to the one under the pointer (as + Sketch takes it)
@@ -5370,10 +5406,11 @@ let zoneForm = null;                 // the form under the + buttons: { kind: 'h
                                      // split: { a, b } the two points, or { axis: { key, plan } } along an axis
 let zoneShown = null;                // the Zone whose outline is drawn: its id
 let zoneOutline = null;
-// The labels, one for each Zone: { id, el, spots: [{ x, at }], size }: where it may go as built
-// (at), each with the Part or Element it goes with (x), the first of them shown taken: a sketched
-// Zone's in its piece, on the face drawn on; another kind's on top of each of its Parts and
-// Elements, the largest in plan first. size: its [width, height] on screen, once shown.
+// The labels, one for each Zone: { id, el, spots: [{ x, at, on }], size }: where it may go as built
+// (at), each with the Part or Element it goes with (x) and the place there it stands on (on, see
+// standsOn), the first of them that shows taken (labelSpot): a sketched Zone's in its piece, on the
+// face drawn on; another kind's on top of each of its Parts and Elements, the largest in plan
+// first. size: its [width, height] on screen, once shown.
 let zoneLabels = [];
 let zoneLabelsOn = true;             // Labels on the faces, in the Zones card
 const LABEL_KEY = 'rte-zone-label';  // what they show, kept in this browser: area, length or volume
@@ -6024,7 +6061,7 @@ function labelSpots(z, list) {
     if (!q) return [];
     const at = new THREE.Vector3(...to3(z.plane, q));
     const d = list.map((x) => x.box0.distanceToPoint(at)), near = Math.min(...d);
-    return list.filter((_, i) => d[i] <= near + 0.01).map((x) => ({ x, at }));
+    return list.filter((_, i) => d[i] <= near + 0.01).map((x) => ({ x, at, on: at }));
   }
   const plan = (b) => (b.max.x - b.min.x) * (b.max.z - b.min.z);
   return [...list].sort((a, b) => plan(b.box0) - plan(a.box0))
@@ -6052,8 +6089,27 @@ function zoneLabelText(z, totals, list) {
 }
 
 /**
- * Every frame drawn: each label where what it goes with is drawn; hidden while none of that
- * shows, or Labels on the faces is off. Where labels would lie over one another, the Zone higher
+ * The place a label's spot stands on, as built. A label not on a sketch's face is as high as the
+ * highest of what it goes with: the place is straight under it (on a sloping deck, on a slab beside
+ * its upstand), or the nearest corner when there is nothing (a deck curved in plan). Found when a
+ * cut first asks for it.
+ */
+const labelRay = new THREE.Raycaster(new THREE.Vector3(), new THREE.Vector3(0, -1, 0));
+function standsOn(spot) {
+  if (spot.on) return spot.on;
+  const { x } = spot, at = frames.drawn(x, spot.at);
+  labelRay.ray.origin.copy(at).y += 1;
+  const point = labelRay.intersectObjects(x.meshes, false)[0]?.point ?? cornerOf(x, (p) => -p.distanceToSquared(at))?.point ?? at;
+  return (spot.on = frames.built(x, point));
+}
+
+/** The spot a label (of zoneLabels) goes to now: the first whose Part or Element shows and whose place (standsOn) no cut takes away where it is drawn; none: undefined. */
+const labelSpot = (l) => l.spots.find((s) => look.of(s.x) === 'shown'
+  && (cuts.isBoxKept(frames.drawnBox(s.x)) ?? cuts.isKept(frames.drawn(s.x, standsOn(s)))));   // (most are cut away whole, or not at all: only the others are looked at closer)
+
+/**
+ * Every frame drawn: each label where what it goes with is drawn; hidden while none of its spots
+ * shows (labelSpot), or Labels on the faces is off. Where labels would lie over one another, the Zone higher
  * in the list keeps its label (as it wins where Zones overlap); zoomed in, the others come back.
  */
 const zoneLabelNdc = new THREE.Vector3();
@@ -6061,7 +6117,7 @@ function placeZoneLabels() {
   if (!zoneLabels.length) return;
   const r = renderer.domElement.getBoundingClientRect(), taken = [];
   for (const l of zoneLabels) {
-    const s = zoneLabelsOn ? l.spots.find((y) => look.of(y.x) === 'shown') : null;
+    const s = zoneLabelsOn ? labelSpot(l) : null;
     let show = !!s;
     l.covered = false;
     if (show) {
@@ -8712,14 +8768,7 @@ renderer.setAnimationLoop((t) => {
   lastTick = now;
   controls.dampingFactor = 1 - Math.pow(1 - 0.12, dt / 16.7);
   let moving = stepExplode(now);
-  if (flight) {
-    flight.t = Math.min(flight.t + 1 / 30, 1);
-    const k = ease(flight.t);
-    camera.position.lerpVectors(flight.fromPos, flight.toPos, k);
-    controls.target.lerpVectors(flight.fromTgt, flight.toTgt, k);
-    if (flight.t >= 1) flight = null;
-    moving = true;
-  }
+  if (stepFlight(now)) moving = true;
   if (controls.update() && cameraShiftPx() > 0.5) moving = true;
   if (cuts.drag || boxEdit.drag) moving = true;
   hover();
@@ -8814,11 +8863,12 @@ window.viewer = {
   zoneOf: () => elements.map((e) => ({ key: e.key, zone: e.zone ?? null, cut: !!e.parts, look: look.of(e) })),
   /**
    * The labels: each Zone's text, its point as built and drawn now (null: nothing it goes with
-   * shows), whether it is shown and where (its middle, client px), whether a label higher in the
-   * list covers it, and the Parts and Elements it may go with (the first shown taken).
+   * shows, or a cut takes its place away), whether it is shown and where (its middle, client px),
+   * whether a label higher in the list covers it, and the Parts and Elements it may go with (the
+   * first that shows taken).
    */
   zoneLabels: () => zoneLabels.map((l) => {
-    const s = l.spots.find((y) => look.of(y.x) === 'shown');
+    const s = labelSpot(l);
     const r = l.el.hidden ? null : l.el.getBoundingClientRect();
     return {
       id: l.id, text: l.el.textContent, at: (s ?? l.spots[0]).at.toArray(), drawn: s ? frames.drawn(s.x, s.at).toArray() : null, shown: !l.el.hidden,
@@ -9005,6 +9055,11 @@ window.viewer = {
   },
   /** Align to a face waiting: the side ({ axis, side }), Edit box's or the Box cut's, and the note by the pointer; null when not. */
   align: () => (cutAlign ? { axis: cutAlign.handle.axis, side: cutAlign.handle.side, edit: cutAlign.tool === boxEdit, tip: cutAlign.tip.textContent, outline: !!cutAlign.outline?.parent, kind: cutAlign.kind } : null),
+  /** The outline Align to a face draws round the face under the pointer: its points as drawn, two by two; null when none. */
+  alignOutline: () => {
+    const p = cutAlign?.outline?.geometry.getAttribute('position');
+    return p ? Array.from({ length: p.count }, (_, i) => new THREE.Vector3().fromBufferAttribute(p, i).toArray()) : null;
+  },
   /** The edge a dragged side snapped to, as drawn ([[x, y, z], [x, y, z]]), or null. */
   snapEdge: () => (snapEdge ? [0, 1].map((i) => new THREE.Vector3().fromBufferAttribute(snapEdge.geometry.getAttribute('position'), i).toArray()) : null),
   /** The box Zone being edited (Edit box): its id and box now (in its own frame, the turn in degrees); null when none. */

@@ -21,6 +21,12 @@ export function prism(outline, holes, z0, z1) {
   return { positions: new Float32Array(pos), normals: new Float32Array(nor), indices: Uint32Array.from(pos.length / 3 ? Array.from({ length: pos.length / 3 }, (_, i) => i) : []) };
 }
 export const box = (x0, y0, z0, x1, y1, z1) => prism(rect(x0, y0, x1, y1), [], z0, z1);
+/** An outline in plan ([[x, z], ...], anticlockwise in x and -z) from y0 up to y1. */
+export function plan(outline, y0, y1) {
+  const g = prism(outline.map(([x, z]) => [x, -z]), [], y0, y1);
+  const lay = (a) => a.map((_, i) => (i % 3 === 0 ? a[i] : i % 3 === 1 ? a[i + 1] : -a[i - 1]));   // (x, y, z) -> (x, z, -y)
+  return { positions: lay(g.positions), normals: lay(g.normals), indices: g.indices };
+}
 
 /**
  * The long wall's front is at z = 0, 12 x 3 m, with a window of 1.2 and one of 3 m². Against it: a
