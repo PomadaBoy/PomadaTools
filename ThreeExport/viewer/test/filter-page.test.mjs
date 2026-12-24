@@ -148,8 +148,10 @@ test('rules: a mark is not a number that starts like it; a date that can\'t be r
   assert.equal(await page.isVisible('.r-unread'), true);
   assert.equal(await rule(page, 'Pour', 'gt', '2026'), '1 of 4 elements');
   assert.equal(await page.isVisible('.r-unread'), false);
-  assert.equal(await rule(page, 'Mark', 'gt', '10/12'), '3 of 4 elements', 'no dates: read as numbers');
+  assert.equal(await rule(page, 'Mark', 'gt', '10'), '3 of 4 elements');
   assert.equal(await page.isVisible('.r-unread'), false);
+  assert.equal(await rule(page, 'Mark', 'gt', '10/12'), '0 of 4 elements', 'no number: not read as 10');
+  assert.equal(await page.textContent('.r-unread'), 'Not a number. Write one, as 1500 or 2.5 m.');
   // MATERIAL is the model's own; Material the built-in list
   assert.equal(await rule(page, 'MATERIAL', 'eq', 'C30/37'), '1 of 4 elements');
   assert.equal(await rule(page, 'Material', 'eq', 'Concrete'), '4 of 4 elements');

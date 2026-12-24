@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import zlib from 'node:zlib';
-import { parseCsv, readBook, readXlsx, readTable, sceneIndex, needsKey, rowsDiffer, planImport, applyImport, guessKind, guessDateFormat } from '../src/ownimport.js';
+import { parseCsv, readBook, readXlsx, readTable, sceneIndex, needsKey, rowsDiffer, planImport, applyImport, readsAs, guessKind, guessDateFormat } from '../src/ownimport.js';
 import { OwnParams } from '../src/ownparams.js';
 import { unitScale } from '../src/units.js';
 import { buildQto, toCsv, toSheet } from '../src/qto.js';
@@ -263,6 +263,37 @@ test('a column\'s unit: turned into the parameter\'s, left out when it can\'t be
   assert.deepEqual([own.get('m1/u1', 'Cover'), own.get('m1/u2', 'Cover'), own.get('m1/u1', 'Pour'), own.get('m1/u1', 'Bags')], [2.457, 30, null, 4]);
   assert.deepEqual([own.get('m1/u1', 'Date'), own.get('m1/u1', 'Date (planned)'), own.get('m1/u1', 'Share'), own.get('m1/u2', 'Share')], ['2026-12-01', '2026-11-20', 50, 7.5]);
   assert.deepEqual([unitScale('mm', 'm'), unitScale('m³', 'm3'), unitScale('', 'm'), unitScale('kg', 'm'), unitScale('m³', 'l'), unitScale('kN', 'kN')], [0.001, 1, 1, null, 1000, 1]);
+});
+
+test('numbers in a table are read as typed ones: two marks are refused, and one cell with two says which mark sets thousands apart in its column', () => {
+  const own = new OwnParams();
+  own.define({ name: 'Pour', kind: 'number', unit: 'm³' });
+  const scene5 = sceneIndex([1, 2, 3, 4, 5].map((i) => ({ key: `m1/u${i}`, uniqueId: `u${i}` })));
+  const plan = (...cells) => planImport([['Unique ID', 'Pour'], ...cells.map((v, i) => [`u${i + 1}`, v])], scene5, own);
+  const values = () => [1, 2, 3, 4, 5].map((i) => own.get(`m1/u${i}`, 'Pour'));
+  // as Excel writes a CSV of cells shown with thousands: 1,500 is no 1.5 there
+  let p = plan('1,500', '1,234.5', '12', '12,5', 1500.25);
+  assert.deepEqual([p.columns[0].kind, readsAs(p, p.columns[0])], ['number', { unread: 2, such: '1,500', why: 'It can be 1500 or 1.5. Write 1500 or 1.5', like: null }]);
+  let r = applyImport(p, p.columns, own);
+  assert.deepEqual([r.columns, values()], [[{ name: 'Pour', set: 3, unread: 2 }], [null, null, 12, 12.5, 1500.25]], 'an Excel number cell is as it is');
+  own.undo(r.step);
+  p = plan('1.500', '1.234.567', '2 m3');
+  assert.deepEqual(readsAs(p, p.columns[0]), { unread: 2, such: '1.500', why: 'It can be 1500 or 1.5. Write 1500 or 1.5', like: null });
+  p = plan('12', '1.234,5 m³');
+  assert.deepEqual(readsAs(p, p.columns[0]), { unread: 1, such: '1.234,5 m³', why: 'Two decimal signs. Write 1234.5 m³', like: null });
+  // only such ones: read by the rule, and said; one that tells it is a decimal sign: nothing to say
+  p = plan('1,500', '12', '-2,250 m³');
+  assert.deepEqual(readsAs(p, p.columns[0]), { unread: 0, such: null, why: '', like: ['1,500', '1.5'] });
+  r = applyImport(p, p.columns, own);
+  assert.deepEqual(values(), [1.5, 12, -2.25, null, null]);
+  for (const cells of [['1,500', '0,250'], ['1,500', '12,5'], ['1,500', '1234,500'], ['12', 1.5]]) assert.equal(readsAs(plan(...cells), plan(...cells).columns[0]).like, null, cells.join('; '));
+  // a cell's own unit, and the column's
+  own.define({ name: 'Cover', kind: 'number', unit: 'm' });
+  const c = planImport([['Unique ID', 'Cover (mm)'], ['u1', '30 mm'], ['u2', '30'], ['u3', '3 cm'], ['u4', 30]], scene5, own);
+  applyImport(c, c.columns, own);
+  assert.deepEqual([1, 2, 3, 4].map((i) => own.get(`m1/u${i}`, 'Cover')), [0.03, 0.03, 0.03, 0.03]);
+  // the kind a new one would have: a number still, but for lists such as "1." and two numbers in a cell
+  assert.deepEqual([['1,500', '1,234.5'], ['1.234.567'], ['1.', '2.'], ['12 37'], ['5.1.3', '5.1.4']].map(guessKind), ['number', 'number', 'text', 'text', 'text']);
 });
 
 test('codes such as 0012 are text; numbers are not', () => {

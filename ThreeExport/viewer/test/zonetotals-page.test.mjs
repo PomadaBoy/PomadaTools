@@ -103,8 +103,8 @@ test('a zone says all that is in it: volume, area, surface, mass, and of how man
   const density = (m) => page.locator(`#dens-list li[data-m="${m}"] input`);
   await density('HI').fill('heavy');
   await density('HI').press('Tab');
-  assert.equal(await density('HI').inputValue(), '', 'no number: as it was');
-  await density('HI').fill('1.200');
+  assert.deepEqual([await density('HI').inputValue(), await page.textContent('#dens-note'), (await list())[0][3]], ['heavy', 'HI: Type a density in kg/m³, as 2500.', 'none'], 'no number: nothing is changed, and it is said');
+  await density('HI').fill('1200');
   await density('HI').press('Enter');
   assert.deepEqual((await list())[0], ['HI', '1200', 'none', '']);
   assert.equal((await inZone(page)).Mass, mass(MASS + 1200));

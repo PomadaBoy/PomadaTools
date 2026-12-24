@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  parseNumber, testRule, matches, emptyFilter, filterActive, searchText, ruleComplete, facetValues, FACETS, NONE, isDate, renameValue, ruleUnread,
+  parseNumber, testRule, matches, emptyFilter, filterActive, searchText, ruleComplete, facetValues, FACETS, NONE, isDate, renameValue, ruleUnread, ruleNote, DATE_NOTE,
 } from '../src/filter.js';
 import { explodeOffsets } from '../src/explode.js';
 
@@ -35,6 +35,22 @@ test('equals a number: with a unit or none, never a code or a size that starts l
   // "1,234 m²" is 1234 or 1.234: the file knows
   assert.ok(is('1,234 m²', 'gt', '1000', { paramNumbers: { P: 1233.7 } }) && !is('1,234 m²', 'gt', '1000', { paramNumbers: { P: 1.2337 } }) && !is('1,234 m²', 'gt', '1000'));
   assert.ok(is('8.53 m³', 'ge', '8.53', { paramNumbers: { P: 8.5254 } }), 'as it is written, not a hair less');
+});
+
+test('a number in a rule is read as every one typed: 1.500 is 1.5; one that is refused finds no size, and the rule says how to write it', () => {
+  const at = (v, op, value, more = {}) => testRule({ params: { P: v }, ...more }, { name: 'P', op, value });
+  const note = (op, value, more) => ruleNote({ name: 'P', op, value }, more);
+  assert.ok(at('2 m³', 'gt', '1.500') && at('2 m³', 'gt', '1,500 m³') && !at('2 m³', 'gt', '1 500') && !at('2 m³', 'gt', "1'500") && at('1600 m³', 'gt', '1 500 m3') && at('6000 mm', 'gt', '5 m') && at('30 bags', 'gt', '12 bags'));
+  // refused: no element is found by a guess, whichever way it asks
+  for (const value of ['1.234,5', '1,234.5', '1.234.567', '12 37', '12abc', '1e3', 'abc', '10.12.2026']) for (const op of ['gt', 'ge', 'lt', 'le']) for (const v of ['2 m³', '20 m³', '1234.5 m³', '99999999']) assert.ok(!at(v, op, value, { paramNumbers: { P: parseFloat(v) } }), `${v} ${op} ${value}`);
+  assert.ok(!at('1234.5 m³', 'eq', '1.234,5') && !at('1234567', 'eq', '1.234.567', { paramNumbers: { P: 1234567 } }) && !at('1234.50 m³', 'eq', '1.234,5 m³'));
+  // but the very text is found: Filter on value puts a File's own there
+  assert.ok(at('1.234,50 m²', 'eq', '1.234,50 m²') && !at('1.234,50 m²', 'ne', '1.234,50 m²') && at('5.1.3', 'eq', '5.1.3') && at('12 37', 'eq', '12 37') && at('1,234 m²', 'eq', '1,234 m²', { paramNumbers: { P: 1234 } }));
+  assert.deepEqual([note('gt', '1.234,5'), note('le', '12 37'), note('ge', 'abc'), note('lt', '5kNm'), note('gt', '1.500'), note('gt', '5 m'), note('gt', '12 bags'), note('gt', ''), note('contains', '1.234,5'), note('has', '')],
+    ['Two decimal signs. Write 1234.5.', 'Not one number. Write it without spaces, as 1500.', 'Not a number. Write one, as 1500 or 2.5 m.', 'Not a number. Write 5 kNm, or 5.', '', '', '', '', '', '']);
+  assert.deepEqual([note('eq', '1.234,5'), note('ne', '1.234,5'), note('eq', '1.234,5', { there: () => true }), note('eq', '5.1.3'), note('eq', '12 37'), note('eq', 'abc')], ['Two decimal signs. Write 1234.5.', 'Two decimal signs. Write 1234.5.', '', '', '', ''], 'an "equals" looks for a text too');
+  // among dates it is a date that is asked for
+  assert.deepEqual([note('gt', '10.12.2026', { dates: true }), note('gt', '1.234,5', { dates: true }), note('eq', '10/12/2026', { dates: true })], ['', DATE_NOTE, DATE_NOTE]);
 });
 
 test('dates in rules: a year too; what is no date matches none and is said', () => {

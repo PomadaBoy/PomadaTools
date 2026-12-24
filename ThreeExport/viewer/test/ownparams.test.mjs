@@ -21,8 +21,9 @@ test('values of each kind: typed or imported, read back, shown', () => {
   assert.equal(ok(parseValue(m3, '12,5')), 12.5);
   assert.equal(ok(parseValue(m3, '12.5 m³')), 12.5, 'its own unit may be typed');
   assert.equal(ok(parseValue(m3, '1 234,5')), 1234.5);
-  assert.equal(ok(parseValue(m3, '1.234,5')), 1234.5);
-  assert.equal(ok(parseValue(m3, '1,234.5')), 1234.5);
+  assert.deepEqual(['1.500', '1,500', '1.234,5', '1,234.5', '12 37', '12 kg'].map((t) => parseValue(m3, t)), [{ value: 1.5 }, { value: 1.5 },
+    { error: 'Two decimal signs. Write 1234.5' }, { error: 'Two decimal signs. Write 1234.5' }, { error: 'Not one number. Write it without spaces, as 1500' }, { error: "kg can't be turned into m³" }]);
+  assert.deepEqual([ok(parseValue(m3, '250 dm³')), ok(parseValue(num('m'), '1200 mm')), ok(parseValue(num('kg'), '1.5 t')), ok(parseValue(num(), '50%'))], [0.25, 1.2, 1500, 50], 'another unit of its kind is turned into it');
   assert.equal(ok(parseValue(m3, '-3')), -3);
   assert.equal(ok(parseValue(m3, 7)), 7);
   for (const bad of ['1.2.3', 'abc', '12 kg', '5x']) assert.ok(parseValue(m3, bad).error, bad);

@@ -32,6 +32,8 @@ const GROUPS = { categories: 'Categories', types: 'Types', element: 'Element', a
 
 /** A small length as a clash is read: "20 mm" where the unit is metres, else as the unit has it. */
 export const clashLength = (m) => (U.unitOf('length') === 'm' && Math.abs(m) < 0.9995 ? `${Math.round(m * 1000) || 0} mm` : U.len(m));
+/** The same as exact as it was typed, for the limit's field: what is written there is read back. */
+const limitText = (m) => (U.unitOf('length') === 'm' && Math.abs(m) < 0.9995 ? `${U.exact(m * 1000)} mm` : `${U.lenExact(m)} ${U.unitOf('length')}`);
 /** A typed array's bytes in a number (FNV-1a, 32 bits at a time where they allow it), on from another. */
 function hashed(a, h) {
   const by4 = a.byteOffset % 4 === 0 && a.byteLength % 4 === 0, w = by4 ? new Uint32Array(a.buffer, a.byteOffset, a.byteLength / 4) : new Uint8Array(a.buffer, a.byteOffset, a.byteLength);
@@ -181,8 +183,11 @@ export function clashPanel(v, saved) {
       <select class="field" data-src aria-label="Side ${k.toUpperCase()}: which elements">${sources(s)}</select>
       ${chosen ? `<p class="note">${plural(n, 'element')}</p>` : `<details class="facet cl-cats"${form.open === k ? ' open' : ''}><summary>${ticked === list.length ? 'All categories' : `${ticked} of ${list.length} categories`} <span class="off">${many}</span></summary>
         <div class="cl-ticks"><div class="ctl-row"><button type="button" class="link" data-ticks="all">All</button><button type="button" class="link" data-ticks="none">None</button></div>
-        ${list.map(([c, m]) => `<label><input type="checkbox" data-cat="${esc(c)}"${!taken || taken.has(c) ? ' checked' : ''}> <span class="nm">${esc(c)}</span> <span class="n">${m.toLocaleString()}</span></label>`).join('')}</div></details>${part ? `<p class="note">${why[0].toUpperCase()}${why.slice(1)}${asShown(s) ? '' : ', as it was when chosen'}</p>` : ''}`}</div>`;
+        ${list.map(([c, m]) => `<label><input type="checkbox" data-cat="${esc(c)}"${!taken || taken.has(c) ? ' checked' : ''}> <span class="nm">${esc(c)}</span> <span class="n">${m.toLocaleString()}</span></label>`).join('')}</div></details>${part ? `<p class="note">${why[0].toUpperCase()}${why.slice(1)}${asShown(s) ? '' : ', as it was when chosen'}</p>${unread(s)}` : ''}`}</div>`;
   }
+  /** What a Side's filter asks that can't be read (a rule saved when 1.234,5 was a number): said, as it finds nothing. */
+  const unreadOf = (s) => v.rulesUnread(s.filter).map((r) => `A rule of its filter can’t be read: ${r}`);
+  const unread = (s) => unreadOf(s).map((t) => `<p class="note own-note error">${esc(t)}</p>`).join('');
   /** What is left out by hand: the types to choose from, and what is chosen, to put back. */
   function leaveHtml() {
     types = new Map();
@@ -217,7 +222,7 @@ export function clashPanel(v, saved) {
     const ghost = checkName({ ...form, name: '' }, files());
     el.innerHTML = `${sideHtml('a')}${sideHtml('b')}
       <div class="ctl-row cl-ask"><select id="cl-kind" class="field" aria-label="What is a clash">${Object.entries(KIND).map(([k, { ask: t }]) => `<option value="${k}"${k === form.kind ? ' selected' : ''}>${t}</option>`).join('')}</select>
-        <input id="cl-limit" class="field" autocomplete="off" aria-label="Limit" value="${esc(form.typed ?? clashLength(form.limit))}"></div>
+        <input id="cl-limit" class="field" autocomplete="off" aria-label="Limit" value="${esc(form.typed ?? limitText(form.limit))}"></div>
       <p class="note">${KIND[form.kind].note}</p>
       <label class="cl-usual" title="Reinforcement and anything but reinforcement, as bars are always in concrete; insulation and the pipe or duct it is on; a Revit Part and the element it was made from, when the view exported shows both"><input type="checkbox" id="cl-usual"${form.usual ? ' checked' : ''}> Leave out what belongs in each other: bars (checked against bars only), insulation on pipes, Revit Parts in their element</label>
       ${leaveHtml()}
@@ -277,6 +282,8 @@ export function clashPanel(v, saved) {
     form.typed = t;
     return false;
   }
+  /** What the limit's field has can't be read: why, and how to write it. */
+  const limitWrong = () => { const why = U.whyNot('length', form.typed); note(why ? `${why}.` : 'Type a length such as 10 mm, or 4.5 m.', null, true); };
   $('#cl-form').addEventListener('change', (ev) => {
     const t = ev.target, k = t.closest('[data-side]')?.dataset.side;
     if (t.id === 'cl-find' || !form) return;
@@ -286,7 +293,7 @@ export function clashPanel(v, saved) {
       const boxes = [...t.closest('.cl-ticks').querySelectorAll('[data-cat]')], ticked = boxes.filter((b) => b.checked).map((b) => b.dataset.cat);
       form[k].categories = ticked.length === boxes.length ? null : ticked;
       form.open = k;
-    } else if (t.id === 'cl-kind') { form.kind = t.value; form.limit = KIND[t.value].limit; form.typed = null; } else if (t.id === 'cl-usual') { form.usual = t.checked; return; } else if (t.id === 'cl-name') { form.name = t.value.trim(); return; } else if (t.id === 'cl-limit') { readLimit(); return; } else return;
+    } else if (t.id === 'cl-kind') { form.kind = t.value; form.limit = KIND[t.value].limit; form.typed = null; } else if (t.id === 'cl-usual') { form.usual = t.checked; return; } else if (t.id === 'cl-name') { form.name = t.value.trim(); return; } else if (t.id === 'cl-limit') { if (readLimit()) { note(''); t.value = limitText(form.limit); } else limitWrong(); return; } else return;
     const id = t.id, cat = t.dataset.cat;
     renderForm();
     (cat !== undefined ? [...root.querySelectorAll(`[data-side="${k}"] [data-cat]`)].find((b) => b.dataset.cat === cat) : id ? $(`#${id}`) : $(`[data-side="${k}"] [data-src]`))?.focus({ preventScroll: true });
@@ -325,7 +332,7 @@ export function clashPanel(v, saved) {
   $('#cl-form').addEventListener('submit', (ev) => {
     ev.preventDefault();
     form.name = $('#cl-name').value.trim();
-    if (!readLimit()) { note('Type a length such as 10 mm, or 4.5 m.', null, true); $('#cl-limit').focus(); return; }
+    if (!readLimit()) { limitWrong(); $('#cl-limit').focus(); return; }
     for (const k of ['a', 'b']) if (!checked(form, form[k]).length) { note(emptySide(form, k), null, true); return; }
     const { id, ...spec } = form;
     let c = id && checks.get(id);
@@ -339,7 +346,7 @@ export function clashPanel(v, saved) {
     run(c);
   });
 
-  const emptySide = (c, k) => (members(c[k]).length ? `All of side ${k.toUpperCase()} is left out.` : `Nothing is on side ${k.toUpperCase()}.`);
+  const emptySide = (c, k) => [members(c[k]).length ? `All of side ${k.toUpperCase()} is left out.` : `Nothing is on side ${k.toUpperCase()}.`, ...unreadOf(c[k])].join(' ');
 
   // ---------- a run ----------
   const shapes = new WeakMap();   // geometry -> its positions in order
@@ -402,7 +409,7 @@ export function clashPanel(v, saved) {
     if (told.back) bits.push(`${told.back.toLocaleString()} back`);
     if (told.resolved) bits.push(`${told.resolved.toLocaleString()} resolved`);
     if (told.more) bits.push(`the ${told.more.toLocaleString()} least are not kept (${MOST.toLocaleString()} at most)`);
-    note(`${plural(r.pairs, 'pair')} checked in ${s < 9.95 ? s.toFixed(1) : Math.round(s)} s${told.found ? '' : ': no clash'}${bits.length ? `: ${bits.join(', ')}` : ''}.`);
+    note(`${plural(r.pairs, 'pair')} checked in ${s < 9.95 ? s.toFixed(1) : Math.round(s)} s${told.found ? '' : ': no clash'}${bits.length ? `: ${bits.join(', ')}` : ''}.${[...new Set([...unreadOf(c.a), ...unreadOf(c.b)])].map((t) => ` ${t}`).join('')}`);
     render();
   }
   function named(e) {

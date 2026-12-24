@@ -5,7 +5,7 @@
 import { fieldValue, NONE, dateKey } from './filter.js';
 import { compareDates } from './dates.js';
 import { valueKey, numberOf } from './colour.js';
-import { isUnit } from './units.js';
+import { isUnit, typed } from './units.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD } from './amounts.js';
 import { LEADING_NUMBER, unitOf } from './text.js';
 
@@ -106,6 +106,18 @@ export function describeColumn(ds, name, text = false, numbersOut = null) {
   };
 }
 
+/** A formula's number at the start of text, read as every one typed (units.js): { value, length }; null when none is there. Throws an Error that says how to write one that is refused. */
+function formulaNumber(text) {
+  const run = /^[\d.,](?:[\d.,]|(?:['’]|[ \u00a0\u202f]+)(?=\d))*/.exec(text)?.[0] ?? '', said = run.replace(/[\u00a0\u202f]/g, ' ');
+  if (!/\d/.test(run)) return null;
+  if (/ /.test(said)) throw new Error(/^\d{1,3}(?: \d{3})+(?:[.,]\d*)?$/.test(said) ? `“${said}” can be one number or two. Write ${said.replace(/ /g, '')}` : `“${said}” is two numbers. Write + - * or / between them`);
+  if (/['’]/.test(said)) throw new Error(`Write ${said.replace(/['’]/g, '')}, not ${said}`);
+  const t = typed(run);
+  if (t.error != null) throw new Error(t.error || `“${said}” is no number. Write it as 1500 or 2.5`);
+  if (/^\s*[\p{L}%‰°€$]/u.test(text.slice(run.length))) throw new Error(`A number has no unit in a formula. Write ${run}`);
+  return { value: t.value, length: run.length };
+}
+
 /**
  * A formula column: numbers, [Parameter] names, + - * / and brackets, e.g.
  * "[Volume] * 2400" or "([Area] - 2,5) / 2" (a decimal comma is fine). Returns
@@ -127,8 +139,8 @@ export function compileFormula(text) {
       i = j + 1;
       continue;
     }
-    const num = src.slice(i).match(/^(?:\d+(?:[.,]\d+)?|[.,]\d+)/);
-    if (num) { tokens.push({ t: 'num', v: parseFloat(num[0].replace(',', '.')) }); i += num[0].length; continue; }
+    const num = formulaNumber(src.slice(i));
+    if (num) { tokens.push({ t: 'num', v: num.value }); i += num.length; continue; }
     if ('+-*/()×−'.includes(c)) { tokens.push({ t: 'op', v: c === '×' ? '*' : c === '−' ? '-' : c }); i++; continue; }
     throw new Error(`Unexpected "${c}" in the formula; use [Parameter] names, numbers and + - * / ( )`);
   }

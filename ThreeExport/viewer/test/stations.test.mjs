@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { alignmentAxis, horizontalSegment } from '../src/ifc/alignment.js';
-import { axisPlan, pointAt, stationOf, extentOf, splitStations, bandOutline, widthLimits, stationName, stationsOf, MARGIN } from '../src/stations.js';
+import { axisPlan, pointAt, stationOf, extentOf, splitStations, bandOutline, widthLimits, stationName, stationsOf, whyNotStations, MARGIN } from '../src/stations.js';
 import { Zones, zoneCells, zoneWalls, zonesFor } from '../src/zones.js';
 import { solidOf, divide, volume } from '../src/split.js';
 import { ringArea } from '../src/sketch.js';
@@ -100,6 +100,12 @@ test('where Elements lie along the axis; stations named and typed', () => {
   assert.deepEqual(stationsOf('-0+050'), [-50]);
   assert.equal(stationsOf('1+2x0'), null);
   assert.equal(stationsOf(''), null);
+});
+
+test('stations typed: in metres or with a length unit; one that could be two, or has two marks, is refused and it says how to write it', () => {
+  assert.deepEqual(['1260 m; 1.3 km', '-50; .5', '1+260 300', '0 500', '1.500', '1+260; 1287,5 m'].map(stationsOf), [[1260, 1300], [-50, 0.5], [1260, 300], [0, 500], [1.5], [1260, 1287.5]]);
+  assert.deepEqual(['1 500', '1 500,5', '1+260; 1 500', "1'500", '1.260,5', '1+260.5.2', '5 kg', '1e3'].map(stationsOf), Array(8).fill(null));
+  assert.deepEqual(['1 500', '1.260,5', '12; x', '1+260; 1+287.5'].map(whyNotStations), ['“1 500” can be one number or two. Write 1500, or 1; 500', 'Two decimal signs. Write 1260.5', '', '']);
 });
 
 test('split along the axis: round stations between the Elements, or stations typed; named by them; the ends open; as wide as the Elements', () => {

@@ -20,11 +20,12 @@
 // Every change returns a step, which undo(step) takes back; the viewer keeps one Undo history
 // with Hide and Isolate.
 
-import { parseNumber } from './filter.js';
+import { readIn, exact as formatNumber } from './units.js';
 import { DATE_FORMATS, DEFAULT_DATE_FORMAT, dateFormat, isDateFormat, readDate, formatDate, excelDay, isoDay, dayNumber, dayOfNumber } from './dates.js';
 import { fold } from './text.js';
 
-export { DATE_FORMATS };
+/** A number as it is shown and read back: up to 10 significant digits, a point, no grouping (units.js). */
+export { DATE_FORMATS, formatNumber };
 
 export const KINDS = ['text', 'number', 'yesno', 'list', 'date'];
 export const KIND_LABELS = { text: 'Text', number: 'Number', yesno: 'Yes / No', list: 'List of values', date: 'Date' };
@@ -35,16 +36,8 @@ export const VERSION = 1;
 const MAX_NAME = 60, MAX_UNIT = 12, MAX_TEXT = 2000, MAX_LIST = 200;
 
 // ---------- values: parsing and display ----------
-// typed numbers: 12.5, 12,5, .5, or grouped in threes: 1.234,5, 1,234.5, 1.234.567
-const NUMBER = /^[-+−]?(?:\d+(?:[.,]\d+)?|[.,]\d+|\d{1,3}(?:\.\d{3})+(?:,\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?)$/;
 const YES = new Set(['yes', 'y', 'true', '1', 'da', 'x', '✓']);
 const NO = new Set(['no', 'n', 'false', '0', 'ne']);
-
-/** A number as it is shown and read back: up to 10 significant digits, a point, no grouping. */
-export function formatNumber(n) {
-  const s = String(Number(n.toPrecision(10)));
-  return /e/i.test(s) ? n.toFixed(Math.max(0, Math.min(20, -Math.floor(Math.log10(Math.abs(n) || 1)) + 9))).replace(/\.?0+$/, '') : s;
-}
 
 /** The text of a value of def, as Filter, Colour by and Quantities read it. */
 export function valueText(def, value) {
@@ -60,8 +53,10 @@ export function valueText(def, value) {
 /**
  * Reads what was typed or imported for def: { value } (null: empty, clears it), or
  * { error } with words for the reader; a list value not in the list gives { error, add: value }.
+ * A number may say its unit, or another of the kind, which is turned into def's (units.js readIn);
+ * from: the unit of a text that says none, when it is not def's (a column's: ownimport.js).
  */
-export function parseValue(def, input) {
+export function parseValue(def, input, from = def.unit) {
   if (input == null) return { value: null };
   if (typeof input === 'string' && input.trim() === '') return { value: null };
   switch (def.kind) {
@@ -71,12 +66,7 @@ export function parseValue(def, input) {
     }
     case 'number': {
       if (typeof input === 'number') return Number.isFinite(input) ? { value: input } : { error: 'Not a number' };
-      let s = String(input).trim();
-      if (def.unit && s.endsWith(def.unit)) s = s.slice(0, -def.unit.length).trim();
-      else if (!def.unit && s.endsWith('%')) s = s.slice(0, -1).trim();
-      s = s.replace(/(\d)[\s' ](?=\d)/g, '$1');
-      const n = NUMBER.test(s) ? parseNumber(s) : NaN;
-      return Number.isFinite(n) ? { value: n } : { error: 'Not a number' };
+      return readIn(input, def.unit, from);
     }
     case 'yesno': {
       if (typeof input === 'boolean') return { value: input };

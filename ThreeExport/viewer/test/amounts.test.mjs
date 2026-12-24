@@ -98,7 +98,7 @@ test('a density set, back to the guess, kept in the browser; a page\'s own wins 
   assert.equal(setDensity('Voda', 0) && massOf({ volume_m3: 1, materials: ['Voda'] }).kg, 0);
   loadDensities({ values: 'damaged' }, { getItem: () => '{oops' });
   assert.equal(densityOf('Beton'), 2500);
-  assert.deepEqual(['2500', '2.500', '2 450 kg/m3', '2450,5', '7850 kg/m³', '-3', 'heavy', ''].map(readDensity), [2500, 2500, 2450, 2450.5, 7850, null, null, null]);
+  assert.deepEqual(['2500', '2.500', '2 450 kg/m3', '2450,5', '7850 kg/m³', '-3', 'heavy', ''].map(readDensity), [2500, 2.5, 2450, 2450.5, 7850, null, null, null]);
 });
 
 test('Area, Surface and Mass are fields: the filter asks for them, Quantities add them up and say how many have none', () => {

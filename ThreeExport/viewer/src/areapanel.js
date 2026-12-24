@@ -494,7 +494,7 @@ export function areaPanel(v, saved) {
     }
   }
 
-  const nearInput = () => String(Number(U.inUnit('length', areas.near).toPrecision(10)));
+  const nearInput = () => U.lenExact(areas.near);
 
   /** Which Areas a File that came, went or moved changed, until OK; the button on the rail shows it too. */
   function renderChanged() {
@@ -559,7 +559,7 @@ export function areaPanel(v, saved) {
     const near = $('#a-near');
     near.addEventListener('change', () => {
       const m = U.readLength(near.value);
-      done(m == null ? { error: 'Type a distance such as 0.01, or 1 cm' } : areas.setNear(m));
+      done(m == null ? { error: U.whyNot('length', near.value) || 'Type a distance such as 0.01, or 1 cm' } : areas.setNear(m));
       near.value = nearInput();
     });
     near.addEventListener('keydown', (ev) => {
@@ -575,13 +575,14 @@ export function areaPanel(v, saved) {
       } else if (t.matches('.a-name') && !done(areas.editType(id, { name: t.value }))) t.value = areas.type(id).name;
       else if (t.matches('.a-min')) {
         const min = t.value.trim() ? U.readArea(t.value) : null, was = areas.type(id).min;
-        if (t.value.trim() && (min == null || min < 0)) note('Type a size such as 2.5, or leave it empty: then every opening is deducted.', null, true);
+        if (t.value.trim() && (min == null || min < 0)) { const why = U.whyNot('area', t.value); note(why ? `${why}.` : 'Type a size such as 2.5, or leave it empty: then every opening is deducted.', null, true); }
         else {
           const first = !areas.types.some((x) => x.min);
           // the first limit: Quantities with the Areas' Openings in it also gets what is not deducted
           if (done(areas.editType(id, { min })) && first) v.quantities.add(AREA_NUMBERS.kept, AREA_NUMBERS.openings);
         }
-        if (areas.type(id).min === was) t.value = was ? U.areaInput(was) : '';
+        const now = areas.type(id).min;   // as it was read, or as it was
+        t.value = now ? U.areaInput(now) : '';
       }
     });
     list.addEventListener('keydown', (ev) => {

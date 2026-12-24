@@ -3,7 +3,7 @@
 // facet and the rules (combined with AND or OR).
 
 import { readDate, compareDates } from './dates.js';
-import { isUnit, unitScale, toSI } from './units.js';
+import { isUnit, unitScale, toSI, typed } from './units.js';
 import { parseNumber, ungrouped } from './text.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD, areaOf, massOf } from './amounts.js';
 
@@ -68,8 +68,26 @@ export const FIELDS = {
   Zone: (d) => d.zone,
 };
 
-/** A number typed and nothing else, no code such as "012". */
-const isPlainNumber = (s) => /^\s*[-+−]?(?:(?!0\d)\d+(?:[.,]\d+)?|[.,]\d+)\s*$/.test(ungrouped(String(s).trim()));
+const isWord = (unit) => /^\p{L}{2,}[\p{L}.²³/ ]*$/u.test(unit);
+const askedFor = new Map();   // a rule's value -> what it asks for: read once, not for every Element
+/**
+ * The number a rule's value is, read as every one typed (units.js): { value, unit }; or { error } (why, and
+ * how to write it; '' when it is no number at all, a code or a size such as "12A" or "300x600"), and
+ * write when it has two marks.
+ */
+function asked(text) {
+  let q = askedFor.get(text);
+  if (!q) {
+    q = typed(text);
+    if (q.unit && !isUnit(q.unit)) {
+      const said = String(text).trim(), apart = /\s/.test(said.slice(0, -q.unit.length).slice(-1));
+      if (!(apart && isWord(q.unit))) q = { error: isWord(q.unit) ? `Not a number. Write ${said.slice(0, -q.unit.length).trim()} ${q.unit}, or ${said.slice(0, -q.unit.length).trim()}` : '' };
+    }
+    if (askedFor.size > 200) askedFor.clear();
+    askedFor.set(text, q);
+  }
+  return q;
+}
 /**
  * What follows the number a value is: its unit ("8.53 m³" -> "m³", "12 bags" -> "bags"), '' for
  * none; null when it is no number, or a code or a size that starts like one ("12A", "12/3",
@@ -78,7 +96,7 @@ const isPlainNumber = (s) => /^\s*[-+−]?(?:(?!0\d)\d+(?:[.,]\d+)?|[.,]\d+)\s*$
 function unitAfter(text) {
   const m = /^[-+]?(\d[\d.,]*|[.,]\d+)(\s*)(.*)$/s.exec(ungrouped(String(text).trim().replace(/−/g, '-')));
   if (!m || !/^(?:\d*[.,]?\d+|\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*(?:[.,]\d+)?)$/.test(m[1])) return null;
-  return !m[3] || isUnit(m[3]) || (m[2] && /^\p{L}{2,}[\p{L}.²³/ ]*$/u.test(m[3])) ? m[3] : null;
+  return !m[3] || isUnit(m[3]) || (m[2] && isWord(m[3])) ? m[3] : null;
 }
 /** A value's number; exact: the number the file has beside its text, which tells "1,234 m²" (1234) from "1,234 m²" (1.234). */
 function numberIn(v, exact) {
@@ -89,14 +107,14 @@ function numberIn(v, exact) {
 }
 const lower = (v) => String(v).trim().toLocaleLowerCase();
 /**
- * What a value's number is to be multiplied by to compare it with a rule's that says its unit: "4000 mm"
+ * What a value's number is to be multiplied by to compare it with a rule's that says its unit (to): "4000 mm"
  * against "5 m" is 0.001. 1 when either says none, or one nobody knows; NaN, which matches nothing,
  * for units of two kinds (m and kg).
  */
-function inUnitAsked(v, value) {
-  const unit = unitAfter(v ?? ''), asked = unitAfter(value ?? '');
-  if (!unit || !asked) return 1;
-  return unitScale(unit, asked) ?? (toSI(1, unit) && toSI(1, asked) ? NaN : 1);
+function inUnitAsked(v, to) {
+  const unit = to && unitAfter(v ?? '');
+  if (!unit) return 1;
+  return unitScale(unit, to) ?? (toSI(1, unit) && toSI(1, to) ? NaN : 1);
 }
 
 /**
@@ -144,17 +162,21 @@ function testOne(v, op, value, exact) {
       const dv = number ? null : dateKey(v), c = dv ? dateAgainst(dv, value) : NaN;
       if (!Number.isNaN(c)) return c === 0;
       // "8.53" equals "8.53 m³", "1.5" equals "1,5"; 12 is not 12A, 12/3 or 012, and a mark 1.1 is not 1.10
-      const unit = unitAfter(v), asked = isPlainNumber(value) ? '' : unitAfter(value), k = asked ? unitScale(unit, asked) : 1;
-      if (unit == null || asked == null || (asked && !unit) || k == null) return false;   // (12.5 m³ is 12.5 m3, 4000 mm is 4 m)
+      const q = asked(value);
+      if (q.error != null) return false;   // a text only, not the one of this value
+      const unit = unitAfter(v), k = q.unit ? unitScale(unit, q.unit) : 1;
+      if (unit == null || (q.unit && !unit) || k == null) return false;   // (12.5 m³ is 12.5 m3, 4000 mm is 4 m)
       if (!unit && !number) return ungrouped(lower(v)).replace(',', '.') === ungrouped(lower(value)).replace(',', '.');
-      const a = numberIn(v, exact) * k, b = parseNumber(value);
+      const a = numberIn(v, exact) * k, b = q.value;
       return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
     }
     case 'contains': return hasValue(v) && lower(v).includes(lower(value));
     case 'begins': return hasValue(v) && lower(v).startsWith(lower(value));
     default: {
-      // dates: later and earlier; against what is no date (ruleUnread says so): neither
-      const dv = number ? null : dateKey(v), k = dv ? 1 : inUnitAsked(v, value), a = numberIn(v, exact) * k, b = parseNumber(value);
+      // dates: later and earlier; against what is no date, or no number (ruleNote says so): neither
+      const dv = number ? null : dateKey(v), q = asked(value);
+      if (!dv && q.error != null) return false;
+      const k = dv ? 1 : inUnitAsked(v, q.unit), a = dv ? 0 : numberIn(v, exact) * k, b = q.value;
       return SIZE[op]?.(dv ? dateAgainst(dv, value) : Math.abs(a - b) <= (k === 1 ? 0 : 1e-9 * Math.abs(b)) ? 0 : a - b) ?? false;
     }
   }
@@ -192,6 +214,21 @@ export function isDate(d, name) {
 }
 /** Whether a rule compares with something that is no date ("10/12/2027"): among dates it matches none, whichever way it asks. */
 export const ruleUnread = (rule) => ruleComplete(rule) && (rule.op in SIZE || rule.op === 'eq' || rule.op === 'ne') && Number.isNaN(dateAgainst('2000-01-01', rule.value));
+
+export const DATE_NOTE = 'These are dates: write 10.12.2027, 2027-12-10, 12.2027 or 2027.';
+/**
+ * What is wrong with a rule's value and how to write it, to say under the rule; '' when nothing is. dates:
+ * the parameter has dates; there(text): whether an Element has that very text, which "equals" finds
+ * though it is refused as a number (Filter on value puts a File's own text there).
+ */
+export function ruleNote(rule, { dates = false, there = () => false } = {}) {
+  if (dates) return ruleUnread(rule) ? DATE_NOTE : '';
+  const size = rule.op in SIZE;
+  if (!ruleComplete(rule) || !(size || rule.op === 'eq' || rule.op === 'ne')) return '';
+  const { error, write } = asked(rule.value);
+  if (error == null || (!size && (!write || there(rule.value)))) return '';
+  return error ? `${error}.` : 'Not a number. Write one, as 1500 or 2.5 m.';
+}
 
 /** Text the search box looks in: ID, names and every parameter value, lower case. */
 export function searchText(d) {

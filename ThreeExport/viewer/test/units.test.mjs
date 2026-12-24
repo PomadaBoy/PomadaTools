@@ -3,7 +3,7 @@
 // the browser, and a parameter's number taken to SI by the unit its text is written in.
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { units, setUnit, resetUnits, loadUnits, saveUnits, atDefaults, fmt, len, lenN, area, volume, weight, inUnit, fromUnit, readLength, readLengths, readSize, readAngle, readArea, areaInput, toSI, UNITS } from '../src/units.js';
+import { units, setUnit, resetUnits, loadUnits, saveUnits, atDefaults, fmt, len, lenN, area, volume, weight, inUnit, fromUnit, readLength, readLengths, readSize, readAngle, readArea, readDensity, readMetres, readIn, typed, whyNot, areaInput, toSI, UNITS } from '../src/units.js';
 
 const L = 'en-US';
 beforeEach(() => resetUnits());
@@ -101,7 +101,7 @@ test('an area typed: in the unit now, or in its own; shown again as exact as it 
   setUnit('area', 'cm²');
   assert.equal(readArea('500'), 0.05);
   assert.equal(readArea('2 m²'), 2);
-  assert.deepEqual(['1,500', '1 250', '1.500 m²'].map(readArea), [0.15, 0.125, 1.5]);
+  assert.deepEqual(['1,500', '1 250', '1.500 m²'].map((t) => readArea(t)?.toFixed(6)), ['0.000150', '0.125000', '1.500000'], 'a point or a comma is the decimal sign in cm² too');
   assert.equal(areaInput(0.05), '500');
   resetUnits();
 });
@@ -120,15 +120,14 @@ test('a length typed: in the unit now, or in its own; a decimal comma; none when
   setUnit('length', 'mm');
   assert.equal(readLength('2500'), 2.5);
   assert.equal(readLength('2.5 m'), 2.5);
-  // as the viewer writes them, in any country's way: 1,500 mm is not 1.5 mm; in metres it is 1.5 m
-  assert.deepEqual(['1,500', '1.500', '12 500', '12 500', "1'500", '1,234.5', '1.234,5', '1,5', '1.25', '0,500', '-1,500'].map(readLength), [1.5, 1.5, 12.5, 12.5, 1.5, 1.2345, 1.2345, 0.0015, 0.00125, 0.0005, -1.5]);
-  for (const m of [1.5, 12.5, 0.02, 1234.567, -3]) for (const locale of ['en', 'de', 'fr', 'sr-Latn', 'de-CH']) assert.ok(Math.abs(readLength(len(m, { locale })) - m) < 1e-9 && Math.abs(readLength(lenN(m, { locale })) - m) < 1e-9, `${len(m, { locale })}, ${locale}`);
+  // a point or a comma is the decimal sign in mm too; thousands are set apart with a space or an apostrophe, or not at all
+  assert.deepEqual(['1,500', '1.500', '12 500', '12\u202f500', "1'500", '1,5', '1.25', '0,500', '-1,500'].map(readLength), [0.0015, 0.0015, 12.5, 12.5, 1.5, 0.0015, 0.00125, 0.0005, -0.0015]);
   assert.equal(readLength('1,500 m'), 1.5);
-  for (const bad of ['1,23,456', '1 23', '12,3456,7', '1,234,5']) assert.equal(readLength(bad), null, bad);
+  for (const bad of ['1,23,456', '1 23', '12,3456,7', '1,234,5', '1,234.5', '1.234,5']) assert.equal(readLength(bad), null, bad);
   setUnit('length', 'cm');
   assert.equal(readLength('12,5'), 0.125);
   resetUnits();
-  assert.deepEqual(['1,500', '1.500', '1,500 mm', '1,234.5'].map(readLength), [1.5, 1.5, 1.5, 1234.5]);
+  assert.deepEqual(['1,500', '1.500', '1,500 mm', '1,234.5'].map(readLength), [1.5, 1.5, 0.0015, null]);
 });
 
 test('several lengths typed: ; or spaces between them, each with its unit or none', () => {
@@ -170,12 +169,41 @@ test('a field\'s value, a rough size and the unit in words', async () => {
   assert.equal(len(45.27, { rough: true, locale: L }), '0.0453 km');
 });
 
-test('lengths with their thousands set apart: two of them need a ";", one alone could be two and is none; a rectangle\'s size; an angle', () => {
+test('a number typed: a point or a comma is the decimal sign; thousands apart with spaces or apostrophes; two marks are refused, and it says how to write it', () => {
+  const read = (t) => { const r = typed(t); return r.error ?? (r.unit ? [r.value, r.unit] : r.value); };
+  for (const [text, value] of [['1500', 1500], ['1.5', 1.5], ['1,5', 1.5], ['1.500', 1.5], ['1,500', 1.5], ['.5', 0.5], [',5', 0.5], ['5.', 5], ['-3', -3], ['−3', -3], ['+3', 3], ['-0', 0],
+    ['1 500', 1500], ['1\u00a0500', 1500], ['1\u202f500', 1500], ["1'500", 1500], ['1’500', 1500], ['1 500,5', 1500.5], ['1 234 567.8', 1234567.8], ['0.500', 0.5], [' 2,5 m² ', [2.5, 'm²']], ['1 500 kg/m3', [1500, 'kg/m3']], ['12abc', [12, 'abc']]]) assert.deepEqual(read(text), value, text);
+  for (const [text, write] of [['1.500,5', '1500.5'], ['1,500.5', '1500.5'], ['1.234.567', '1234567'], ['1,234,567.8', '1234567.8'], ['-1.500,5', '-1500.5'], ['1.500,5 mm', '1500.5 mm']]) assert.equal(read(text), `Two decimal signs. Write ${write}`, text);
+  for (const text of ['12 37', '1 50', '1500 200', '0 500', "1'5", '1 500 20', "1 500'200"]) assert.match(read(text), /^Not one number\. Write it without spaces/, text);
+  for (const text of ['', ' ', 'abc', '.', '-', null, undefined, 'm 5', '5.1.3', '2..5', '1.50.5', '10.12.2026', '1 500.250,5']) assert.equal(read(text), '', String(text));
+});
+
+test('each kind of value takes its own unit and the others of its kind, says what it is refused for, and is SI inside', () => {
+  const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 1e-12 * Math.max(1, Math.abs(b)), `${what}: ${a}, not ${b}`);
+  for (const [text, v] of [['2500', 2500], ['2 500', 2500], ['2.500', 2.5], ['2500 kg/m3', 2500], ['2500kg/m³', 2500], ['2.5 t/m³', 2500], ['2,5 g/cm3', 2500], ['0', 0]]) near(readDensity(text), v, text);
+  for (const [text, v] of [['10', 10], ['10 m', 10], ['0.5 km', 500], ['2500 mm', 2.5]]) { near(readMetres(text), v, text); setUnit('length', 'mm'); near(readMetres(text), v, `${text}, with lengths in mm`); resetUnits(); }
+  for (const [text, v] of [['12.5', 12.5], ['12,5°', 12.5], ['-30 °', -30]]) near(readAngle(text), v, text);
+  assert.deepEqual([readDensity('-3'), readDensity('1.500,5'), readAngle('5 m'), readMetres('1e3'), readArea('5 m'), readLength('5 kg')], [null, null, null, null, null, null]);
+  assert.deepEqual([whyNot('length', '5 kg'), whyNot('density', '1,500.5'), whyNot('density', '-3'), whyNot('area', '2 m'), whyNot('angle', '12 37'), whyNot('length', 'abc'), whyNot('length', '2.5')],
+    ['“5 kg” is no length: write it in mm, cm, dm, m or km', 'Two decimal signs. Write 1500.5', 'A density is not less than 0', '“2 m” is no area: write it in mm², cm², dm² or m²', 'Not one number. Write it without spaces, as 1500', '', '']);
+  assert.deepEqual([whyNot('lengths', '1 200; 2 400'), whyNot('lengths', '100 250 400'), whyNot('lengths', '-1 500,5'), whyNot('lengths', "12; 1'500"), whyNot('lengths', '12; 1.500,5'), whyNot('lengths', '12 37 0 500')],
+    ['“1 200” can be one number or two. Write 1200, or 1; 200', '“100 250 400” can be one number or two. Write 100250400, or 100; 250; 400', '“-1 500,5” can be one number or two. Write -1500,5, or -1; 500,5', "Write 1500, not 1'500", 'Two decimal signs. Write 1500.5', '']);
+  assert.match(whyNot('size', '1 200'), /can be one number or two/);
+});
+
+test('a number for a value kept in a unit of any text: its own, or another of the kind turned into it; none for another kind', () => {
+  const read = (...a) => { const r = readIn(...a); return r.error ?? r.value; };
+  for (const [text, unit, v] of [['12,5', 'm³', 12.5], ['12.5 m³', 'm³', 12.5], ['2 m3', 'm³', 2], ['250 dm³', 'm³', 0.25], ['1200 mm', 'm', 1.2], ['1.5 t', 'kg', 1500], ['2500 kg', 't', 2.5], ['2.5 t/m³', 'kg/m³', 2500], ['12 PCS', 'pcs', 12], ['12 EUR/m²', 'EUR/m2', 12],
+    ['50%', '%', 50], ['50 %', '', 50], ['7', '', 7], ['3 M', 'cm', 300]]) assert.equal(read(text, unit), v, `${text} in ${unit}`);
+  assert.deepEqual([read('30', 'm', 'mm'), read('30 m', 'm', 'mm'), read('30 cm', 'm', 'mm'), read('5', '', 'kg'), read('5 kg', '', 'kg')], [0.03, 30, 0.3, 5, 5], 'one that says no unit has its column\'s');
+  assert.deepEqual([read('12 kg', 'm³'), read('5 m', ''), read('abc', 'm'), read('', 'm'), read('1.500,5', 'm'), read('12 37', '')],
+    ["kg can't be turned into m³", 'It has no unit. Write 5', 'Not a number', 'Not a number', 'Two decimal signs. Write 1500.5', 'Not one number. Write it without spaces, as 1500']);
+});
+
+test('several lengths need a ";" or a space between them, and no thousands set apart: one alone could be two and is none; a rectangle\'s size; an angle', () => {
   resetUnits();
   setUnit('length', 'mm');
-  assert.deepEqual(readLengths('1 200; 2 400'), [1.2, 2.4]);
-  assert.deepEqual(readLengths('1 200 mm; 2,4 m'), [1.2, 2.4]);
-  for (const text of ['1 200', '2 400 mm', '100 1 200', '1\u00a0200']) assert.equal(readLengths(text), null, text);
+  for (const text of ['1 200', '2 400 mm', '100 1 200', '1\u00a0200', '1 200; 2 400', '1 200 mm; 2,4 m', "1'200"]) assert.equal(readLengths(text), null, text);
   assert.deepEqual(readLengths('1200 2400 50'), [1.2, 2.4, 0.05]);
   const size = (text) => readSize(text)?.map((x) => Number(x.toFixed(6))) ?? null;
   assert.deepEqual(['3000 x 2000', '3 000 × 2 000', '3000*2000', '3000 2000', '3 x 2 m', '3 m x 2000', '2500'].map(size), [[3, 2], [3, 2], [3, 2], [3, 2], [3, 2], [3, 2], [2.5]]);

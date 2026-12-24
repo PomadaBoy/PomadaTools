@@ -192,4 +192,8 @@ test('Date and Date (planned) are two parameters; values in another unit are tur
   const r = applyParams(plan, plan.defs.map(() => true), { index, values: true }, q);
   assert.deepEqual([q.get('m1/a', 'Date'), q.get('m1/a', 'Date (planned)'), q.get('m1/a', 'Pour'), q.get('m1/a', 'Load')], ['2026-12-01', '2026-11-20', 2500, null]);
   assert.deepEqual(r.errors, ['Load (kg): kg can\'t be turned into m']);
+  // a cell typed by hand that can't be read as a number stays out, and is said
+  const typed = readParamsBook([{ name: 'Own parameters', rows: [['Name', 'Kind', 'Unit'], ['Pour', 'Number', 'l']] }, { name: 'Values', rows: [['Element key', 'Pour (l)'], ['m1/a', '1.234,5'], ['m1/b', '1 250'], ['m1/c', '2 m3']] }]);
+  const of = planParams(typed, q), done = applyParams(of, [true], { index: sceneIndex([{ key: 'm1/a' }, { key: 'm1/b' }, { key: 'm1/c' }]), values: true }, q);
+  assert.deepEqual([done.errors, ['m1/a', 'm1/b', 'm1/c'].map((k) => q.get(k, 'Pour'))], [['1 value in Pour could not be read: left out'], [2500, 1250, 2000]]);
 });

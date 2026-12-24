@@ -182,7 +182,7 @@ test('Add cut lies on the clicked face, a deck with 2.5 % crossfall and a wall 5
   await page.close();
 });
 
-test('an arrow dragged: the Cuts panel says the same as the pointer, and its slider and turn field follow, one just typed in too; 1,500 typed in mm is a metre and a half', async () => {
+test('an arrow dragged: the Cuts panel says the same as the pointer, and its slider and turn field follow, one just typed in too; 1,500 typed in mm is a millimetre and a half, 1 500 a metre and a half', async () => {
   const { page, errors } = await open(glb([{ ...SLAB, solid: box(0, 0, 0, 10, 2, 8) }], 'Slab'));
   const handle = async (pick) => (await page.evaluate(() => window.viewer.handles())).find(pick);
   /** An arrow dragged by so many pixels, freely (Shift); what the pointer's label said. */
@@ -225,15 +225,19 @@ test('an arrow dragged: the Cuts panel says the same as the pointer, and its sli
   await turn.fill('30.');
   await drag((h) => h.axis === 'turn', 60, 40);
   assert.ok(Math.abs(Number(await turn.inputValue()) - await angle()) <= 0.0051, `${await turn.inputValue()} for ${await angle()}`);
-  // a side moved by a length typed as the viewer writes it
+  // a side moved by a length typed
   await page.click('#settings-toggle');
   await page.selectOption('#set-units select >> nth=0', 'mm');
   await page.keyboard.press('Escape');
-  const top = async () => (await page.evaluate(() => window.viewer.state().cuts.box))[1][1], was = await top();
-  await page.mouse.click(...(await handle((h) => h.axis === 'y' && h.side === 'max')).at);
-  await page.fill('#cut-move input', '1,500');
-  await page.press('#cut-move input', 'Enter');
-  assert.ok(Math.abs(await top() - was - 1.5) < 1e-6, `${await top() - was}`);
+  const top = async () => (await page.evaluate(() => window.viewer.state().cuts.box))[1][1];
+  for (const [text, by] of [['1,500', 0.0015], ['1 500', 1.5]]) {
+    const was = await top();
+    await page.mouse.click(...(await handle((h) => h.axis === 'y' && h.side === 'max')).at);
+    await page.fill('#cut-move input', text);
+    await page.press('#cut-move input', 'Enter');
+    assert.ok(Math.abs(await top() - was - by) < 1e-6, `${text}: ${await top() - was}`);
+    await page.waitForTimeout(450);   // (two clicks soon after each other at one place fit the view)
+  }
   assert.deepEqual(errors(), []);
   await page.close();
 });

@@ -14,6 +14,7 @@
 // of a split are open: they start and end past the Elements it divides (and past the axis's
 // ends, straight on, when the Elements are). Pure: testable in Node.
 import { stationText, AXIS_STEP } from './ifc/alignment.js';
+import { typedSeveral, whyNot, readMetres } from './units.js';
 
 /** How far (metres) the Zones reach past the Elements they divide: along the axis at the open ends, and each side. */
 export const MARGIN = 1;
@@ -151,16 +152,18 @@ export function stationName(s) {
   return stationText(s, 3).replace(/0+$/, '');
 }
 
-/** Stations typed: "1+260; 1+287.5" or "1260 1287,5" -> [1260, 1287.5]; null when one is not a station. */
-export function stationsOf(text) {
-  const parts = String(text ?? '').trim().split(/\s*;\s*|,\s+|\s+/).filter(Boolean);
-  const out = parts.map((t) => {
-    const m = /^(-?)(\d+)\+(\d+(?:[.,]\d*)?)$/.exec(t);
-    if (m) return (m[1] ? -1 : 1) * (Number(m[2]) * 1000 + Number(m[3].replace(',', '.')));
-    return /^-?\d+(?:[.,]\d*)?$/.test(t) ? Number(t.replace(',', '.')) : NaN;
-  });
-  return out.length && out.every(Number.isFinite) ? out : null;
+/** One station typed, "1+287.5" or metres: { si } or { error } (units.js). */
+function oneStation(text) {
+  const m = /^(-?)(\d+)\+(\d+(?:[.,]\d*)?)$/.exec(text);
+  if (m) return { si: (m[1] ? -1 : 1) * (Number(m[2]) * 1000 + readMetres(m[3])) };
+  const si = readMetres(text);
+  return si == null ? { error: whyNot('metres', text) } : { si };
 }
+const typedStations = (text) => typedSeveral(text, oneStation);
+/** Stations typed: "1+260; 1+287.5", "1260 1287,5" or "1.26 km" -> [1260, 1287.5]; null when one is refused ("1 500": one or two) or is no station. */
+export const stationsOf = (text) => typedStations(text).list ?? null;
+/** Why they are refused, and how to write them; '' when one is no station at all, or they are right. */
+export const whyNotStations = (text) => typedStations(text).error ?? '';
 
 /**
  * Zones along an axis ({ name, path, stations }: axisPlan's, with the axis's name) for Elements

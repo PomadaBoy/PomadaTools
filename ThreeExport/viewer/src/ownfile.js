@@ -256,7 +256,7 @@ export function applyParams(plan, take, { index = null, values = false, zoneKeyO
         return d && take[i] && d.action !== 'skip' && own.def(d.name) ? { ...c, action: 'existing', name: d.name } : { ...c, action: 'skip' };
       });
       const r = applyImport(vp, choices, own, taken, source);
-      errors.push(...r.errors);
+      errors.push(...r.errors, ...r.columns.filter((c) => c.unread).map((c) => `${plural(c.unread, 'value')} in ${c.name} could not be read: left out`));
       if (r.step) {
         steps.push(r.step);
         count += r.values;

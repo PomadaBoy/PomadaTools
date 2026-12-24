@@ -10,7 +10,7 @@ import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
 import { explodeOffsets } from './explode.js';
 import {
   OPERATORS, FACETS, FIELDS, NONE, emptyFilter, filterActive, matches, searchText, facetValues,
-  operatorNeedsValue, fieldValue, isDate, renameValue, ruleUnread,
+  operatorNeedsValue, fieldValue, isDate, renameValue, ruleUnread, ruleNote,
 } from './filter.js';
 import { strays } from './strays.js';
 import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex, parseColour, rgbText, cleanTransparency, swatchBackground, takePicked, givePicked, renamePicked, MAX_TRANSPARENCY } from './colour.js';
@@ -29,11 +29,11 @@ import { lodReady, simplifyGeometry, LOD_MIN_TRIANGLES } from './lod.js';
 import { savedViews, savedModels, savedParams, savedZones, savedAreas, savedClashes, savedDensities, modelTags, pageSource, pageParts, offlinePage, modelsInPage, gzip, gunzip, gunzipBlob, base64Of } from './page.js';
 import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, formatNumber, valueText, DATE_FORMATS, dateScale } from './ownparams.js';
 import { readDate, dateFormat } from './dates.js';
-import { readBook, sceneIndex, needsKey, rowsDiffer, planImport, applyImport } from './ownimport.js';
+import { readBook, sceneIndex, needsKey, rowsDiffer, planImport, applyImport, readsAs } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
 import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneShares, zoneTotals, TOTALS, VOLUME_TOTAL, AREA_TOTAL, zoneCells, solidMeets, boxAgainst, sameBox } from './zones.js';
 import { zoneLength, faceArea } from './zonesize.js';
-import { axisPlan, extentOf, splitStations, stationName, stationsOf, bandOutline } from './stations.js';
+import { axisPlan, extentOf, splitStations, stationName, stationsOf, whyNotStations, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid, surfaceOf, mixOf } from './partscene.js';
 import { areaKey, areaName } from './areas.js';
 import { areaPanel } from './areapanel.js';
@@ -54,7 +54,7 @@ import { ViewState, viewFeatures, measureOut, measureIn, moveMeasures } from './
 import { ClickModes } from './clickmode.js';
 import { Selection, clickHow } from './selection.js';
 import { fold, plural, nameOf } from './text.js';
-import { NO_MATERIAL, SURFACE_FIELD, MASS_FIELD, massOf, materialsOf, densityOf, guessDensity, isSet, setDensity, loadDensities, keepDensities, saveDensities } from './amounts.js';
+import { NO_MATERIAL, SURFACE_FIELD, MASS_FIELD, massOf, materialsOf, densityOf, guessDensity, isSet, isDensity, MOST_DENSE, setDensity, loadDensities, keepDensities, saveDensities } from './amounts.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -711,11 +711,15 @@ function showDensities() {
   $('#densities').scrollIntoView({ block: 'nearest' });
   ($('#dens-list .none input') ?? $('#dens-list input'))?.focus();
 }
-/** A density typed: every mass is worked out again. */
+/** Why what is typed for a kind of value (units.js) is refused and how to write it, for a note; else: the field's own words, for what is no number at all or does not fit it. */
+const refused = (kind, text, otherwise) => { const why = U.whyNot(kind, text); return why ? `${why}.` : otherwise; };
+/** A density typed: every mass is worked out again. One that is refused stays in its field, in red, and is said. */
 function takeDensity(field) {
-  const name = field.closest('li').dataset.m, text = field.value.trim(), value = text ? U.readDensity(text) : null;
-  if (field.value === field.dataset.orig) return;
-  if ((text && value == null) || !setDensity(name, value)) field.value = field.dataset.orig;
+  const name = field.closest('li').dataset.m, text = field.value.trim(), value = text ? U.readDensity(text) : null, wrong = !!text && !isDensity(value);
+  noteIn($('#dens-note'), wrong ? `${name}: ${refused('density', text, value > 0 ? `A density is ${MOST_DENSE} kg/m³ at most.` : 'Type a density in kg/m³, as 2500.')}` : '', null, wrong);
+  markUnread(field, wrong);
+  if (wrong || field.value === field.dataset.orig) return;
+  if (!setDensity(name, value)) field.value = field.dataset.orig;   // the same number again
   else {
     keepDensities();
     densitiesDirty = true;
@@ -1361,7 +1365,8 @@ function openCutMove(handle, ev, tool = cuts) {
     (box ? ` <button type="button" class="ghost" data-a="align" title="${handle.axis === 'y'
       ? 'Click a level face: this side goes to its height'
       : 'Click a vertical face: the box turns about its centre so this side runs along it, and the side goes onto it'}">Align to a face</button>` +
-      ` <button type="button" class="ghost" data-a="fit" title="Click an element: this side goes to where it ends along this arrow">Fit to an element</button>` : '');
+      ` <button type="button" class="ghost" data-a="fit" title="Click an element: this side goes to where it ends along this arrow">Fit to an element</button>` : '') +
+    '<span class="own-note error" role="status"></span>';
   document.body.appendChild(el);
   const px = Math.max(8, Math.min(ev.clientX + 12, innerWidth - el.offsetWidth - 8));
   const py = Math.max(8, Math.min(ev.clientY + 12, innerHeight - el.offsetHeight - 8));
@@ -1373,10 +1378,12 @@ function openCutMove(handle, ev, tool = cuts) {
     if (e.key !== 'Enter') return;
     e.preventDefault();
     const by = U.readLength(field.value);
-    if (by == null) { field.select(); return; }
+    markUnread(field, by == null);
+    if (by == null) { el.querySelector('.own-note').textContent = refused('length', field.value, `Type how far in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`); field.select(); return; }
     tool.moveSide(handle, by);
     closeCutMove();
   });
+  field.addEventListener('input', () => { markUnread(field, false); el.querySelector('.own-note').textContent = ''; });
   field.addEventListener('blur', () => setTimeout(() => { if (cutMove?.el === el) closeCutMove(); }, 0));
   for (const b of el.querySelectorAll('[data-a="align"], [data-a="fit"]')) {
     b.addEventListener('pointerdown', (e) => e.preventDefault());   // the field keeps the focus: the prompt stays for the click
@@ -2204,16 +2211,30 @@ function hasDates(name) {
   return dated.get(name);
 }
 
-/** How many the filter finds, n of all in the scene: what its panel and the top bar say. */
-let filterCount = { n: 0, all: 0 };
+/** What is wrong with a rule's value and how to write it (filter.js ruleNote); '' when nothing is. The values are looked through only when something may be. */
+function noteOfRule(rule) {
+  if (!ruleUnread(rule) && !ruleNote(rule)) return '';
+  const name = resolveName(rule.name.trim());
+  return ruleNote(rule, {
+    dates: ownParams.def(name)?.kind === 'date' || hasDates(name),
+    there: (text) => sceneItems().some(({ d }) => [fieldValue(d, name)].flat().some((v) => fold(v) === fold(text))),
+  });
+}
+/** The rules of a filter, a saved one too, that can't be read, in words: "Volume ≥ 1.234,5. Two decimal signs. Write 1234.5." */
+const rulesUnread = (f) => (f?.rules ?? []).map((r) => [r, noteOfRule(r)]).filter(([, note]) => note)
+  .map(([r, note]) => `${r.name.trim()} ${OPERATORS.find((o) => o.id === r.op)?.label ?? ''} ${r.value}. ${note}`);
+
+/** How many the filter finds, n of all in the scene, and how many of its rules can't be read: what its panel and the top bar say. */
+let filterCount = { n: 0, all: 0, unread: 0 };
 /** Which elements and Parts match the filter (e.match: each on its own values), and the counts of those in the scene. */
 function countMatches() {
   const active = filterActive(filter);
-  document.querySelectorAll('#f-rules .rule').forEach((row, i) => { const r = filter.rules[i]; row.querySelector('.r-unread').hidden = !r || !ruleUnread(r) || !hasDates(resolveName(r.name.trim())); });
+  const notes = active ? filter.rules.map(noteOfRule) : [];
+  document.querySelectorAll('#f-rules .rule').forEach((row, i) => { const p = row.querySelector('.r-unread'); p.textContent = notes[i] ?? ''; p.hidden = !notes[i]; });
   for (const e of allItems()) e.match = !active || matches(e, filter, resolveName);
   const shown = sceneItems();
   const n = shown.reduce((k, e) => k + (e.match ? 1 : 0), 0);
-  filterCount = { n, all: shown.length };
+  filterCount = { n, all: shown.length, unread: notes.filter(Boolean).length };
   $('#f-count').textContent = active ? `${n} of ${shown.length} ${countedWord()}` : `${shown.length} ${countedWord()}`;
   const badge = $('#tb-filter-n');
   badge.hidden = !active;
@@ -2900,6 +2921,13 @@ async function openImport(file) {
   renderImport();
 }
 
+/** What the preview says of a column of numbers (ownimport.js readsAs): cells that can't be read, or how those that could be thousands are read. */
+function readsText(c, { unread, such, why, like }) {
+  const itself = /\.csv$/i.test(importing.name) ? ', or import the Excel file (.xlsx) itself' : '';
+  if (unread) return `${c.header}: ${plural(unread, 'value')} can’t be read, such as “${such}”: ${unread === 1 ? 'it stays' : 'they stay'} out. ${why}${itself && why !== 'Not a number' ? itself : ''}.`;
+  const whole = formatNumber(U.typed(like[0]).value * 1000);
+  return `${c.header}: “${like[0]}” is read as ${like[1]}. If it is ${whole}, write ${whole}${itself}.`;
+}
 function renderImport() {
   if (importing.mode === 'params') { renderParamsImport(); return; }
   const { plan, choices, done } = importing;
@@ -2941,6 +2969,7 @@ function renderImport() {
     (choices.length
       ? `<div class="oi-scroll"><table class="oi-cols"><thead><tr><th>Column</th><th>Into</th><th>Kind</th><th class="n">Values</th></tr></thead><tbody>${rows}</tbody></table></div>`
       : '<p class="note">The table has no other columns to take values from.</p>') +
+    choices.map((c) => [c, readsAs(plan, c)]).filter(([, r]) => r?.unread || r?.like).map(([c, r]) => `<p class="own-note oi-reads${r.unread ? ' error' : ''}">${esc(readsText(c, r))}</p>`).join('') +
     `${unitOptions()}<p id="oi-note" class="own-note" role="status"></p>` +
     `<div class="ctl-row"><button type="button" class="ghost" data-oi="go"${n ? '' : ' disabled'}>Import ${plural(n, 'value')}</button>` +
     '<button type="button" class="ghost" data-oi="close">Cancel</button></div>';
@@ -2986,10 +3015,11 @@ importCard.addEventListener('click', (ev) => {
     c[el.matches('.oi-name') ? 'name' : 'unit'] = el.value.trim();
   }
   const { plan, choices, name } = importing;
+  const reads = new Map(choices.map((c) => [c.name, readsAs(plan, c)]));   // before they are taken: why some stay out
   const r = applyImport(plan, choices, ownParams, takenByFile, name);
   const said = (...a) => noteIn($('#oi-note'), ...a);
   let more = '';
-  for (const c of r.columns) if (c.unread) more += ` ${plural(c.unread, 'value')} in ${c.name} could not be read: left out.`;
+  for (const c of r.columns) if (c.unread) { const such = reads.get(c.name)?.such; more += ` ${plural(c.unread, 'value')} in ${c.name} could not be read${such ? `, such as “${such}”` : ''}: left out.`; }
   for (const e of r.errors) more += ` ${e}.`;
   if (!r.step) {
     if (r.errors.length) { said(more.trim(), null, true); return; }
@@ -3087,7 +3117,7 @@ function renderVisibility() {
   $('#vis').hidden = !handMade && !active && !colour.scheme && !cuts.count && !look.focused;
   $('#vis-text').textContent = [
     look.focused && 'Clash: the rest as ghosts',
-    active && `Filter: ${filterCount.n} of ${filterCount.all}`,
+    active && `Filter: ${filterCount.n} of ${filterCount.all}${filterCount.unread ? `, ${filterCount.unread === 1 ? 'a rule' : `${filterCount.unread} rules`} can’t be read` : ''}`,
     colour.scheme && `Colour: ${resolveName(colour.field.trim())}`,
     v.isolated != null && `Isolated: ${n(v.isolated)}`,
     h && `Hidden: ${n(h)}`,
@@ -3455,7 +3485,7 @@ function renderRules() {
         `<option value="${o.id}"${o.id === rule.op ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>` +
       `<input class="field r-val" placeholder="Value" aria-label="Value" value="${esc(rule.value)}">` +
       '<button type="button" class="icon r-del" title="Remove this rule" aria-label="Remove this rule">×</button>' +
-      '<p class="note error r-unread" role="status" hidden>These are dates: write 10.12.2027, 2027-12-10, 12.2027 or 2027.</p>';
+      '<p class="note error r-unread" role="status" hidden></p>';
     const val = row.querySelector('.r-val');
     const syncValue = () => { val.disabled = !operatorNeedsValue(rule.op); };
     row.querySelector('.r-name').addEventListener('input', (ev) => { rule.name = ev.target.value; applyFilterSoon(); });
@@ -3695,11 +3725,18 @@ function fittedBox(list) {
 
 /** A field whose text can't be read, in red. */
 const markUnread = (field, bad) => { if (bad) field.setAttribute('aria-invalid', 'true'); else field.removeAttribute('aria-invalid'); };
-/** A turn being typed into field: tool's box (the cuts', or Edit box's) turned to it as soon as it is an angle. */
-function turnTyped(field, tool) {
-  const deg = U.readAngle(field.value);
-  markUnread(field, deg == null && field.value.trim() !== '');
+/** A turn being typed into field: tool's box (the cuts', or Edit box's) turned to it as soon as it is an angle; one that is refused is said in note. */
+function turnTyped(field, tool, note) {
+  const deg = U.readAngle(field.value), bad = deg == null && field.value.trim() !== '';
+  markUnread(field, bad);
+  noteIn(note, bad ? refused('angle', field.value, '') : '', null, bad);
   if (deg != null) tool.setBoxAngle(THREE.MathUtils.degToRad(deg));
+}
+/** Then taken (Enter, or the field left): it shows the turn as it was read, or what is no angle is said. */
+function turnTaken(field, tool, note) {
+  const text = field.value.trim();
+  if (text && U.readAngle(text) == null) noteIn(note, refused('angle', text, 'Type the turn in degrees, as 12.5.'), null, true);
+  else if (tool.box) field.value = String(degrees(tool.box.angle));
 }
 /** The arrow keys in it: a degree on or back. */
 function turnKeys(ev) {
@@ -3733,6 +3770,7 @@ function renderCuts() {
   const range = Math.ceil(Math.max(modelRadius * 2, 1));   // whole metres: the 0.01 m steps count from it
   if (key !== cutsKey) {
     cutsKey = key;
+    $('#cut-note').textContent = '';
     list.innerHTML = cuts.items.map((item, n) =>
       `<li data-id="${item.id}"><span class="cl">Cut ${n + 1}</span>` +
       `<input type="range" min="${-range}" max="${range}" step="0.01" value="${item.offset}" aria-label="Move cut ${n + 1}">` +
@@ -3766,9 +3804,10 @@ function setupCuts() {
     const item = li && itemOf(li);
     cutTyped = ev.target;
     if (item?.kind === 'plane') cuts.setOffset(item, Number(ev.target.value));
-    else if (item?.kind === 'box') turnTyped(ev.target, cuts);
+    else if (item?.kind === 'box') turnTyped(ev.target, cuts, $('#cut-note'));
     cutTyped = null;
   });
+  list.addEventListener('change', (ev) => { if (ev.target.matches('[data-turn]')) turnTaken(ev.target, cuts, $('#cut-note')); });
   list.addEventListener('keydown', (ev) => { if (ev.target.matches('[data-turn]')) turnKeys(ev); });
   list.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-a]');
@@ -5398,7 +5437,7 @@ const clash = clashPanel({
   esc, noteIn, overlay, marks, camera, controls, elements, models, byKey, look, selection, nameOf: elementName, resolveName, isPhone,
   select: (e) => select(e.obj),
   unselect: () => { if (selection.clear()) selectionChanged(); },
-  filterNow: () => (filterActive(filter) ? viewState.features.find((f) => f.name === 'filter').save().filter : null),
+  filterNow: () => (filterActive(filter) ? viewState.features.find((f) => f.name === 'filter').save().filter : null), rulesUnread,
   isolated: () => look.summary().isolated != null,
   survey: (at) => { const own = frames.own(new THREE.Vector3(...at)); return frames.surveyOf(own) ?? own; },
   free: () => {
@@ -6497,7 +6536,7 @@ function setSelGap(text) {
   if (!f.sel) { zoneNote('Click a line to select it first.', null, true); return; }
   const g = sketchGap(f);
   if (!g) { zoneNote('No parallel edge or line beside it to measure from: drag it instead.', null, true); return; }
-  if (v == null) { lengthWrong(`Type the distance in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`); return; }
+  if (v == null) { lengthWrong(refused('length', text, `Type the distance in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`)); return; }
   const other = -g.d;   // where the parallel one is, along the stretch's left
   f.lines[f.sel.line] = moveStretch(f.lines[f.sel.line], f.sel.k, other - Math.sign(other) * v);
   sketchChanged();
@@ -6721,7 +6760,7 @@ function pickEdge(pick) {
   const f = zoneForm;
   if (!pick?.on) { zoneNote('Click an edge of the face, or a line drawn.', null, true); return; }
   const d = offsetTyped();
-  if (!d) { lengthWrong(`Type the offset first, in ${U.lengthWord()} (into the face).`); $('#z-sk-len')?.focus(); return; }
+  if (!d) { lengthWrong(refused('length', f.offsetText ?? '', `Type the offset first, in ${U.lengthWord()} (into the face).`)); $('#z-sk-len')?.focus(); return; }
   const line = pickLine(f, pick, d);
   if (!line) { lengthWrong('At that offset the line is off the face.'); return; }
   lengthRight();
@@ -6817,10 +6856,12 @@ function gridTyped() {
 function setSketchGrid() {
   const typed = gridTyped();
   if (typed === undefined) {
-    lengthWrong(`Type the grid's spacing in ${U.lengthWord()}, as ${U.lenInput(2.5)} (1 mm at least); empty: by the zoom.`, 'grid');
+    const [x, y] = ['#z-sk-gx', '#z-sk-gy'].map((id) => U.whyNot('length', $(id).value));
+    lengthWrong(x || y ? `${x || y}.` : `Type the grid's spacing in ${U.lengthWord()}, as ${U.lenInput(2.5)} (1 mm at least); empty: by the zoom.`, 'grid');
     return;
   }
   sketchGridSet = typed;
+  for (const id of ['#z-sk-gx', '#z-sk-gy']) if ($(id).value.trim()) $(id).value = U.lenExact(U.readLength($(id).value));   // as it was read
   if (typed) zoneForm.snapGrid = true;
   // the form stays as it is (the other field may be next); the grid and its label on the next frame
   $('#z-sk-grid').checked = zoneForm.snapGrid;
@@ -7142,7 +7183,7 @@ function renderSketchForm(form) {
     `<div class="ctl-row"><label><input type="checkbox" id="z-sk-grid"${f.snapGrid ? ' checked' : ''}> Snap to the grid</label> <span class="note" id="z-sk-step">${gridText(f.step)}</span></div>` +
     `<div class="ctl-row" title="The grid's spacing along the face's x (0°: the way its edges run most) and y; empty: by the zoom. Kept for the next sketch."><span>Grid</span>` +
     ['x', 'y'].map((a, i) => `<label>${a.toUpperCase()} <input id="z-sk-g${a}" class="field narrow" inputmode="decimal" autocomplete="off" placeholder="auto"` +
-      ` value="${sketchGridSet ? U.lenInput(sketchGridSet[i]) : ''}" aria-label="The grid's spacing along the face's ${a}, in ${w}"></label>`).join('') +
+      ` value="${sketchGridSet ? U.lenExact(sketchGridSet[i]) : ''}" aria-label="The grid's spacing along the face's ${a}, in ${w}"></label>`).join('') +
     `<span>${U.unitOf('length')}</span></div>`;
   if (edge) $('#z-sk-len').value = f.offsetText ?? '';
 }
@@ -7231,7 +7272,7 @@ function placeTyped(p) {
   const n = readTyped(f, text);
   if (!n) {
     const w = U.lengthWord();
-    lengthWrong(rect ? `Type the rectangle's size in ${w}, as ${U.lenInput(3)} × ${U.lenInput(2)}.` : `Type the length in ${w}, as ${U.lenInput(2.5)}.`);
+    lengthWrong(refused(rect ? 'size' : 'length', text, rect ? `Type the rectangle's size in ${w}, as ${U.lenInput(3)} × ${U.lenInput(2)}.` : `Type the length in ${w}, as ${U.lenInput(2.5)}.`));
     return true;
   }
   const from = f.at.at(-1);
@@ -7442,7 +7483,7 @@ function boxEditChanged() {
 function renderBoxForm(form) {
   form.innerHTML = `<p class="note"><strong>Editing ${esc(zoneForm.edit)}</strong>: Finish cuts again; the zone keeps its name, values and hidden parts. Esc leaves it as it was.</p>` +
     '<div class="ctl-row z-finish"><button type="button" class="ghost" data-za="finish-box">Finish</button><button type="button" class="ghost" data-za="cancel">Cancel</button></div>' + cutRow(zoneForm) +
-    '<div class="ctl-row"><label title="Turn the box about the vertical through its middle, anticlockwise seen from above">Turn <input id="z-box-turn" class="field narrow" inputmode="decimal" autocomplete="off" aria-label="Turn the zone\'s box, degrees"> °</label> <span class="note" id="z-box-size"></span></div>' +
+    '<div class="ctl-row"><label title="Turn the box about the vertical through its middle, anticlockwise seen from above">Turn <input id="z-box-turn" class="field narrow" inputmode="decimal" autocomplete="off" aria-label="Turn the zone\'s box, degrees"> °</label> <span class="note" id="z-box-size"></span></div><p class="own-note" id="z-box-note" role="status"></p>' +
     '<p class="note">Drag an orange arrow to move its side, the round arrow on the top corner to turn the box. A side dragged goes to a corner or a face square to it under the pointer, or another zone\'s side, when it comes near (Shift: freely); an arrow clicked asks how far to move its side. Ctrl+Z and Ctrl+Y step back and on.</p>';
   boxEditChanged();
 }
@@ -7600,7 +7641,6 @@ const sketchMode = {
 };
 
 const NO_BOX = 'Make a Box cut first: select elements, then Cut, then Box cut. Its size becomes the zone.';
-const numberOf = (text) => { const x = Number(String(text).trim().replace(',', '.')); return String(text).trim() && Number.isFinite(x) ? x : null; };
 
 function setupZones() {
   $('#z-close').addEventListener('click', () => closeCard($('#tb-zones'), $('#zones')));
@@ -7662,7 +7702,11 @@ function setupZones() {
     }
     if (zoneForm?.kind === 'heights') {
       const from = U.readLength($('#z-from').value), to = U.readLength($('#z-to').value);
-      if (from == null || to == null || from === to) { zoneNote('Type two different heights.', null, true); return; }
+      if (from == null || to == null || from === to) {
+        const why = U.whyNot('length', $('#z-from').value) || U.whyNot('length', $('#z-to').value);
+        zoneNote(why ? `${why}.` : `Type two different heights in ${U.lengthWord()}, as 0 and ${U.lenInput(2.5)}.`, null, true);
+        return;
+      }
       addZones([{ kind: 'heights', from: sceneY(Math.min(from, to)), to: sceneY(Math.max(from, to)) }]);
       return;
     }
@@ -7673,10 +7717,12 @@ function setupZones() {
       try {
         if (how === 'at') {
           const at = stationsOf($('#z-st-at').value);
-          if (!at) { zoneNote('Type the stations to cut at, as 1+260; 1+287.5.', null, true); return; }
+          if (!at) { const why = whyNotStations($('#z-st-at').value); zoneNote(why ? `${why}.` : 'Type the stations to cut at, as 1+260; 1+287.5.', null, true); return; }
           specs = splitStations(plan, extent, { at });
         } else {
-          specs = splitStations(plan, extent, { every: numberOf($('#z-st-every').value) });
+          const text = $('#z-st-every').value, every = U.readMetres(text), why = U.whyNot('metres', text);
+          if (every == null) { zoneNote(why ? `${why}.` : 'Type every how many metres to cut, as 10.', null, true); return; }
+          specs = splitStations(plan, extent, { every });
         }
       } catch (err) { zoneNote(`${err.message}.`, null, true); return; }
       if (specs.length > 200) { zoneNote(`That makes ${specs.length} zones: cut less often.`, null, true); return; }
@@ -7689,10 +7735,12 @@ function setupZones() {
       try {
         if (how === 'at') {
           const at = U.readLengths($('#z-at').value);
-          if (!at) { zoneNote(`Type the distances from the start in ${U.lengthWord()}, as ${[12, 24.5, 37].map(U.lenInput).join('; ')}.`, null, true); return; }
+          if (!at) { zoneNote(refused('lengths', $('#z-at').value, `Type the distances from the start in ${U.lengthWord()}, as ${[12, 24.5, 37].map(U.lenInput).join('; ')}.`), null, true); return; }
           specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { at });
         } else {
-          specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { every: U.readLength($('#z-every').value) });
+          const text = $('#z-every').value, every = U.readLength(text), why = U.whyNot('length', text);
+          if (every == null) { zoneNote(why ? `${why}.` : `Type every how far to cut, in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`, null, true); return; }
+          specs = splitAlong(zoneForm.a.toArray(), zoneForm.b.toArray(), { every });
         }
       } catch (err) { zoneNote(`${err.message}.`, null, true); return; }
       if (specs.length > 200) { zoneNote(`That makes ${specs.length} zones: cut less often.`, null, true); return; }
@@ -7769,10 +7817,10 @@ function setupZones() {
     }
   });
   $('#z-form').addEventListener('input', (ev) => {   // Edit box's turn, in degrees
-    if (ev.target.id === 'z-box-turn') turnTyped(ev.target, boxEdit);
+    if (ev.target.id === 'z-box-turn') turnTyped(ev.target, boxEdit, $('#z-box-note'));
   });
   $('#z-form').addEventListener('keydown', (ev) => { if (ev.target.id === 'z-box-turn') turnKeys(ev); });
-  $('#z-form').addEventListener('change', (ev) => { if (ev.target.id === 'z-box-turn') boxRecord(); });
+  $('#z-form').addEventListener('change', (ev) => { if (ev.target.id === 'z-box-turn') { turnTaken(ev.target, boxEdit, $('#z-box-note')); boxRecord(); } });
   const list = $('#z-list');
   list.addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-za]');
@@ -8640,9 +8688,10 @@ function setupFiles() {
       const row = b.closest('.fl-move');
       // one not touched is exactly as it is, an empty one is 0; one that can't be read moves nothing
       const read = (x, now, how) => { const v = x.value === x.defaultValue ? now : x.value.trim() ? how(x.value) : 0; markUnread(x, v == null); return v; };
-      const v = [...row.querySelectorAll('input[data-axis]')].map((x, k) => read(x, rec.move[k], U.readLength)), turn = read(row.querySelector('input[data-rotate]'), rec.rotate, U.readAngle);
-      if (v.includes(null)) { filesNote.textContent = `Type how far to move it in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`; return; }
-      if (turn == null) { filesNote.textContent = 'Type the rotation in degrees, as 12.5.'; return; }
+      const ats = [...row.querySelectorAll('input[data-axis]')], by = row.querySelector('input[data-rotate]');
+      const v = ats.map((x, k) => read(x, rec.move[k], U.readLength)), turn = read(by, rec.rotate, U.readAngle);
+      if (v.includes(null)) { filesNote.textContent = refused('length', ats[v.indexOf(null)].value, `Type how far to move it in ${U.lengthWord()}, as ${U.lenInput(2.5)}.`); return; }
+      if (turn == null) { filesNote.textContent = refused('angle', by.value, 'Type the rotation in degrees, as 12.5.'); return; }
       setMove(rec, v, turn);
     } else if (a === 'reset') {
       setMove(rec, [0, 0, 0], 0);

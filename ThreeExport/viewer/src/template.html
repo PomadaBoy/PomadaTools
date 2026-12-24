@@ -109,6 +109,8 @@
   #dens-list input { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
   #dens-list .none input { border-color: var(--warn, #d9480f); }
   #dens-list .unit { color: var(--muted); }
+  #dens-list input[aria-invalid="true"], #cut-move input[aria-invalid="true"] { border-color: #c4361f; }
+  #dens-note:not(:empty) { margin-top: 6px; max-width: 46ch; }
   /* the chevron that folds the model information away */
   .disclose {
     border: 0; background: none; padding: 0; width: 26px; height: 26px; margin: 0 -6px 0 -8px; flex: none;
@@ -642,6 +644,7 @@
   #cut-list input[type="range"] { flex: 1; min-width: 60px; accent-color: #eb6834; }
   #cut-list output { font: 11.5px var(--font-mono); color: var(--muted); min-width: 6.5em; text-align: right; }
   #cut-list .note { margin-right: auto; }
+  #cut-note:not(:empty) { padding: 0 14px 10px; }
   #cut-list label.turn { display: inline-flex; align-items: center; gap: 4px; margin-right: auto; color: var(--muted); }
   #cut-list label.turn svg { width: 15px; height: 15px; flex: none; fill: none; stroke: #eb6834; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
   #cut-list label.turn input {
@@ -833,6 +836,8 @@
     font: 500 12.5px var(--font-body); box-shadow: var(--shadow); border-left: 3px solid #eb6834;
   }
   #cut-move input { width: 6em; }
+  #cut-move:has(.own-note:not(:empty)) { flex-wrap: wrap; max-width: min(460px, calc(100vw - 16px)); }
+  #cut-move .own-note { flex-basis: 100%; }
   /* phones: as wide as the screen at most, its buttons on a second line; 16 px text, so its field does not zoom the page */
   @media (max-width: 640px) {
     #cut-move { flex-wrap: wrap; max-width: calc(100vw - 16px); }
@@ -1088,6 +1093,7 @@
       <summary>Densities <span id="dens-count"></span></summary>
       <p class="note">An element's mass is the one its file gives, else its volume × the density of its material. Guessed from the material's name until you type one; empty: the guess again. Kept in this browser, and by Save file.</p>
       <ul id="dens-list" aria-label="Densities of the materials"></ul>
+      <p id="dens-note" class="own-note" role="status"></p>
     </details>
   </div>
 </div>
@@ -1140,6 +1146,7 @@
     </header>
     <p id="cut-empty" class="note">No cuts. Click an element, then <b>Cut</b> for a cut on the face clicked, or <b>Box cut</b> under its ▼ for a section box around what is selected.</p>
     <ul id="cut-list" hidden></ul>
+    <p id="cut-note" class="own-note" role="status"></p>
   </section>
   <section id="zones" class="card" aria-label="Zones" hidden>
     <header class="f-head">

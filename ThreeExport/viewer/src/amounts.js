@@ -125,7 +125,9 @@ const mine = new Map(), pages = new Map();   // material (any case) -> [its name
 export const densityOf = (name) => (pages.get(fold(name)) ?? mine.get(fold(name)))?.[1] ?? guessDensity(name);
 /** Whether a material's density is one that was set. */
 export const isSet = (name) => pages.has(fold(name)) || mine.has(fold(name));
-const isDensity = (x) => finite(x) && x >= 0 && x <= 30000;
+/** The most a density can be, kg/m³, and whether x is one. */
+export const MOST_DENSE = 30000;
+export const isDensity = (x) => finite(x) && x >= 0 && x <= MOST_DENSE;
 
 /** Sets a material's density; null: the guess again. Whether anything changed. */
 export function setDensity(name, value) {

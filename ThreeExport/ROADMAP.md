@@ -165,29 +165,51 @@ for all".
 **Decided:** a point or a comma is always the decimal sign, in every field: `1.500` and `1,500` are 1.5;
 one thousand five hundred is written `1500`.
 
-How the same text is read today (`–`: refused):
+**Agreed with the user on December 24, 2026** ("yes to the table with all ten suggestions"). Any number, in
+every field:
 
-| typed | length, in m | length, in mm | density | angle | own number, import | filter's rule | formula | stations |
-|---|---|---|---|---|---|---|---|---|
-| `1500` | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 |
-| `1.500`, `1,500` | 1.5 | **1500** | **1500** | 1.5 | 1.5 | 1.5 | 1.5 | 1.5 |
-| `1 500` | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 | – | 1 and 500 |
-| `1'500` | 1500 | 1500 | 1500 | 1500 | 1500 | 1500 | – | – |
-| `1.500,5`, `1,500.5` | 1500.5 | 1500.5 | 1500.5 | 1500.5 | 1500.5 | 1500.5 | – | – |
-| `1.234.567` | 1234567 | 1234567 | 1234567 | 1234567 | 1234567 | 1234567 | – | – |
-| `1.500 mm` | **1500 mm** | **1500 mm** | – | – | – | 1.5 | – | – |
+| typed | read as |
+|---|---|
+| `1500` | 1500 |
+| `1.5`, `1,5`, `1.500`, `1,500` | 1.5 |
+| `.5`, `-3`, `+3` | 0.5, -3, 3 |
+| `1 500`, `1'500` | 1500 where one number fits; refused where several do (distances, stations): "Write 1500, or 1; 500" |
+| `1.500,5`, `1,500.5`, `1.234.567` | refused: "Two decimal signs. Write 1500.5" |
+| `12 37`, `12abc`, `1e3` | refused where one number fits |
 
-To do:
+What is refused changes nothing, and a note says how to write it. A field that stays open shows what
+was read: `1.500` becomes `1.5`.
 
-1. The table, agreed with the user first: for each kind of value (length, area, volume, weight, density,
-   angle, station, a number of an own parameter, a date) how it is typed, what is refused, and how the
-   viewer writes it: decimals, the decimal sign, the unit, and whether thousands are set apart. That
-   last one matters: the viewer writes `1,500 mm` (or `1.500 mm`, as the computer's region is), which
-   read back by the rule above is 1.5 mm. So thousands not set apart at all, or with a space only.
-2. One reader and one writer for all (`units.js`), used by every field, the filter's rules, formulas, stations,
-   the import and the names of the legend's rows; today six patterns read a number with its unit.
-3. A text two readings fit (`1 200` for one length or two) is refused with a note, never guessed.
-4. The table in the README, and on the page where values are typed (Settings, or a help).
+Each kind of value (written: always a point, thousands not set apart):
+
+| kind | typed | also refused | written |
+|---|---|---|---|
+| Length | `2.5` in the unit of Settings, or `2500 mm`, `2.5 m` | `5 kg` | `2.500 m`, `12500 mm`; decimals of Settings |
+| Area | `2.5`, `2.5 m²`, `2500 cm2` | below 0 | `1250.00 m²`; decimals of Settings |
+| Volume (filter rules, own parameters) | `8.5 m³`, `250 dm³` | another kind of unit, in own parameters | `1250.5 m³`; decimals of Settings, zeros at the end dropped |
+| Weight (filter rules, own parameters) | `1500 kg`, `1.5 t` | as volume | `12500 kg`; as volume |
+| Density | `2500`, `2500 kg/m³`, `2.5 t/m³` | below 0, above 30000 | `2500 kg/m³`, `1.5 kg/m³`; up to 3 decimals |
+| Angle | `12.5`, `12.5°`, `-30` | | `12.5°`; up to 3 decimals (by the pointer: 1) |
+| Station | `1+260`, `1+287.5`, `1260`, `1260 m` | `1 500` | `1+260`, `1+287.5`; up to 3 decimals |
+| Position | not typed | | `4812345.678`: metres, 3 decimals |
+| Number of an own parameter | `12.5`, `12.5 m³`; `1200 mm` in one in m is 1.2 | another kind of unit | `12.5 m³`, as many decimals as it has |
+| Date | `2026-12-10`, `10.12.2026`, `2026/12/10`; months `2026-12`, `12.2026`, `2026/12` | `10/12/2026` | in its parameter's format; one without a format `2026-12-10`, with the time `2026-12-10 16:40` |
+| Count | not typed | | `1234 elements` |
+
+- **Filter rules:** >, ≥, < and ≤ with a refused number find nothing, and the rule says why. "Equals" still
+  finds the very same text, so Filter on value goes on working on a File's own text.
+- **Formulas:** a number has no unit there, and `1 500` is refused with a note.
+- **Units typed:** every field takes its own unit and the others of the same kind. Without one, stations
+  and "every … m" along an alignment are in metres, whatever the length unit is.
+- **An Area's numbers** stay `12.50 m²`, and its perimeter `14.200 m`: they are what the colours picked for
+  such values are kept by.
+- **Files made:** the CSV keeps the decimal sign of the computer's region, or Excel would not open it right. The
+  Excel files' cells stay numbers, shown without thousands (`1500.00`).
+- **Import:** number cells of an Excel file are not touched. When one cell of a column has two marks
+  (`1,234.5`), a `1,500` in that column is refused too; a column with only such ones says "1,500 is read as 1.5".
+- **A File's own text** (Revit, IFC, a drawing) is another thing: shown as the File writes it and read as
+  before, with the exact number beside it where there is one.
+- **On the page:** a part of Settings that opens, "How to write numbers".
 
 ## 1. Clash check: built
 

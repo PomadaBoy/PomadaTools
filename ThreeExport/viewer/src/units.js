@@ -105,8 +105,15 @@ export const weight = (kg, opts) => fmt('weight', kg, { trim: true, ...opts });
 /** A length in the unit now for a field to edit: no digit grouping, a decimal point, zeros at the end dropped ("2.5", "2500"). */
 export const lenInput = (m) => String(Number(inUnit('length', m).toFixed(units.length.decimals)));
 
+/** A number as exact as it was typed, for a field and an own parameter's text: 10 significant digits, a point, no thousands, no exponent. */
+export function exact(n) {
+  const s = String(Number(n.toPrecision(10)));
+  return /e/i.test(s) ? n.toFixed(Math.max(0, Math.min(20, -Math.floor(Math.log10(Math.abs(n) || 1)) + 9))).replace(/\.?0+$/, '') : s;
+}
+/** A length in the unit now for a field to edit, as exact as it was typed: "2.5". */
+export const lenExact = (m) => exact(inUnit('length', m));
 /** An area in the unit now for a field to edit, as exact as it was typed: "2.5". */
-export const areaInput = (m2) => String(Number(inUnit('area', m2).toPrecision(10)));
+export const areaInput = (m2) => exact(inUnit('area', m2));
 
 /** Metres with 3 decimals, in the reader's number format. */
 export function metres(v, locale) {
@@ -117,87 +124,127 @@ const WORDS = { m: 'metres', cm: 'centimetres', mm: 'millimetres', km: 'kilometr
 /** The length unit now in words, for notes and labels: "metres", "millimetres". */
 export const lengthWord = () => WORDS[units.length.unit];
 
-// ---------- reading what is typed ----------
-const LENGTH_IN = { km: 1000, m: 1, dm: 0.1, cm: 0.01, mm: 0.001 };
+// ---------- reading what is typed: one reader for every field (README, Numbers) ----------
+// A point or a comma is the decimal sign: 1.500 and 1,500 are 1.5. Thousands may be set apart with
+// spaces or apostrophes where only one number can be typed. What can be read two ways is refused
+// with words that say how to write it. A File's own texts are read by text.js, not by this.
+const plainText = (text) => String(text ?? '').trim().replace(/[\u00a0\u2009\u202f]/g, ' ').replace(/’/g, "'").replace(/−/g, '-');
+// a sign; digits, marks, and spaces or an apostrophe between two of them; what is written after them
+const TYPED = /^([-+]?)([\d.,](?:[\d.,]|(?:'| +)(?=\d))*)\s*(.*)$/s;
+const APART = /^[1-9]\d{0,2}([ '])\d{3}(?:\1\d{3})*(?:[.,]\d*)?$/;
+/** "1.500,5", "1,500.5" or "1.234.567" without what sets its thousands apart: "1500.5"; null for any other text with two marks ("5.1.3", "2..5"). */
+function oneMark(body) {
+  const m = /^(\d{1,3})((?:([.,])\d{3})(?:\3\d{3})*)(?:([.,])(\d+))?$/.exec(body);
+  return m && m[3] !== m[4] ? `${m[1]}${m[2].replace(/\D/g, '')}${m[5] ? `.${m[5]}` : ''}` : null;
+}
+
 /**
- * A number as typed, or as the viewer writes it: "2.5", "2,5", "1,234.5", "1 234,5", "12 500".
- * One mark with three digits after it ("1,500") is a decimal point; whole: in a unit nobody types
- * thousandths of (mm, cm) it sets the thousands apart, as the viewer writes them. NaN for anything else.
+ * A number typed: { value, unit: what is written after it, '' for nothing }; or { error }: why it is
+ * refused and how to write it, '' when it is no number at all; write: that number, when it has two marks.
  */
-function typedNumber(text, whole) {
-  const t = text.replace('−', '-').replace(/[\u00a0\u202f]/g, ' ').replace('’', "'");
-  if (/^[-+]?(\d+([.,]\d*)?|[.,]\d+)$/.test(t)) return Number(whole && /^[-+]?[1-9]\d{0,2}[.,]\d{3}$/.test(t) ? t.replace(/[.,]/, '') : t.replace(',', '.'));
-  const m = /^([-+]?\d{1,3})(?:([.,' ])\d{3})(?:\2\d{3})*(?:([.,])\d+)?$/.exec(t);
-  if (!m || m[3] === m[2]) return NaN;
-  return Number(t.replaceAll(m[2], '').replace(',', '.'));
-}
-const SIGNS = "[-+−]?[\\d.,'’ \u00a0\u202f]*\\d[.,]?";
-const ONE = new RegExp(`^(${SIGNS})\\s*(km|dm|cm|mm|m)?$`, 'i');
-
-/** One length typed, in metres: "2.5" or "2,5" in the length unit now, or with its own ("2500 mm", "2.5m"); null when it is no length. */
-export function readLength(text) {
-  const m = ONE.exec(String(text ?? '').trim());
-  if (!m) return null;
-  const own = m[2]?.toLowerCase(), v = typedNumber(m[1].trim(), ['mm', 'cm'].includes(own ?? units.length.unit));
-  if (!Number.isFinite(v)) return null;
-  return own ? v * LENGTH_IN[own] : fromUnit('length', v);
+export function typed(text) {
+  const [, sign, body, unit] = TYPED.exec(plainText(text)) ?? [];
+  if (!/\d/.test(body ?? '')) return { error: '' };
+  if (body.replace(/[^.,]/g, '').length > 1) {
+    const one = oneMark(body), write = one && `${sign === '-' ? '-' : ''}${one}`;
+    return write ? { error: `Two decimal signs. Write ${write}${unit && ` ${unit}`}`, write } : { error: '' };
+  }
+  if (/[ ']/.test(body) && !APART.test(body)) return { error: 'Not one number. Write it without spaces, as 1500' };
+  return { value: (sign === '-' ? -1 : 1) * Number(body.replace(/[ ']/g, '').replace(',', '.')) + 0, unit };
 }
 
+// the unit as the table below has it: "m2" is m²
+const squared = (unit) => String(unit).trim().replace(/2$/, '²').replace(/3$/, '³');
+const NONE_OF = {
+  length: 'length: write it in mm, cm, dm, m or km', area: 'area: write it in mm², cm², dm² or m²',
+  density: 'density: write it in kg/m³, t/m³ or g/cm³', angle: 'angle: write it in degrees',
+};
+/** A number typed for a kind of value, in SI (an angle: degrees): { si } or { error }; bare: the unit of one that says none. */
+function typedAs(kind, text, bare) {
+  const t = typed(text);
+  if (t.error != null) return t;
+  const unit = squared(t.unit || bare), size = IN_SI[kind][unit] ?? IN_SI[kind][unit.toLowerCase()];
+  if (typeof size !== 'number') return { error: `“${plainText(text)}” is no ${NONE_OF[kind]}` };
+  return { si: size < 1 ? t.value / Math.round(1 / size) : t.value * size };
+}
+
+// "1 200", "12 500 mm" where several can be typed: one number with its thousands set apart, or two: nobody can tell
+const ONE_OR_TWO = /(?:^|[\s;])([-+]?[1-9]\d{0,2}(?: +\d{3})+(?:[.,]\d+)?)(?!\d)/;
 const UNIT_NEXT = /(\d|[.,])\s+(?=(?:km|dm|cm|mm|m)\b)/gi;
-/** "1 200", "12 500 mm": a number with its thousands set apart, or two numbers: nobody can tell. */
-const ONE_OR_TWO = /(?:^|\s)[-+−]?\d{1,3}[ \u00a0\u202f]\d{3}(?!\d)/;
+/** Several numbers typed, with ";", spaces or a comma and a space between them, each read by one(text): { list } or { error }. */
+export function typedSeveral(text, one) {
+  const t = plainText(text), two = ONE_OR_TWO.exec(t)?.[1], marked = /\d{1,3}(?:'\d{3})+/.exec(t)?.[0];
+  if (two) return { error: `“${two}” can be one number or two. Write ${two.replace(/ +/g, '')}, or ${two.split(/ +/).join('; ')}` };
+  if (marked) return { error: `Write ${marked.replace(/'/g, '')}, not ${marked}` };
+  const all = t.replace(UNIT_NEXT, '$1').split(/\s*;\s*|,\s+|\s+/).filter(Boolean).map(one);
+  return all.length ? all.find((x) => x.error != null) ?? { list: all.map((x) => x.si) } : { error: '' };
+}
+
+const READ = {
+  length: (text) => typedAs('length', text, units.length.unit),
+  metres: (text) => typedAs('length', text, 'm'),
+  area: (text) => typedAs('area', text, units.area.unit),
+  angle: (text) => typedAs('angle', text, '°'),
+  density(text) { const r = typedAs('density', text, 'kg/m³'); return r.si < 0 ? { error: 'A density is not less than 0' } : r; },
+  lengths: (text) => typedSeveral(text, READ.length),
+  size(text) {
+    const sides = plainText(text).split(/\s*[x×*]\s*/i);
+    if (sides.length === 1) { const r = READ.lengths(sides[0]); return r.list?.length > 2 ? { error: '' } : r; }
+    const unit = /(?:km|dm|cm|mm|m)$/i.exec(sides[1])?.[0];
+    if (unit && !/[a-z]$/i.test(sides[0])) sides[0] += unit;
+    const all = sides.map(READ.length);
+    return all.length > 2 ? { error: '' } : all.find((x) => x.error != null) ?? { list: all.map((x) => x.si) };
+  },
+};
+/** Why what is typed for a kind (length, metres, area, angle, density, lengths, size) is refused, and how to write it; '' when it is no number at all, or is right. */
+export const whyNot = (kind, text) => READ[kind](text).error ?? '';
+
+/** One length typed, in metres: "2.5" or "2,5" in the length unit now, or with its own ("2500 mm", "2.5m"); null when it is refused. */
+export const readLength = (text) => READ.length(text).si ?? null;
+/** The same, in metres when it says no unit, whatever the unit now: along an axis, as stations are. */
+export const readMetres = (text) => READ.metres(text).si ?? null;
+/** Several lengths typed, in metres: "12; 24,5 37" or "12 m; 2500 mm" -> [12, 24.5, 37]; null when one is refused ("1 200": one or two) or none is typed. */
+export const readLengths = (text) => READ.lengths(text).list ?? null;
 /**
- * Several lengths typed, in metres: "12; 24,5 37" or "12 m; 2500 mm" -> [12, 24.5, 37]. Between ";" each
- * may have its thousands set apart ("1 200; 2 400": two); without one, "1 200" could be one length
- * or two, and is none. null when one is no length or none is typed.
+ * A rectangle's size typed, in metres: "3 × 2", "3 000 × 2 000", "3000 2000", "3 x 2 m" (both in metres), or
+ * one side of a square: [3, 2] or [3]; null when it is refused.
  */
-export function readLengths(text) {
-  const parts = String(text ?? '').trim().split(/\s*;\s*/).filter(Boolean);
-  if (parts.length === 1 && ONE_OR_TWO.test(parts[0])) return null;
-  const out = parts.flatMap((p) => { const one = readLength(p); return one != null ? [one] : p.replace(UNIT_NEXT, '$1').split(/\s+/).map(readLength); });
-  return out.length && out.every((x) => x != null) ? out : null;
-}
+export const readSize = (text) => READ.size(text).list ?? null;
+/** An angle typed, in degrees: "12.5", "12,5", "-30°"; null when it is refused. */
+export const readAngle = (text) => READ.angle(text).si ?? null;
+/** A density typed, in kg/m³: "2500", "2500 kg/m3", "2.5 t/m³"; null when it is refused. */
+export const readDensity = (text) => READ.density(text).si ?? null;
+/** One area typed, in m²: "2.5" or "2,5" in the area unit now, or with its own ("2.5 m²", "2500 cm2"); null when it is refused. */
+export const readArea = (text) => READ.area(text).si ?? null;
 
+/** How many of `unit` one of a unit typed is, any case; null when it can't be turned into it. */
+function scaleTyped(from, unit) {
+  const [a, b] = [squared(from), squared(unit)], d = IN_SI.density;
+  if (a.toLowerCase() === b.toLowerCase()) return 1;
+  return d[a] && d[b] ? d[a] / d[b] : unitScale(a, b) ?? unitScale(a.toLowerCase(), b);
+}
 /**
- * A rectangle's size typed, in metres: "3 × 2", "3000 2000", "3 x 2 m" (both in metres), or one side
- * of a square: [3, 2] or [3]; null when it is none ("1 200": one length or two).
+ * A number typed, or imported as text, for a value kept in `unit` (an own parameter's: any text, '' for none):
+ * { value } or { error }. Another unit of the kind is turned into it ("1200 mm" in m: 1.2); bare: the unit
+ * of one that says none.
  */
-export function readSize(text) {
-  const sides = String(text ?? '').trim().split(/\s*[x×*]\s*/i);
-  if (sides.length === 1) { const n = readLengths(sides[0]); return n && n.length <= 2 ? n : null; }
-  const unit = /(?:km|dm|cm|mm|m)$/i.exec(sides[1])?.[0];
-  if (unit && !/[a-z]$/i.test(sides[0])) sides[0] += unit;
-  const out = sides.map(readLength);
-  return out.length === 2 && out.every((x) => x != null) ? out : null;
-}
-
-/** An angle typed, in degrees: "12.5", "12,5", "-30°"; null when it is none. */
-export function readAngle(text) {
-  const v = typedNumber(String(text ?? '').trim().replace(/\s*°$/, ''), false);
-  return Number.isFinite(v) ? v : null;
-}
-
-/** A density typed, in kg/m³: "2500", "2 500", "2.500" (nobody types thousandths of it), "2500 kg/m3"; null when it is none. */
-export function readDensity(text) {
-  const v = typedNumber(String(text ?? '').trim().replace(/\s*kg\/m[³3]$/i, ''), true);
-  return Number.isFinite(v) && v >= 0 ? v : null;
-}
-
-/** One area typed, in m²: "2.5" or "2,5" in the area unit now, or with its own ("2.5 m²", "2500 cm2"); null when it is no area. */
-export function readArea(text) {
-  const m = new RegExp(`^(${SIGNS})\\s*(?:(m|dm|cm|mm)[²2])?$`, 'i').exec(String(text ?? '').trim());
-  if (!m) return null;
-  const own = m[2]?.toLowerCase(), v = typedNumber(m[1].trim(), ['mm', 'cm'].includes(own ?? units.area.unit.replace(/[²2]$/, '')));
-  if (!Number.isFinite(v)) return null;
-  return own ? v * IN_SI.area[`${own}²`] : fromUnit('area', v);
+export function readIn(text, unit = '', bare = unit) {
+  const t = typed(text);
+  if (t.error != null) return { error: t.error || 'Not a number' };
+  const scale = unit ? scaleTyped(t.unit || bare || unit, unit) : !t.unit || t.unit === '%' || t.unit === bare ? 1 : null;
+  if (scale == null) return { error: unit ? `${t.unit || bare} can't be turned into ${unit}` : `It has no unit. Write ${t.value}` };
+  return { value: scale === 1 ? t.value : Number((t.value * scale).toPrecision(12)) };
 }
 
 // ---------- a parameter's number, by the unit its text is written in ----------
 const IN_SI = {
-  length: LENGTH_IN,
+  length: { km: 1000, m: 1, dm: 0.1, cm: 0.01, mm: 0.001 },
   area: { 'm²': 1, m2: 1, 'dm²': 1e-2, 'cm²': 1e-4, 'mm²': 1e-6, ha: 1e4 },
   volume: { 'm³': 1, m3: 1, 'dm³': 1e-3, 'cm³': 1e-6, 'mm³': 1e-9, l: 1e-3, L: 1e-3 },
   weight: { kg: 1, g: 1e-3, t: 1000, tonne: 1000, tonnes: 1000 },
+  // typed only: a File's texts in these are shown and added up as they are
+  density: { 'kg/m³': 1, 't/m³': 1000, 'g/cm³': 1000, 'kg/dm³': 1000 },
+  angle: { '°': 1 },
 };
 
 /**

@@ -16,9 +16,9 @@
 // turned into it), or a new one with its kind guessed from the values. Empty cells leave values as
 // they are. All of it is one Undo step.
 
-import { parseValue } from './ownparams.js';
+import { parseValue, formatNumber } from './ownparams.js';
 import { readDate, excelDay, DEFAULT_DATE_FORMAT } from './dates.js';
-import { isUnit, unitScale } from './units.js';
+import { isUnit, unitScale, typed } from './units.js';
 import { fileOfKey } from './keys.js';
 import { fold } from './text.js';
 
@@ -322,9 +322,42 @@ export function guessKind(values) {
   if (vs.every((v) => typeof v === 'boolean' || (typeof v === 'string' && YESNO.has(fold(v))))) return 'yesno';
   if (vs.every((v) => typeof v === 'string' && readDate(v, true))) return 'date';
   if (vs.some((v) => typeof v === 'string' && /^\s*0\d/.test(v))) return 'text';
-  const num = { kind: 'number', unit: '' };
-  if (vs.every((v) => typeof v === 'number' || parseValue(num, v).value != null)) return 'number';
+  // (one with two marks, "1,234.5", is a number too, though it is refused: readsAs says so; "1." numbers a list)
+  const isNumber = (v) => { const t = typed(v); return (t.value != null || t.write) && !/[.,]\s*$/.test(v) && (!t.unit || t.unit === '%'); };
+  if (vs.every((v) => typeof v === 'number' || (typeof v === 'string' && isNumber(v)))) return 'number';
   return 'text';
+}
+
+/** A text such as "1,500": its mark, which may be a decimal sign or set thousands apart; undefined for any other. */
+const eitherMark = (v) => (typeof v === 'string' ? /^\s*[-+−]?[1-9]\d{0,2}([.,])\d{3}(?![\d.,])/.exec(v)?.[1] : undefined);
+/**
+ * How a column's cells are read into a number of def (from: the column's unit), each as a typed one:
+ * a point or a comma is the decimal sign. But a cell with two marks ("1,234.5") says that in its column
+ * the first one sets thousands apart, as Excel writes a CSV of cells shown so: "1,500" is refused there too.
+ */
+function numberReader(values, def, from) {
+  const apart = new Set(values.map((v) => (typeof v === 'string' && typed(v).write ? /[.,]/.exec(v)[0] : null)));
+  return (v) => {
+    if (!apart.has(eitherMark(v) ?? '')) return parseValue(def, v, from);
+    const { value } = typed(v), whole = formatNumber(value * 1000), one = formatNumber(value);
+    return { error: `It can be ${whole} or ${one}. Write ${whole} or ${one}` };
+  };
+}
+const filled = (v) => v != null && v !== '';
+/**
+ * What the preview says of a column that goes into a number (choice, as planImport has it): how many of
+ * its cells can't be read, one such and why; like: ["1,500", "1.5"], one that is read by the rule though its table may
+ * mean 1500, when no cell of the column tells. null for any other kind.
+ */
+export function readsAs(plan, choice) {
+  if (choice.kind !== 'number' || choice.action === 'skip') return null;
+  const values = plan.matched.map((m) => m.row[choice.col]).filter(filled), read = numberReader(values, { kind: 'number', unit: choice.unit ?? '' }, choice.from);
+  const bad = values.filter((v) => read(v).error), such = bad[0] ?? null;
+  const marked = bad.length ? [] : values.filter((v) => typeof v === 'string' && /[.,]/.test(v)), t = marked.length && marked.every(eitherMark) ? typed(marked[0]) : null;
+  return {
+    unread: bad.length, such: such && String(such).trim(), why: such ? read(such).error : '',
+    like: t && [marked[0].trim(), `${formatNumber(t.value)}${t.unit && ` ${t.unit}`}`],
+  };
 }
 
 /**
@@ -360,14 +393,15 @@ export function applyImport(plan, choices, own, taken = () => false, source = 't
     const scale = def.kind === 'number' ? unitScale(ch.from, def.unit) : 1;
     if (scale == null) { errors.push(`${ch.header}: ${ch.from} can't be turned into ${def.unit}`); return; }
     const valueOf = new Map(), byValue = new Map();
+    const read = def.kind === 'number' ? numberReader(plan.matched.map((m) => m.row[ch.col]), def, ch.from) : (v) => parseValue(def, v);
     let unread = 0;
     for (const { key, row } of plan.matched) {
       const v = row[ch.col];
       if (v == null || v === '') continue;
-      let r = parseValue(def, v);
+      let r = read(v);
       if (r.add != null) r = { value: r.add };
       if (r.error || r.value == null) { unread++; continue; }
-      if (scale !== 1 && !String(v).trim().endsWith(def.unit)) r = { value: Number((r.value * scale).toPrecision(12)) };
+      if (scale !== 1 && typeof v === 'number') r = { value: Number((r.value * scale).toPrecision(12)) };
       valueOf.set(key, r.value);
     }
     for (const [key, value] of valueOf) {

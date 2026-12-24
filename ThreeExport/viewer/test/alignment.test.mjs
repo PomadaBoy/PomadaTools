@@ -204,8 +204,16 @@ test('split along the axis in the page: the axis clicked or chosen; Zones betwee
   await page.waitForSelector('#z-st-every');
   assert.match(await page.textContent('#z-form'), /^Along Road axis, 1\+000 to 1\+190, cut square to it\. The elements lie from 1\+03\d[.\d]* to 1\+14\d[.\d]*\./);
   assert.equal(await page.inputValue('#z-st-every'), '25');
+  // what could be one station or two, or has two marks, is refused, and it says how to write it
+  for (const [field, text, said] of [['#z-st-at', '1+060; 1 100', '“1 100” can be one number or two. Write 1100, or 1; 100.'], ['#z-st-at', 'here', 'Type the stations to cut at, as 1+260; 1+287.5.'], ['#z-st-every', '1.250,5', 'Two decimal signs. Write 1250.5.'],
+    ['#z-st-every', '5 kg', '“5 kg” is no length: write it in mm, cm, dm, m or km.'], ['#z-st-every', '', 'Type every how many metres to cut, as 10.']]) {
+    await page.fill(field, text);
+    await page.click('#z-form button[type="submit"]');
+    assert.equal(await page.textContent('#z-note'), said);
+  }
+  assert.equal((await page.evaluate(() => window.viewer.zones())).zones.length, 0);
   // at stations typed: one cut on the straight, one on the arc
-  await page.fill('#z-st-at', '1+060; 1+120');
+  await page.fill('#z-st-at', '1+060; 1120 m');
   await page.click('#z-form button[type="submit"]');
   await page.waitForFunction(() => window.viewer.zones().zones.length === 3);
   await page.evaluate(() => window.viewer.recut());

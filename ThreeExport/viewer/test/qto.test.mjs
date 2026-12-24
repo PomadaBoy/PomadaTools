@@ -124,6 +124,14 @@ test('one row per element, with its ID, under subtotals; (none) groups last', ()
   assert.deepEqual(byType.rows.map((r) => r.keys[0]), ['Ploča 20', 'Zid 20', 'Zid 25', NONE, 'Total']);
 });
 
+test('a formula\'s numbers are read as every one typed: 1.500 is 1.5; two marks, thousands apart and a unit are refused, and it says how to write them', () => {
+  const of = (text) => { try { return compileFormula(text).evaluate(() => 10); } catch (err) { return err.message; } };
+  assert.deepEqual(['[V] * 1.500', '[V] * 1,500', '[V] * 1500', '[V]*.5', '-[V] - 2,5', '(1500)', '[V] + 5.'].map(of), [15, 15, 15000, 5, -12.5, 1500, 15]);
+  assert.deepEqual(['[V] * 1.500,5', '1,500.5', '[V] * 1.234.567', '[V] * 1 500', "[V] * 1'500", '1\u00a0500,5 + [V]', '2 [V]', '[V] * 12 37', '[V] * 2400 kg/m³', '[V] * 5%', '5.1.3'].map(of), [
+    'Two decimal signs. Write 1500.5', 'Two decimal signs. Write 1500.5', 'Two decimal signs. Write 1234567', '“1 500” can be one number or two. Write 1500', "Write 1500, not 1'500", '“1 500,5” can be one number or two. Write 1500,5',
+    'Unexpected "V" in the formula', '“12 37” is two numbers. Write + - * or / between them', 'A number has no unit in a formula. Write 2400', 'A number has no unit in a formula. Write 5', '“5.1.3” is no number. Write it as 1500 or 2.5']);
+});
+
 test('formulas: precedence, brackets, decimal commas, missing values, readable errors', () => {
   const f = compileFormula('([Volume] + 2) * 2,5 - -1 / 4');
   assert.deepEqual(f.refs, ['Volume']);
