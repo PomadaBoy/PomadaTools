@@ -132,6 +132,7 @@ function trackHeight(el, cssVar) {
 trackHeight($('#head'), '--head-h');
 trackHeight($('#hint'), '--hint-h');
 trackHeight($('#side'), '--side-h');
+trackHeight($('#tools'), '--tools-h');
 placeIcons();
 
 // the model information folds away to the title (on PCs a drop-down under it); remembered, folded at first
@@ -1794,7 +1795,7 @@ function showAreaPanel(item) {
     </div>`;
   panel.hidden = false;
   ownShownKeys = selection.all.map((e) => e.key);
-  sheetOpened();
+  sheetChanged();
   $('#close').onclick = () => select(null);
   $('#zoom').onclick = () => fit(item.obj);
   const copyIds = $('#copy-ids');
@@ -1856,7 +1857,7 @@ function showPanel(obj) {
     </div>`;
   panel.hidden = false;
   ownShownKeys = selection.all.map((e) => e.key);
-  sheetOpened();
+  sheetChanged();
   $('#close').onclick = () => select(null);
   $('#zoom').onclick = () => fit(obj);
   const copyIds = $('#copy-ids');
@@ -1881,27 +1882,41 @@ function hidePanel() {
   ownShownKeys = [];
   panel.innerHTML = '';
   panel.style.transform = '';
-  sheetClosed();
+  sheetChanged();
 }
 
 // Phones: the inspect panel is a bottom sheet. Besides × (always in view), a swipe down on its
-// header closes it, and so does the phone's Back button (opening the sheet adds a history entry).
+// header closes it, and so does the phone's Back button: each thing it shows has a history entry,
+// a Zone's Values over an Element's details one of their own (added at the tap that opens them:
+// a browser's Back passes over an entry the page adds by itself).
 const isPhone = () => matchMedia('(max-width: 640px)').matches;
-let sheetEntry = false;   // a history entry was added for the open sheet
-function sheetOpened() {
-  if (sheetEntry || !isPhone()) return;
-  try { history.pushState({ rteSheet: true }, ''); sheetEntry = true; } catch { /* not allowed here */ }
+const sheetEntries = [];   // the numbers of the entries added for what the sheet shows, the top one last
+let entryNo = history.state?.rteSheet ?? 0;   // the last number given (one is there already when the page was loaded again)
+/** The sheet shows something else, or nothing: an entry for each thing in it, and room for it beside the cards (body.sheet). */
+function sheetChanged() {
+  document.body.classList.toggle('sheet', !panel.hidden);
+  const want = panel.hidden ? 0 : panelZone && selection.current ? 2 : 1, over = sheetEntries.length - want;
+  try {
+    if (over > 0) {
+      sheetEntries.length = want;   // first: the popstate that going back causes then closes nothing
+      history.go(-over);
+    } else if (isPhone()) {
+      while (sheetEntries.length < want) { history.pushState({ rteSheet: entryNo + 1 }, ''); sheetEntries.push(++entryNo); }
+    }
+  } catch { /* not allowed here */ }
 }
-function sheetClosed() {
-  if (!sheetEntry) return;
-  sheetEntry = false;   // cleared first: the popstate that history.back() causes is then ignored
-  try { history.back(); } catch { /* not allowed here */ }
-}
-window.addEventListener('popstate', () => {
-  if (!sheetEntry) return;
-  sheetEntry = false;
-  select(null);
+window.addEventListener('popstate', (ev) => {
+  // the browser's Forward, to what was closed (its number is higher): it stays closed, back to where the sheet is
+  if ((ev.state?.rteSheet ?? 0) > (sheetEntries.at(-1) ?? 0)) { history.back(); return; }
+  const left = sheetEntries.indexOf(ev.state?.rteSheet) + 1, closed = sheetEntries.length - left;
+  if (!closed) return;   // what the sheet shows has its entry: × or a swipe went back to it
+  sheetEntries.length = left;
+  if (closed > 1 && selection.current) select(null); else closeSheet();   // (several at once, from the browser's list: all of it)
 });
+/** A swipe down on the sheet, or Back: what × closes, a Zone's Values alone, else the details and with them the Selection. */
+function closeSheet() {
+  if (panelZone) closeZonePanel(); else select(null);
+}
 
 let sheetDrag = null;
 panel.addEventListener('pointerdown', (ev) => {
@@ -1927,8 +1942,8 @@ const endSheetDrag = (ev) => {
   sheetDrag = null;
   panel.releasePointerCapture?.(ev.pointerId);
   panel.classList.remove('dragging');
-  if (ev.type === 'pointerup' && (g.dy > 70 || (g.dy > 20 && g.v > 0.5))) { select(null); return; }
-  panel.style.transform = '';   // not far enough: back into place
+  if (ev.type === 'pointerup' && (g.dy > 70 || (g.dy > 20 && g.v > 0.5))) closeSheet();
+  panel.style.transform = '';   // not far enough, or the details that were under a Zone's Values: into place
 };
 panel.addEventListener('pointerup', endSheetDrag);
 panel.addEventListener('pointercancel', endSheetDrag);
@@ -3130,11 +3145,12 @@ function placePick() {
   pickNdc.copy(frames.drawn(e, pickAt)).project(camera);
   const W = viewport.clientWidth, H = viewport.clientHeight;
   const x = ((pickNdc.x + 1) / 2) * W, y = ((1 - pickNdc.y) / 2) * H;
-  const a = freeArea(y);
+  const a = freeArea(y), v = viewport.getBoundingClientRect();   // the dot and the bar are on the page; x, y from the view's corner
+  const card = isPhone() && document.querySelector('#side > .card:not(#tools):not([hidden])');
+  if (card) a.t = Math.max(a.t, card.getBoundingClientRect().bottom - v.top + 8);   // phones: nor over the open card (not freeArea's: a clash is fitted into what that leaves)
   const front = pickNdc.z < 1;
   const inside = front && x >= a.l && x <= a.r && y >= a.t && y <= a.b;
   pickDot.style.visibility = inside ? '' : 'hidden';
-  const v = viewport.getBoundingClientRect();   // the dot and the bar are on the page; x, y from the view's corner
   if (inside) pickDot.style.transform = `translate(${x + v.left}px, ${y + v.top}px)`;
   if (!front || !pickSize.w) return;   // behind the camera, or the bar is not shown (phones)
   const { w, h } = pickSize;
@@ -3164,11 +3180,18 @@ function openPickMenu(action, opener) {
   pickMenu.setAttribute('aria-label', `${verb}…`);
   for (const b of document.querySelectorAll('.pk-more')) b.setAttribute('aria-expanded', String(b === opener));
   pickMenu.hidden = false;
-  // under the button, or above it when there is no room below
-  const r = opener.closest('.pk-act, .split').getBoundingClientRect();
-  const mw = pickMenu.offsetWidth, mh = pickMenu.offsetHeight, W = innerWidth, H = innerHeight;
-  const left = Math.max(8, Math.min(r.left, W - mw - 8));
-  const top = r.bottom + 6 + mh <= H - 8 ? r.bottom + 6 : Math.max(8, r.top - 6 - mh);
+  // under the button, or above it when there is no room below; with room for neither under the top bar (a
+  // phone held sideways), beside the bubble, or over the details' row; one taller than all the room scrolls
+  const r = opener.closest('.pk-act, .split').getBoundingClientRect(), W = innerWidth, H = innerHeight;
+  const minTop = isPhone() ? 8 : $('#head').getBoundingClientRect().bottom + 6;   // (upright it lies over the bar)
+  pickMenu.style.maxHeight = `${H - 8 - minTop}px`;
+  const mw = pickMenu.offsetWidth, mh = pickMenu.offsetHeight;
+  let left = Math.max(8, Math.min(r.left, W - mw - 8)), top = r.bottom + 6 + mh <= H - 8 ? r.bottom + 6 : r.top - 6 - mh;
+  if (top < minTop) {
+    const by = opener.closest('#pick, .pactions').getBoundingClientRect();
+    left = by.right + 6 + mw <= W - 8 ? by.right + 6 : Math.max(8, by.left - 6 - mw);
+    top = Math.max(minTop, Math.min(r.top, H - 8 - mh));
+  }
   pickMenu.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
   pickMenu.querySelector('button')?.focus();
 }
@@ -3188,6 +3211,7 @@ function openContextMenu(x, y) {
   if (!pickMenu.innerHTML) return;
   pickMenu.dataset.action = 'menu';
   pickMenu.setAttribute('aria-label', 'Selection');
+  pickMenu.style.maxHeight = '';
   pickMenu.hidden = false;
   const mw = pickMenu.offsetWidth, mh = pickMenu.offsetHeight;
   pickMenu.style.transform = `translate(${Math.round(Math.max(8, Math.min(x, innerWidth - mw - 8)))}px, ${Math.round(Math.max(8, Math.min(y, innerHeight - mh - 8)))}px)`;
@@ -5482,7 +5506,7 @@ function showZonePanel(id) {
   renderZoneTotals();
   panel.hidden = false;
   ownShownKeys = ownKeys();
-  sheetOpened();
+  sheetChanged();
   $('#close').onclick = () => closeZonePanel();
 }
 /** What is in the Zone the details panel shows, added up in full: how much, and of how many it is not known. */

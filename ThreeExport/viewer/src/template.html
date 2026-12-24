@@ -167,7 +167,18 @@
   button.p-close:hover { background: var(--well); }
   .p-grip { display: none; }
   @media (max-width: 640px) {
-    #panel { top: auto; left: calc(var(--gap) + env(safe-area-inset-left, 0px)); width: auto; height: 58%; transition: transform .2s ease-out; }
+    /* the details: 58% of the screen, less when what is on in the top bar, Settings or an open panel needs the
+       room (they scroll). --room-h: what is left under the tools for the panel and the details, less the gaps
+       of 10px above, between and under those (with no panel one of them is the details' own) */
+    body {
+      --room-h: calc(100% - 2 * var(--gap) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--head-h, 92px) - var(--tools-h, 47px) - 30px);
+      --sheet-h: min(58%, max(var(--room-h) + 10px, 140px));
+      --over-sheet: calc(var(--sheet-h) + var(--gap) + 10px + env(safe-area-inset-bottom, 0px));
+    }
+    /* a card above them gets 200 px, or half on a low screen; Quantities 270 px, its title takes three lines */
+    body.docked { --sheet-h: min(58%, max(var(--room-h) - 200px, var(--room-h) / 2, 140px)); }
+    body.qto-open { --sheet-h: min(58%, max(var(--room-h) - 270px, 140px)); }
+    #panel { top: auto; left: calc(var(--gap) + env(safe-area-inset-left, 0px)); width: auto; height: var(--sheet-h); transition: transform .2s ease-out; }
     #panel.dragging { transition: none; }
     #panel .p-head { touch-action: none; padding-top: 14px; cursor: grab; }
     .p-grip { display: block; position: absolute; top: 6px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--line); }
@@ -325,7 +336,7 @@
   @media (max-width: 640px) {
     /* keep the lower part of the screen for the model */
     #side { width: auto; right: calc(var(--gap) + env(safe-area-inset-right, 0px)); bottom: calc(40% + env(safe-area-inset-bottom, 0px)); }
-    body.inspecting #side { bottom: calc(58% + var(--gap) + 10px + env(safe-area-inset-bottom, 0px)); }
+    body.sheet #side { bottom: var(--over-sheet); }
   }
   #tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; align-self: flex-start; max-width: 100%; }
   /* wide screens: the tool buttons stay on one row (the inspect panel is far enough away) */
@@ -822,6 +833,11 @@
     font: 500 12.5px var(--font-body); box-shadow: var(--shadow); border-left: 3px solid #eb6834;
   }
   #cut-move input { width: 6em; }
+  /* phones: as wide as the screen at most, its buttons on a second line; 16 px text, so its field does not zoom the page */
+  @media (max-width: 640px) {
+    #cut-move { flex-wrap: wrap; max-width: calc(100vw - 16px); }
+    #cut-move input { font-size: 16px; }
+  }
   /* alignment stations */
   .axlabel {
     background: rgba(255, 255, 255, .92); color: #9c1f4d; font: 600 11px var(--font-mono); font-variant-numeric: tabular-nums;
@@ -853,7 +869,9 @@
   }
   @media (max-width: 640px) {
     #qto { height: 46%; }
-    body.qto-open.inspecting #side { bottom: calc(58% + var(--gap) + 10px + env(safe-area-inset-bottom, 0px)); }
+    body.qto-open.sheet #side { bottom: var(--over-sheet); }
+    body.sheet #settings { max-height: calc(100vh - 460px); max-height: calc(100dvh - 460px); }   /* they scroll: the tools and the details' title stay in sight under them */
+    body.sheet #qto { bottom: var(--over-sheet); min-height: 0; max-height: calc(var(--room-h) - var(--sheet-h)); }
   }
   .q-grip { position: absolute; left: 0; right: 0; top: -6px; height: 14px; cursor: ns-resize; touch-action: none; z-index: 2; }
   .q-grip::after { content: ""; display: block; width: 44px; height: 4px; border-radius: 2px; background: var(--line); margin: 5px auto 0; }
