@@ -348,3 +348,16 @@ test('one row per element: two of the same ID, in two files, are two; CSV rounds
   const bolt = { id: 1, params: { Volume: '0.00 m³' }, paramNumbers: { Volume: 0.0042 } }, slab = { id: 2, params: { Volume: '2.50 m³' }, paramNumbers: { Volume: 2.5 } };
   assert.deepEqual(toCsv(buildQto([bolt, slab], { groupBy: [], columns: [{ name: 'Volume' }], itemize: true }), 'en').split('\r\n').slice(1, 4).map((l) => l.split(',').at(-1)), ['0.0042', '2.50', '2.5042']);
 });
+
+test('a table reads each number it adds up once from an element: a mass is long to work out', () => {
+  const reads = {}, spec = { groupBy: ['Category'], columns: [countColumn(), { name: 'Surface (m²)' }, { name: 'Volume (m³)', agg: 'max' }, { name: 'Weight each' }] };
+  const counted = (id, surface, volume, params) => {
+    const d = { id, category: 'Walls' };
+    for (const [k, v] of Object.entries({ surface_m2: surface, volume_m3: volume, params })) Object.defineProperty(d, k, { get: () => { reads[`${k} ${id}`] = (reads[`${k} ${id}`] ?? 0) + 1; return v; } });
+    return d;
+  };
+  const t = buildQto([counted(1, 12.345, 2.5, { 'Weight each': '8 kg' }), counted(2, undefined, 4, {}), counted(3, 0.005, undefined, { 'Weight each': '9.5 kg' })], spec);
+  assert.deepEqual(t.rows.at(-1).cells, ['Total', 3, 12.35, 4, 17.5]);
+  assert.deepEqual(t.head.map((h) => [h.label, h.numeric, h.places, h.without]), [['Category', undefined, undefined, undefined], ['Count', true, 0, undefined], ['Surface (m²)', true, 2, 1], ['Volume (m³), max', true, 1, 1], ['Weight each (kg)', true, 1, 1]]);
+  assert.deepEqual([1, 2, 3].map((id) => [reads[`surface_m2 ${id}`], reads[`volume_m3 ${id}`]]), [[1, 1], [1, 1], [1, 1]]);
+});

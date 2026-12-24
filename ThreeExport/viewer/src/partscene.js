@@ -108,6 +108,7 @@ export class Parts {
     this._cut = new Map();       // Element -> { sig, parts }
     this._gone = new Map();      // part key -> a Part no longer there, for when it is back
     this._elements = [];
+    this.divided = 0;            // Elements divided since the page opened, each time counted (for the tests)
   }
 
   /** Every Part in the scene, Element by Element. */
@@ -179,17 +180,22 @@ export class Parts {
     return out;
   }
 
-  /** Zones renamed: their Parts' Zone follows, and the Elements wholly in one, with nothing cut again. */
+  /** Zones renamed: their Parts' Zone follows, and the Elements wholly in one, with nothing cut again. Returns those whose Zone has another name now. */
   rename(list) {
-    const names = new Map(list.map((z) => [z.id, z.name]));
+    const names = new Map(list.map((z) => [z.id, z.name])), changed = [];
     for (const p of this.byKey.values()) {
+      const was = p.d.zone;
       p.d.zone = p.zone ? names.get(p.zone) ?? '' : '';
       p.d.item = `${p.of.d.id} · ${p.d.zone || NO_ZONE}`;
+      if (p.d.zone !== was) changed.push(p);
     }
     for (const e of this._elements) {
+      const was = e.d.zone;
       if (e.zone) e.d.zone = names.get(e.zone) ?? '';
       else delete e.d.zone;
+      if (e.d.zone !== was) changed.push(e);
     }
+    return changed;
   }
 
   /**
@@ -198,6 +204,7 @@ export class Parts {
    * on: what is past them goes with the pieces beside. For every other one they are where the Zone ends.
    */
   _divide(e, zones) {
+    this.divided++;
     const { s, c } = asBuiltSolid(e);
     const at = (v) => v[0] * c.x + v[1] * c.y + v[2] * c.z;
     const faces = new Map();   // a sketch's plane -> how far a point is off the face drawn on

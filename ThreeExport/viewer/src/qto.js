@@ -62,12 +62,13 @@ export function decimalsOf(text) {
  * file has one (a Part's own share of its Element's own number: d.ownNumbers), else the number
  * in the display text. NaN when it is not a number.
  */
-export function exactNumber(d, name) {
+export const exactNumber = (d, name) => numberIn(d, name, fieldValue(d, name));
+/** The same with its value (fieldValue) read already: a mass is long to work out. */
+function numberIn(d, name, v) {
   if (TEXT_FIELDS.has(name)) return NaN;
-  if (own(d.own, name)) return pick(d.ownNumbers, name, d.own[name]);
-  if (own(d.params, name)) return pick(d.paramNumbers, name, d.params[name]);
-  if (own(d.typeParams, name)) return pick(d.typeParamNumbers, name, d.typeParams[name]);
-  const v = fieldValue(d, name);
+  if (own(d.own, name)) return pick(d.ownNumbers, name, v);
+  if (own(d.params, name)) return pick(d.paramNumbers, name, v);
+  if (own(d.typeParams, name)) return pick(d.typeParamNumbers, name, v);
   if (NUMBERS[name]) return typeof v === 'number' ? v : NaN;
   return Array.isArray(v) ? NaN : numberOf(valueKey(v));
 }
@@ -80,15 +81,16 @@ function pick(numbers, name, text) {
  * What a column holds over these elements: numbers with one unit (added up), or text.
  * places: decimals to show, as the display text has them; 2 when the text is rounded to
  * whole numbers but the exact values are not ("86 m²" is 86.37). text: its values are no numbers
- * whatever they look like (a date, "12.2026").
+ * whatever they look like (a date, "12.2026"). numbersOut: an empty list, which gets the number of
+ * each of ds (NaN: none).
  */
-export function describeColumn(ds, name, text = false) {
+export function describeColumn(ds, name, text = false, numbersOut = null) {
   let numbers = 0, texts = 0, decimals = 0, fractional = false;
   const units = new Set();
   for (const d of ds) {
-    const key = valueKey(fieldValue(d, name));
+    const v = fieldValue(d, name), key = valueKey(v), n = text ? NaN : numberIn(d, name, v);
+    numbersOut?.push(n);
     if (key === NONE) continue;
-    const n = text ? NaN : exactNumber(d, name);
     if (!Number.isFinite(n)) { texts++; continue; }
     numbers++;
     units.add(unitOf(key));
@@ -258,14 +260,15 @@ export function buildQto(ds, spec, opts = {}) {
         col.value = () => NaN;
       }
     } else {
-      col.info = describeColumn(ds, col.name, isDate(col.name));
-      col.value = col.info.numeric ? (d) => exactNumber(d, col.name) : (d) => valueKey(fieldValue(d, col.name));
+      const numbers = [];
+      col.info = describeColumn(ds, col.name, isDate(col.name), numbers);
+      col.value = col.info.numeric ? (d, i) => numbers[i] : (d) => valueKey(fieldValue(d, col.name));
       // a field's numbers carry no unit; a parameter's unit is its text's
       const to = col.info.numeric && opts.convert?.(NUMBERS[col.name]?.unit ?? col.info.unit);
       if (to) {
         col.info = { ...col.info, unit: to.unit, places: to.places };
         col.label = unitIn(col.name) ? col.name.replace(/\([^()]*\)\s*$/, `(${to.unit})`) : `${col.name} (${to.unit})`;
-        col.value = (d) => exactNumber(d, col.name) * to.scale;
+        col.value = (d, i) => numbers[i] * to.scale;
       }
     }
     return col;
@@ -273,7 +276,7 @@ export function buildQto(ds, spec, opts = {}) {
   if (firstCount) columns.unshift({ count: true });
 
   // each element's values once
-  const values = ds.map((d) => columns.map((c) => (c.count ? null : c.value(d))));
+  const values = ds.map((d, i) => columns.map((c) => (c.count ? null : c.value(d, i))));
   const without = (ci) => values.reduce((n, v) => n + !Number.isFinite(v[ci]), 0);
   const countHead = { key: 'count', kind: 'count', name: COUNT, label: COUNT, numeric: true, places: 0 };
   const head = [

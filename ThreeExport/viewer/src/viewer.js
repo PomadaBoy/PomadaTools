@@ -2244,6 +2244,7 @@ const look = new Look(elements, {
 });
 
 let visibilityDraws = 0;   // for the tests: showing a view draws once
+const timesBuilt = { tables: 0, legends: 0, cuttings: 0 };   // for the tests too: how often the table of Quantities and the colour legend were built, and the Elements gone through to be cut
 /**
  * Shows, hides and ghosts every element from the filter result, colour and the hand-made hide /
  * isolate. follow: Explode follows what is shown (false: the caller moves the elements). valuesStay:
@@ -3014,9 +3015,12 @@ function ownChanged(keys = null, defsChanged = false) {
   for (const e of keys ? keys.map((k) => byKey.get(k)).filter(Boolean) : [...elements, ...areaItems.all]) e.text = searchText(e.d);
   if (layered.size || parts.byKey.size) layerOwn();   // a Zone's or an Element's value reaches its Parts
   if (defsChanged) { refreshFilterData(); if (!setForm.hidden) renderSetForm(); }
-  if (filterActive(filter)) applyFilter();
-  if (colourField()) applyColour();
-  renderQtoSoon();
+  // the filter and the colours first, then all of it drawn once, the table of Quantities with it
+  const filtered = filterActive(filter), coloured = !!colourField();
+  if (filtered) countMatches();
+  if (coloured) colourElements();
+  if (filtered || coloured) applyVisibility(); else renderQtoSoon();
+  if (coloured) renderLegend();
   renderOwn();
   renderViews();
   if (zones.list.length) renderZones();   // what is in a Zone adds up otherwise now
@@ -3434,6 +3438,7 @@ function buildFacets() {
     det.querySelector('[data-all]').onclick = () => { excluded().clear(); sync(); applyFilter(); };
     det.querySelector('[data-none]').onclick = () => { for (const v of values) excluded().add(v); sync(); applyFilter(); };
     det.sync = sync;
+    sync();
     host.appendChild(det);
   }
 }
@@ -3463,6 +3468,16 @@ function renderRules() {
   $('#f-combine-wrap').hidden = filter.rules.length < 2;
 }
 
+/** The results list made of these, in its order. */
+function listInOrder(items) {
+  listOrder = items.sort((a, b) =>
+    byText(String(a.d.category), String(b.d.category)) ||
+    byNumbers(String(a.d.type ?? ''), String(b.d.type ?? '')) ||
+    (typeof a.d.id === 'number' && typeof b.d.id === 'number' ? a.d.id - b.d.id : byText(String(a.d.id), String(b.d.id))) ||
+    // an Element's Parts after it, by Zone
+    !!a.part - !!b.part || byNumbers(String(a.d.zone ?? ''), String(b.d.zone ?? '')));
+}
+
 /** Parameter names, the results list and the facets, from every element of every file. */
 function refreshFilterData() {
   // parameter names for the rule autocomplete: every instance and type parameter, plus fields
@@ -3486,14 +3501,8 @@ function refreshFilterData() {
   renderDensities();
   $('#f-names').innerHTML = sorted.map((n) => `<option value="${esc(n)}"></option>`).join('');
 
-  listOrder = [...allItems()].sort((a, b) =>
-    byText(String(a.d.category), String(b.d.category)) ||
-    byNumbers(String(a.d.type ?? ''), String(b.d.type ?? '')) ||
-    (typeof a.d.id === 'number' && typeof b.d.id === 'number' ? a.d.id - b.d.id : byText(String(a.d.id), String(b.d.id))) ||
-    // an Element's Parts after it, by Zone
-    !!a.part - !!b.part || byNumbers(String(a.d.zone ?? ''), String(b.d.zone ?? '')));
+  listInOrder([...allItems()]);
   buildFacets();
-  for (const det of document.querySelectorAll('#f-facets details')) det.sync();
   $('#c-quick [data-field="File"]').hidden = models.length < 2;
   $('#c-quick [data-field="Zone"]').hidden = !zones.list.length;
 }
@@ -4226,6 +4235,7 @@ function refreshColourTheme() {
 }
 
 function renderLegend() {
+  timesBuilt.legends++;
   if (cpTarget?.entry != null) closeColourPicker();   // its row may be gone
   const s = colour.scheme;
   const legend = $('#c-legend'), note = $('#c-note');
@@ -4613,6 +4623,7 @@ function qtoCell(v, h) {
 
 function renderQto() {
   if (qtoEl.hidden) return;
+  timesBuilt.tables++;
   const counted = qtoCounted(), word = countedWord(qtoOf(), byParts());
   qto.items = counted.filter(inQto);
   if (qtoAsMade === qto.spec) qto.spec.columns = startColumns();
@@ -5401,7 +5412,8 @@ let areasDirty = false;                  // Areas changed since the page was ope
 let clashesDirty = false;                // clash checks changed since the page was opened or saved
 let cutting = false;                     // the Elements are being cut into Parts now (recut)
 let zonesDirty = false;              // Zones changed since the page was opened or saved
-let recutting = Promise.resolve();   // the cutting under way
+let recutting = Promise.resolve();   // the cutting under way, and the new names shown after it (zoneRenamed)
+let cutsAsked = 0;                   // cuttings asked for and not begun yet
 let zoneForm = null;                 // the form under the + buttons: { kind: 'heights' | 'split' | 'sketch', ... }
                                      // split: { a, b } the two points, or { axis: { key, plan } } along an axis
 let zoneShown = null;                // the Zone whose outline is drawn: its id
@@ -5570,16 +5582,28 @@ function closeZonePanel() {
   document.body.classList.toggle('inspecting', !panel.hidden);   // (what was selected may be gone since)
 }
 
+/** The Zones, or their names, are others: the cards, the scene (Quantities with it) and the details drawn again. */
+function showZones() {
+  renderZones();
+  areaCard.render();
+  applyVisibility({ valuesStay: true });
+  if (selection.current && !panelZone) showPanel(selection.current.obj);   // a renamed Zone, a Part's new share (a Zone's Values: renderZones)
+  invalidate(2);
+}
+
 /**
  * Cuts the Elements by the Zones again, then draws. One cutting at a time: a change made while
  * one runs is cut after it. status(text): where its progress is written.
  */
 function recut({ status = null } = {}) {
+  cutsAsked++;
   recutting = recutting.then(async () => {
+    cutsAsked--;
     cutting = true;
     const turn = laterTurn;
     const busy = $('#z-busy');
     const say = status ?? ((t) => { busy.hidden = false; busy.textContent = t; });
+    timesBuilt.cuttings++;
     const r = await parts.update(zones.list, elements, {
       pause: () => new Promise((res) => setTimeout(res)),
       progress: (n, of) => say(`Cutting the elements into parts… ${Math.round((100 * n) / of)}%`),
@@ -5616,11 +5640,7 @@ function recut({ status = null } = {}) {
     renderQtoSoon();
     busy.hidden = true;
     measureSketches();
-    renderZones();
-    areaCard.render();
-    applyVisibility({ valuesStay: true });
-    if (selection.current && !panelZone) showPanel(selection.current.obj);   // a renamed Zone, a Part's new share (a Zone's Values: renderZones)
-    invalidate(2);
+    showZones();
   }).catch((err) => {
     console.error(err);
     cutting = false;
@@ -5628,6 +5648,35 @@ function recut({ status = null } = {}) {
     zoneNote(`Could not cut the elements: ${err?.message ?? err}`, null, true);
   });
   return recutting;
+}
+
+/**
+ * A Zone has another name (or its old one back): what shows it or goes by it, with no Element cut again.
+ * After the cutting under way, which may have begun with the name before.
+ */
+function zoneRenamed() {
+  recutting = recutting.then(() => {
+    if (cutsAsked) return;   // the Zones changed since too: the cutting for that shows the name with the rest
+    const coloured = colourField() === 'Zone', rows = coloured && legendRows([...elements, ...parts.all]);
+    for (const x of parts.rename(zones.list)) x.text = searchText(x.d);
+    if (areas.list.length) {
+      placeAreas({ valuesStay: true });   // their pieces have their Zones' names
+      look.setPartsAndAreas([...parts.all, ...areaItems.all]);
+    }
+    dated.clear();   // (a name may be a date)
+    listInOrder(listOrder);   // all but in order already: only an Element's Parts may change places
+    buildFacets();   // and what is unticked or picked for the Zone goes by its new name (followZoneNames)
+    countMatches();
+    if (coloured) {
+      colourElements();
+      if (rows && rowsAreValues()) look.follow(rows, rowsOf, []);   // a row unticked stays so
+      renderLegend();
+    }
+    showZones();
+  }).catch((err) => {
+    console.error(err);
+    zoneNote(`Could not show the new name: ${err?.message ?? err}`, null, true);
+  });
 }
 
 /** Shows the Parts, the original Elements or both. draw: false when a View draws afterwards. */
@@ -5646,7 +5695,10 @@ function setShow(mode, draw = true) {
 // ---------- the note under the list, with Undo ----------
 const zoneNote = (text, button = null, error = false) => noteIn($(zoneForm?.goal?.note ?? '#z-note'), text, button, error);
 
-/** After a change: into the Undo history, a note with Undo, cut again. */
+/** After a change (a step of zones.js), or its Undo: the Elements cut again, unless it was only a name. */
+const cutOrRename = (step) => { if (step.kind === 'rename') zoneRenamed(); else recut(); };
+
+/** After a change: into the Undo history, a note with Undo, and what the Zones cut follows. */
 function zoneDone(step, more = '') {
   if (!step) return;
   zoneSteps.add(step);
@@ -5658,7 +5710,7 @@ function zoneDone(step, more = '') {
     if (at >= 0) undoHistory.splice(at, 1);
     undoZone(step);
   } });
-  recut();
+  cutOrRename(step);
 }
 
 function undoZone(step) {
@@ -5666,7 +5718,7 @@ function undoZone(step) {
   zonesDirty = true;
   renderViews();
   zoneNote(`Undone: ${step.text}.`);
-  recut();
+  cutOrRename(step);
 }
 
 // ---------- heights as shown (Survey, or the scene File's own) and Scene y ----------
@@ -9017,6 +9069,8 @@ window.viewer = {
   capture: () => JSON.parse(JSON.stringify(viewState.capture())),
   /** How many times the scene's Look was drawn (applyVisibility) since the page opened. */
   visibilityDraws: () => visibilityDraws,
+  /** How many times since the page opened: tables, Quantities' table built; legends, the colour legend; cuttings, the Elements gone through to be cut; divided, an Element cut into Parts (each counted). */
+  builds: () => ({ ...timesBuilt, divided: parts.divided }),
   camera: () => ({ position: camera.position.toArray(), target: controls.target.toArray() }),
   /** Frames a box given in viewer space (corners min, max), without animation. */
   fitBox(min, max) { fit(new THREE.Box3(new THREE.Vector3(...min), new THREE.Vector3(...max)), false); },
