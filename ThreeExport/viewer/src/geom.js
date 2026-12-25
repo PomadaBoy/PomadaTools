@@ -89,66 +89,418 @@ export function nearestWithin(points, at, px) {
   return best;
 }
 
+// ---------- the face under the laser ----------
+/** Neighbours that turn less than this from each other are one face: a top rounded in height, a crown. */
+const BEND = Math.cos((12 * Math.PI) / 180);
+/** What of a face turns less than this from the clicked spot is a little rounded; a face that goes on past it (a pipe, a dome) is not. */
+const ROUNDED = Math.cos((20 * Math.PI) / 180);
+/** A face goes on past ROUNDED when more than this share of it does: a gutter at a road's side is less. */
+const REALLY_ROUND = 0.1;
+/** Neighbours that turn more than BEND are of one face too when they lie off each other by less than this (metres): a sliver on a rounded top. A step is more. */
+const OFF = 0.01;
+/** Points this near (metres) are one: over cracks, and where an edge runs past a corner. */
+const GAP = 0.002;
+/** The least turn between two edges that is a corner, not a curve drawn with chords (25°, so a column with 16 sides is round). */
+const CORNER = (25 * Math.PI) / 180;
+/** A corner is rounded, no side of its own, when its radius is less than this share of the way round the face. */
+const TIGHT = 1 / 25;
+/** Or, turning about the face, less than this share of how wide the face is: a round end is half as wide, a curved road's outer side is wider. */
+const CAP = 0.9;
+/** A turn from this on (60°) is no piece of a rounded corner. */
+const SHARP = Math.PI / 3;
+/** A side shorter than this share of others is small beside them: a notch, a chamfer. */
+const SMALL = 0.2;
+
 /**
- * The direction of the clicked face's edge nearest to p: the laser measures along and square
- * to it, so it follows the element, not the project grid.
- *   corners(i) -> Vector3   the i-th triangle corner of the mesh, in world space
- *   count                   number of corners (3 per triangle)
- *   n, p                    the face's unit normal and the clicked point
- * The face is every triangle of the mesh in the clicked plane; its edges are the triangle
- * edges used once (shared ones are diagonals inside the face). Edges that go on from each other
- * with a small turn (a curve drawn with chords) count as one. One shorter than a fifth of the
- * longest is skipped, so a small notch or chamfer doesn't decide. null when none is found.
+ * The whole face of a mesh at a clicked point, for the laser: the triangles joined to the clicked
+ * one with only a small turn from each to the next, so a top that is a little rounded is all of
+ * it. Of one that is really round (a pipe, a dome): those of them in the clicked plane. (Not as an
+ * Area takes a face, faces.js: there the flat pieces of a top with a crown are faces of their own.)
+ *   mesh    { at(i) -> Vector3: the i-th triangle corner in world space, 3 per triangle; count: how
+ *           many; index, vertices: which vertex each corner is and how many there are, when known }
+ *   n, p    the clicked spot's unit normal, out of the face, and the point
+ * Returns { n, p, u, v, tris, flat, outline, on }, or null when no triangle is there: tris, 9
+ * numbers for each (its corners as x, y in the clicked plane along u, v from p, and h off it); flat:
+ * all in the clicked plane; outline: its edges that no other of its triangles has, [[a, b], ...]
+ * with a, b [x, y, h] and the face on the left; on(at, high): the mesh's face at another point
+ * (past a joint), the one nearest to it and less than `high` metres above or under it, as this one
+ * but without an outline and with its p there, or null: the mesh is read once for all of them.
  */
-export function faceEdgeDirection(corners, count, n, p, planeTol = 1e-3) {
-  const key = (v) => `${Math.round(v.x * 1e4)},${Math.round(v.y * 1e4)},${Math.round(v.z * 1e4)}`;
-  const edges = new Map();
-  const e1 = new Vector3(), e2 = new Vector3(), tn = new Vector3();
-  for (let i = 0; i + 2 < count; i += 3) {
-    const a = corners(i), b = corners(i + 1), c = corners(i + 2);
-    tn.crossVectors(e1.subVectors(b, a), e2.subVectors(c, a));
-    const len = tn.length();
-    if (len < 1e-12) continue;
-    if (Math.abs(tn.dot(n)) / len < 0.9995) continue;                  // not parallel to the face
-    if (Math.abs(n.dot(e1.subVectors(a, p))) > planeTol) continue;     // another plane
-    for (const [u, v] of [[a, b], [b, c], [c, a]]) {
-      const ku = key(u), kv = key(v);
-      const k = ku < kv ? `${ku}|${kv}` : `${kv}|${ku}`;
-      const edge = edges.get(k);
-      if (edge) edge.count++; else edges.set(k, { count: 1, u: u.clone(), v: v.clone() });
+export function faceUnder(mesh, n, p, planeTol = 1e-3) {
+  const u = new Vector3(Math.abs(n.x) < 0.9 ? 1 : 0, Math.abs(n.x) < 0.9 ? 0 : 1, 0).cross(n).normalize(), v = new Vector3().crossVectors(n, u);
+  const { id, q, first, list } = placesOf(mesh, n, p, u, v), t = mesh.count / 3 | 0, to = (i) => (i % 3 === 2 ? i - 2 : i + 1);
+  // the one clicked: p in it, or a hair outside; of two that meet there the one that faces as n does
+  let seed = -1, best = 0.9, wound = 1;
+  for (let f = 0; f < t; f++) {
+    const a = 3 * id[3 * f], b = 3 * id[3 * f + 1], c = 3 * id[3 * f + 2];
+    if ((q[a + 2] > planeTol && q[b + 2] > planeTol && q[c + 2] > planeTol) || (q[a + 2] < -planeTol && q[b + 2] < -planeTol && q[c + 2] < -planeTol)) continue;
+    const X = (q[b + 1] - q[a + 1]) * (q[c + 2] - q[a + 2]) - (q[b + 2] - q[a + 2]) * (q[c + 1] - q[a + 1]);
+    const Y = (q[b + 2] - q[a + 2]) * (q[c] - q[a]) - (q[b] - q[a]) * (q[c + 2] - q[a + 2]);
+    const H = (q[b] - q[a]) * (q[c + 1] - q[a + 1]) - (q[b + 1] - q[a + 1]) * (q[c] - q[a]), l = Math.sqrt(X * X + Y * Y + H * H), s = H < 0 ? -1 : 1;
+    if (!(s * H > best * l) || l < 1e-12 || Math.abs(X * q[a] + Y * q[a + 1] + H * q[a + 2]) > planeTol * l) continue;
+    if ([[a, b], [b, c], [c, a]].some(([d, e]) => { const ex = q[e] - q[d], ey = q[e + 1] - q[d + 1]; return s * (ey * q[d] - ex * q[d + 1]) < -planeTol * Math.sqrt(ex * ex + ey * ey); })) continue;
+    seed = f; best = (s * H) / l; wound = s;
+  }
+  if (seed < 0) return null;
+
+  // each triangle as it is first asked for: its normal towards the viewer, how it is wound seen from there (0: it does not
+  // face about the clicked way), its area twice and its least height
+  const near = Math.cos(Math.acos(ROUNDED) + Math.acos(BEND)), known = new Uint8Array(t), side = new Int8Array(t), N = new Float64Array(3 * t), big = new Float64Array(t), thin = new Float64Array(t);
+  const facing = (f) => {
+    if (known[f]) return side[f];
+    known[f] = 1;
+    const a = 3 * id[3 * f], b = 3 * id[3 * f + 1], c = 3 * id[3 * f + 2];
+    const ax = q[b] - q[a], ay = q[b + 1] - q[a + 1], ah = q[b + 2] - q[a + 2], bx = q[c] - q[a], by = q[c + 1] - q[a + 1], bh = q[c + 2] - q[a + 2], cx = bx - ax, cy = by - ay, ch = bh - ah;
+    const X = ay * bh - ah * by, Y = ah * bx - ax * bh, H = ax * by - ay * bx, l = Math.sqrt(X * X + Y * Y + H * H);
+    if (l < 1e-12) return 0;
+    big[f] = l;
+    thin[f] = l / Math.sqrt(Math.max(ax * ax + ay * ay + ah * ah, bx * bx + by * by + bh * bh, cx * cx + cy * cy + ch * ch));
+    const s = Math.abs(H) >= near * l ? Math.sign(H) : thin[f] <= OFF ? wound : 0;   // a steep sliver: as the clicked one is wound
+    N[3 * f] = (s * X) / l; N[3 * f + 1] = (s * Y) / l; N[3 * f + 2] = (s * H) / l;
+    return (side[f] = s);
+  };
+  /** The triangle that has the edge from corner i to the next too, the other way round seen from the viewer: fn(g), when there is one. True when any other has that edge at all. */
+  const across = (i, fn) => {
+    const f = i / 3 | 0, a = id[i], b = id[to(i)];
+    let any = false, same = -1, other = -1;
+    for (let k = first[a]; k < first[a + 1]; k++) {
+      const j = list[k], g = j / 3 | 0, on = id[to(j)] === b;
+      if (g === f || (!on && id[to(to(j))] !== b)) continue;
+      any = true;
+      // of two sheets in one place, the one wound as this
+      if (facing(g) && (on ? -1 : 1) * side[g] === side[f]) { if (side[g] === side[f]) same = g; else other = g; }
     }
-  }
-  const outline = [...edges.values()].filter((e) => e.count === 1);
-  if (!outline.length) return null;
-  const lengths = curveLengths(outline, key), longest = Math.max(...lengths);
-  let best = null, bestD = Infinity;
-  const q = new Vector3(), d = new Vector3();
-  for (const [i, e] of outline.entries()) {
-    if (lengths[i] < longest * 0.2) continue;
-    // distance from p to the segment
-    d.subVectors(e.v, e.u);
-    const t = Math.max(0, Math.min(1, q.subVectors(p, e.u).dot(d) / d.lengthSq()));
-    const dist = q.copy(e.u).addScaledVector(d, t).distanceTo(p);
-    if (dist < bestD) { bestD = dist; best = e; }
-  }
-  const dir = new Vector3().subVectors(best.v, best.u);
-  dir.addScaledVector(n, -dir.dot(n));                                 // in the face plane
-  return dir.lengthSq() > 1e-12 ? dir.normalize() : null;
+    if (same >= 0 || other >= 0) fn(same >= 0 ? same : other);
+    return any;
+  };
+  // edges no other triangle has: pieces of others may lie along them (cracks, an edge past a corner). Looked for once, when there is one
+  let along = null;
+  const steep = (f) => N[3 * f + 2] < near;   // (once facing(f) was asked)
+  const beside = (i) => (along ??= alongside(t, facing, steep, id, q, to, (e) => across(e, () => {}))).get(i) ?? [];
+  const grow = (from, joins) => {
+    const got = new Uint8Array(t), ids = [from];
+    got[from] = 1;
+    for (let k = 0; k < ids.length; k++) {
+      const f = ids[k], reach = (g) => { if (!got[g] && joins(f, g)) { got[g] = 1; ids.push(g); } };
+      for (let i = 3 * f; i < 3 * f + 3; i++) if (!across(i, reach)) for (const x of beside(i)) reach(x.edge / 3 | 0);
+    }
+    // a steep sliver is of the face only where the face goes on past it, not as the side of a thin plate
+    const open = (i) => { let on = false; const has = (g) => { if (got[g]) on = true; }; if (!across(i, has)) for (const x of beside(i)) has(x.edge / 3 | 0); return !on; };
+    for (let was = -1, left = ids.filter(steep); left.length !== was;) {
+      was = left.length;
+      left = left.filter((f) => { if (![0, 1, 2].some((k) => id[3 * f + k] !== id[to(3 * f + k)] && open(3 * f + k))) return true; got[f] = 0; return false; });
+    }
+    return { ids: ids.filter((f) => got[f]), got };
+  };
+  const plane = (f) => N[3 * f + 2] >= 0.9995 && [0, 1, 2].every((k) => Math.abs(q[3 * id[3 * f + k] + 2]) <= planeTol);
+  /** The face from triangle `from` on, seen from the point [x, y, h] on it; null for another than the one clicked that is really round. */
+  const faceFrom = (from, [x0, y0, h0] = [0, 0, 0], clicked = true) => {
+    let face = (facing(from), grow(from, joined)), all = 0, past = 0;
+    for (const f of face.ids) { all += big[f]; if (N[3 * f + 2] < ROUNDED) past += big[f]; }
+    if (past > REALLY_ROUND * all) { if (!clicked) return null; face = grow(from, (f, g) => plane(g)); }
+    else if (past) face = grow(from, (f, g) => joined(f, g) && (N[3 * g + 2] >= ROUNDED || thin[g] <= OFF));
+    const tris = new Float64Array(9 * face.ids.length), off = [x0, y0, h0];
+    face.ids.forEach((f, m) => { for (let k = 0; k < 9; k++) tris[9 * m + k] = q[3 * id[3 * f + (k / 3 | 0)] + (k % 3)] - off[k % 3]; });
+    return { n, p: clicked ? p : p.clone().addScaledVector(u, x0).addScaledVector(v, y0).addScaledVector(n, h0), u, v, tris, flat: clicked && face.ids.every(plane), ...(clicked ? { outline: outlineOf(face) } : {}), on };
+  };
+  const on = (at, high) => {
+    const d = at.clone().sub(p), x = d.dot(u), y = d.dot(v), h = d.dot(n);
+    let there = -1, near = high, z = 0;
+    for (let f = 0; f < t; f++) {
+      const a = 3 * id[3 * f], b = 3 * id[3 * f + 1], c = 3 * id[3 * f + 2], ax = q[a] - x, bx = q[b] - x, cx = q[c] - x;
+      if ((ax > 0 && bx > 0 && cx > 0) || (ax < 0 && bx < 0 && cx < 0)) continue;
+      const ay = q[a + 1] - y, by = q[b + 1] - y, cy = q[c + 1] - y, A = bx * cy - by * cx, B = cx * ay - cy * ax, C = ax * by - ay * bx, sum = A + B + C;
+      if (sum === 0 || A * sum < 0 || B * sum < 0 || C * sum < 0 || !facing(f) || steep(f)) continue;
+      const k = (A * q[a + 2] + B * q[b + 2] + C * q[c + 2]) / sum;
+      if (Math.abs(k - h) < near) { near = Math.abs(k - h); z = k; there = f; }
+    }
+    return there < 0 ? null : faceFrom(there, [x, y, z], false);
+  };
+  const joined = (f, g) => {
+    const c = N[3 * f] * N[3 * g] + N[3 * f + 1] * N[3 * g + 1] + N[3 * f + 2] * N[3 * g + 2];
+    return c >= BEND || Math.min(thin[f], thin[g]) * Math.sqrt(Math.max(0, 1 - c * c)) <= OFF;
+  };
+  const outlineOf = (face) => {
+    const outline = [];
+    for (const f of face.ids) for (let i = 3 * f; i < 3 * f + 3; i++) {
+      let shared = id[i] === id[to(i)], from = 0;
+      if (shared) continue;
+      const alone = !across(i, (g) => { if (face.got[g]) shared = true; });
+      if (shared) continue;
+      const A = 3 * id[i], B = 3 * id[to(i)], P = (s) => [0, 1, 2].map((k) => q[A + k] + s * (q[B + k] - q[A + k])), put = (s, e) => { if (e > s) outline.push(side[f] > 0 ? [P(s), P(e)] : [P(e), P(s)]); };
+      if (alone) for (const x of beside(i).filter((o) => face.got[o.edge / 3 | 0]).sort((c, d) => c.from - d.from)) { put(from, x.from); from = Math.max(from, x.to); }
+      put(from, 1);
+    }
+    return outline;
+  };
+  return faceFrom(seed);
 }
 
-/** The least turn between two edges that is a corner, not a curve drawn with chords: its cosine (25°, so a column with 16 sides is round). */
-const CORNER = Math.cos((25 * Math.PI) / 180);
-/** For every edge ({ u, v }) of an outline: how long the curve is that it is a chord of; its own length when it is straight on its own. key(point): the same for points at one place. */
-function curveLengths(edges, key) {
-  const ends = new Map(), of = edges.map((_, i) => i), root = (i) => { while (of[i] !== i) i = of[i] = of[of[i]]; return i; };
-  edges.forEach((e, i) => { for (const p of [e.u, e.v]) { const k = key(p), at = ends.get(k); if (at) at.push(i); else ends.set(k, [i]); } });
-  const away = (e, k) => (key(e.u) === k ? new Vector3().subVectors(e.v, e.u) : new Vector3().subVectors(e.u, e.v)).normalize();
-  for (const [k, at] of ends) if (at.length === 2 && -away(edges[at[0]], k).dot(away(edges[at[1]], k)) > CORNER) of[root(at[0])] = root(at[1]);
-  const sums = new Map();
-  edges.forEach((e, i) => { const r = root(i); sums.set(r, (sums.get(r) ?? 0) + e.u.distanceTo(e.v)); });
-  return edges.map((_, i) => sums.get(root(i)));
+/**
+ * The places a mesh's corners are at, those within a tenth of a millimetre one: { id: which place each
+ * corner is at, q: x, y, h of each, first and list: the corners at place k are list[first[k]] up to
+ * list[first[k + 1]] }.
+ */
+function placesOf({ at, count, index = null, vertices = count }, n, p, u, v) {
+  let size = 16;
+  while (size < 2 * vertices) size *= 2;
+  const table = new Int32Array(size).fill(-1), id = new Int32Array(count), seen = index && new Int32Array(vertices).fill(-1), K = new Int32Array(3 * vertices), q = new Float64Array(3 * vertices);
+  let places = 0;
+  for (let i = 0; i < count; i++) {
+    if (index && seen[index[i]] >= 0) { id[i] = seen[index[i]]; continue; }
+    const c = at(i), dx = c.x - p.x, dy = c.y - p.y, dz = c.z - p.z;
+    const x = dx * u.x + dy * u.y + dz * u.z, y = dx * v.x + dy * v.y + dz * v.z, h = dx * n.x + dy * n.y + dz * n.z;
+    const a = Math.round(x * 1e4) | 0, b = Math.round(y * 1e4) | 0, d = Math.round(h * 1e4) | 0;
+    let k = Math.imul(a, 73856093) ^ Math.imul(b, 19349663) ^ Math.imul(d, 83492791);
+    k = (k ^ (k >>> 15)) & (size - 1);
+    let o = table[k];
+    while (o >= 0 && (K[3 * o] !== a || K[3 * o + 1] !== b || K[3 * o + 2] !== d)) { k = (k + 1) & (size - 1); o = table[k]; }
+    if (o < 0) { o = table[k] = places++; K[3 * o] = a; K[3 * o + 1] = b; K[3 * o + 2] = d; q[3 * o] = x; q[3 * o + 1] = y; q[3 * o + 2] = h; }
+    id[i] = o;
+    if (index) seen[index[i]] = o;
+  }
+  const first = new Int32Array(places + 1), list = new Int32Array(count);
+  for (let i = 0; i < count; i++) first[id[i]]++;
+  for (let k = 0, sum = 0; k <= places; k++) { sum += first[k]; first[k] = sum; }
+  for (let i = count - 1; i >= 0; i--) list[--first[id[i]]] = i;
+  return { id, q, first, list };
 }
 
+/**
+ * Of a mesh's triangles that face the viewer (t of them all; see faceUnder), the edges no other
+ * triangle has, and what lies along each: edge -> [{ edge, from, to: as shares of it }]. Two of a
+ * top may be drawn with other chords, so differ a little in height; the side of a thin plate is
+ * not taken for its top's or its underside's that way.
+ */
+function alongside(t, facing, steep, id, q, to, shared) {
+  const alone = [], along = new Map();
+  for (let f = 0; f < t; f++) {
+    if (!facing(f)) continue;
+    for (let i = 3 * f; i < 3 * f + 3; i++) if (id[i] !== id[to(i)] && !shared(i)) alone.push({ i, a: facing(f) > 0 ? 3 * id[i] : 3 * id[to(i)], b: facing(f) > 0 ? 3 * id[to(i)] : 3 * id[i], turned: facing(f) < 0 });
+  }
+  for (const e of alone) {
+    e.x0 = Math.min(q[e.a], q[e.b]) - GAP; e.x1 = Math.max(q[e.a], q[e.b]) + GAP; e.y0 = Math.min(q[e.a + 1], q[e.b + 1]) - GAP; e.y1 = Math.max(q[e.a + 1], q[e.b + 1]) + GAP;
+    e.size = 2 ** Math.ceil(Math.log2(Math.max(e.x1 - e.x0, e.y1 - e.y0)));
+    e.seen = -1;
+  }
+  const put = (e, o) => {
+    const f = e.i / 3 | 0, g = o.i / 3 | 0, level = !steep(f) && !steep(g), same = facing(f) === facing(g);
+    const s = (level || same) && overlap(q, e.a, e.b, o.a, o.b, level && same ? OFF : GAP);
+    if (!s) return;
+    const x = e.turned ? { edge: o.i, from: 1 - s[1], to: 1 - s[0] } : { edge: o.i, from: s[0], to: s[1] }, l = along.get(e.i);   // (as the edge itself runs, corner to corner)
+    if (l) l.push(x); else along.set(e.i, [x]);
+  };
+  // the longest first, each into squares about as large as it is (so 4 at most); looked for in the squares of those before it
+  alone.sort((e, o) => o.size - e.size);
+  let slots = 16;
+  while (slots < 4 * alone.length) slots *= 2;
+  const head = new Int32Array(slots).fill(-1), next = [], held = [], sizes = [];
+  const squares = (e, size, fn) => {
+    for (let x = Math.floor(e.x0 / size); x <= Math.floor(e.x1 / size); x++) for (let y = Math.floor(e.y0 / size); y <= Math.floor(e.y1 / size); y++) {
+      const k = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(Math.round(Math.log2(size)), 83492791);
+      fn((k ^ (k >>> 15)) & (slots - 1));
+    }
+  };
+  alone.forEach((e, k) => {
+    if (sizes.at(-1) !== e.size) sizes.push(e.size);
+    for (const size of sizes) squares(e, size, (slot) => {
+      for (let j = head[slot]; j >= 0; j = next[j]) {
+        const o = held[j];
+        if (o.seen === k || o.x0 > e.x1 || o.x1 < e.x0 || o.y0 > e.y1 || o.y1 < e.y0) continue;
+        o.seen = k;
+        put(e, o);
+        put(o, e);
+      }
+    });
+    squares(e, e.size, (slot) => { next.push(head[slot]); held.push(e); head[slot] = held.length - 1; });
+  });
+  return along;
+}
+/** The piece of edge a-b (places in q) that edge c-d runs along the other way, within GAP in plan and `high` in height: [from, to] as shares of a-b, or null. */
+function overlap(q, a, b, c, d, high) {
+  const ex = q[b] - q[a], ey = q[b + 1] - q[a + 1], eh = q[b + 2] - q[a + 2], L2 = ex * ex + ey * ey + eh * eh, L = Math.sqrt(L2);
+  const share = (i) => (ex * (q[i] - q[a]) + ey * (q[i + 1] - q[a + 1]) + eh * (q[i + 2] - q[a + 2])) / L2;
+  const tc = share(c), td = share(d), from = Math.max(0, td), to = Math.min(1, tc);
+  if (!((to - from) * L > GAP)) return null;
+  for (const s of [from, to]) {
+    const r = (tc - s) / (tc - td), off = (k) => q[c + k] + r * (q[d + k] - q[c + k]) - q[a + k] - s * (q[b + k] - q[a + k]);
+    if (Math.hypot(off(0), off(1)) > GAP || Math.abs(off(2)) > high) return null;
+  }
+  return [from * L < GAP ? 0 : from, (1 - to) * L < GAP ? 1 : to];
+}
+
+/**
+ * The outline of a face (faceUnder) as its sides, ring by ring: edges that go on from each other with
+ * a small turn (a curve drawn with chords, a straight side with corners along it) are one. Each
+ * { edges: [[a, b], ...], length, prev, next: the sides it meets (itself, when it goes all the way
+ * round), round: whether it is no side but a corner or an end rounded off }.
+ */
+function sidesOf(outline) {
+  const cell = (x) => Math.round(x / (2 * GAP)), starts = new Map(), out = [];
+  const put = (e) => { const k = `${cell(e[0][0])},${cell(e[0][1])}`, l = starts.get(k); if (l) l.push(e); else starts.set(k, [e]); };
+  const turn = (e, f) => { const a = wayOf(e), b = wayOf(f); return a[0] * b[0] + a[1] * b[1]; };
+  const edges = outline.filter(([a, b]) => Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6);
+  for (const e of edges) put(e);
+  // how wide the face is, about: its area over half the way round
+  const sums = edges.reduce((s, [a, b]) => [s[0] + (a[0] * b[1] - b[0] * a[1]) / 2, s[1] + Math.hypot(b[0] - a[0], b[1] - a[1]) / 2], [0, 0]), wide = sums[0] / sums[1];
+  const used = new Set();
+  /** The edge that goes on where e ends: the nearest, and of several there the straightest. */
+  const after = (e) => {
+    const cx = cell(e[1][0]), cy = cell(e[1][1]);
+    let best = null, least = Infinity;
+    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) for (const f of starts.get(`${i},${j}`) ?? []) {
+      const d = Math.hypot(f[0][0] - e[1][0], f[0][1] - e[1][1]);
+      if (used.has(f) || d > 1.5 * GAP) continue;
+      const cost = Math.round(d / 1e-4) + (1 - turn(e, f)) / 2;
+      if (cost < least) { least = cost; best = f; }
+    }
+    return best;
+  };
+  for (const start of edges) {
+    if (used.has(start)) continue;
+    const ring = [];
+    for (let e = start; e; e = after(e)) { used.add(e); ring.push(e); }
+    // corners: where two edges turn, and at both ends of a corner that is rounded with short ones
+    const n = ring.length, long = ring.map((e) => Math.hypot(e[1][0] - e[0][0], e[1][1] - e[0][1])), tight = long.reduce((a, b) => a + b, 0) * TIGHT;
+    const turns = ring.map((e, i) => { const [ax, ay] = wayOf(ring[(i + n - 1) % n]), [bx, by] = wayOf(e); return Math.atan2(ax * by - ay * bx, ax * bx + ay * by); });
+    const corner = turns.map((t) => Math.abs(t) > CORNER), round = new Set();
+    const tiny = long.map((l, i) => { const a = turns[i], b = turns[(i + 1) % n], most = Math.max(Math.abs(a), Math.abs(b)); return most < SHARP && l < (a + b > 0 ? Math.max(tight, CAP * wide) : tight) * most; });
+    for (let i = 0; i < n; i++) {
+      if (!tiny[i] || tiny[(i + n - 1) % n]) continue;
+      let j = i, sum = turns[i];
+      for (; j < i + n && tiny[j % n]; j++) sum += turns[(j + 1) % n];
+      if (Math.abs(sum) <= CORNER) continue;
+      corner[i] = corner[j % n] = true;
+      for (let k = i; k < j; k++) round.add(k % n);
+    }
+    // from a corner on, side by side
+    const from = Math.max(0, corner.indexOf(true)), sides = [];
+    for (let i = 0; i < n; i++) {
+      const j = (from + i) % n;
+      if (!sides.length || corner[j]) sides.push({ edges: [], length: 0, round: round.has(j) });
+      const s = sides.at(-1);
+      s.edges.push(ring[j]);
+      s.length += long[j];
+    }
+    sides.forEach((s, i) => { s.prev = sides[(i + sides.length - 1) % sides.length]; s.next = sides[(i + 1) % sides.length]; });
+    out.push(...sides);
+  }
+  return out;
+}
+
+/**
+ * The direction the laser goes along: that of the clicked face's long side nearest to p, so it
+ * follows the element, not the project grid, and measures along it and straight across. face: the
+ * one clicked (faceUnder), or null.
+ * No side for this are: an end, shorter than the two it meets (each with what goes on in its line
+ * past a notch, and past a small chamfer or a rounded corner between them), so a slanted end is
+ * measured up to, not along; one of a pointed end, shorter than the two long sides that end comes
+ * between; and what is small, less than a fifth of the longest side (a notch, a
+ * manhole), unless it is the long side of a wing, beside its end. null when there is no face.
+ */
+export function faceEdgeDirection(face) {
+  const sides = face ? sidesOf(face.outline) : [];
+  if (!sides.length) return null;
+  const longest = sides.reduce((most, s) => Math.max(most, s.length), 0), wide = new Map();
+  const full = (s) => { if (!wide.has(s)) wide.set(s, inLine(s)); return wide.get(s); };
+  /** The side that s meets at one of its ends ('prev', 'next'), past what is small beside both. */
+  const meets = (s, k) => { let o = s[k]; while (o !== s && (o.round || o.length < SMALL * Math.min(s.length, o[k].length))) o = o[k]; return o; };
+  const turn = (s, o) => { const [ax, ay] = wayOf(s.edges.at(-1)), [bx, by] = wayOf(o.edges[0]); return { left: ax * by - ay * bx, on: ax * bx + ay * by }; };
+  /** Whether s is of an end that comes between two longer sides, one back about the way the other came, turning about the face all along. */
+  const ofTip = (s) => {
+    const ends = ['prev', 'next'].map((k) => { let o = s[k]; for (let i = 0; i < 8 && o !== s && (o.round || full(o) <= full(s) + 1e-3); i++) o = o[k]; return o; }), [a, b] = ends;
+    if (a === b || ends.some((o) => o === s || o.round || full(o) <= full(s) + 1e-3) || turn(a, b).on > -0.85) return false;
+    for (let o = a; o !== b; o = o.next) if (turn(o, o.next).left < -0.01) return false;
+    return true;
+  };
+  const isEnd = (s) => { const a = meets(s, 'prev'), b = meets(s, 'next'); return (a !== b && a !== s && b !== s && full(s) < Math.min(full(a), full(b)) - 1e-3) || ofTip(s); };
+  /** Whether s is a long side of a wing: past the end it meets, another goes back about the way s came. */
+  const ofWing = (s) => ['prev', 'next'].some((k) => {
+    const e = meets(s, k), o = e === s ? s : meets(e, k);
+    if (o === s) return false;
+    const [a, b, c] = k === 'next' ? [s.edges.at(-1), e.edges[0], o.edges[0]] : [o.edges.at(-1), e.edges[0], s.edges[0]], [ax, ay] = wayOf(a), [bx, by] = wayOf(b), [cx, cy] = wayOf(c);
+    return ax * by - ay * bx > 0 && ax * cx + ay * cy < -0.85 && isEnd(e);   // (within some 30°; a slot cut into the face turns the other way)
+  });
+  // the nearest first; at a corner between two the longer
+  const near = sides.map((s) => ({ s, ...nearestEdge(s) })).sort((a, b) => a.d - b.d);
+  for (let i = 1; i < near.length; i++) if (near[i].d - near[i - 1].d < 1e-3 && near[i].s.length > near[i - 1].s.length) [near[i - 1], near[i]] = [near[i], near[i - 1]];
+  const { edge } = near.find(({ s }) => !s.round && (s.length >= SMALL * longest || ofWing(s)) && !isEnd(s)) ?? near[0];
+  const [x, y] = wayOf(edge);
+  return new Vector3().addScaledVector(face.u, x).addScaledVector(face.v, y).normalize();
+}
+
+/** Which way an edge of an outline goes, in the clicked plane: [x, y], unit. */
+const wayOf = ([a, b]) => { const x = b[0] - a[0], y = b[1] - a[1], l = Math.hypot(x, y) || 1; return [x / l, y / l]; };
+/** A side's edge nearest to the clicked point: { edge, d }. */
+function nearestEdge({ edges }) {
+  let edge = null, d = Infinity;
+  for (const e of edges) {
+    const [[ax, ay, ah], [bx, by, bh]] = e, x = bx - ax, y = by - ay, h = bh - ah;
+    const t = Math.max(0, Math.min(1, -(ax * x + ay * y + ah * h) / (x * x + y * y + h * h)));
+    const at = Math.hypot(ax + t * x, ay + t * y, ah + t * h);
+    if (at < d) { d = at; edge = e; }
+  }
+  return { edge, d };
+}
+/** How long a side is with the others of its ring that go on in its line, past a notch or a small jog. */
+function inLine(s) {
+  const span = (o) => [o.edges[0][0], o.edges.at(-1)[1]], [a, b] = span(s), [x, y] = wayOf([a, b]);
+  let sum = s.length;
+  for (let o = s.next; o !== s; o = o.next) {
+    const [c, d] = span(o), [ox, oy] = wayOf([c, d]);
+    if (x * ox + y * oy < 0.999) continue;
+    const off = Math.abs(x * ((c[1] + d[1]) / 2 - a[1]) - y * ((c[0] + d[0]) / 2 - a[0]));
+    if (off <= 0.05 * (s.length + o.length)) sum += o.length;
+  }
+  return sum;
+}
+
+/**
+ * How a rounded face goes on from the clicked point along dir (in its plane) until it ends:
+ * straight pieces on it, each within a millimetre of it, [{ from, dir, d }, ...] in world space,
+ * and their length together. Along the face, not off it at a tangent, so a top rounded in
+ * height is as long wherever it is clicked.
+ */
+export function alongFace(face, dir) {
+  const { n, p, u, v, tris } = face, c = dir.dot(u), s = dir.dot(v), cuts = [];
+  for (let i = 0; i < tris.length; i += 9) {
+    // where the upright plane along dir goes through it: [x, h] from .. to
+    let x0 = Infinity, x1 = -Infinity, h0 = 0, h1 = 0;
+    const put = (x, h) => { if (x < x0) { x0 = x; h0 = h; } if (x > x1) { x1 = x; h1 = h; } };
+    for (let k = 0; k < 3; k++) {
+      const a = i + 3 * k, b = i + 3 * ((k + 1) % 3), ya = c * tris[a + 1] - s * tris[a], yb = c * tris[b + 1] - s * tris[b];
+      if (ya === 0) put(c * tris[a] + s * tris[a + 1], tris[a + 2]);
+      if (ya * yb < 0) {
+        const t = ya / (ya - yb), x = (j) => c * tris[j] + s * tris[j + 1];
+        put(x(a) + t * (x(b) - x(a)), tris[a + 2] + t * (tris[b + 2] - tris[a + 2]));
+      }
+    }
+    if (x1 > 0 && x1 - x0 > 1e-9) cuts.push([x0, h0, x1, h1]);
+  }
+  cuts.sort((a, b) => a[0] - b[0]);
+  const on = [[0, 0]];
+  for (const [x0, h0, x1, h1] of cuts) {
+    const [x, h] = on.at(-1);
+    if (x0 > x + GAP) break;
+    if (x1 <= x || Math.abs(h0 + ((x - x0) / (x1 - x0)) * (h1 - h0) - h) > 1.2 * OFF) continue;   // (another floor of a ramp that winds up over itself)
+    on.push([x1, h1]);
+  }
+  // as few straight pieces as stay on it
+  const pieces = [], at = ([x, h]) => p.clone().addScaledVector(dir, x).addScaledVector(n, h);
+  let from = 0, lo = -Infinity, hi = Infinity, length = 0;
+  for (let i = 1; i < on.length; i++) {
+    const [x, h] = on[from], run = on[i][0] - x;
+    lo = Math.max(lo, (on[i][1] - 1e-3 - h) / run); hi = Math.min(hi, (on[i][1] + 1e-3 - h) / run);
+    const next = on[i + 1], slope = next && (next[1] - h) / (next[0] - x);
+    if (next && slope >= lo && slope <= hi) continue;
+    const a = at(on[from]), way = at(on[i]).sub(a), d = way.length();
+    pieces.push({ from: a, dir: way.divideScalar(d), d });
+    length += d; from = i; lo = -Infinity; hi = Infinity;
+  }
+  return { pieces, length };
+}
+
+// ---------- boxes and planes ----------
 /** Convex hull of plan points (flat [x0, y0, x1, y1, ...]), anticlockwise, as [[x, y], ...]. */
 export function convexHull(flat) {
   const pts = [];

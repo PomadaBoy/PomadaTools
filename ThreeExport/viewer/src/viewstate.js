@@ -111,6 +111,7 @@ export function measureOut(item) {
     const k = (a) => item.anchors.indexOf(a);
     out.beams = item.beams.map((b) => ({
       label: b.label, colour: b.colour, d: b.d, from: k(b.from), to: k(b.to), at: b.at ? [k(b.at[0]), k(b.at[1]), b.at[2]] : null,
+      ...(b.bent ? { bent: true } : {}),
     }));
     out.info = item.info;
     if (item.stale) out.stale = true;
@@ -148,7 +149,7 @@ export function measureIn(m, measure, byKey) {
   else if (m.kind === 'laser' && a.length && Array.isArray(m.beams)) {
     const beams = m.beams.filter((b) => a[b.from] && a[b.to]).map((b) => ({
       label: b.label, colour: b.colour, d: b.d, from: a[b.from], to: a[b.to],
-      at: b.at && a[b.at[0]] && a[b.at[1]] ? [a[b.at[0]], a[b.at[1]], b.at[2]] : undefined,
+      at: b.at && a[b.at[0]] && a[b.at[1]] ? [a[b.at[0]], a[b.at[1]], b.at[2]] : undefined, bent: b.bent === true,
     }));
     const item = measure.addLaser(a[0], beams, m.info ?? null);
     if (m.stale && item) item.stale = true;

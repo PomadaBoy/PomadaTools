@@ -124,6 +124,164 @@ test('the laser on a curved deck is square to the edge beside it, however short 
   await page.close();
 });
 
+/**
+ * A road as a closed solid, 24 x 8 m and 0.3 thick, the middle of its top at z = 0: h(x), its height; skew: both ends slanted
+ * by so many degrees; bend: its radius in plan. fan: its top as triangles from the middle of one side, else in strips.
+ */
+function road({ L = 24, W = 8, n = 8, t = 0.3, h = () => 0, skew = 0, bend = 0, fan = true } = {}) {
+  const k = Math.tan((skew * Math.PI) / 180), l = -W / 2, r = W / 2, m = n / 2, out = [];
+  const P = (i, z, y = 0) => { const x = (i * L) / n + (z - l) * k, a = bend && x / bend, R = bend + z; return bend ? [R * Math.sin(a), h(x) + y, R * Math.cos(a) - bend] : [x, h(x) + y, z]; };
+  const put = (a, b, c) => out.push([a, b, c]), quad = (a, b, c, d) => { put(a, b, c); put(a, c, d); };
+  for (const [y, up] of [[0, true], [-t, false]]) {
+    const tri = (a, b, c) => (up ? put(a, b, c) : put(a, c, b));
+    if (!fan) for (let i = 0; i < n; i++) { tri(P(i, l, y), P(i, r, y), P(i + 1, l, y)); tri(P(i + 1, l, y), P(i, r, y), P(i + 1, r, y)); }
+    else for (let i = 0; i < n; i++) { tri(P(i, l, y), P(m, r, y), P(i + 1, l, y)); tri(P(i, r, y), P(i + 1, r, y), P(i < m ? 0 : n, l, y)); }
+  }
+  for (let i = 0; i < n; i++) { quad(P(i, r), P(i, r, -t), P(i + 1, r, -t), P(i + 1, r)); quad(P(i, l), P(i + 1, l), P(i + 1, l, -t), P(i, l, -t)); }
+  quad(P(0, l), P(0, l, -t), P(0, r, -t), P(0, r));
+  quad(P(n, l), P(n, r), P(n, r, -t), P(n, l, -t));
+  const normals = out.flatMap(([a, b, c]) => { const u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]), q = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], s = Math.hypot(...q); return [1, 2, 3].flatMap(() => q.map((v) => v / s)); });
+  return { positions: Float32Array.from(out.flat(2)), normals: Float32Array.from(normals), indices: Uint32Array.from({ length: 3 * out.length }, (_, i) => i) };
+}
+const CREST = (x) => 0.02 * x - (x * x) / 2000, SAG = (x) => 0.02 * x + (x * x) / 2000;   // rises 2 %, radius 1000 m
+/** The laser at the plan point (x, z) of a road whose top is h high there: "length x width", so many decimals. */
+async function lengths(page, x, z, h, digits = [2, 3]) {
+  await laser(page, [x, h, z], 6);
+  const { along } = (await measures(page)).at(-1).info;
+  return along.map((a, i) => a.span?.toFixed(digits[i])).join(' × ');
+}
+
+test('the laser on a road rounded in height goes along it and straight across, wherever it is clicked: its triangles a fan or strips, rounded up or down', async () => {
+  for (const [h, fan] of [[CREST, true], [CREST, false], [SAG, true], [SAG, false]]) {
+    const { page, errors } = await open(glb([{ id: 1, name: 'Road', category: 'Roads', solid: road({ h, fan }) }], 'Road'));
+    await measuring(page, 'laser');
+    const is = h === CREST ? '24.00 × 8.000' : '24.01 × 8.000';   // (along the top, which rises to 4.4 % there)
+    for (const [x, z] of [[3, 0], [6, 0], [9, 1], [12, 0], [18, 0], [21, -3], [0.5, 2]]) {
+      assert.equal(await lengths(page, x, z, h(x)), is, `${h === CREST ? 'up' : 'down'}, ${fan ? 'a fan' : 'strips'}, clicked at ${x}, ${z}`);
+    }
+    assert.deepEqual(errors(), []);
+    await page.close();
+  }
+});
+
+test('the laser near a slanted end goes along the long side; the width there ends at that end', async () => {
+  const { page, errors } = await open(glb([{ id: 1, name: 'Road', category: 'Roads', solid: road({ skew: 30 }) }], 'Road'));
+  await measuring(page, 'laser');
+  for (const [x, z, is] of [[3, 0, '24.000 × 5.196'], [6, 1, '24.000 × 8.000'], [14, 0, '24.000 × 8.000'], [25, 1, '24.000 × 6.268']]) {
+    assert.equal(await lengths(page, x, z, 0, [3, 3]), is, `clicked at ${x}, ${z}`);
+  }
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('the laser on a road rounded in height and curved in plan is 8 m wide everywhere; its lines end on the road\'s edges', async () => {
+  const solid = road({ h: CREST, bend: 60, n: 24 }), at = (x, z) => [(60 + z) * Math.sin(x / 60), (60 + z) * Math.cos(x / 60) - 60];
+  const { page, errors } = await open(glb([{ id: 1, name: 'Road', category: 'Roads', solid }], 'Road'));
+  await measuring(page, 'laser');
+  for (const [x, z] of [[2.2, 0], [6.4, 1], [12.5, -2], [18.4, 0], [22.3, 1]]) {
+    const [X, Z] = at(x, z);
+    const [, width] = (await lengths(page, X, Z, CREST(x))).split(' × ').map(Number);
+    assert.ok(Math.abs(width - 8) < 0.005, `clicked ${x} m along: ${width}`);
+    // the width's two ends: on the top's edges, 4 m from the middle and at its height
+    const { beams, anchors } = (await page.evaluate(() => window.viewer.capture())).measures.at(-1), w = beams.find((b) => b.label === 'width');
+    for (const [X1, Y1, Z1] of [anchors[w.from].p, anchors[w.to].p]) {
+      const R = Math.hypot(X1, Z1 + 60), s = Math.atan2(X1, Z1 + 60) * 60;
+      assert.ok(Math.abs(Math.abs(R - 60) - 4) < 0.01 && Math.abs(Y1 - CREST(s)) < 0.02, `an end at ${R - 60}, ${Y1} for ${CREST(s)}`);
+    }
+  }
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('on a rounded road the laser still stops at what stands on it and at a cut; its file moved, it is taken again by the same rule', async () => {
+  const post = { id: 3, name: 'Post', category: 'Structural Columns', solid: box(10, 0, 20, 10.5, 6, 20.5) };
+  const wall = { id: 2, name: 'Wall on it', category: 'Walls', solid: box(18, CREST(18) - 0.01, -4, 18.3, 1.2, 4) };
+  const { page, errors } = await open(glb([{ id: 1, name: 'Road', category: 'Roads', solid: road({ h: CREST }) }, post], 'Road'), glb([wall], 'Wall'));
+  await measuring(page, 'laser');
+  assert.equal(await lengths(page, 2, 0, CREST(2)), '18.00 × 8.000', 'up to the wall');
+  assert.equal(await lengths(page, 21, 1, CREST(21)), '8.00 × 5.700', 'behind it, across is the longer way');
+  // the wall's file 3 m on, then the road's too: the same rule, not the triangle's edge
+  const move = async (key, axis, by) => {
+    if (await page.isHidden('#files')) await page.click('#tb-files');
+    if (!await page.isVisible(`#fl-list li[data-key="${key}"] .fl-move`)) await page.click(`#fl-list li[data-key="${key}"] [data-a="move"]`);
+    await page.fill(`#fl-list li[data-key="${key}"] .fl-move input[data-axis="${axis}"]`, String(by));
+    await page.click(`#fl-list li[data-key="${key}"] .fl-move [data-a="apply"]`);
+  };
+  const said = async () => (await measures(page))[0].info.along.map((a) => a.span.toFixed(2));
+  await move('m2', 0, 3);
+  assert.deepEqual(await said(), ['21.00', '8.00']);
+  await move('m2', 2, 50);
+  assert.deepEqual(await said(), ['24.00', '8.00'], 'nothing on it any more');
+  await move('m1', 1, 7);
+  assert.deepEqual(await said(), ['24.00', '8.00'], 'the road moved');
+  await move('m1', 1, 0);
+  // Add cut on the post's west face (x = 10), then turned about: x < 10 is left
+  await page.click('#tb-measure');
+  await page.click('#m-clear');
+  await page.keyboard.press('Escape');
+  await clickAt(page, [10, 3, 20.25], 3);
+  await page.click('#pk-cut');
+  if (await page.isHidden('#cut-list')) await page.click('#tb-cuts');
+  await page.click('#cut-list [data-a="flip"]');
+  await page.keyboard.press('Escape');
+  await measuring(page, 'laser');
+  for (const x of [2, 7]) assert.match(await laser(page, [x, CREST(x), 1], 5), /^length 10\.00\d \(to the cut\) · width 8\.000 /, `clicked at ${x}`);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('a crowned road with kerbs of its own is measured from outside to outside, whichever side of the crown is clicked', async () => {
+  const solid = prism([[0, 0], [8, 0], [8, 0.45], [7.8, 0.45], [7.8, 0.3], [4, 0.395], [0.2, 0.3], [0.2, 0.45], [0, 0.45]], [], 0, 24);   // 2.5 % both ways
+  const { page, errors } = await open(glb([{ id: 1, name: 'Road', category: 'Roads', solid }], 'Road'));
+  await measuring(page, 'laser');
+  for (const [x, z] of [[1, 3], [3.5, 12], [6, 20]]) assert.match(await laser(page, [x, 0.395 - Math.abs(x - 4) * 0.025, z], 6), /^length 24\.000 · width 8\.00[0-4] · /, `clicked at ${x}, ${z}`);
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('the laser goes on over joints sawn across a rounded road, narrow or 1 m wide, and past the sides of a plate 8 mm thick', async () => {
+  const y = (x) => { const i = Math.min(19, Math.floor(x / 3)) * 3; return CREST(i) + ((CREST(i + 3) - CREST(i)) * (x - i)) / 3; };
+  /** 60 x 8 m, t thick, with joints 0.1 m deep at those x. */
+  const long = (t, joints, wide) => {
+    const top = [], low = [];
+    for (let x = 0; x <= 60; x += 3) {
+      top.push([x, y(x)]);
+      low.push([x, y(x) - t]);
+      for (const j of joints) if (j > x && j < x + 3) top.push([j, y(j)], [j, y(j) - 0.1], [j + wide, y(j + wide) - 0.1], [j + wide, y(j + wide)]);
+    }
+    return prism([...low, ...top.reverse()], [], 0, 8);
+  };
+  // (every 1.5 m: each piece between two joints is as good as flat)
+  const close = Array.from({ length: 19 }, (_, i) => [3 * i + 1.2, 3 * i + 2.7]).flat();
+  for (const [what, solid] of [['joints 50 mm wide', long(0.3, [10, 22, 34, 46], 0.05)], ['a joint every 1.5 m', long(0.3, close, 0.01)], ['joints 1 m wide', long(0.3, [10, 34], 1)], ['a plate', long(0.008, [], 0)]]) {
+    const { page, errors } = await open(glb([{ id: 1, name: 'Road', category: 'Roads', solid }], 'Road'));
+    await measuring(page, 'laser');
+    for (const x of [1, 14, 31, 58.5]) assert.equal(await lengths(page, x, 3, y(x)), '60.01 × 8.000', `${what}, clicked at ${x}`);
+    assert.deepEqual(errors(), []);
+    await page.close();
+  }
+});
+
+test('the laser on a top in two materials, the line between them slanted: the way of the whole top; a small patch of another one too', async () => {
+  // 24 x 8 m, 0.3 thick, a mesh for each material as an export has them: that of `other`'s triangles, and the rest of the road
+  const mesh = (tris) => ({ positions: Float32Array.from(tris.flat(2)), normals: Float32Array.from(tris.flatMap(() => [0, 1, 0, 0, 1, 0, 0, 1, 0])), indices: Uint32Array.from({ length: 3 * tris.length }, (_, i) => i) });
+  const parted = (h, top, other) => {
+    const { positions, normals, indices } = road({ h, fan: false, n: 24 }), P = (i) => Array.from(positions.slice(3 * i, 3 * i + 3)), tris = [];
+    for (let i = 0; i < indices.length; i += 3) tris.push({ t: [P(i), P(i + 1), P(i + 2)], up: normals[3 * i + 1] > 0.9 });
+    const all = [...tris.filter((x) => !x.up || !top).map((x) => x.t), ...(top ?? [])];
+    return [[mesh(all.filter((t) => !other(t))), 'Concrete'], [mesh(all.filter(other)), 'Other']];
+  };
+  const A = [4, 0, -4], B = [8.62, 0, 4], left = [[[0, 0, -4], [0, 0, 4], A], [A, [0, 0, 4], B]], right = [[A, B, [24, 0, -4]], [[24, 0, -4], B, [24, 0, 4]]];
+  const strip = (t) => t.every(([x, y]) => x >= 12 && x <= 13 && Math.abs(y - CREST(x)) < 1e-4);
+  for (const [what, h, solids, clicks] of [['parted at 30°', () => 0, parted(() => 0, [...left, ...right], (t) => left.includes(t)), [[3, -1], [6, 2], [14, 0]]], ['a strip, rounded', CREST, parted(CREST, null, strip), [[12.5, 0], [9, 1]]]]) {
+    const { page, errors } = await open(glb([{ id: 1, name: 'Road', category: 'Roads', solids }], 'Road'));
+    await measuring(page, 'laser');
+    for (const [x, z] of clicks) assert.equal(await lengths(page, x, z, h(x)), '24.00 × 8.000', `${what}, clicked at ${x}, ${z}`);
+    assert.deepEqual(errors(), []);
+    await page.close();
+  }
+});
+
 test('a file moved: the laser between two files is taken again, and a view saved before shows its measurements where the file is now', async () => {
   const over = { id: 1, name: 'Slab over it', category: 'Floors', solid: box(0, 3, 0, 10, 3.5, 6) }, col = { id: 2, name: 'Column', category: 'Structural Columns', solid: box(12, 0, 3, 12.5, 4, 3.5) };
   const { page, errors } = await open(glb([SLAB], 'Below'), glb([over, col], 'Above'));

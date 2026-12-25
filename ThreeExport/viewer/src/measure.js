@@ -116,14 +116,15 @@ export class Measure {
   }
 
   /**
-   * beams: [{ label, colour, from, to, d }]: one line each, end to end, with its total d.
+   * beams: [{ label, colour, from, to, d, bent? }]: one line each, end to end, with its total d; bent:
+   * along a face that is a little rounded, so by way of the origin, which lies on it.
    * info: { along: [{ name, plus, minus, span }, ...], thickness, clear }, for the list and tests.
    */
   addLaser(origin, beams, info) {
     const lines = [], marks = [this.dot(origin, '#1b222c')];
     const ends = [];
     for (const b of beams) {
-      lines.push(this.line(b.colour, b.from, b.to));
+      for (const [p, q] of b.bent ? [[b.from, origin], [origin, b.to]] : [[b.from, b.to]]) lines.push(this.line(b.colour, p, q));
       for (const end of [b.from, b.to]) {
         if (end === origin) continue;
         marks.push(this.dot(end, b.colour));

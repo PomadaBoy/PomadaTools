@@ -480,8 +480,8 @@ test('range labels keep enough decimals to tell steps apart', () => {
 });
 
 // ---------- cuts and measuring ----------
-import { Vector3, Plane } from 'three';
-import { axisParam, snapNormal, nearestWithin, keptBy, boxKeptBy } from '../src/geom.js';
+import { Vector2, Vector3, Plane, Ray, ShapeUtils } from 'three';
+import { axisParam, snapNormal, nearestWithin, keptBy, boxKeptBy, faceUnder, faceEdgeDirection, alongFace } from '../src/geom.js';
 import { metres } from '../src/units.js';
 import { toRevit } from '../src/frames.js';
 
@@ -608,30 +608,188 @@ test('toShared: survey coordinates from the exporter map, rotation included', as
 });
 
 test('faceEdgeDirection: the laser follows the element, not the grid', async () => {
-  const { faceEdgeDirection } = await import('../src/geom.js');
+  const { faceEdgeDirection, faceUnder } = await import('../src/geom.js');
   // a pad 3 x 1.5 m turned 25° in plan, top face at y = 0 (viewer axes, y up), as two
   // triangles, plus a side face that must be ignored
   const ang = (25 * Math.PI) / 180;
   const at = (u, v, y = 0) => new Vector3(u * Math.cos(ang) - v * Math.sin(ang), y, u * Math.sin(ang) + v * Math.cos(ang));
   const c = [at(-1.5, -0.75), at(1.5, -0.75), at(1.5, 0.75), at(-1.5, 0.75)];
   const tris = [c[0], c[1], c[2], c[0], c[2], c[3], at(-1.5, -0.75, -1.2), at(1.5, -0.75, -1.2), c[1]];
-  const dir = (p) => faceEdgeDirection((i) => tris[i], tris.length, new Vector3(0, 1, 0), p);
+  const dir = (p) => faceEdgeDirection(faceUnder({ at: (i) => tris[i], count: tris.length }, new Vector3(0, 1, 0), p));
   const long = new Vector3(Math.cos(ang), 0, Math.sin(ang));
   // clicked in the middle: the nearest edges are the long sides
   assert.ok(Math.abs(Math.abs(dir(at(0, 0)).dot(long)) - 1) < 1e-9);
-  // near a short side: along that side, square to the long one
-  assert.ok(Math.abs(dir(at(1.4, 0)).dot(long)) < 1e-9);
+  // near a short side too: an end does not decide
+  assert.ok(Math.abs(Math.abs(dir(at(1.4, 0)).dot(long)) - 1) < 1e-9);
   // a face in another plane is not this face
-  assert.equal(faceEdgeDirection((i) => tris[i], 6, new Vector3(0, 1, 0), at(0, 0, 5)), null);
+  assert.equal(faceEdgeDirection(faceUnder({ at: (i) => tris[i], count: 6 }, new Vector3(0, 1, 0), at(0, 0, 5))), null);
 
   // a strip 2 m wide on a curve of 20 m, its chords 0.35 m: along the chord beside the point, not the strip's end; a chamfer of 0.2 m decides nothing
   const arc = (r, i) => new Vector3(r * Math.cos(i / 57), 0, r * Math.sin(i / 57)), curve = [];
   for (let i = 0; i < 40; i++) curve.push(arc(20, i), arc(22, i), arc(22, i + 1), arc(20, i), arc(22, i + 1), arc(20, i + 1));
-  const beside = faceEdgeDirection((i) => curve[i], curve.length, new Vector3(0, 1, 0), arc(21.7, 20.5));
+  const beside = faceEdgeDirection(faceUnder({ at: (i) => curve[i], count: curve.length }, new Vector3(0, 1, 0), arc(21.7, 20.5)));
   assert.ok(Math.abs(beside.dot(arc(1, 20.5))) < 1e-6, 'square to the radius');
   const cham = [[0, 0], [5.8, 0], [6, 0.2], [6, 4], [0, 4]].map(([x, z]) => new Vector3(x, 0, z)), fan = [0, 1, 2, 0, 2, 3, 0, 3, 4].map((i) => cham[i]);
-  const corner = faceEdgeDirection((i) => fan[i], fan.length, new Vector3(0, 1, 0), new Vector3(5.88, 0, 0.12));
+  const corner = faceEdgeDirection(faceUnder({ at: (i) => fan[i], count: fan.length }, new Vector3(0, 1, 0), new Vector3(5.88, 0, 0.12)));
   assert.ok(Math.min(Math.abs(corner.x), Math.abs(corner.z)) < 1e-9, 'along a side');
+});
+
+/**
+ * A road's top as triangle corners: L along x, W across (z from -W/2), n pieces along; h(x): its height; skew: both ends
+ * slanted by so many degrees. fan: from the middle of the right side, as an export often has it; from its first corner; or strips.
+ */
+function roadTop({ L = 24, W = 8, n = 8, h = () => 0, skew = 0, fan = 'middle' }) {
+  const k = Math.tan((skew * Math.PI) / 180), P = (i, z) => { const x = (i * L) / n + (z + W / 2) * k; return new Vector3(x, h(x), z); }, l = -W / 2, r = W / 2, out = [];
+  const m = fan === 'middle' ? n / 2 : 0;
+  if (fan === 'strips') for (let i = 0; i < n; i++) out.push(P(i, l), P(i, r), P(i + 1, l), P(i + 1, l), P(i, r), P(i + 1, r));
+  else {
+    for (let i = 0; i < n; i++) out.push(P(i, l), P(m, r), P(i + 1, l));
+    for (let i = 0; i < n; i++) out.push(P(i, r), P(i + 1, r), i < m ? P(0, l) : P(n, l));
+  }
+  return out;
+}
+/** Where the plan point (x, z) is on those triangles: { p, n }. */
+function onTop(tris, x, z) {
+  const ray = new Ray(new Vector3(x, 100, z), new Vector3(0, -1, 0));
+  for (let i = 0; i < tris.length; i += 3) {
+    const [a, b, c] = tris.slice(i, i + 3), p = ray.intersectTriangle(a, b, c, false, new Vector3());
+    if (p) { const n = new Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize(); return { p, n: n.y < 0 ? n.negate() : n }; }
+  }
+  return null;
+}
+/** Which way the laser goes along, clicked at the plan point (x, z) of a top: degrees from x, 0 to 180. */
+const wayAt = (tris, x, z) => { const { p, n } = onTop(tris, x, z), d = faceEdgeDirection(faceUnder({ at: (i) => tris[i], count: tris.length }, n, p)); return ((Math.atan2(d.z, d.x) * 180) / Math.PI + 360) % 180; };
+const nearly = (a, b, tol = 0.1) => Math.min(Math.abs(a - b), 180 - Math.abs(a - b)) < tol;
+const ROUNDED = { up: (x) => 0.02 * x - (x * x) / 2000, down: (x) => 0.02 * x + (x * x) / 2000 };   // rises 2 %, radius 1000 m
+/** A flat top at y of an outline [[x, z], ...] with holes. */
+function flatTop(ring, holes = [], y = 0) {
+  const v2 = (r) => r.map(([x, z]) => new Vector2(x, z)), all = [ring, ...holes].flat();
+  return ShapeUtils.triangulateShape(v2(ring), holes.map(v2)).flat().map((i) => new Vector3(all[i][0], y, all[i][1]));
+}
+
+test('the laser on a top that is a little rounded: all of it is one face, whatever its triangles, and it goes along its side', () => {
+  for (const fan of ['middle', 'corner', 'strips']) for (const [way, h] of Object.entries(ROUNDED)) {
+    const tris = roadTop({ h, fan });
+    for (const [x, z] of [[3, 0], [6, 0], [9, 1], [12, 0], [12, -3], [18, 0], [21, 2]]) {
+      const d = wayAt(tris, x, z), { p, n } = onTop(tris, x, z), face = faceUnder({ at: (i) => tris[i], count: tris.length }, n, p);
+      assert.ok(nearly(d, 0) || nearly(d, 90), `rounded ${way}, ${fan}, clicked at ${x}, ${z}: ${d.toFixed(2)}°`);
+      assert.deepEqual([face.tris.length / 9, face.flat], [16, false], 'all of the top');
+    }
+  }
+});
+
+test('the laser near an end shorter than the two sides it meets goes along those, the end slanted, chamfered or rounded off; an end that is the longer goes for the long side', () => {
+  const slanted = roadTop({ skew: 30 });
+  for (const [x, z] of [[2, -2], [3, 0], [6, 1], [14, 0], [25, 1], [27, 3.5]]) assert.ok(nearly(wayAt(slanted, x, z), 0), `at ${x}, ${z}: ${wayAt(slanted, x, z)}°`);
+  // the corners of the slanted end cut off by 0.3 m, or rounded in six steps
+  assert.ok(nearly(wayAt(flatTop([[0.3, 0], [24, 0], [24, 8], [4.92, 8], [4.47, 7.74], [0.15, 0.26]]), 3, 4), 0), 'chamfered');
+  const round = (cx, cz, r, a, b) => Array.from({ length: 7 }, (_, i) => { const t = ((a + ((b - a) * i) / 6) * Math.PI) / 180; return [cx + r * Math.cos(t), cz + r * Math.sin(t)]; });
+  const rounded = flatTop([[24, 0], [24, 8], ...round(5.196, 7.5, 0.5, 90, 150), ...round(0.866, 0.5, 0.5, 150, 270)]);
+  for (const [x, z] of [[3.3, 4], [1.2, 0.8], [5, 7.4]]) assert.ok(nearly(wayAt(rounded, x, z), 0), `rounded off, at ${x}, ${z}: ${wayAt(rounded, x, z)}°`);
+  // a notch in the long side near the slanted end: the side goes on past it
+  assert.ok(nearly(wayAt(flatTop([[0, 0], [2, 0], [2, 0.3], [3, 0.3], [3, 0], [24, 0], [24, 8], [4.62, 8]]), 3.2, 4), 0), 'with a notch');
+  // an end that is no one straight line: pointed, a half circle, corners rounded by 3 m
+  const arc = (cx, cz, r, a, b) => Array.from({ length: 13 }, (_, i) => { const t = ((a + ((b - a) * i) / 12) * Math.PI) / 180; return [cx + r * Math.cos(t), cz + r * Math.sin(t)]; });
+  for (const [what, ring] of [['pointed', [[0, -4], [20, -4], [23, 0], [20, 4], [0, 4]]], ['a half circle', [[0, -4], ...arc(20, 0, 4, -90, 90), [0, 4]]], ['3 m', [[0, -4], ...arc(21, -1, 3, -90, 0), ...arc(21, 1, 3, 0, 90), [0, 4]]]]) {
+    for (const [x, z] of [[10, 1], [21, 1], [22, -2], [22, 0.5]]) if (what !== 'pointed' || z !== -2) assert.ok(nearly(wayAt(flatTop(ring), x, z), 0), `${what}, at ${x}, ${z}: ${wayAt(flatTop(ring), x, z)}°`);
+  }
+  // 5 m along, its slanted end 9.24 m: that is the long side
+  assert.ok(nearly(wayAt(roadTop({ L: 5, skew: 30, n: 2 }), 3, 0), 60), 'the longer one');
+});
+
+test('the laser in a wing at an angle goes by its own long sides, however long the slab\'s are; a slot at an angle, a small hole and a step beside the face decide nothing', () => {
+  const c = Math.cos(Math.PI / 3), s = Math.sin(Math.PI / 3), w = 4 / s;
+  // 100 x 20, a wing of 10 x 4 on it at 60°, its sides less than a fifth of the slab's
+  const wing = flatTop([[0, 0], [100, 0], [100, 20], [20 + w, 20], [20 + w + 12 * c, 20 + 12 * s], [20 + w + 12 * c - 4 * s, 20 + 12 * s + 4 * c], [20, 20], [0, 20]]);
+  for (const t of [3, 6, 9, 12]) assert.ok(nearly(wayAt(wing, 20 + w / 2 + t * c, 20 + t * s), 60), `in the wing, ${t} m out`);
+  for (const [x, z] of [[2, 10], [22, 17], [50, 10], [98, 10]]) assert.ok([0, 90].some((d) => nearly(wayAt(wing, x, z), d)), `on the slab, at ${x}, ${z}`);
+  // a slot 0.2 m wide and 1.5 m deep, cut in at 60°; a hole of 0.6 m turned by 45°
+  const slot = flatTop([[0, 0], [30, 0], [30, 10], [10.23, 10], [10.23 - 1.5 * c, 10 - 1.5 * s], [10 - 1.5 * c, 10 - 1.5 * s], [10, 10], [0, 10]], [[[20, 4.6], [20.4, 5], [20, 5.4], [19.6, 5]]]);
+  for (const [x, z] of [[9, 9.2], [10.4, 9.2], [20.5, 5.2], [19.4, 4.7]]) assert.ok(nearly(wayAt(slot, x, z), 0), `beside the slot or the hole, at ${x}, ${z}: ${wayAt(slot, x, z)}°`);
+  // a step up of 0.15 m along the top, what is on it slanted: a face of its own
+  const low = flatTop([[0, 0], [30, 0], [30, 6], [0, 6]]), up = flatTop([[0, 6], [30, 6], [30, 9], [0, 7]], [], 0.15), foot = [[0, 0], [30, 0], [30, 0.15], [0, 0], [30, 0.15], [0, 0.15]].map(([x, y]) => new Vector3(x, y, 6));
+  const step = [...low, ...foot, ...up];
+  assert.ok(nearly(wayAt(step, 15, 5.9), 0));
+  assert.equal(faceUnder({ at: (i) => step[i], count: step.length }, new Vector3(0, 1, 0), new Vector3(15, 0, 5)).tris.length / 9, 2, 'only the lower top');
+});
+
+test('the laser\'s face over two lanes with other corners along the middle, or a crack there, is both of them, flat or rounded; a pipe\'s is the strip clicked', () => {
+  for (const h of [() => 0, ROUNDED.up]) for (const crack of [0, 0.001]) {
+    const lane = (z, n) => roadTop({ W: 4, n, h, fan: 'strips' }).map((v) => v.setZ(v.z + z)), tris = [...lane(-2, 8), ...lane(2 + crack, 5)];
+    for (const [x, z] of [[3, -0.3], [12, 0.3], [20, -0.1]]) {
+      const { p, n } = onTop(tris, x, z), face = faceUnder({ at: (i) => tris[i], count: tris.length }, n, p), across = (q) => p.z + q[0] * face.u.z + q[1] * face.v.z;
+      assert.equal(face.tris.length / 9, 26);
+      assert.ok(face.outline.every(([a, b]) => Math.max(Math.abs(across(a)), Math.abs(across(b))) > 1), 'no edge of it in the middle');
+      assert.ok(nearly(wayAt(tris, x, z), 0, 0.2));
+    }
+  }
+  const round = [], q = (i, x) => new Vector3(x, 0.4 * Math.cos((i * Math.PI) / 24), 0.4 * Math.sin((i * Math.PI) / 24));
+  for (let i = 0; i < 48; i++) round.push(q(i, 0), q(i + 1, 0), q(i + 1, 6), q(i, 0), q(i + 1, 6), q(i, 6));
+  const { p, n } = onTop(round, 3, 0.02), face = faceUnder({ at: (i) => round[i], count: round.length }, n, p);
+  assert.deepEqual([face.tris.length / 9, face.flat], [2, true]);
+});
+
+test('the laser\'s face on a line painted on a road, 5 mm thick, its sides in crumbs with corners of their own: its top only, 0.12 m wide', () => {
+  const tris = [], W = 0.06, t = 0.005, put = (...c) => tris.push(...c.map((p) => new Vector3(...p)));
+  for (let i = 0; i < 8; i++) {
+    const [a, b] = [i, i + 1];
+    put([a, 0, -W], [a, 0, W], [b, 0, -W]); put([b, 0, -W], [a, 0, W], [b, 0, W]);
+    put([a, -t, -W], [b, -t, -W], [a, -t, W]); put([b, -t, -W], [b, -t, W], [a, -t, W]);
+    // each side in tenths, its middle a little in or out, joined to neither the top's nor the underside's corners
+    for (const z of [-W, W]) for (let k = 0; k < 10; k++) {
+      const x = a + 0.004 + k * 0.0992, y = x + 0.0992, m = [(x + y) / 2, -0.0015, z + 0.0005 * (k % 2 ? 1 : -1)], c = [[x, 0, z], [y, 0, z], [y, -t, z], [x, -t, z]];
+      for (let q = 0; q < 4; q++) if (z > 0) put(c[(q + 1) % 4], c[q], m); else put(c[q], c[(q + 1) % 4], m);
+    }
+  }
+  const face = faceUnder({ at: (i) => tris[i], count: tris.length }, new Vector3(0, 1, 0), new Vector3(3.3, 0, 0.01));
+  assert.ok(Array.from(face.tris).every((v, i) => i % 3 !== 2 || Math.abs(v) < 0.0016), 'nothing of its underside');
+  for (const z of [1, -1]) assert.ok(Math.abs(alongFace(face, new Vector3(0, 0, z)).length - (W - 0.01 * z)) < 2e-3);
+  assert.ok(nearly(wayAt(tris, 3.3, 0.01), 0));
+});
+
+test('alongFace: how long a rounded top is along it, the same wherever it is clicked, in pieces that stay on it', () => {
+  const h = ROUNDED.up, tris = roadTop({ h }), real = Array.from({ length: 8 }, (_, i) => Math.hypot(3, h(3 * i + 3) - h(3 * i))).reduce((a, b) => a + b);
+  for (const [x, z] of [[1, 0], [3, 0], [9, 1], [18, 0], [23, -3.9]]) {
+    const { p, n } = onTop(tris, x, z), face = faceUnder({ at: (i) => tris[i], count: tris.length }, n, p), a = new Vector3(1, 0, 0).addScaledVector(n, -n.x).normalize();
+    const ways = [a, a.clone().negate()].map((d) => alongFace(face, d));
+    assert.ok(Math.abs(ways[0].length + ways[1].length - real) < 1e-3, `clicked at ${x}: ${ways[0].length + ways[1].length}, it is ${real}`);
+    for (const { pieces, length } of ways) {
+      assert.ok(Math.abs(pieces.reduce((s, o) => s + o.d, 0) - length) < 1e-9);
+      for (const o of pieces) for (const t of [0.001, 0.5, 0.999]) { const at = o.from.clone().addScaledVector(o.dir, t * o.d); assert.ok(Math.abs(onTop(tris, at.x, at.z).p.y - at.y) < 2e-3, 'on it'); }
+    }
+  }
+});
+
+/** What fn returns, and the quickest of three goes, ms: one alone may fall in a moment when the PC does something else. */
+const quickest = (fn) => { let ms = Infinity, got; for (let i = 0; i < 3; i++) { const t0 = performance.now(); got = fn(); ms = Math.min(ms, performance.now() - t0); } return { got, ms }; };
+
+test('the laser\'s face of 40,000 triangles is found at once', () => {
+  const n = 400, m = 50, pos = [], index = [];
+  for (let i = 0; i <= n; i++) for (let j = 0; j <= m; j++) pos.push(new Vector3(i / 4, (i * i) / 64000, j / 5));
+  for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) { const a = i * (m + 1) + j, b = a + m + 1; index.push(a, a + 1, b, a + 1, b + 1, b); }
+  const [a, b, c] = index.slice(60000, 60003).map((i) => pos[i]), N = new Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize(), P = a.clone().add(b).add(c).divideScalar(3);
+  const { got: [face, d], ms } = quickest(() => { const f = faceUnder({ at: (i) => pos[index[i]], count: index.length, index, vertices: pos.length }, N, P); return [f, faceEdgeDirection(f)]; });
+  assert.deepEqual([face.tris.length / 9, Math.abs(d.z) < 1e-6], [40000, true]);
+  assert.ok(ms < 1000, `${ms.toFixed(0)} ms`);   // (some 30 on a PC; this is under load)
+});
+
+test('nor does it take long over 40,000 triangles in strips side by side, none with a corner of its neighbour\'s, or at each of 200 joints', () => {
+  const pos = [], tri = (...p) => pos.push(...p.map(([x, z]) => new Vector3(x, 0.02 * x - (x * x) / 20000, z)));
+  for (let i = 0; i < 4000; i++) for (let j = 0, m = 3 + (i % 5); j < m; j++) { const [a, b, c, d] = [i * 0.05, (i + 1) * 0.05, (j * 8) / m, ((j + 1) * 8) / m]; tri([a, c], [a, d], [b, d]); tri([a, c], [b, d], [b, c]); }
+  const { p, n } = onTop(pos, 100.1, 3.1), { got: [face, way], ms } = quickest(() => { const f = faceUnder({ at: (i) => pos[i], count: pos.length }, n, p); return [f, faceEdgeDirection(f)]; });
+  assert.deepEqual([face.tris.length / 9, Math.abs(way.z) < 1e-6], [40000, true]);
+  assert.ok(ms < 2000, `strips: ${ms.toFixed(0)} ms`);   // (some 200 on a PC, 6,800 when each edge is held against all others)
+  // 1000 m of road, a joint every 5 m, one mesh of 100,000 triangles: each piece's face from the one before
+  const top = [], y = (x) => 0.02 * x - (x * x) / 20000;
+  for (let k = 0; k < 200; k++) for (let i = 0; i < 25; i++) for (let j = 0; j < 10; j++) { const a = 5 * k + i * 0.199, b = a + 0.199, c = j * 0.8, d = c + 0.8, P = (x, z) => new Vector3(x, y(x), z); top.push(P(a, c), P(a, d), P(b, c), P(b, c), P(a, d), P(b, d)); }
+  const at = onTop(top, 1, 3.1), { got: { piece, joints }, ms: all } = quickest(() => {
+    let piece = faceUnder({ at: (i) => top[i], count: top.length }, at.n, at.p), joints = 0;
+    for (let k = 1; k < 200; k++) { piece = piece.on(new Vector3(5 * k + 1, y(5 * k + 1), 3.1), 0.05); joints += piece?.tris.length / 9 === 500; }
+    return { piece, joints };
+  });
+  assert.equal(joints, 199);
+  assert.ok(all < 3000, `joints: ${all.toFixed(0)} ms`);   // (some 250; over 10,000 when the mesh is read at each)
+  assert.equal(piece.on(new Vector3(996, y(996) - 0.3, 3.1), 0.2), null, 'too far under it');
 });
 
 test('bestTurn: the box turns to fit a skewed element; square and round ones stay square', async () => {
