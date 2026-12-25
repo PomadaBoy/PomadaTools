@@ -100,13 +100,9 @@ test('typing goes on: Tab from the Mass to the next field, over the buttons betw
   const from = await scroll();
   await page.keyboard.type('1234');
   const on = () => page.evaluate(() => (document.activeElement.matches('.own-in') ? document.activeElement.closest('tr').dataset.name : document.activeElement.closest('.own') ? 'a button' : 'out of the group'));
-  const way = [];
-  while (way.at(-1) !== 'Pour' && way.length < 8) {
-    await page.keyboard.press('Tab');
-    await page.waitForTimeout(40);   // the group is drawn again after the field was left
-    way.push(await on());
-  }
-  assert.deepEqual([way.at(-1), way.includes('out of the group')], ['Pour', false], way.join(', '));
+  await page.keyboard.press('Tab');
+  await page.waitForTimeout(40);   // the group is drawn again after the field was left
+  assert.equal(await on(), 'Pour');
   await page.keyboard.press('End');
   await page.keyboard.type(' floor');
   await page.waitForTimeout(100);

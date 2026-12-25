@@ -664,9 +664,6 @@ file; what a page saved before keeps; and Areas' own openings beside the IFC's.
 
 ## Smaller things noted on the way
 
-- Own parameters: after a value is changed, text typed at once in the next field can be lost when
-  the group is drawn again (on a big model, or by a test now and then). Keep what is typed
-  (`renderOwn`; noted December 22, 2026).
 - Cut by elements on a face where a zone cuts through a big slab, with hundreds of elements against
   it, takes about a second when the pointer rests there (December 22, 2026).
 - In a zone's sketch the pointer can snap to a corner of something far in front of the face, and the

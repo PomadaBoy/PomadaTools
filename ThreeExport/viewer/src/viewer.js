@@ -2079,6 +2079,7 @@ panel.addEventListener('keydown', (ev) => {
 });
 panel.addEventListener('change', (ev) => {
   const t = ev.target;
+  if (ownDrawing && t.matches?.('.own-in')) return;   // typed in as the group is drawn again: it stays in the field (renderOwn), not taken yet
   if (t.matches?.('.own-pick')) pickedDate(t);
   else if (t.matches?.('.own-in, .own-rename, .own-unit, .own-values, .own-format')) {
     // typed text is taken when the field is left: the group is drawn again once focus has moved on
@@ -2481,6 +2482,8 @@ function ownNoteHtml() {
     `${n?.label ? ` <button type="button" class="link" data-own-act="${n.act}">${esc(n.label)}</button>` : ''}</p>`;
 }
 
+/** A row's small buttons are for the mouse: Tab goes from field to field, past them. */
+const pastTab = (buttons) => buttons.replaceAll('<button ', '<button tabindex="-1" ');
 /** One field: the value the selected elements share, or empty with "varies". */
 function ownRow(def, i, keys) {
   const vals = keys.map((k) => ownParams.get(k, def.name));
@@ -2501,7 +2504,7 @@ function ownRow(def, i, keys) {
   } else if (def.kind === 'date') {
     const shown = value == null ? '' : esc(valueText(def, value));
     field = `<input id="${id}" class="field own-in" autocomplete="off" value="${shown}" data-orig="${shown}" placeholder="${varies ? 'varies' : from ? esc(fromText) : esc(dateFormat(def.format).id)}">` +
-      calendar(def, id);
+      pastTab(calendar(def, id));
   } else {
     const list = def.kind === 'list' ? ` list="${id}-list"` : '';
     const mode = def.kind === 'number' ? ' inputmode="decimal"' : '';
@@ -2509,11 +2512,11 @@ function ownRow(def, i, keys) {
       (def.kind === 'list' ? `<datalist id="${id}-list">${def.list.map((v) => `<option value="${esc(v)}"></option>`).join('')}</datalist>` : '') +
       (def.kind === 'number' && def.unit ? `<span class="unit">${esc(def.unit)}</span>` : '');
   }
-  const clear = set ? `<button type="button" class="icon own-clear" data-own-act="clear" title="Clear" aria-label="Clear ${esc(def.name)}${keys.length > 1 ? ` on ${set} elements` : ''}">×</button>` : '';
+  const clear = set ? pastTab(`<button type="button" class="icon own-clear" data-own-act="clear" title="Clear" aria-label="Clear ${esc(def.name)}${keys.length > 1 ? ` on ${set} elements` : ''}">×</button>`) : '';
   field = field.replace(`id="${id}"`, `id="${id}" aria-label="${esc(def.name)}"`);
   const shared = value != null ? valueText(def, value) : from?.text ?? '';
   return `<tr data-name="${esc(def.name)}"${from ? ' data-from=""' : ''}><th data-f="${esc(def.name)}" data-v="${esc(shared)}"${varies ? ' data-varies=""' : ''}>` +
-    `<span class="own-name">${esc(def.name)}</span>${ACTS}</th><td><div class="own-f">${field}${clear}</div></td></tr>`;
+    `<span class="own-name">${esc(def.name)}</span>${pastTab(ACTS)}</th><td><div class="own-f">${field}${clear}</div></td></tr>`;
 }
 
 const unitOptions = () => `<datalist id="own-units">${UNITS.filter(Boolean).map((u) => `<option value="${esc(u)}"></option>`).join('')}</datalist>`;
@@ -2558,7 +2561,8 @@ function renderOwn() {
   if (!el || ownDrawing) return;
   const now = el.contains(document.activeElement) ? document.activeElement : null, focused = now?.id ?? '';
   // what is typed and not taken yet stays: in the field with the focus, and in + Add's form
-  const row = now?.matches('.own-in') ? now.closest('tr[data-name]')?.dataset.name : null, was = row != null && now.value !== shownIn(now) ? { value: now.value, at: now.selectionStart } : null;
+  const row = now?.matches('.own-in') ? now.closest('tr[data-name]')?.dataset.name : null, was = row != null && now.value !== shownIn(now) ? now.value : null;
+  const marked = row != null && now.selectionStart != null ? [now.selectionStart, now.selectionEnd] : null;   // (all of it, right after Tab)
   const adding = [...el.querySelectorAll('.own-add [name]')].map((f) => [f.name, f.value]);
   // a button Tab went to from the field just left: the same one again
   const nameOfRow = (x) => x.closest('[data-name]')?.dataset.name ?? null, does = (b) => b.dataset.ownAct ?? b.dataset.a, button = now?.matches('button') ? { row: nameOfRow(now), does: does(now) } : null;
@@ -2567,10 +2571,14 @@ function renderOwn() {
   for (const [name, value] of adding) { const f = panel.querySelector(`.own-add [name="${name}"]`); if (f) f.value = value; }
   if (adding.length) panel.querySelector('.own-add [name="kind"]')?.dispatchEvent(new Event('change', { bubbles: true }));
   const field = row != null ? [...panel.querySelectorAll('.own tr[data-name]')].find((tr) => tr.dataset.name === row)?.querySelector('.own-in') : null;
-  if (field && was) field.value = was.value;
+  if (field && was != null) {
+    field.value = was;
+    // put back by script, the browser doesn't see it as typed: taken when the field is left all the same
+    field.addEventListener('blur', () => field.dispatchEvent(new Event('change', { bubbles: true })), { once: true });
+  }
   (field ?? (focused ? document.getElementById(focused) : null))?.focus();
   if (button) [...panel.querySelectorAll('.own button')].find((b) => does(b) === button.does && nameOfRow(b) === button.row)?.focus({ preventScroll: true });
-  if (field && was?.at != null) try { field.setSelectionRange(was.at, was.at); } catch { /* a list or a number's */ }
+  if (field && marked) try { field.setSelectionRange(...marked); } catch { /* a list or a number's */ }
 }
 /** What a field showed before anything was typed: its value, a line's end left out as a field of one line does. */
 const shownIn = (field) => (field.dataset.orig ?? '').replace(/[\r\n]/g, field.matches('textarea') ? '$&' : '');
