@@ -333,6 +333,20 @@ test('what must not be added up, or not silently: mixed units in a formula, date
   assert.deepEqual([w[1].without, w[2].without, w[4].without], [1, 1, undefined]);
 });
 
+test('whether a parameter has dates is asked once for each table, not for each element: also of one nobody has, and in two formulas', () => {
+  // (the answer takes a look at every element: asked for each of them, 20,000 took half a minute)
+  const ds = Array.from({ length: 30 }, (_, i) => ({ id: i + 1, params: { Length: `${i + 1} m`, 'Pour month': '12.2026' }, paramNumbers: { Length: i + 1 } }));
+  const asked = [], isDate = (n) => { asked.push(n); return n === 'Pour month'; };
+  const columns = [{ name: 'Length' }, { name: 'Twice', formula: '[Length] * 2' }, { name: 'Links', formula: '[Link] * 2' }, { name: 'Both', formula: '[link] + [Length]' }, { name: 'Late', formula: '[Pour month] * 1' }, { name: 'Pour month' }];
+  const t = buildQto(ds, { groupBy: [], columns }, { isDate, resolve: (n) => (n === 'link' ? 'Link' : n) });
+  assert.deepEqual(asked.sort(), ['Length', 'Link', 'Pour month']);
+  assert.deepEqual(t.rows[0].cells, [30, 465, 930, null, null, null, '12.2026']);
+  assert.deepEqual(t.head.map((h) => h.without), [undefined, 0, 0, 30, 30, 30, undefined]);
+  // the next table asks again: the values may be others
+  buildQto(ds, { groupBy: [], columns: [columns[2]] }, { isDate });
+  assert.deepEqual(asked, ['Length', 'Link', 'Pour month', 'Link']);
+});
+
 test('a number with a unit of its own digit is one: m3, m2, kg/m3; sizes and codes are text still', () => {
   const of = (text) => exactNumber({ own: { a: text } }, 'a');
   assert.deepEqual(['12.5 m3', '7,5 m2', '2400 kg/m3', '3 m3/h', '12 ft3', '1 250 m3'].map(of), [12.5, 7.5, 2400, 3, 12, 1250]);

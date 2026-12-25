@@ -722,11 +722,9 @@ function takeDensity(field) {
   else {
     keepDensities();
     densitiesDirty = true;
-    if (filterActive(filter)) applyFilter({ valuesStay: true });
-    if (colourField()) applyColour({ valuesStay: true });
+    valuesChanged({ valuesStay: true });
     renderZones();
     if (selection.current && !panelZone) showPanel(selection.current.obj);
-    renderQtoSoon();
     renderViews();
     // the row stays where it is, so Tab goes on to the next one
     field.value = field.dataset.orig = isSet(name) ? U.exact(densityOf(name)) : '';
@@ -2230,6 +2228,7 @@ function debounce(fn, ms) {
 
 /** Whether all the values of a parameter in list are dates (and there is one): a file's own text, 12.2026 and 01.2027, is no number to add up or to colour by size. */
 function onlyDates(name, list) {
+  timesBuilt.dates++;
   let any = false;
   for (const { d } of list) {
     if (isDate(d, name)) any = true;
@@ -2274,9 +2273,9 @@ function countMatches() {
   badge.textContent = String(n);
   setCount();
 }
-function applyFilter({ valuesStay = false } = {}) {
+function applyFilter() {
   countMatches();
-  applyVisibility({ valuesStay });
+  applyVisibility();
 }
 const applyFilterSoon = debounce(applyFilter, 120);
 
@@ -2298,7 +2297,7 @@ const look = new Look(elements, {
 });
 
 let visibilityDraws = 0;   // for the tests: showing a view draws once
-const timesBuilt = { tables: 0, legends: 0, cuttings: 0 };   // for the tests too: how often the table of Quantities and the colour legend were built, and the Elements gone through to be cut
+const timesBuilt = { tables: 0, legends: 0, cuttings: 0, dates: 0 };   // for the tests too: how often the table of Quantities and the colour legend were built, the Elements gone through to be cut, and a parameter's values looked through for dates (onlyDates)
 /**
  * Shows, hides and ghosts every element from the filter result, colour and the hand-made hide /
  * isolate. follow: Explode follows what is shown (false: the caller moves the elements). valuesStay:
@@ -3075,6 +3074,18 @@ importCard.addEventListener('click', (ev) => {
 $('#oi-close').addEventListener('click', closeImport);
 
 /**
+ * What Filter, Colour by and Quantities read has other values (own ones, a mass): what the filter matches and the
+ * colours first, then all of it drawn once, the table of Quantities with it. valuesStay: as selectionChanged's.
+ */
+function valuesChanged({ valuesStay = false } = {}) {
+  const filtered = filterActive(filter), coloured = !!colourField();
+  if (filtered) countMatches();
+  if (coloured) colourElements();
+  if (filtered || coloured) applyVisibility({ valuesStay }); else renderQtoSoon();
+  if (coloured) renderLegend();
+}
+
+/**
  * Values or definitions changed: the search text of the Elements with keys (all: null), the
  * names offered, what the filter matches, Colour by and Quantities, the group, the Save note.
  */
@@ -3084,12 +3095,7 @@ function ownChanged(keys = null, defsChanged = false) {
   for (const e of keys ? keys.map((k) => byKey.get(k)).filter(Boolean) : [...elements, ...areaItems.all]) e.text = searchText(e.d);
   if (layered.size || parts.byKey.size) layerOwn();   // a Zone's or an Element's value reaches its Parts
   if (defsChanged) { refreshFilterData(); if (!setForm.hidden) renderSetForm(); }
-  // the filter and the colours first, then all of it drawn once, the table of Quantities with it
-  const filtered = filterActive(filter), coloured = !!colourField();
-  if (filtered) countMatches();
-  if (coloured) colourElements();
-  if (filtered || coloured) applyVisibility(); else renderQtoSoon();
-  if (coloured) renderLegend();
+  valuesChanged();
   renderMass();
   renderOwn();
   renderViews();
@@ -4326,9 +4332,9 @@ function colourElements() {
   colour.tones = buildTones();
   colour.alphas = buildAlphas();
 }
-function applyColour({ valuesStay = false } = {}) {
+function applyColour() {
   colourElements();
-  applyVisibility({ valuesStay });   // draws the new colours; with the cube on, elements without a value are ghosts
+  applyVisibility();   // draws the new colours; with the cube on, elements without a value are ghosts
   renderLegend();
 }
 
@@ -5747,10 +5753,9 @@ function recut({ status = null } = {}) {
     // (told by the legend rows they are in now)
     if (rows && rowsAreValues()) look.follow(rows, rowsOf, fresh); else look.cut(r.made);
     if (colourField()) renderLegend();
-    renderQtoSoon();
     busy.hidden = true;
     measureSketches();
-    showZones();
+    showZones();   // the table of Quantities with it
   }).catch((err) => {
     console.error(err);
     cutting = false;
@@ -5789,7 +5794,7 @@ function zoneRenamed() {
   });
 }
 
-/** Shows the Parts, the original Elements or both. draw: false when a View draws afterwards. */
+/** Shows the Parts, the original Elements or both. draw: false when a View draws afterwards (the table of Quantities is made with the drawing). */
 function setShow(mode, draw = true) {
   if (!zones.setShow(mode)) return false;
   for (const b of document.querySelectorAll('#z-show button')) b.setAttribute('aria-pressed', String(b.dataset.show === zones.show));
@@ -5797,7 +5802,6 @@ function setShow(mode, draw = true) {
   refreshFilterData();
   countMatches();
   if (colourField()) { colourElements(); renderLegend(); }
-  renderQtoSoon();
   if (draw) applyVisibility();
   return true;
 }
@@ -9244,7 +9248,7 @@ window.viewer = {
   capture: () => JSON.parse(JSON.stringify(viewState.capture())),
   /** How many times the scene's Look was drawn (applyVisibility) since the page opened. */
   visibilityDraws: () => visibilityDraws,
-  /** How many times since the page opened: tables, Quantities' table built; legends, the colour legend; cuttings, the Elements gone through to be cut; divided, an Element cut into Parts (each counted). */
+  /** How many times since the page opened: tables, Quantities' table built; legends, the colour legend; cuttings, the Elements gone through to be cut; dates, a parameter's values looked through to tell whether it adds up or is dates (onlyDates); divided, an Element cut into Parts (each counted). */
   builds: () => ({ ...timesBuilt, divided: parts.divided }),
   camera: () => ({ position: camera.position.toArray(), target: controls.target.toArray() }),
   /** Frames a box given in viewer space (corners min, max), without animation. */

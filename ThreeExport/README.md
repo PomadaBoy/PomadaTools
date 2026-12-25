@@ -152,9 +152,12 @@ pixel on screen. Clicking, snapping and measuring always use the full geometry, 
 values never change. A spatial index makes clicks take a few milliseconds on any model.
 The **Surface** of each element is worked out while nothing else is going on, once for a part
 placed many times, so a zone round a whole big model or a Surface column in Quantities
-does not wait for it. For an own value typed the table of Quantities and the colour legend are made
-once, and a zone renamed cuts no element again: on a made-up model of 20,000 boxes, all cut by a
-zone, with Quantities, a colour and a search on, either takes about 0.3 s (0.7 s before).
+does not wait for it. The table of Quantities and the colour legend are made once for one change: an own
+value typed, a zone added, moved, changed, renamed or removed, the Undo of these, a density typed, and
+**Show Parts / Original / Both**; and a zone renamed cuts no element again. On a made-up model of 20,000 boxes, all cut by a
+zone, with Quantities, a colour and a search on, an own value, a density or a zone's new name takes about 0.3 s.
+A formula with a parameter that none of the elements counted has is as quick as any other: on the 20,000
+boxes 0.03 s, where the page stood still for half a minute before, each time Quantities was opened.
 Ghosts are drawn from the same batches in a second pass, so they need no memory of their own,
 and each file's .glb is kept gzipped (for Save file, Download .glb, Undo and Put back): a
 282 MB IFC with Ghosts on went from 694 to 433 MB of page memory, and from 248 to 125 MB on the
@@ -508,7 +511,11 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/quick-page.test.mjs` (Playwright): how often things are made, counted and not timed: Quantities'
   table and the colour legend once for an own value typed on a part or a zone, and for its Undo, right at
   once, also when the filter goes by it; a zone renamed with nothing cut again, its new name everywhere,
-  what was unticked and its colour kept; renamed, or taken away too, while the elements are being cut.
+  what was unticked and its colour kept; renamed, or taken away too, while the elements are being cut. The
+  table and the legend once, too, for a density typed or taken away, a zone added, moved, removed or its box turned (and
+  the Undo of these), and Show Original, Both and Parts. A parameter looked through for dates once for each table: formulas
+  with a parameter nobody has, or only what is filtered away, or only the areas; with dates and mixed units; cut by a zone,
+  in the CSV, kept in the browser and in a saved file.
 - `viewer/test/zonetotals-page.test.mjs` (Playwright): what a zone holds in its row, its details and
   Quantities by zone, against numbers worked out by hand; kN, lb and ft³ too, m³ beside m3 in a
   column; a density typed, the element's own surface and mass, Save file; a Revit slab with layers, its materials and their volumes; a number typed on a
@@ -728,7 +735,7 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
   and their errors; a cut Element's Parts a row each; columns in the units of Settings: dm³ and
   m² with 1 decimal, mm in cm, a formula as written, the defaults as without Settings; each
-  number added up read once from an element; a unit written two ways one, m³ and m3; Volume (m³) with
+  number added up read once from an element, and whether a parameter has dates asked once for a table; a unit written two ways one, m³ and m3; Volume (m³) with
   three decimals at most, a number below 0.000001 added up as any other), CSV for
   comma and point regions, and the .xlsx zip (CRCs, parts, cells).
 - `viewer/test/units.test.mjs`: the units of Settings (`src/units.js`): the defaults as before

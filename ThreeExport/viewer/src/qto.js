@@ -262,8 +262,9 @@ export function qtoSpec(raw) {
  *         sort.by: a head key ('k0', 'count', 'c2' ...: c and the index in spec.columns), dir 1 or -1
  *   opts  { resolve(name) -> the name as written in the model, convert(unit) -> { scale, unit, places }
  *         or null: a column of numbers in `unit` ("mm", "m²") added up in another (Settings >
- *         Units, units.js; scale: how many of it in one of `unit`), isDate(name): an own
- *         parameter of dates, which are never added up }
+ *         Units, units.js; scale: how many of it in one of `unit`), isDate(name): a
+ *         parameter of dates, which are never added up; asked once for each name, not for each
+ *         element: the answer may take a look at them all }
  * Returns {
  *   head: [{ key, kind: 'key'|'count'|'value', name, label, numeric, unit, places, agg, formula, error,
  *            without: how many of ds have no number for a column of numbers: they are not in its total,
@@ -272,7 +273,8 @@ export function qtoSpec(raw) {
  * }  cells line up with head; keys with the 'key' columns (first in head).
  */
 export function buildQto(ds, spec, opts = {}) {
-  const resolve = opts.resolve ?? ((n) => n), isDate = opts.isDate ?? (() => false);
+  const resolve = opts.resolve ?? ((n) => n), dated = new Map();   // a parameter's name -> whether it is one of dates
+  const isDate = (name) => { if (!dated.has(name)) dated.set(name, !!opts.isDate?.(name)); return dated.get(name); };
   const groupBy = (spec.groupBy ?? []).map(resolve);
   const keyNames = spec.itemize ? [...groupBy, ELEMENT_ID] : groupBy;
   // Count first when the spec has no place for it (saved before it could move), unless taken away
