@@ -7,8 +7,9 @@
 // of its File comes in:
 //   { id: 'a1', type: 't1', on: Element key, part: null, or the id of the Zone whose Part was
 //     clicked ('' for the rest, in no Zone), p, n: the point clicked and the way the face faces
-//     there, c: the middle of the Element's box then; all in the File's own coordinates (metres,
-//     Z up: frames.js), so moving the File takes its Areas along; cut: only when the face was cut
+//     there, c: the middle of the Element's box; all in the File's own coordinates (metres,
+//     Z up: frames.js), so moving the File takes its Areas along; a newer Version with the Element
+//     somewhere else: they go along with it (areascene.js _follow); cut: only when the face was cut
 //     by lines, those lines ([{ points: [[x, y, z], ...], closed }], File's coordinates too): the
 //     Area is the piece of the face that p is in (facecut.js); p moves to another point of the Area
 //     when the model changed and the one clicked is covered or cut out (settle); shape: true when those lines are
@@ -321,7 +322,7 @@ export class Areas {
     });
   }
 
-  /** Areas found by another point of theirs from now on (areascene.js update: the model changed, and their own is covered or cut out). at: Map id -> { p, n }. Not a step. */
+  /** Areas found by another point of theirs from now on (areascene.js update: the model changed, and their own is covered or cut out), or gone along with their Element (_follow). at: Map id -> { p, n } or { p, c, cut }. Not a step. */
   settle(at) { this.list = this.list.map((a) => (at.has(a.id) ? { ...a, ...at.get(a.id) } : a)); }
 
   /** How far from a face an Element may stand and still cut it (metres), for every Area cut by Elements. */

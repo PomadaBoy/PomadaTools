@@ -30,7 +30,7 @@ import { NO_ZONE, ownAdds, ownShares } from './zones.js';
  *   the Zones' sketch, { form(): it, or null, begin(more), changed(), render(), end() }
  * saved: areas.js save()'s.
  * Returns { areas: the store, items: AreaItems, mode, opened(open), setup(), render(), undo(step),
- *   drawAgain(kept): a drawing left, selected(), remove(list), keysOf(area), news(), typeRow(list), numberRows(item) }.
+ *   drawAgain(kept): a drawing left, planeNow(kept, e, plane): where its plane is now, selected(), remove(list), keysOf(area), news(), typeRow(list), numberRows(item) }.
  */
 export function areaPanel(v, saved) {
   const { esc, noteIn, look, selection, selectionChanged, frames, clickModes, zones, ownParams, overlay, viewport, invalidate, nameOf } = v;
@@ -120,10 +120,11 @@ export function areaPanel(v, saved) {
     m.covered > 0 ? `${U.area(m.covered)} covered by elements deducted` : '',
     m.coveredKept > 0 ? `${U.area(m.coveredKept)} covered in spots under ${limitText(type)} not deducted` : ''].filter(Boolean).join(', ');
 
+  const toOwn = (m, p, n) => frames.toOwn(m, p, n);
   /** What an Area on x (an Element or a Part) keeps of the point it is found by, facing normal (Vector3s, as built): areas.js. */
   function specOf(x, at, normal) {
     const host = x.of ?? x;
-    return { on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, at, normal), c: frames.toOwn(x.model, host.box0.getCenter(new THREE.Vector3()), normal).p };
+    return { on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, at, normal), c: items.ownBox(host, toOwn).c };
   }
 
   /** The face found by faceAt, or the part of it there, an Area of the type picked. t: AreaItems.target; instead: Areas (ids) it takes the place of. */
@@ -314,6 +315,8 @@ export function areaPanel(v, saved) {
     v.sketch.changed();
   }
 
+  /** How what is on the face a drawing left was on went along since (areascene.js goingAlong), a newer Version having its Element (e) somewhere else; kept: goal.keep's. */
+  const goneSince = ({ stood }, e) => items.goneSince(stood, e, stood.n, toOwn);
   /** A drawing left with Esc or Cancel, open again (kept: goal.keep's): on its Area, or on the face it was begun on. False when that is not there any more: a note says so. */
   function drawAgain(kept) {
     if ($('#areas').hidden) v.card.open();
@@ -327,7 +330,7 @@ export function areaPanel(v, saved) {
     }
     const { spec } = kept, e = v.element(spec.on), x = spec.part == null ? e : e?.parts?.find((p) => (p.zone ?? '') === spec.part);
     if (!x) return gone();
-    const { p: at, n: normal } = frames.fromOwn(x.model, spec.p, spec.n), found = items.faceAt(x, at, normal);
+    const { p: at, n: normal } = frames.fromOwn(x.model, goneSince(kept, e).point(spec.p), spec.n), found = items.faceAt(x, at, normal);
     if (!found?.face.flat) return gone();
     areas.use(kept.type);
     const t = items.target(found, areas.active, at, { by: spec.by ?? null, near: areas.near, toDraw: true }), there = t.mark ?? t.like;
@@ -336,6 +339,9 @@ export function areaPanel(v, saved) {
     if (there) drawOnArea(there); else drawOnFace({ found, at, normal }, t);
     return true;
   }
+
+  /** The plane such a drawing was on ({ origin, u, v } in its File's own coordinates), where that is now. */
+  const planeNow = (kept, e, plane) => ({ ...plane, origin: goneSince(kept, e).point(plane.origin) });
 
   /** Whether a piece of the face is marked at Finish: of an Area there, or a shape new on it. */
   const willMark = (x) => x.from != null || !!x.fresh;
@@ -683,7 +689,7 @@ export function areaPanel(v, saved) {
     rows: (f) => (f.area.zoned ? `<div class="ctl-row"><label title="Zones divide this face: a shape across them becomes a piece for each zone"><input type="checkbox" id="z-sk-split"${areas.split ? ' checked' : ''}> Split at zones</label></div>` : ''),
     looks: (f, x) => (willMark(x) ? 'made' : f.area.shape && !x.inside ? 'none' : 'left'),
     finish,
-    keep: ({ area }) => (area.spec ? { spec: area.spec, type: area.type.id } : { ids: area.was.map((x) => x.id) }),
+    keep: ({ e, face, area }) => ({ stood: { ...items.standsBy(e, face, toOwn), n: toOwn(e.model, new THREE.Vector3(), new THREE.Vector3(...normalOf(face.plane))).n }, ...(area.spec ? { spec: area.spec, type: area.type.id } : { ids: area.was.map((x) => x.id) }) }),
     leave: () => mode.leave(),
     ended() { mode.leave(); note(NOTES.off); },
   };
@@ -1142,5 +1148,5 @@ export function areaPanel(v, saved) {
   const numberRows = (item) => Object.entries(AREA_NUMBERS).filter(([, name]) => item.d.params[name] != null)
     .map(([k, name]) => [k === 'coveredKept' ? 'Covered, not deducted' : name, name, k === 'perimeter' ? U.len(item.d.paramNumbers[name]) : U.area(item.m[k]), item.d.params[name]]);
 
-  return { areas, items, mode, opened, setup, render, undo, drawAgain, selected, remove, keysOf, news, typeRow, numberRows };
+  return { areas, items, mode, opened, setup, render, undo, drawAgain, planeNow, selected, remove, keysOf, news, typeRow, numberRows };
 }

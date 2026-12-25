@@ -446,6 +446,9 @@ Decided:
   before. The pieces are worked out from the Zones each time, so they follow them; what is in no Zone
   is a piece too. An opening divided by a Zone counts by its whole size for the limit.
 - When a file changes the cut is worked out again, and the card says which areas changed.
+- When a newer version has an element somewhere else, its Areas, lines and shapes go along, and what is
+  done after that is as if it had always been there. On an element that is longer now they stay where
+  they are from the end that did not move; an Area on that end goes with it (December 25, 2026).
 - Areas are counted with the elements in Quantities, with a switch: Elements, Areas or Both.
 - An Area does not repeat its element's own parameter values: numbers would be added up twice.
   By pour: Split at zones, or group by Zone.

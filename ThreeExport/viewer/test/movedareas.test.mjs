@@ -1,0 +1,466 @@
+// Areas on an Element that a newer version of its file has somewhere else, in Node: the card itself (src/areapanel.js) with a
+// stand-in for the page (areas-card.mjs). Its Areas, shapes and lines go along, and all that is done after that is as if the
+// Element had always been there: each case is done twice, on a slab that was moved in between and on one that always stood
+// there (twin), and both have the same m², kg and notes. Also longer, up, with Zones, with a wall, on other faces, in a file
+// moved by hand, two versions one after the other, Undo, saved and opened again; and at random.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { isOnFace } from '../src/facecut.js';
+import { goingAlong } from '../src/areascene.js';
+import { to2 } from '../src/sketch.js';
+import { HALF, moved, near, rect, scene, slab, wall, zone } from './areas-card.mjs';
+import { box, plan, prism } from './rooms-sample.mjs';
+
+const ALL = { by: null }, BY = { by: 'elements' }, ZONED = { by: null, split: true }, ONE = rect(1, 1, 3, 3), TWO = rect(6, 6, 7, 7);   // 4 and 1 m²
+const FAR = [[0.5, 0], [1.5, 0], [2.5, 0], [20, 0], [-2.5, 4]];   // how far the slab goes: x, z
+const sizes = (list) => list.map((x) => x.slice(0, 2)), by = (a, b) => (a[0] < b[0] ? -1 : 1);
+/** A slab from x0 to x1, this high. */
+const long = (x0, x1, y1 = 2) => [{ ...slab, solid: box(x0, 0, 0, x1, y1, 10) }];
+
+/** The card with every point given in the slab's own way, whose corner is at [dx, dz] now. */
+function on(o, [dx, dz]) {
+  const p = ([x, z]) => [x + dx, z + dz], ps = (list) => list.map(p);
+  return {
+    click: (x, z, how) => o.click(...p([x, z]), how), draw: (at, shapes, how) => o.draw(p(at), shapes.map(ps), how), lines: (id, list) => o.lines(id, list.map(ps)),
+    full: o.full, by: o.by, whole: o.whole, split: o.split, set: o.set, undo: o.undo,
+  };
+}
+/** Zones at a slab that is at [dx, dz]. */
+const zonesAt = (zones, [dx, dz]) => zones.map((z) => ({ ...z, min: [z.min[0] + dx, z.min[1], z.min[2] + dz], max: [z.max[0] + dx, z.max[1], z.max[2] + dz] }));
+/** What there is to see: the Areas with their m² and kg, those not counted, every own value. */
+const state = (o) => ({ now: o.now().sort(by), lost: o.lost(), kept: JSON.parse(o.kept()) });
+/** Two of these the same: the m² by a hundredth, as they are written, the own values by a tenth of a gram. */
+function alike(a, b, what) {
+  const same = (x, y, by) => (Array.isArray(x) && Array.isArray(y) ? x.length === y.length && x.every((v, i) => same(v, y[i], by)) : typeof x === 'number' && typeof y === 'number' ? Math.abs(x - y) < by : x === y);
+  if (!same(a.now, b.now, 0.0101) || !same(a.lost, b.lost) || !same(a.kept, b.kept, 1e-4)) assert.deepEqual(a, b, what);
+}
+
+/**
+ * before(card), a newer version with all of it at `to`, then these steps after it, one after the other: the same as where it
+ * always stood there. Undo of each, and of Replace, gives back what was there. Returns what there is after each step.
+ */
+async function twin(before, steps, { solids = [slab], zones = [], to = [2.5, 0] } = {}) {
+  const o = await scene(solids, zones), always = await scene(moved(solids, to[0], 0, to[1]), zonesAt(zones, to)), seen = [];
+  before(on(o, [0, 0]));
+  before(on(always, to));
+  const first = state(o);
+  await o.replace(moved(solids, to[0], 0, to[1]), zonesAt(zones, to));
+  alike(state(o), state(always), `after Replace, ${to}`);
+  const was = [state(o)];
+  for (const step of steps) {
+    const notes = [on(o, to), on(always, to)].map(step);
+    assert.equal(notes[0], notes[1], `the note, ${to}`);
+    alike(state(o), state(always), `${step}, ${to}`);
+    seen.push(o.now());
+    was.push(state(o));
+  }
+  for (let k = steps.length; k > 0; k--) { o.undo(); alike(state(o), was[k - 1], `Undo of ${steps[k - 1]}, ${to}`); }
+  await o.replace(solids, zones);
+  alike(state(o), first, `Undo of Replace, ${to}`);
+  return seen;
+}
+
+test('the rest of a face clicked after a newer version moved the slab: A1 keeps its 4 m² and 25 kg, A2 has 96 m²; one more shape: A2 has less; Undo', async () => {
+  for (const to of FAR) {
+    const seen = await twin((c) => { c.draw([2, 2], [ONE], ALL); c.set({ 'slab#a1': 25 }); }, [(c) => c.click(8, 8, ALL), (c) => c.draw([6, 6], [TWO], ALL)], { to });
+    assert.deepEqual(seen, [[['a1', 4, 25], ['a2', 96, null]], [['a1', 4, 25], ['a2', 95, null], ['a3', 1, null]]], String(to));
+  }
+});
+
+test('a shape and the rest marked before: 4 and 96 m² right after Replace, nothing twice; Edit the shape on either; taken off and clicked again', async () => {
+  const both = (c) => { c.draw([2, 2], [ONE], ALL); c.click(6, 6, ALL); c.set({ 'slab#a1': 25, 'slab#a2': 96 }); };
+  for (const to of FAR) {
+    for (const id of ['a1', 'a2']) assert.deepEqual(await twin(both, [(c) => c.lines(id, [rect(1, 1, 4, 4)]), (c) => c.lines(id, [ONE, TWO])], { to }).then((x) => x[0]), [['a1', 9, 30], ['a2', 91, 91]]);
+    await twin(both, [(c) => c.click(2, 2, ALL), (c) => c.click(2, 2, ALL), (c) => c.click(6, 6, ALL), (c) => c.click(7, 7, ALL), (c) => c.lines('a4', [])], { to });
+  }
+});
+
+test('a piece cut with lines, taken off and clicked again; Edit the lines, Cut with lines, Full face', async () => {
+  const cut = (c) => { c.click(5, 5, ALL); c.set({ 'slab#a1': 100 }); c.lines('a1', [[[0, 4], [10, 4]]]); };
+  for (const to of FAR) {
+    const off = await twin((c) => { cut(c); c.click(5, 2, ALL); }, [(c) => c.click(5, 2, ALL), (c) => c.lines('a1', [[[0, 3], [10, 3]]]), (c) => c.lines('a1', [])], { to });
+    assert.deepEqual(off.map(sizes), [[['a1', 60], ['a3', 40]], [['a1', 70], ['a3', 30]], [['a1', 100]]]);
+    await twin((c) => { cut(c); c.click(5, 2, ALL); }, [(c) => c.lines('a1', [[[0, 4], [10, 4]], [[5, 0], [5, 10]]]), (c) => c.click(2, 2, ALL)], { to });
+    await twin((c) => c.click(5, 5, ALL), [(c) => c.lines('a1', [[[0, 4], [10, 4]]]), (c) => c.click(5, 2, ALL), (c) => c.click(5, 2, ALL)], { to });
+  }
+});
+
+test('with a wall that moves along: both parts beside it stay, Full face, Cut by elements, lines and shapes on what it leaves', async () => {
+  const solids = [slab, wall(5.8)], parts = (c) => { c.click(5, 5, BY); c.click(7, 5, BY); c.set({ 'slab#a1': 58, 'slab#a2': 40 }); };
+  for (const to of FAR) {
+    assert.deepEqual((await twin(parts, [(c) => c.full('a1'), (c) => c.by('a1'), (c) => c.click(8, 8, BY)], { solids, to })).map(sizes), [[['a1', 100]], [['a1', 58]], [['a1', 58], ['a3', 40]]]);
+    await twin(parts, [(c) => c.lines('a1', [[[0, 4], [5.8, 4]]]), (c) => c.click(2, 2, BY), (c) => c.click(2, 2, BY), (c) => c.full('a1')], { solids, to });
+    await twin((c) => { parts(c); c.draw([2, 2], [ONE], BY); }, [(c) => c.click(8, 8, BY), (c) => c.click(8, 8, BY), (c) => c.draw([8, 8], [rect(4, 7, 9, 9)], BY)], { solids, to });
+  }
+});
+
+test('Zones that move along: split at them, a piece off and put back with a click, whole again; on a Part', async () => {
+  for (const to of FAR) {
+    const how = { zones: HALF, to };
+    await twin((c) => { c.draw([2, 2], [rect(1, 4, 3, 6)], ZONED); c.click(8, 8, ZONED); c.set({ 'slab#a1': 25, 'slab#a2': 96 }); c.click(8, 2, ZONED); }, [(c) => c.click(8, 2, ZONED), (c) => c.click(8, 2, ZONED), (c) => c.whole('a2'), (c) => c.split('a2')], how);
+    await twin((c) => { c.click(2, 2, ALL); c.click(2, 8, ALL); }, [(c) => c.draw([2, 2], [ONE], ALL), (c) => c.click(8, 8, ALL), (c) => c.click(8, 8, ALL)], how);
+  }
+});
+
+test('Zones that stay where they are: every m² of the face counts once, the pieces follow; Undo of Replace', async () => {
+  const WIDE = [zone(-50, 50, -1, 5)];
+  for (const [dx] of FAR) {
+    const o = await scene([slab], WIDE);
+    o.draw([2, 2], [rect(1, 4, 3, 6)], ZONED);
+    o.click(8, 8, ZONED);
+    const was = state(o);
+    await o.replace(moved([slab], dx));
+    assert.deepEqual(sizes(o.now()), [['a1 z1', 2], ['a1 -', 2], ['a2 z1', 48], ['a2 -', 48]], String(dx));
+    await o.replace(moved([slab], dx, 0, 2));   // two metres out of the zone
+    assert.deepEqual(sizes(o.now()), [['a1 -', 4], ['a2 z1', 30], ['a2 -', 66]], String(dx));
+    await o.replace([slab]);
+    alike(state(o), was);
+    // on a Part: that Zone's, wherever the slab is in it
+    const p = await scene([slab], WIDE);
+    p.click(9, 2, ALL);
+    p.click(9, 8, ALL);
+    await p.replace(moved([slab], dx, 0, 2));
+    assert.deepEqual(sizes(p.now()).map((x) => x[1]), [30, 70], String(dx));
+  }
+});
+
+test('the slab up or down, thicker, longer at either end: the shape stays where it is on it, the rest is the rest', async () => {
+  for (const [name, solids, rest] of [['up', moved([slab], 0, 0.3)], ['3 m up', moved([slab], 0, 3)], ['down', moved([slab], 0, -3)], ['thicker', long(0, 10, 2.4)], ['longer', long(0, 14), 136],
+    ['longer at its start', long(-4, 10), 136], ['at both ends', long(-1, 13), 136], ['longer, and 20 m further', long(20, 32), 116], ['a little further, and longer', long(2.5, 14.5), 116]]) {
+    const o = await scene([slab]);
+    o.draw([2, 2], [ONE], ALL);
+    o.click(6, 6, ALL);
+    const was = state(o);
+    await o.replace(solids);
+    assert.deepEqual(sizes(o.now()), [['a1', 4], ['a2', rest ?? 96]], name);
+    const x0 = Math.max(0, Math.min(...solids[0].solid.positions.filter((_, i) => i % 3 === 0)));   // (longer at its start: the shape stays)
+    o.click(x0 + 6, 6, ALL);
+    assert.deepEqual(sizes(o.now()), [['a1', 4]], name);
+    o.click(x0 + 8, 8, ALL);
+    assert.deepEqual(sizes(o.now()), [['a1', 4], ['a3', rest ?? 96]], name);
+    o.undo();
+    o.undo();
+    await o.replace([slab]);
+    alike(state(o), was, `${name}: Undo of Replace`);
+  }
+});
+
+test('two newer versions, one after the other, with something done in between; back one by one', async () => {
+  for (const [dx, dz] of FAR) {
+    const o = await scene([slab]), at = (k) => moved([slab], k * dx, 0, k * dz), was = [];
+    o.draw([2, 2], [ONE], ALL);
+    o.set({ 'slab#a1': 25 });
+    was.push(state(o));
+    await o.replace(at(1));
+    on(o, [dx, dz]).click(8, 8, ALL);
+    on(o, [dx, dz]).lines('a1', [rect(1, 1, 4, 4)]);
+    was.push(state(o));
+    assert.deepEqual(sizes(o.now()), [['a1', 9], ['a2', 91]]);
+    await o.replace(at(2));
+    alike(state(o), was[1], String([dx, dz]));
+    on(o, [2 * dx, 2 * dz]).draw([6, 6], [TWO], ALL);
+    assert.deepEqual(sizes(o.now()), [['a1', 9], ['a2', 90], ['a3', 1]]);
+    o.undo();
+    await o.replace(at(1));
+    alike(state(o), was[1]);
+    o.undo();
+    o.undo();
+    await o.replace([slab]);
+    alike(state(o), was[0]);
+  }
+});
+
+test('one more shape drawn in the version in between, and back to the first over two steps: it is there, at its place', async () => {
+  for (const [second, third] of [[long(-1, 12), long(-1, 15)], [moved([slab], 5), moved([slab], 9, 1)], [long(3, 15), long(20, 35)]]) {
+    const o = await scene([slab]);
+    o.draw([2, 2], [ONE], ALL);
+    o.click(8, 4, ALL);
+    await o.replace(second);
+    const x = Math.min(...o.areas.get('a1').cut[0].points.map((q) => q[0])) - 1;   // (how far it went)
+    o.draw([x + 5, 5], [rect(x + 6, 6, x + 7, 7)], ALL);
+    await o.replace(third);
+    await o.replace([slab]);
+    assert.deepEqual([sizes(o.now()).sort(by), o.lost()], [[['a1', 4], ['a2', 95], ['a3', 1]], []]);
+    assert.deepEqual(o.areas.get('a3').cut.map((l) => l.points[0].slice(0, 2)), [[1, -1], [6, -6]]);
+  }
+});
+
+test('the step of an Area from before Replace taken back after it: what was there then, where the slab is now', async () => {
+  for (const [dx, dz] of FAR) {
+    const o = await scene([slab]);
+    o.draw([2, 2], [ONE], ALL);
+    o.lines('a1', [rect(1, 1, 4, 4)]);
+    await o.replace(moved([slab], dx, 0, dz));
+    o.undo();
+    assert.deepEqual(sizes(o.now()), [['a1', 4]]);
+    on(o, [dx, dz]).click(8, 8, ALL);
+    assert.deepEqual(sizes(o.now()), [['a1', 4], ['a2', 96]]);
+  }
+});
+
+test('the file moved and turned by hand, before and after the newer version; saved and opened again', async () => {
+  for (const [dx, dz] of FAR) {
+    const o = await scene([slab]), c = on(o, [dx, dz]);
+    o.draw([2, 2], [ONE], ALL);
+    o.set({ 'slab#a1': 25 });
+    await o.place([30, 0, 12], 25);
+    assert.deepEqual(o.now(), [['a1', 4, 25]]);
+    await o.replace(moved([slab], dx, 0, dz));
+    c.click(8, 8, ALL);
+    assert.deepEqual(o.now(), [['a1', 4, 25], ['a2', 96, null]]);
+    await o.place([0, 5, 0], -70);
+    c.draw([6, 6], [TWO], ALL);
+    assert.deepEqual(o.now(), [['a1', 4, 25], ['a2', 95, null], ['a3', 1, null]]);
+    // opened again, and one more newer version then
+    const again = await scene(moved([slab], dx, 0, dz), [], o.saved());
+    alike(state(again), state(o));
+    await again.replace(moved([slab], 3 * dx, 0, 3 * dz));
+    alike(state(again), state(o));
+    on(again, [3 * dx, 3 * dz]).lines('a1', [ONE]);
+    assert.deepEqual(sizes(again.now()), [['a1', 4], ['a2', 96]]);
+  }
+});
+
+test('a newer version in which nothing moved, or only the wall: the records stay the same', async () => {
+  const o = await scene([slab, wall(5.8)]);
+  o.click(5, 5, BY);
+  o.click(7, 5, BY);
+  const list = o.areas.list;
+  await o.replace([slab, wall(5.8)]);
+  assert.equal(o.areas.list, list);
+  await o.replace([slab, wall(6.8)]);
+  assert.equal(o.areas.list, list);
+  assert.deepEqual(sizes(o.now()), [['a1', 68], ['a2', 30]]);
+});
+
+test('how far what is on a face goes along: with both ends, with the one that went less, not where one stayed or they went apart; the face on an end with that end', () => {
+  const ways = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], from = { ways, c: [0, 0, 0], min: [0, 0, 0], max: [10, 10, 2] }, up = [0, 0, 1], go = (min, max, n = up, q = [2, 3, 2]) => { const g = goingAlong(from, { min, max }, n); return [g.line(q), g.point(q)]; };
+  assert.deepEqual(go([5, 0, 0], [15, 10, 2]), [[7, 3, 2], [7, 3, 2]]);
+  assert.deepEqual(go([5, 0, 0], [17, 10, 2]), [[7, 3, 2], [7, 3, 2]]);
+  assert.deepEqual(go([0, -1, 0], [12, 12, 2.5]), [[2, 3, 2], [2, 3, 2.5]]);
+  assert.deepEqual(go([-7, 0, 0], [5, 10, 2]), [[-3, 3, 2], [-3, 3, 2]]);
+  assert.deepEqual(go([0, 0, 0], [12, 10, 2], [1, 0, 0], [10, 3, 1]), [[10, 3, 1], [12, 3, 1]]);
+  // seen along other directions, from another point: a slab at 45 degrees, 2 m square to itself and longer
+  const r = Math.SQRT1_2, g = goingAlong({ ways: [up, [r, r, 0], [-r, r, 0]], c: [100, 50, 1], min: [-1, -5, -3], max: [1, 5, 3] }, { min: [-1, -5, -1], max: [1, 9, 5] }, up);
+  assert.deepEqual(g.line([100, 50, 2]).map((v) => Math.round(v * 1e4) / 1e4), [98.5858, 51.4142, 2]);
+});
+
+test('on the slab\'s end, on its side, on a round column: they go along with that face, as far as it went', async () => {
+  const round = (() => { const n = 24, at = (k, y) => [2 + 0.5 * Math.cos((2 * Math.PI * k) / n), y, 2 - 0.5 * Math.sin((2 * Math.PI * k) / n)], positions = [], normals = [], indices = [];
+    for (let k = 0; k < n; k++) for (const [j, y] of [[k, 0], [k + 1, 0], [k + 1, 3], [k, 0], [k + 1, 3], [k, 3]]) { indices.push(positions.length / 3); positions.push(...at(j, y)); normals.push(Math.cos((2 * Math.PI * j) / n), 0, -Math.sin((2 * Math.PI * j) / n)); }
+    return { name: 'column', category: 'Structural Columns', solid: { positions: Float32Array.from(positions), normals: Float32Array.from(normals), indices } }; })();
+  for (const [name, solids, net] of [['as it was', [slab, round]], ['longer by 2 m', [...long(0, 12), round], [20, 24]], ['longer at its start', [...long(-3, 10), round], [20, 26]], ['longer, higher and elsewhere', [...long(20, 33, 2.5), ...moved([round], -4, 0.3, 7)], [25, 32.5]], ['all of it 20 m further', moved([slab, round], 20, 1, -3)]]) {
+    const o = await scene([slab, round]), c = [5, -5, 1];
+    // (points and directions in the file's own coordinates: x, -z, y)
+    o.areas.draw([{ on: 'm1/slab', part: null, p: [10, -4, 1.2], n: [1, 0, 0], c }, { on: 'm1/slab', part: null, p: [3, 0, 1.2], n: [0, 1, 0], c }, { on: 'm1/column', part: null, p: [2.5 - 1e-4, -2, 1], n: [1, 0, 0], c: [2, -2, 1.5] }]);
+    o.update();
+    const was = state(o), side = was.now[2][1];
+    assert.deepEqual(sizes(was.now).map((x) => x[1]), [20, 20, side], name);
+    near(side, 9.4, `${name}: the column`);
+    await o.replace(solids);
+    assert.deepEqual([sizes(o.now()).map((x) => x[1]), o.lost()], [[...(net ?? [20, 20]), side], []], name);
+    await o.replace([slab, round]);
+    alike(state(o), was, `${name}: back`);
+  }
+});
+
+test('Undo of a step on another element, made before Replace: an Area found by another point of its face since stays so', async () => {
+  // the newer version has an opening of 2 x 2 m where A1 was clicked
+  const lay = (a) => a.map((_, i) => (i % 3 === 0 ? a[i] : i % 3 === 1 ? a[i + 1] : -a[i - 1])), hole = (dx) => { const g = prism([[dx, -10], [dx + 10, -10], [dx + 10, 0], [dx, 0]], [[[dx + 4, -6], [dx + 6, -6], [dx + 6, -4], [dx + 4, -4]]], 0, 2); return { ...slab, solid: { positions: lay(g.positions), normals: lay(g.normals), indices: g.indices } }; };
+  const other = { ...moved([slab], 60)[0], name: 'other' };
+  for (const further of [false, true]) {
+    const o = await scene([slab, other]);
+    o.click(5, 5, ALL);
+    o.click(65, 5, { by: null, on: 'other' });
+    o.set({ 'slab#a1': 50 });
+    await o.replace([hole(2.5), other]);
+    if (further) await o.replace([hole(20), other]);
+    assert.deepEqual(o.now(), [['a1', 96, 50], ['a2', 100, null]]);
+    o.undo();
+    assert.deepEqual([o.now(), o.lost()], [[['a1', 96, 50]], []]);
+    await o.replace([slab, other]);
+    assert.deepEqual(o.now(), [['a1', 100, 50]]);
+  }
+  // back, and that place again, now with the opening: found by the points it has there
+  const r = await scene([slab]);
+  r.click(5, 5, ALL);
+  for (const solids of [moved([slab], 2.5), [slab], [hole(2.5)], [slab], moved([slab], 2.5)]) await r.replace(solids);
+  assert.deepEqual(sizes(r.now()), [['a1', 100]]);
+  await r.replace([hole(2.5)]);
+  assert.deepEqual(sizes(r.now()), [['a1', 96]]);
+  // a wall over its point; a Zone that stays, its Part smaller
+  const w = (x) => ({ ...wall(5.8), solid: wall(x).solid }), p = await scene([slab, w(5.8)]);
+  p.click(5, 5, BY);
+  p.click(8, 5, BY);
+  await p.replace([...moved([slab], 2.5), w(7.4)]);
+  const then = sizes(p.now());
+  p.undo();
+  assert.deepEqual([sizes(p.now()), p.lost()], [then.slice(0, 1), []]);
+  const q = await scene([slab], [zone(-50, 50, -50, 5)]);
+  q.click(2, 7.5, ALL);
+  q.click(2, 2, ALL);
+  await q.replace(moved([slab], 0, 0, -3));
+  q.undo();
+  assert.deepEqual(sizes(q.now()), [['a1', 20]]);
+});
+
+test('a slab and a wall at an angle, moved and longer: the shape stays as far from the end that went least, the rest is the rest', async () => {
+  for (const deg of [30, 45, 70, -20]) {
+    const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180), at = ([dx, dz], [u, v]) => [dx + u * c + v * s, dz - u * s + v * c];
+    const turned = (d, u0, u1, v1, y1 = 2) => ({ ...slab, solid: plan([[u0, v1], [u1, v1], [u1, 0], [u0, 0]].map((q) => at(d, q)), 0, y1) }), sq = (d, k) => ONE.map(([u, v]) => at(d, [u, v + k]));
+    for (const [name, d, u0, u1, v1, y1] of [['moved', [5, 3], 0, 10, 6], ['moved and longer', [5, 3], 0, 14, 6], ['longer at its start', [0, 0], -4, 10, 6], ['wider and thicker', [-12, 5], 0, 10, 8, 2.4], ['square to itself, longer', [2 * s, 2 * c], 0, 12, 6]]) {
+      const o = await scene([turned([0, 0], 0, 10, 6)]), what = `${name}, ${deg} degrees`;
+      o.draw(at([0, 0], [2, 2]), [sq([0, 0], 0)], ALL);
+      o.click(...at([0, 0], [6, 5]), ALL);
+      const was = state(o);
+      await o.replace([turned(d, u0, u1, v1, y1)]);
+      assert.deepEqual(sizes(o.now()), [['a1', 4], ['a2', Math.round(100 * ((u1 - u0) * v1 - 4)) / 100]], what);
+      const { cut } = o.areas.get('a1'), from = cut[0].points.map(([x, y]) => [x, -y]), far = Math.min(...from.map(([x, z]) => (x - d[0]) * c - (z - d[1]) * s));
+      // (along the slab: with the end that went less; not at all where the ends went apart)
+      const start = d[0] * c - d[1] * s + u0, end = start - u0 + u1 - 10, step = start * end > 0 ? (Math.abs(start) < Math.abs(end) ? start : end) : 0;
+      assert.ok(Math.abs(far - (1 + step - (start - u0))) < 1e-3, `${what}: ${far} m from its corner`);
+      await o.replace([turned([0, 0], 0, 10, 6)]);
+      alike(state(o), was, `${what}: back`);
+    }
+  }
+});
+
+test('an Area that was not in the list, or not in the scene, when the versions came: it is where it would be had it been there', async () => {
+  const c = Math.cos(Math.PI / 6), at = ([dx, dz], [u, v]) => [dx + u * c + v / 2, dz - u / 2 + v * c], turned = (d, u0, u1) => ({ ...slab, solid: plan([[u0, 6], [u1, 6], [u1, 0], [u0, 0]].map((q) => at(d, q)), 0, 2) });
+  const ways = [['straight', long, [[0, 14], [-6, 8]], (q) => q], ['straight, twice', long, [[1, 15], [20, 34], [19, 36]], (q) => q], ['at 30 degrees', (x0, x1) => [turned([x0 / 2, x0 / 3], 0, x1 - x0)], [[10, 24]], (q) => at([0, 0], q)], ['at 30 degrees, twice', (x0, x1) => [turned([x0 / 2, x0 / 3], 0, x1 - x0)], [[10, 24], [4, 22]], (q) => at([0, 0], q)]];
+  for (const [name, make, versions, p] of ways) {
+    const first = make(0, 10), ring = (r) => r.map(p), begin = async () => { const o = await scene(first); o.draw(p([2, 2]), [ring(ONE)], ALL); o.click(...p([7, 4]), ALL); o.set({ 'slab#a1': 25, 'slab#a2': 9 }); return o; };
+    const there = async (o) => { for (const [a, b] of versions) await o.replace(make(a, b)); }, still = await begin(), was = state(still);
+    await there(still);
+    // taken off before, and Undo; drawn again before, and Undo; both of them taken off
+    for (const [what, step, back] of [['taken off', (o) => o.click(...p([2, 2]), ALL), 1], ['drawn again', (o) => o.lines('a1', [ring(rect(1, 1, 4, 4))]), 1], ['both taken off', (o) => { o.click(...p([2, 2]), ALL); o.click(...p([7, 4]), ALL); }, 2]]) {
+      const o = await begin();
+      step(o);
+      await there(o);
+      for (let k = 0; k < back; k++) o.undo();
+      alike(state(o), state(still), `${name}, ${what}`);
+      assert.deepEqual(o.areas.list.map((a) => a.cut), still.areas.list.map((a) => a.cut), `${name}, ${what}: the same lines`);
+      await o.replace(first);
+      alike(state(o), was, `${name}, ${what}: back`);
+    }
+    // the slab missing in one version
+    const o = await begin();
+    await o.replace([{ ...slab, name: 'other' }]);
+    assert.deepEqual(o.now(), []);
+    for (const [a, b] of versions) await o.replace(make(a, b));
+    alike(state(o), state(still), `${name}, missing in between`);
+  }
+});
+
+test('an element turned in the newer version: it all goes along with its middle, none is lost; a full face that comes back with Undo on a shorter one', async () => {
+  const at = (deg, [dx, dz]) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180); return ([u, v]) => [dx + u * c + v * s, dz - u * s + v * c]; };
+  const turned = (deg, d, u1 = 10) => ({ ...slab, solid: plan([[0, 8], [u1, 8], [u1, 0], [0, 0]].map(at(deg, d)), 0, 2) }), begin = async () => { const o = await scene([turned(0, [0, 0])]); o.draw([4, 4], [rect(3, 3, 5, 5)], ALL); o.click(8, 6, ALL); return o; };
+  for (const steps of [[[90, [3, 12]]], [[20, [9, 7]]], [[10, [1, 2]], [25, [-4, 5]]], [[180, [20, 20]], [90, [0, 0]]]]) {
+    const o = await begin(), was = state(o);
+    for (const [deg, d] of steps) await o.replace([turned(deg, d)]);
+    assert.deepEqual([sizes(o.now()), o.lost()], [[['a1', 4], ['a2', 76]], []], JSON.stringify(steps));
+    const p = await begin();   // the shape taken off before, and Undo
+    p.click(4, 4, ALL);
+    for (const [deg, d] of steps) await p.replace([turned(deg, d)]);
+    p.undo();
+    alike(state(p), state(o), JSON.stringify(steps));
+    await o.replace([turned(0, [0, 0])]);
+    alike(state(o), was);
+  }
+  const o = await scene([slab]);
+  o.click(9, 5, ALL);
+  o.set({ 'slab#a1': 50 });
+  o.click(9, 5, ALL);
+  await o.replace(long(0, 8));
+  o.undo();
+  assert.deepEqual([o.now(), o.lost()], [[['a1', 80, 50]], []]);
+});
+
+test('on the Part of a Zone that stays: what of the face is in that Zone, wherever the slab goes; cut with a line too; back again', async () => {
+  const o = await scene([slab], [zone(-1, 5)]);
+  o.click(8, 2, ALL);
+  o.set({ 'slab~#a1': 50 });
+  for (const [x, m2] of [[3, 80], [-8, 70], [0, 50], [-8, 70], [3, 80]]) {
+    await o.replace(moved([slab], x));
+    assert.deepEqual([o.now(), o.lost()], [[['a1', m2, 50]], []], `at ${x}`);
+    const again = await scene(moved([slab], x), [zone(-1, 5)], o.saved());
+    assert.deepEqual(again.now(), o.now());
+  }
+  const p = await scene([slab], [zone(-50, 50, -1, 5)]);
+  p.click(2, 2, ALL);
+  p.lines('a1', [[[5, 0], [5, 10]]]);
+  for (const [z, m2] of [[-5.5, 27.5], [-7, 20], [0, 25]]) {
+    await p.replace(moved([slab], 0, 0, z));
+    assert.deepEqual([sizes(p.now()).sort(by), p.lost()], [[['a1', m2], ['a2', m2]], []], `at ${z}`);
+  }
+  // the piece on this side of the line taken off: the one on the other side has what of its own is in the Zone, and no more
+  for (const [z, m2] of [[1, 15], [2, 5], [3, 0], [-3, 55]]) {
+    const o = await scene([slab], [zone(-50, 50, -50, 5)]);
+    o.click(5, 1, ALL);
+    o.lines('a1', [[[0, 2.5], [10, 2.5]]]);
+    o.click(5, 1, ALL);
+    const was = state(o);
+    await o.replace(moved([slab], 0, 0, z));
+    assert.deepEqual(o.now().map((x) => x[1]), m2 ? [m2] : [], `the slab ${z} m on`);
+    await o.replace([slab]);
+    alike(state(o), was);
+  }
+  // a piece in a closed line that is not in the Zone any more is not counted, and does not become all of what is; the piece beside it does
+  for (const off of ['a1', 'a2']) {
+    const q = await scene([slab], [zone(-50, 50, -1, 5)]);
+    q.click(4, 4, ALL);
+    q.draw([2, 2], [ONE], ALL);
+    assert.deepEqual(sizes(q.now()), [['a1', 46], ['a2', 4]]);
+    q.click(...(off === 'a1' ? [4, 4] : [2, 2]), ALL);
+    const was = state(q);
+    await q.replace(moved([slab], 0, 0, 4.5));
+    assert.deepEqual([sizes(q.now()), q.lost()], off === 'a1' ? [[], ['a2']] : [[['a1', 5]], []]);
+    await q.replace([slab]);
+    alike(state(q), was);
+  }
+});
+
+test('600 shapes on one face: a newer version takes about as long as one in which nothing moved', async () => {
+  const n = 24, S = 5 * n + 1, big = (dx) => [{ ...slab, solid: box(dx, 0, 0, dx + S, 2, S) }], o = await scene(big(0));
+  o.draw([2, 2], Array.from({ length: n * n }, (_, i) => { const x = 1 + 5 * (i % n), z = 1 + 5 * Math.floor(i / n); return rect(x, z, x + 3, z + 3); }), ALL);
+  const time = async (dx) => { const t = performance.now(); await o.replace(big(dx)); return performance.now() - t; };
+  await time(0);
+  const still = Math.min(await time(0), await time(0)), far = Math.min(await time(200), await time(400), await time(0));
+  assert.equal(o.items.size, n * n);
+  assert.ok(far < 3 * still + 200, `${Math.round(far)} ms, nothing moved: ${Math.round(still)} ms`);
+});
+
+test('at random: a dozen things done, newer versions in between, some back to an earlier one, as on a slab that never moved; spot by spot nothing twice', async () => {
+  let seed = 0;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }, pick = (l) => l[Math.floor(rnd() * l.length)], r1 = (x) => Math.round(x * 10) / 10, note = (n) => n?.replace(/\d+\.\d\d/g, (x) => (Number(x) + 1e-6).toFixed(1));
+  const piece = () => { const x = r1(rnd() * 8), z = r1(rnd() * 8); return rect(x, z, Math.min(10, r1(x + 0.5 + rnd() * 4)), Math.min(10, r1(z + 0.5 + rnd() * 4))); };
+  for (let i = 0; i < 80; i++) {
+    seed = 77 + i * 7919;
+    for (let k = 0; k < 5; k++) rnd();
+    const kind = i % 4, solids = kind === 1 ? [slab, wall(5.8)] : [slab], zones = kind === 2 ? HALF : kind === 3 ? [zone(-1, 4.3), zone(4.3, 7.1)] : [], how = { by: kind === 1 ? 'elements' : null, split: kind === 2 };
+    const o = await scene(solids, zones), still = await scene(solids, zones), places = [[0, 0]], log = [`#${i}`];
+    let at = [0, 0];
+    for (let k = 0; k < 12; k++) {
+      if (k && k % 3 === 0) {
+        at = rnd() < 0.3 ? pick(places) : [r1(rnd() * 30 - 15), r1(rnd() * 8 - 4)];
+        places.push(at);
+        await o.replace(moved(solids, at[0], 0, at[1]), zonesAt(zones, at));
+        log.push(`a version at ${at}`);
+        alike(state(o), state(still), log.join('\n'));
+      }
+      const ids = [...new Set(o.now().map((x) => x[0].split(' ')[0]))], id = pick(ids), shape = !!id && !!o.areas.get(id).shape, does = pick(['click', 'click', 'draw', 'draw', 'lines', 'full', 'by', 'set']);
+      const [q, ring, n] = [[0.31 + r1(rnd() * 9.3), 0.33 + r1(rnd() * 9.3)], piece(), 1 + Math.floor(rnd() * 50)], line = [[0, r1(1 + rnd() * 8)], [10, r1(1 + rnd() * 8)]];
+      if ((!id && !['click', 'draw'].includes(does)) || (does === 'by' && kind !== 1)) continue;
+      const step = { click: (c) => c.click(...q, how), draw: (c) => c.draw(q, [ring], how), lines: (c) => c.lines(id, [shape ? ring : line]), full: (c) => c.full(id), by: (c) => c.by(id), set: (c) => c.set({ [`slab#${id}`]: n }) }[does];
+      const notes = [step(on(o, at)), step(on(still, [0, 0]))];
+      log.push(`${does} ${does === 'click' ? q : does === 'draw' || shape ? JSON.stringify(ring) : JSON.stringify(line)} ${id}: ${notes[0]}`);
+      assert.equal(note(notes[0]), note(notes[1]), log.join('\n'));
+      alike(state(o), state(still), log.join('\n'));
+      for (let x = 0.0713; x < 10; x += 0.93) for (let z = 0.1117; z < 10; z += 0.97) {
+        const has = o.items.all.filter((a) => isOnFace(a.face, to2(a.face.flat.plane, [x + at[0] - a._c.x, 2 - a._c.y, z + at[1] - a._c.z])));
+        assert.ok(has.length < 2, `twice at ${x}, ${z}: ${has.map((a) => a.id)}\n${log.join('\n')}`);
+      }
+    }
+    near(o.kg(), still.kg(), log.join('\n'));
+  }
+});

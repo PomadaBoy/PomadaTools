@@ -7491,7 +7491,8 @@ function reopenSketch(step) {
   const open = edited ? editSketchOf(edited) : area ? areaCard.drawAgain(area) : sketchAgain(step);
   if (!open) return true;   // what it was drawn on is gone: said in its card
   document.activeElement?.blur();   // a field of Properties: the keys are the sketch's now
-  Object.assign(zoneForm, { cuts: step.cuts, ...(edited ? { history: step.history } : { history: stepsOn(step.history, planeFrom(zoneForm.e?.model, step.plane), zoneForm.face.plane), tool: step.tool }) });
+  const plane = area ? areaCard.planeNow(area, zoneForm.e, step.plane) : step.plane;
+  Object.assign(zoneForm, { cuts: step.cuts, ...(edited ? { history: step.history } : { history: stepsOn(step.history, planeFrom(zoneForm.e?.model, plane), zoneForm.face.plane), tool: step.tool }) });
   sketchStep(0);
   zoneNote(area ? `Undone: the lines left with ${left}. Finish keeps them.` : `Undone: ${edited ?? 'the sketch'} left with ${left}. Finish keeps its lines.`);
   return true;
@@ -8887,7 +8888,7 @@ function placeAreas({ valuesStay = false } = {}) {
  */
 function updateAreas({ now = false, data = true, placed = null } = {}) {
   if (placed) whenPlaced.push(placed);
-  if (cutting || (!areas.list.length && !areaItems.size)) { areaCard.render(); return; }
+  if (cutting || (!areas.list.length && areaItems.isIdle)) { areaCard.render(); return; }
   placeAreas({ valuesStay: true });
   look.setPartsAndAreas([...parts.all, ...areaItems.all]);
   giveLater(false);

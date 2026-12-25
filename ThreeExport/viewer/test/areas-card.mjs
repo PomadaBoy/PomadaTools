@@ -1,6 +1,7 @@
 // For tests of Areas in Node: the card itself (src/areapanel.js) with a stand-in for the page, on made-up solids: faces
-// clicked, the buttons in the details, lines and shapes drawn, Zones, a number in kg on them. fullface.test.mjs and
-// areaover.test.mjs, on a slab's top of 10 x 10 m with walls across it.
+// clicked, the buttons in the details, lines and shapes drawn, Zones, a number in kg on them, newer versions of the file.
+// fullface.test.mjs, areaover.test.mjs, shapesstay.test.mjs and movedareas.test.mjs, on a slab's top of 10 x 10 m with walls
+// across it.
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Frames } from '../src/frames.js';
@@ -23,34 +24,43 @@ const { areaPanel } = await import('../src/areapanel.js');
 
 export const slab = { name: 'slab', category: 'Floors', solid: box(0, 0, 0, 10, 2, 10) };
 export const wall = (x) => ({ name: `wall ${x}`, category: 'Walls', solid: box(x, 2, 0, x + 0.2, 2.3, 10) });
+/** The same solids somewhere else in a newer version: so far along x, up, and along z. */
+export const moved = (solids, dx, dy = 0, dz = 0) => solids.map((x) => ({ ...x, solid: { ...x.solid, positions: x.solid.positions.map((v, i) => v + [dx, dy, dz][i % 3]) } }));
 /** A Zone over the slab from x0 to x1 and z0 to z1. */
 export const zone = (x0, x1, z0 = -1, z1 = 11) => ({ kind: 'box', min: [x0, -1, z0], max: [x1, 5, z1], angle: 0 });
 export const HALF = [zone(-1, 11, -1, 5)];   // z1: z up to 5; the rest in none
 
-/** The card on these solids, cut by these Zones, with Paint in kg (saved: { areas: Save file's, paint: { key: kg } } of one opened again): click(x, z, how), draw([x, z], shapes, how), lines(id, list), said: what the drawing's form said before Finish, full(...ids) and by(...ids): the buttons in the details, whole(...ids) and split(...ids): Split at zones there off and on, undo(), noteUndo(): the button in the note, divide(specs): other Zones, cutting(run): what is done while the Elements are being cut, set({ key: kg }), now(), kg(), lost(). */
+/** The card on these solids, cut by these Zones, with Paint in kg (saved: { areas: Save file's, paint: { key: kg } } of one opened again): click(x, z, how), draw([x, z], shapes, how), lines(id, list), said: what the drawing's form said before Finish, full(...ids) and by(...ids): the buttons in the details, whole(...ids) and split(...ids): Split at zones there off and on, undo(), noteUndo(): the button in the note, divide(specs): other Zones, replace(solids, zones): a newer version of the file (and other Zones), or with those before the version before again, place(move, rotate): the file moved (m) and turned (degrees) by hand (clicks and drawings stay in its own coordinates), saved(): what Save file keeps, for scene(), cutting(run): what is done while the Elements are being cut, set({ key: kg }), now(), kg(), lost(). */
 export async function scene(solids, zoneSpecs = [], saved = null) {
-  const frames = new Frames({}), rec = { key: 'm1', name: 'R', info: {}, move: [0, 0, 0], rotate: 0, pivot: null, root: new THREE.Group() };
-  frames.place(rec);
-  const els = solids.map(({ name, category, solid }) => {
-    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(solid.positions, 3)).setAttribute('normal', new THREE.BufferAttribute(solid.normals, 3)).setIndex([...solid.indices]);
-    const obj = new THREE.Group(), mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'Concrete' }));
-    obj.add(mesh);
-    rec.root.add(obj);
-    rec.root.updateMatrixWorld(true);
-    return { key: `m1/${name}`, d: { id: 7, category, type: name, level: 'L1', file: 'R' }, obj, meshes: [mesh], offset: V(), model: rec, box0: new THREE.Box3().setFromObject(obj, true) };
-  });
+  const frames = new Frames({});
+  let rec, els = [], byKey = new Map(), version = 0;
+  const load = (list, { move = [0, 0, 0], rotate = 0 } = rec ?? {}) => {
+    rec = { key: 'm1', name: 'R', info: {}, move, rotate, pivot: [0, 0], root: new THREE.Group() };
+    version++;
+    frames.place(rec);
+    els = list.map(({ name, category, solid }) => {
+      const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(solid.positions, 3)).setAttribute('normal', new THREE.BufferAttribute(solid.normals, 3)).setIndex([...solid.indices]);
+      const obj = new THREE.Group(), mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'Concrete' }));
+      obj.add(mesh);
+      rec.root.add(obj);
+      rec.root.updateMatrixWorld(true);
+      return { key: `m1/${name}`, d: { id: 7, category, type: name, level: 'L1', file: 'R' }, obj, meshes: [mesh], offset: V(), model: rec, box0: new THREE.Box3().setFromObject(obj, true), top: Math.max(...solid.positions.filter((_, i) => i % 3 === 1)) };
+    });
+    byKey = new Map(els.map((e) => [e.key, e]));
+  };
+  load(solids);
   const zones = new Zones(), own = new OwnParams(), steps = [], notes = [], waiting = [], panel = { on: {}, addEventListener(k, f) { this.on[k] = f; } };
   let hit = null, selected = [], items = null, areas = null, busy = false, noted = null, form = null;
   const update = ({ placed } = {}) => {   // as viewer.js updateAreas and placeAreas do it
     if (placed) waiting.push(placed);
-    if (busy || (!areas.list.length && !items.size)) return;
-    items.update(areas, { element: (k) => els.find((e) => e.key === k), toScene: (m, p, n) => frames.fromOwn(m, p, n), toOwn: (m, p, n) => frames.toOwn(m, p, n), zoneName: (id) => zones.get(id)?.name ?? '' });
+    if (busy || (!areas.list.length && (items.isIdle ?? !items.size))) return;
+    items.update(areas, { element: (k) => byKey.get(k), toScene: (m, p, n) => frames.fromOwn(m, p, n), toOwn: (m, p, n) => frames.toOwn(m, p, n), zoneName: (id) => zones.get(id)?.name ?? '' });
     for (const run of waiting.splice(0)) run();
   };
   const card = areaPanel({
     esc: String, noteIn: (_, text, button) => { if (text) notes.push(text); noted = button; }, look: { of: () => 'shown', refreshThese() {} }, selection: { get all() { return selected; }, set: () => false, get current() { return selected.at(-1) ?? null; } }, selectionChanged() {}, frames,
     clickModes: { is: () => false, start() {}, end: () => false }, zones, ownParams: own, overlay: { add() {}, remove() {} }, viewport: nothing(), panel, invalidate() {}, nameOf: (e) => e.d?.type, select() {}, swatchLabel: () => '',
-    itemAt: () => null, element: (k) => els.find((e) => e.key === k), faceHit: () => hit, pressed: () => false, tip() {}, card: { open() {}, close() {} }, changed() {}, update,
+    itemAt: () => null, element: (k) => byKey.get(k), faceHit: () => hit, pressed: () => false, tip() {}, card: { open() {}, close() {} }, changed() {}, update,
     step: (s) => steps.push(s), dropStep: (s) => { const i = steps.indexOf(s); return i < 0 ? [] : steps.splice(i).slice(1); }, picker: { type: () => null }, quantities: {}, whenPlaced: (run) => waiting.push(run),
     sketch: {
       form: () => form, begin(more) { form = { lines: [], at: [], ...more }; }, changed() { form.result = form.goal.cut(form, form.lines); }, render() {},
@@ -58,7 +68,7 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
     },
   }, saved?.areas ?? null);
   ({ items, areas } = card);
-  items.around = { list: () => els, now: () => '' };
+  items.around = { list: () => els, now: () => String(version) };
   items.zonesOf = (e, c) => zones.list.map((z) => ({ id: z.id, cells: zoneCells(z).map((cell) => cell.map(({ n, d }) => ({ n, d: d - n[0] * c.x - n[1] * c.y - n[2] * c.z }))) }));
   const parts = new Parts(), cut = (specs) => { Object.assign(zones, new Zones()); if (specs.length) zones.add(specs); return parts.update(zones.list, els); };
   await cut(zoneSpecs);
@@ -72,14 +82,16 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
     return whole == null ? mine : ownShare(name, valueText(def, whole), whole, a.m.net / a.mark.items.reduce((n, x) => n + x.m.net, 0))?.value ?? whole;
   };
   let at = 0;
+  /** A point of an Element's top, in the file's own coordinates, where that is in the scene; and the way it faces there. */
+  const top = (x, z, e = els.find((y) => y.d.type === 'slab')) => V(x, e.top, z).applyMatrix4(rec.root.matrix), upward = () => UP.clone().transformDirection(rec.root.matrix);
   /** Points of the slab's top, [[x, z], ...], on the plane drawn on. */
-  const laid = (points) => points.map(([x, z]) => to2(form.face.plane, [x, 2, z]));
+  const laid = (points) => points.map(([x, z]) => to2(form.face.plane, top(x, z).toArray()));
   /** Finish, with these lines ([{ points: [[x, z], ...], closed }]) in place of those there; what the card says of the pieces before it: o.said. */
   const finish = (lines) => { form.lines = lines.map((l) => ({ points: laid(l.points), closed: !!l.closed })); form.goal.keep(form); change(); o.said = form.goal.text(form); form.goal.finish(form); return notes.at(-1); };
   const change = () => { form.result = form.goal.cut(form, form.lines); };
   const hitAt = (x, z, on) => {
-    const e = els.find((y) => y.d.type === on), part = e.parts?.find(({ box0: b }) => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z);
-    hit = { e: part ?? e, at: V(x, 2, z), normal: UP };
+    const e = els.find((y) => y.d.type === on), p = top(x, z, e), part = e.parts?.find(({ box0: b }) => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z);
+    hit = { e: part ?? e, at: p, normal: upward() };
   };
   const press = (act) => (...ids) => { selected = items.all.filter((a) => ids.includes(a.id)); panel.on.click({ target: { closest: () => ({ dataset: { areaAct: act } }) } }); return notes.at(-1); };
   const o = {
@@ -98,7 +110,7 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
       form.goal.pick({ clientX: 0, clientY: 0 });
       if (form.area.draw && noted) noted.run();
       if (!form.face) { form = null; return notes.at(-1); }
-      const there = form.lines.map((l) => ({ points: l.points.map((q) => { const p = to3(form.face.plane, q); return [p[0], p[2]]; }), closed: l.closed }));
+      const there = form.lines.map((l) => ({ points: l.points.map((q) => { const p = V(...to3(form.face.plane, q)).applyMatrix4(rec.root.matrix.clone().invert()); return [p.x, p.z]; }), closed: l.closed }));
       return finish([...there, ...shapes.map((points) => ({ points, closed: true }))]);
     },
     /** Lines across an Area (its id, or its piece's) in place of those there: [[[x, z], [x, z]], ...], a ring of more points for a shape. */
@@ -111,6 +123,17 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
     whole(...ids) { selected = items.all.filter((a) => ids.includes(a.id)); panel.on.change({ target: { id: 'a-split-these', checked: false } }); return notes.at(-1); },
     split(...ids) { selected = items.all.filter((a) => ids.includes(a.id)); panel.on.change({ target: { id: 'a-split-these', checked: true } }); return notes.at(-1); },
     async divide(specs) { await cut(specs); update(); },
+    async replace(list, specs = null) { load(list); if (specs) await cut(specs); else await parts.update(zones.list, els); update(); },
+    async place(move, rotate = 0) {
+      Object.assign(rec, { move, rotate });
+      version++;
+      frames.place(rec);
+      rec.root.updateMatrixWorld(true);
+      for (const e of els) e.box0.setFromObject(e.obj, true);
+      await parts.update(zones.list, els);
+      update();
+    },
+    saved: () => ({ areas: JSON.parse(JSON.stringify(areas.save(null, zones.list.map((z) => z.id)))), paint: Object.fromEntries([...own._values].filter(([, m]) => m.get('Paint') != null).map(([k]) => [k.replace(/^m1\//, ''), own.get(k, 'Paint')])) }),
     undo: () => card.undo(steps.pop()),
     noteUndo: () => noted.run(),
     cutting(run) { busy = true; run(); busy = false; update(); },
