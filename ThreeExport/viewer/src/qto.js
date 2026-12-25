@@ -216,10 +216,11 @@ export function compileFormula(text) {
 /** 12 significant digits: no 0.22999999999999998 from adding 0.1049 and 0.1251. */
 const tidy = (v) => (v === 0 ? 0 : Number(v.toPrecision(12)));
 
+// (one after the other, here and for the rows below: the browser takes about 124,000 at once as a function's arguments)
 function aggregate(values, agg) {
   if (!values.length) return null;
-  if (agg === 'min') return Math.min(...values);
-  if (agg === 'max') return Math.max(...values);
+  if (agg === 'min') return values.reduce((a, b) => Math.min(a, b));
+  if (agg === 'max') return values.reduce((a, b) => Math.max(a, b));
   let s = 0;
   for (const v of values) s += v;
   return tidy(agg === 'avg' ? s / values.length : s);
@@ -401,14 +402,14 @@ export function buildQto(ds, spec, opts = {}) {
     }
     for (const k0 of order) {
       const block = blocks.get(k0);
-      rows.push(...block);
+      for (const r of block) rows.push(r);
       if (block.length < 2) continue;
       const members = block.flatMap((r) => r.members);
       const keys = keyNames.map((_, i) => (i === 0 ? k0 : i === keyNames.length - 1 ? 'Total' : ''));
       rows.push({ kind: 'subtotal', keys, members, cells: [...keys, ...cellsOf(members)] });
     }
   } else {
-    rows.push(...leafRows);
+    for (const r of leafRows) rows.push(r);
   }
   if (keyNames.length) {
     const members = ds.map((_, i) => i);

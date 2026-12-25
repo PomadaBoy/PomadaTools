@@ -739,12 +739,15 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 - `viewer/test/quantities-page.test.mjs` (Playwright): Quantities of a Revit export and an IFC
   together: the volume to start with, how many have none, averages, what Excel says; the decimals of Volume (m³)
   on the page, in Excel and in CSV.
+- `viewer/test/manyelements-page.test.mjs` (Playwright): more elements than a function takes as arguments (about 124,000; here
+  1,000, with 1,500 boxes): Max, Min and Every element in the table, the CSV and Excel, and the label of a zone drawn over all.
 - `viewer/test/qto.test.mjs`: quantity take-off (exact values before rounded text, units and
   decimals, grouping, subtotals, Sum/Average/Min/Max, sorting, one row per element, formulas
   and their errors; a cut Element's Parts a row each; columns in the units of Settings: dm³ and
   m² with 1 decimal, mm in cm, a formula as written, the defaults as without Settings; each
   number added up read once from an element, and whether a parameter has dates asked once for a table; a unit written two ways one, m³ and m3; Volume (m³) with
-  three decimals at most, a number below 0.000001 added up as any other), CSV for
+  three decimals at most, a number below 0.000001 added up as any other; Min and Max of 130,000 and 300,000
+  elements in one row, and a row for each of 130,000), CSV for
   comma and point regions, and the .xlsx zip (CRCs, parts, cells).
 - `viewer/test/units.test.mjs`: the units of Settings (`src/units.js`): the defaults as before
   (metres with 3 decimals, m² with 2, m³ with zeros dropped), mm, cm, km, cm², dm³, t and g with

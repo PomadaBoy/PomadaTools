@@ -6227,7 +6227,7 @@ function labelSpots(z, list) {
     const q = labelPoint(z.outline, z.holes);
     if (!q) return [];
     const at = new THREE.Vector3(...to3(z.plane, q));
-    const d = list.map((x) => x.box0.distanceToPoint(at)), near = Math.min(...d);
+    const d = list.map((x) => x.box0.distanceToPoint(at)), near = d.reduce((a, b) => Math.min(a, b));   // (one after the other: there may be more than a function takes)
     return list.filter((_, i) => d[i] <= near + 0.01).map((x) => ({ x, at, on: at }));
   }
   const plan = (b) => (b.max.x - b.min.x) * (b.max.z - b.min.z);

@@ -472,3 +472,32 @@ test('a number worked out that is below 0.000001 has no unit after it (it is "4e
   }
   assert.deepEqual(volumes(tiny, 12).page, ['0.000', '12.000', '12.000']);
 });
+
+// ---------- tables of more elements than a function takes numbers at once (about 124,000 in Chrome and Node) ----------
+/** n boxes of 1 to 5 m³, a third of them floors, two types. */
+const many = (n) => Array.from({ length: n }, (_, i) => ({ id: i + 1, uniqueId: `u${i + 1}`, category: i % 3 ? 'Walls' : 'Floors', type: `T${i % 2}`, volume_m3: 1 + (i % 5) }));
+
+test('Min and Max of 130,000 and of 300,000 elements in one row: in the total, in subtotals, in the CSV and Excel files', () => {
+  for (const n of [130000, 300000]) {
+    const all = many(n);
+    for (const [agg, value] of [['min', 1], ['max', 5]]) {
+      const t = buildQto(all, { groupBy: ['Type'], columns: [{ name: 'Volume (m³)', agg }] });
+      assert.deepEqual(rowsOf(t), [['group', 'T0', n / 2, value], ['group', 'T1', n / 2, value], ['total', 'Total', n, value]], `${agg}, ${n}`);
+      const last = toCsv(t, 'en-US').trimEnd().split('\r\n').at(-1);
+      assert.deepEqual(last.split(',').map((x) => Number(x)).slice(1), [n, value]);
+      assert.deepEqual(toSheet(t, 'Quantities').rows.at(-1).map((c) => c.v), ['Total', n, value]);
+    }
+  }
+  // a subtotal of so many: all of one category
+  const t = buildQto(many(130000).map((d) => ({ ...d, category: 'Walls' })), { groupBy: ['Category', 'Type'], columns: [{ name: 'Volume (m³)', agg: 'max' }], sort: { by: 'c1', dir: -1 } });
+  assert.deepEqual(rowsOf(t).slice(-2), [['subtotal', 'Walls', 'Total', 130000, 5], ['total', 'Total', '', 130000, 5]]);
+});
+
+test('Every element of 130,000: a row for each, alone and in one group', () => {
+  const all = many(130000).map((d) => ({ ...d, category: 'Walls' })), columns = [{ name: 'Volume (m³)' }];
+  const t = buildQto(all, { groupBy: [], itemize: true, columns });
+  assert.deepEqual([t.rows.length, rowsOf(t).at(-1)], [130001, ['total', 'Total', 130000, 390000]]);
+  const g = buildQto(all, { groupBy: ['Category'], itemize: true, columns });
+  assert.deepEqual([g.rows.length, ...rowsOf(g).slice(-2)], [130002, ['subtotal', 'Walls', 'Total', 130000, 390000], ['total', 'Total', '', 130000, 390000]]);
+  assert.equal(toCsv(t, 'en-US').trimEnd().split('\r\n').length, 130002);
+});
