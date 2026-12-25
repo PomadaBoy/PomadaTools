@@ -1,5 +1,5 @@
-// Own numbers when a full face takes the place of its parts (areapanel.js handedOn; in Node: fullface.test.mjs): the Area that goes on, or the new
-// one, has the sum of theirs, so that Quantities say the same before, after and after Undo; what does not add up (a text,
+// A full face in place of its parts (areapanel.js; in Node: fullface.test.mjs): it takes only the m² it marks itself, others keep the rest. The Area
+// that goes on, or the new one, has the sum of their own numbers (handedOn), so that Quantities say the same before, after and after Undo; what does not add up (a text,
 // a date, a price, a percentage) is that of the Area that goes on, or of the biggest part. A slab's top, 10 x 10 m, with
 // low walls across it.
 //   node build.mjs && node --test test/fullface-page.test.mjs
@@ -300,7 +300,8 @@ test('split at the zones, a zone taken off on the one that goes on, or a number 
   assert.deepEqual([kgOf(await areas(page, 'Paint')), await total(s)], [[10, 30, 40], 80]);
   await pick(s, 2, 2);
   await full(s);
-  assert.deepEqual([kgOf(await areas(page, 'Paint')), await total(s)], [[80], 80], 'the 40 of the zone taken off are with the rest');
+  assert.match(await note(page), /^A1 is the full face; A2 keeps its piece in /);
+  assert.deepEqual([kgOf(await areas(page, 'Paint')), await total(s)], [[40, 40], 80], 'the 10 and 30 of its zone; the 40 of the zone taken off stay where they are');
   await undo(page);
   assert.equal(await total(s), 80);
   // the one with nothing taken off goes on: the 20 that did not count still do not
@@ -375,6 +376,85 @@ test('Full face for one on a Part, and one split at the zones loses only its pie
   assert.deepEqual([kgOf(await areas(page, 'Paint')), await total(s)], [[2, 17.81], 19.81]);
   await undo(page);
   assert.deepEqual([await areas(page, 'Paint'), await total(s)], [was, 19.81]);
+  await s.close();
+});
+
+/** All Areas' m² added up, as Quantities have it. */
+const net = async (s) => { const n = (await s.table(['Category'], ['Net area'], 'all')).at(-1)[1]; await s.page.click('#q-close'); return Math.round(100 * n) / 100; };
+const FULL = '#a-by button:not([data-by="elements"])';
+
+test('a click with Full face where an Area split at the zones divides the face: the Area on the other side stays; 63 m² in Quantities, not 44', async () => {
+  const s = await start('Sides', THREE), { page } = s;
+  await zones(s);
+  await page.click('#a-split');
+  await at(s, 4.5);
+  await page.click('#a-split');
+  await at(s, 8, 2);
+  await paint(s, 8, '19', {}, 2);
+  const was = await areas(page, 'Paint');
+  assert.deepEqual([Object.values(was).map((x) => x[0]).sort((a, b) => a - b), await net(s)], [[14, 14, 19], 47]);
+  await page.click('#a-mark');
+  await page.click(FULL);
+  await at(s, 1.5, 2);
+  assert.equal(await note(page), 'Marked A3, Formwork: 16.00 m². Undo');
+  assert.deepEqual([await areas(page, 'Paint'), await net(s), await total(s)], [{ ...was, A3: [16, null] }, 63, 19]);
+  await undo(page);
+  assert.deepEqual([await areas(page, 'Paint'), await net(s)], [was, 47]);
+  await s.close();
+});
+
+test('Full face for one with its piece in a zone taken off: the other Area keeps its piece there, the note says which; 69 m² in Quantities, not 50; Undo, and Save file opened again', async () => {
+  const s = await start('Kept', THREE), { page } = s;
+  await zones(s);
+  await page.click('#a-split');
+  await at(s, 1.5, 2);
+  await at(s, 8, 2);
+  // 38 kg on all of the second one
+  await pick(s, 8, 2);
+  await page.click('#a-split-these');
+  await paint(s, 8, '38', {}, 2);
+  await page.click('#a-split-these');
+  await pick(s, 1.5, 8);
+  await page.keyboard.press('Delete');
+  const was = await areas(page, 'Paint');
+  assert.deepEqual([Object.values(was).map((x) => x[0]).sort((a, b) => a - b), await net(s), await total(s)], [[15, 19, 19], 53, 38]);
+  const zone = Object.keys(was).find((k) => k.startsWith('A1')).slice(3), other = Object.keys(was).find((k) => k.startsWith('A2') && !k.endsWith(zone)).slice(3);
+  await pick(s, 1.5, 2);
+  await full(s);
+  assert.equal(await note(page), `A1 is the full face; A2 keeps its piece in ${other}. Undo`);
+  const now = { [`A1 ${zone}`]: [50, '19 kg'], [`A2 ${other}`]: [19, '19 kg'] };
+  assert.deepEqual([await areas(page, 'Paint'), await net(s), await total(s)], [now, 69, 38]);
+  const again = await open(null, { url: await save(page, 'kept.html') });
+  assert.deepEqual([await areas(again.page, 'Paint'), await net(again), await total(again)], [now, 69, 38]);
+  await again.close();
+  // marking: a click on the piece kept takes that one off, not the full face's back
+  await s.card('areas');
+  if (await page.getAttribute('#a-mark', 'aria-pressed') !== 'true') await page.click('#a-mark');
+  await at(s, 8, 8);
+  assert.equal(await note(page), 'Removed A2, Formwork. Undo');
+  await undo(page);
+  await undo(page);
+  assert.deepEqual([await areas(page, 'Paint'), await net(s), await total(s)], [was, 53, 38]);
+  await s.close();
+});
+
+test('"Mark the full face" in the note where another Area divides the face: only that side, the other Area stays', async () => {
+  const s = await start('CoveredSide', THREE), { page } = s;
+  await zones(s);
+  await page.click('#a-split');
+  await at(s, 4.5);
+  await page.click('#a-split');
+  await at(s, 8, 2);
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(420);
+  await s.clickAt([3.1, TOP + 0.3, 2]);
+  await page.click('#pick [data-act="hide"]');
+  await page.click('#a-mark');
+  await at(s, 3.1, 2);
+  assert.match(await note(page), /covers the face there\. Mark the full face$/);
+  await page.click('#a-note button');
+  assert.equal(await note(page), 'Marked A3, Formwork: 16.00 m². Undo');
+  assert.equal(await net(s), 63);
   await s.close();
 });
 

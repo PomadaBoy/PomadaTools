@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { MeshBVH } from 'three-mesh-bvh';
-import { Areas, NEAR } from '../src/areas.js';
+import { Areas, NEAR, notCut } from '../src/areas.js';
 import { AreaItems } from '../src/areascene.js';
 import { Frames } from '../src/frames.js';
 import { ROOMS, box, prism } from './rooms-sample.mjs';
@@ -294,12 +294,13 @@ both('a shape and Cut by elements: the piece its middle is in, or the biggest wh
   draw([4.5, 1], over, 'elements');
   draw([6, 1], over, 'elements');
   assert.deepEqual(o.now().map((x) => x.slice(0, 2)), [['a2', 0.9], ['a4', 2], ['a5', 2.4]]);
-  assert.deepEqual(['a4', 'a5', 'a2'].map((id) => cut.fullOf(mark(id)).map((m) => m.id)), [['a5'], ['a4'], []]);
+  const takes = (id) => cut.fullOf({ id }, o.store.list.map((a) => (a.id === id ? notCut(a) : a))).took.map((m) => m.id);
+  assert.deepEqual(['a4', 'a5', 'a2'].map(takes), [['a5'], ['a4'], []]);
   // one with no lines: all there is on the face
   o.store.add({ on: e.key, p: own(0.5, 0.5), n: o.s.frames.toOwn(e.model, V(0, 0, 0), FRONT).n, c: o.s.frames.toOwn(e.model, e.box0.getCenter(V()), FRONT).p, by: 'elements' });
   o.update();
   const all = o.items.marks.at(-1);
-  assert.deepEqual(cut.fullOf(all).map((m) => m.id), ['a2', 'a4', 'a5']);
+  assert.deepEqual(takes(all.id), ['a2', 'a4', 'a5']);
   // nothing left of it
   const under = draw([5.1, 1], [ring(5.02, 0.5, 5.18, 1.5)]);
   assert.equal(cut.cutOf(mark(under.id), NEAR), null);
