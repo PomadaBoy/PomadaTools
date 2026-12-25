@@ -1711,6 +1711,8 @@ try { setPropsOff(localStorage.getItem(PROPS_KEY) === 'off', false); } catch { /
 document.addEventListener('click', (ev) => {
   if (ev.target.closest('[data-a="props-off"]')) setPropsOff(true);
   else if (ev.target.closest('#props-tab')) setPropsOff(false);
+  else return;
+  placePick();
 });
 
 // Hide, Isolate and Cut in Properties, on every screen
@@ -3242,16 +3244,21 @@ function hidePick() {
 
 /**
  * Where the bar and dot may go, from the view's corner: the view, less the panels over it:
- * Properties (on the right; at the bottom on phones) and the panel on the left (PCs, when the bar
- * fits between them), each where it reaches down near y (the point's height: the bar goes above
- * it), and Quantities.
+ * Properties (on the right; at the bottom on phones; folded away, its tab) and the panel on the
+ * left (PCs, when the bar fits between them), each where it reaches down near y (the point's
+ * height: the bar goes above it), and Quantities. tab: how far down the tab reaches, when it takes
+ * some of it; else null.
  */
 function freeArea(y = -Infinity) {
   const W = viewport.clientWidth, H = viewport.clientHeight, g = 8, v = viewport.getBoundingClientRect();
-  const a = { l: g, t: g, r: W - g, b: H - g };
+  const a = { l: g, t: g, r: W - g, b: H - g, tab: null };
   const near = (r) => y + v.top - (pickSize?.h ?? 0) - 24 < r.bottom;   // the bar, above the point, could meet it
-  if (!panel.hidden) {
-    const p = panel.getBoundingClientRect();
+  const p = panel.getBoundingClientRect(), tab = $('#props-tab').getBoundingClientRect();   // (no size: not drawn, hidden or folded away)
+  if (tab.width && near(tab)) {
+    a.r = Math.min(a.r, tab.left - v.left - g);
+    a.tab = tab.bottom - v.top;
+  }
+  if (p.width) {
     if (p.left - v.left > W * 0.3) { if (near(p)) a.r = Math.min(a.r, p.left - v.left - g); } else a.b = Math.min(a.b, p.top - v.top - g);
   }
   if (innerWidth > 640 && document.body.classList.contains('docked')) {
@@ -3274,7 +3281,8 @@ function placePick() {
   const card = isPhone() && document.querySelector('#side > .card:not(#tools):not([hidden])');
   if (card) a.t = Math.max(a.t, card.getBoundingClientRect().bottom - v.top + 8);   // phones: nor over the open card (not freeArea's: a clash is fitted into what that leaves)
   const front = pickNdc.z < 1;
-  const inside = front && x >= a.l && x <= a.r && y >= a.t && y <= a.b;
+  const right = a.tab != null && y > a.tab + 8 ? W - 8 : a.r;   // the bar keeps clear of the tab; the dot, small, may be right below it
+  const inside = front && x >= a.l && x <= right && y >= a.t && y <= a.b;
   pickDot.style.visibility = inside ? '' : 'hidden';
   if (inside) pickDot.style.transform = `translate(${x + v.left}px, ${y + v.top}px)`;
   if (!front || !pickSize.w) return;   // behind the camera, or the bar is not shown (phones)

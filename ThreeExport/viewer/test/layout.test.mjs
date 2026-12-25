@@ -217,6 +217,113 @@ test('Properties: over the view while something is selected, as tall as what is 
   await page.close();
 });
 
+/** The bubble, and the dot's middle (null when it isn't shown), in the window. */
+async function bubble(page) {
+  await settle(page);
+  const d = await page.evaluate(() => { const e = document.querySelector('#pick-dot'), r = e.getBoundingClientRect(); return r.width && getComputedStyle(e).visibility === 'visible' ? { x: r.x + r.width / 2, y: r.y + r.height / 2 } : null; });
+  return { bar: await box(page, '#pick'), dot: d };
+}
+/** Drags from a spot of the view with nothing under it: turns the model, or moves it with the right button. */
+async function drag(page, dx, dy, button = 'left') {
+  const c = await canvas(page), x = c.x + c.width / 2, y = c.y + c.height - 90;
+  await page.mouse.move(x, y);
+  await page.mouse.down({ button });
+  for (let i = 1; i <= 8; i++) await page.mouse.move(x + (dx * i) / 8, y + (dy * i) / 8);
+  await page.mouse.up({ button });
+  await page.waitForTimeout(900);   // (as good as at rest)
+}
+
+test('Properties folded away: the bubble and the dot at the clicked point as with it open, the model turned, moved and the page loaded again too; clear of the tab, the panel on the left and Quantities', async () => {
+  const { page, errors } = await open();
+  const e = await spot(page), fold = '#panel [data-a="props-off"]';
+  await page.waitForTimeout(450);   // (two clicks soon after each other at one place fit the view)
+  await page.mouse.click(e.x, e.y);
+  const open1 = await bubble(page);
+  const atPoint = ({ bar, dot }, { x, y }, what) => {
+    assert.ok(dot && Math.hypot(dot.x - x, dot.y - y) < 1.5, `${what}: the dot at ${JSON.stringify(dot)}, clicked at ${x}, ${y}`);
+    assert.ok(Math.abs(bar.x + bar.width / 2 - x) < 1.5 && Math.abs(y - bar.y - bar.height - 18) < 1.5, `${what}: the bubble at ${JSON.stringify(bar)}, clicked at ${x}, ${y}`);
+  };
+  atPoint(open1, e, 'open');
+  await page.click(fold);
+  assert.deepEqual(await bubble(page), open1, 'folded away with it selected');
+  await page.click('#props-tab');
+  assert.deepEqual(await bubble(page), open1, 'and back');
+  await page.click(fold);
+  // turned (about the point) and moved: by the point where it is now, as with Properties open
+  await drag(page, 60, 15);
+  atPoint(await bubble(page), (await bubble(page)).dot, 'turned');
+  await drag(page, 60, 30, 'right');
+  const turned = await bubble(page);
+  assert.ok(turned.dot && Math.hypot(turned.dot.x - e.x, turned.dot.y - e.y) > 40, `it went along: ${JSON.stringify(turned)}`);
+  atPoint(turned, turned.dot, 'moved');
+  await page.click('#props-tab');
+  const back = await bubble(page);
+  assert.ok(back.dot && Math.hypot(back.dot.x - turned.dot.x, back.dot.y - turned.dot.y) < 1 && Math.abs(back.bar.x - turned.bar.x) <= 1 && Math.abs(back.bar.y - turned.bar.y) <= 1, JSON.stringify([back, turned]));
+  await page.click(fold);
+  // loaded again folded
+  await page.reload();
+  await page.waitForSelector('#status', { state: 'hidden' });
+  await page.mouse.click(e.x, e.y);
+  assert.ok(await page.isHidden('#panel') && await page.isVisible('#props-tab'));
+  atPoint(await bubble(page), e, 'loaded again');
+  // the menus and the cuts from there
+  await page.click('#pick .pk-more[data-act="hide"]');
+  const menu = await box(page, '#pk-menu'), more = await box(page, '#pick');
+  assert.ok(menu && Math.abs(menu.y - more.y - more.height) < 12 && menu.x > more.x - 5 && menu.x < more.x + more.width, `the menu under its button: ${JSON.stringify(menu)}`);
+  await page.keyboard.press('Escape');
+  await page.mouse.click(e.x, e.y, { button: 'right' });
+  const right = await box(page, '#pk-menu');
+  assert.ok(right && Math.abs(right.x - e.x) < 20 && right.y <= e.y + 20 && right.y + right.height > e.y && right.y + right.height <= 800, `the right-click menu at ${JSON.stringify(right)}`);
+  await page.keyboard.press('Escape');
+  await page.click('#pk-cut');
+  assert.equal((await state(page)).cuts.planes.length, 1);
+  await page.click('#vis-cuts');
+  if (await page.isHidden('#pick')) await page.mouse.click(e.x, e.y);
+  await page.click('#pick .pk-more[data-act="cut"]');
+  await page.click('#pk-menu [data-scope="box"]');
+  assert.ok((await state(page)).cuts.box, 'Box cut');
+  await page.click('#vis-cuts');
+
+  // the point moved to the right edge: the bubble in what was Properties' room, clear of the tab
+  if (await page.isHidden('#pick')) await page.mouse.click(e.x, e.y);
+  if (await page.isVisible('#side .card:not(#tools)')) await page.keyboard.press('Escape');
+  if (await page.isHidden('#pick')) await page.mouse.click(e.x, e.y);
+  const tab = await box(page, '#props-tab');
+  let at = (await bubble(page)).dot;
+  await drag(page, 1180 - at.x, 0, 'right');
+  let now = await bubble(page);
+  assert.ok(now.dot?.x > 1150 && now.bar.x + now.bar.width > 1200 && now.bar.x + now.bar.width <= 1280, `on the right: ${JSON.stringify(now)}`);
+  // up beside the tab, and below it, near the edge
+  await drag(page, 0, tab.y + tab.height / 2 + 30 - now.dot.y, 'right');
+  now = await bubble(page);
+  assert.ok(now.dot && !overlap(now.bar, tab), `clear of the tab: ${JSON.stringify([now, tab])}`);
+  await drag(page, 1262 - now.dot.x, tab.y + tab.height + 40 - now.dot.y, 'right');
+  now = await bubble(page);
+  assert.ok(now.dot && !overlap(now.bar, tab), `under the tab: ${JSON.stringify([now, tab])}`);
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
+test('the bubble with Properties folded away keeps clear of the panel on the left and of Quantities', async () => {
+  const { page, errors } = await open();
+  await spot(page);
+  await page.click('#tb-filter');
+  const c = await canvas(page), sd = await box(page, '#side');
+  let hit = false;
+  for (let x = sd.x + sd.width + 4; x < sd.x + sd.width + 300 && !hit; x += 6) { await page.mouse.click(x, c.y + c.height / 2); hit = (await state(page)).selected != null; }
+  assert.ok(hit);
+  await page.click('#panel [data-a="props-off"]');
+  let now = await bubble(page);
+  assert.ok(now.dot && !overlap(now.bar, await box(page, '#side')), `beside the filter: ${JSON.stringify(now)}`);
+  await page.click('#tb-qto');
+  await page.waitForSelector('#qto:not([hidden])');
+  await drag(page, 0, -10, 'right').catch(() => {});
+  now = await bubble(page);
+  assert.ok(!overlap(now.bar, await box(page, '#qto')), 'over Quantities');
+  assert.deepEqual(errors, []);
+  await page.close();
+});
+
 test('the bubble keeps clear of the panel on the left where the panel reaches; under a short one it may go there', async () => {
   const { page, errors } = await open();
   // just right of the panel, across the middle of the view: an element there
