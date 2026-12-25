@@ -16,7 +16,8 @@
 //     stands against the face cuts it (covered.js): the Area is then the part of it p is in,
 //     lines cutting that part; split: true when the Zones divide it (zonecut.js): it is then an
 //     item for each Zone it is in, on that Part of its Element (never with part); not: the Zones
-//     (ids, '' for none) whose piece of it was taken off }
+//     (ids, '' for none) whose piece of it was taken off; under: the Areas (ids) that came over it:
+//     what they mark of its face is theirs, the rest of it, on all sides of them, stays its }
 // A type: { id: 't1', name, colour: '#rrggbb', transparency: only when it has some, percent
 // (colour.js cleanTransparency), off: true when its Areas are not shown, min: only
 // when openings smaller than that (m²) are not deducted from its Areas }.
@@ -63,9 +64,11 @@ function cleanArea(a) {
   return {
     id: number(a.id) && String(a.id)[0] === 'a' ? a.id : null, type: String(a.type ?? ''), on: a.on, part: typeof a.part === 'string' ? a.part : null,
     p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}), ...(cut && a.shape === true ? { shape: true } : {}), ...(a.by === 'elements' ? { by: 'elements' } : {}),
-    ...(a.split === true && typeof a.part !== 'string' ? { split: true, ...notIn(a.not) } : {}),
+    ...(a.split === true && typeof a.part !== 'string' ? { split: true, ...notIn(a.not) } : {}), ...underOf(a.under),
   };
 }
+/** The Areas that came over one, cleaned: { under }, or {} for none; is: which of them there are. */
+const underOf = (list, is = () => true) => { const under = [...new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string' && /^a\d+$/.test(x) && is(x)))]; return under.length ? { under } : {}; };
 /** The Zones an Area's pieces were taken off in, cleaned: { not }, or {} for none. */
 const notIn = (list) => { const not = [...new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string' && /^(z\d+)?$/.test(x)))]; return not.length ? { not } : {}; };
 /** "A1", "A1 and A4", "A1, A4 and A5"; many: how many. */
@@ -80,8 +83,12 @@ export const pieceKey = (a, zone) => `${partKey(a.on, zone)}#${a.id}`;
 export const areaName = (a) => a.id.toUpperCase();
 
 // ---------- what becomes of an Area's record (never changed, always another) ----------
-/** One that Elements do not cut any more. */
-export const notCut = ({ by: _, ...a }) => a;
+/** One that another (its id) has come over. */
+export const goesUnder = (a, id) => ({ ...a, under: [...(a.under ?? []), id] });
+/** Whether one of two came over the other. */
+export const oneIsOver = (a, b) => !!a.under?.includes(b.id) || !!b.under?.includes(a.id);
+/** One that Elements do not cut any more: over all that is on its face. */
+export const notCut = ({ by: _, under: __, ...a }) => a;
 /** One that the Zones do not divide any more. */
 export const notSplit = ({ split: _, not: __, ...a }) => a;
 /** One with its piece in a Zone there again. */
@@ -109,6 +116,8 @@ export class Areas {
       if (!this.type(a.type)) a.type = this.types[0].id;
       this.list.push(a);
     }
+    this.list = this._known(this.list);
+    this.mayCountTwice = list.length > 0 && !(saved.version >= 2);    // from a file saved when two Areas could count the same m²
     this.active = this.type(saved?.active)?.id ?? this.types[0].id;   // the type clicks mark
     this.by = saved?.by === 'elements' ? 'elements' : null;           // what a click marks: the part of the face the Elements against it leave, or (null) all of it
     this.split = saved?.split === true;                               // whether the Zones divide what a click marks
@@ -127,6 +136,9 @@ export class Areas {
     this.types.push(t);
     return t;
   }
+
+  /** Areas with only those of this list as the ones that came over them. */
+  _known(list) { const ids = new Set(list.map((a) => a.id)); return list.map(({ under, ...a }) => (under ? { ...a, ...underOf(under, (id) => id !== a.id && ids.has(id)) } : a)); }
 
   /** Runs change(), and gives the step that takes it back: the lists as they were (their records are replaced, never changed), and which type it left picked. */
   _step(text, change) {
@@ -149,7 +161,8 @@ export class Areas {
     const gone = this.list.filter((x) => instead.includes(x.id));
     return { ...this._step(`Marked ${areaName(a)}, ${this.type(a.type).name}${gone.length ? `, instead of ${namesOf(gone)}` : ''}`, () => {
       this.list = [...this.list.filter((x) => !gone.includes(x)), a];
-      this._giveUp({ ...others, order: others.order?.map((id) => (id === 'new' ? a.id : id)) });
+      const named = (id) => (id === 'new' ? a.id : id);
+      this._giveUp({ ...others, order: others.order?.map(named), under: Object.fromEntries(Object.entries(others.under ?? {}).map(([id, list]) => [id, list.map(named)])) });
     }), area: a };
   }
 
@@ -218,12 +231,21 @@ export class Areas {
   /**
    * What others give up to a full face. drop: those (ids) with nothing left, that go; keep: those that have some of the
    * face still, where the full one has none: { id: { split, not: the Zones (ids) it has no piece in any more, names: those
-   * it has one in still, by name } }; order: the ids of the list then, null: as it is.
+   * it has one in still, by name } }; under: those a full face came over: { id: the Areas (ids) over it then }; order: the ids of the list then, null: as it is.
    */
-  _giveUp({ drop = [], keep = {}, order = null }) {
-    this.list = this.list.filter((a) => !drop.includes(a.id)).map((a) => (keep[a.id] ? goesOn(a, keep[a.id]) : a));
+  _giveUp({ drop = [], keep = {}, under = {}, order = null }) {
+    this.list = this.list.filter((a) => !drop.includes(a.id)).map((a) => (keep[a.id] ? goesOn(a, keep[a.id]) : a)).map((a) => (under[a.id] ? { ...a, under: under[a.id] } : a));
     const at = new Map(order?.map((id, i) => [id, i]));
     if (order) this.list.sort((a, b) => at.get(a.id) - at.get(b.id));
+  }
+
+  /**
+   * Areas (ids) of the step just made have come over others: list: the Areas then, those others with what they keep (areascene.js over);
+   * drop: those (ids) with nothing left, not in it. instead: how the step's text names these: as those the new one is instead of.
+   */
+  giveWay(step, ids, { list, drop }, instead = false) {
+    step.text += instead && drop.length ? `, instead of ${namesOf(this.list.filter((a) => drop.includes(a.id)))}` : this._othersText(ids, { drop });
+    this.list = list;
   }
 
   /** Areas divided by the Zones they cross, or whole again. (One on a Part is in one Zone: it stays.) others: what a full face takes in then (_giveUp's). */
@@ -246,11 +268,12 @@ export class Areas {
   cut(ids, pieces, cut) {
     const of = this.list.filter((a) => ids.includes(a.id));
     const lines = cleanCut(cut), added = [], all = [], after = new Map(of.map((a) => [a.id, []]));
-    const take = (a, id, p) => { const { cut: _, shape, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
+    // (isNew: a shape that was not there: nothing came over it yet)
+    const take = (a, id, p, isNew) => { const { cut: _, shape, under, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(under && !isNew ? { under } : {}), ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
     const mine = pieces.filter((x) => after.has(x.from ?? x.like));
     if (!of.length || !mine.length) return { step: null, added, made: all };
     for (const x of [...mine].sort((a, b) => !!b.keep - !!a.keep)) {   // the one going on first, then those new beside it
-      const a = this.get(x.from ?? x.like), made = take(a, x.keep ? a.id : `a${this._next++}`, x.p);
+      const a = this.get(x.from ?? x.like), made = take(a, x.keep ? a.id : `a${this._next++}`, x.p, x.from == null);
       after.get(a.id).push(made);
       all.push({ area: made, piece: x });
       if (!x.keep) added.push({ area: made, from: x.from == null ? null : a });
@@ -258,7 +281,9 @@ export class Areas {
     const now = [...after.values()].flat();
     const text = !lines ? `${namesOf(now)} is the whole face again`
       : of.some((a) => a.shape) ? `Drew ${namesOf(of)} again${namesOf(now) === namesOf(of) ? '' : `: now ${namesOf(now)}`}` : of.some((a) => a.cut) ? `Cut ${namesOf(of)} again: now ${namesOf(now)}` : `Cut ${namesOf(of)} into ${namesOf(now)}`;
-    return { ...this._step(text, () => { this.list = this.list.flatMap((a) => after.get(a.id) ?? [a]); }), added, made: all };
+    // (what one of them came over, all of its pieces are over)
+    const over = (x) => (x.under?.some((id) => after.has(id)) ? { ...x, under: x.under.flatMap((id) => after.get(id)?.map((m) => m.id) ?? [id]) } : x);
+    return { ...this._step(text, () => { this.list = this.list.flatMap((a) => after.get(a.id) ?? [over(a)]); }), added, made: all };
   }
 
   /**
@@ -390,13 +415,13 @@ export class Areas {
     this.near = step.before.near;
   }
 
-  /** For Save file: { version, active, by, split, near, types, areas }, the Areas on the Files in `present` (their keys); zones: the ids of the Zones there are, others are forgotten (a new Zone may get such an id); null when there is nothing to keep. */
+  /** For Save file: { version (2 since no two Areas count the same m²), active, by, split, near, types, areas }, the Areas on the Files in `present` (their keys); zones: the ids of the Zones there are, others are forgotten (a new Zone may get such an id); null when there is nothing to keep. */
   save(present = null, zones = null) {
     const there = (a) => { if (!a.not || !zones) return a; const { not, ...rest } = a; return { ...rest, ...notIn(not.filter((z) => !z || zones.includes(z))) }; };
-    const areas = this.list.filter((a) => !present || present.has(fileOfKey(a.on))).map(there);
+    const areas = this._known(this.list.filter((a) => !present || present.has(fileOfKey(a.on))).map(there));
     const plain = this.types.length === STARTERS.length && this.types.every((t, i) => t.name === STARTERS[i] && t.colour === AREA_COLOURS[i] && !t.transparency && !t.min);
     if (!areas.length && plain && !this.by && !this.split && this.near === NEAR) return null;
-    return { version: 1, active: this.active, ...(this.by ? { by: this.by } : {}), ...(this.split ? { split: true } : {}), ...(this.near !== NEAR ? { near: this.near } : {}), types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
+    return { version: 2, active: this.active, ...(this.by ? { by: this.by } : {}), ...(this.split ? { split: true } : {}), ...(this.near !== NEAR ? { near: this.near } : {}), types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
   }
 }
 

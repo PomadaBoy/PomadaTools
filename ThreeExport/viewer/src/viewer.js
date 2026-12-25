@@ -5475,7 +5475,7 @@ const areaCard = areaPanel({
   tip: showTip,
   card: { open: () => togglePanel($('#tb-areas'), $('#areas'), true), close: () => closeCard($('#tb-areas'), $('#areas')) },
   changed: () => { areasDirty = true; renderViews(); },
-  update: updateAreas,
+  update: updateAreas, whenPlaced: (run) => { whenPlaced.push(run); },
   step: (s) => { undoHistory.push(s); },
   dropStep: (s) => { const at = undoHistory.indexOf(s); if (at < 0) return []; undoHistory.splice(at, 1); return undoHistory.slice(at); },
   picker: { open: openColourPicker, close: closeColourPicker, sync: syncPicker, type: () => cpTarget?.type ?? null },

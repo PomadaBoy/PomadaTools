@@ -10,7 +10,7 @@ import { inFace, inRing, nearestOn, ringArea, to3, triangles } from './sketch.js
 import { CRACK } from './split.js';
 import { IN_LINE, kindOf, TINY } from './faces.js';
 import { OuterEdges, Regions, parted, sides } from './regions.js';
-import { edgesOf, isOnFace, middle } from './facecut.js';
+import { edgesOf, inGap, isOnFace, middle } from './facecut.js';
 
 /** What is in front of a face starts here (metres): what lies nearer to its plane is in it. */
 export const FRONT = 0.001;
@@ -200,13 +200,14 @@ export function cutByCovers(face, covers, near = 0) {
   // slits are closed on a face much wider than they are: a steel plate's edge is no slit
   const around = flat.edges.reduce((t, e) => t + Math.hypot(e[0] - e[2], e[1] - e[3]), 0), wide = Math.min(Math.max(near, CRACK), SLIT);
   const slit = [wide, CRACK].find((w) => (2 * flat.area) / around > 5 * w) ?? 0;
-  const cells = new Cells(outline, CRACK), lines = covers.map((c) => snapped(c.lines, outline, cells));
-  const all = new Regions([...outline, ...lines.flat(), ...(slit ? across([outline, ...lines], slit) : [])]), { list } = all;
+  const cells = new Cells(outline, CRACK), lines = covers.map((c) => snapped(c.lines, outline, cells)), rims = snapped(covers.flatMap((c) => c.rims ?? []), outline, cells);
+  const all = new Regions([...outline, ...lines.flat(), ...rims, ...(slit ? across([outline, ...lines], slit) : [])]), { list } = all;
   let cut = false;
   for (const r of list) {
     r.gap = gaps.findIndex((g) => inRing(r.mid, g));
     r.on = r.gap < 0 && inFace(flat, r.mid);
     r.by = r.on || r.gap >= 0 ? coverAt(r.mid) : -1;
+    if (r.gap >= 0 && r.by < 0) r.by = covers.findIndex((c) => c.opens?.(r.mid));   // (of an opening what an Area before has)
     if (r.on && r.by >= 0) cut = true;
     if (r.on && r.by < 0 && r.width < slit && covers.length) r.by = 0;   // a slit
     r.left = r.on && r.by < 0;
@@ -264,11 +265,13 @@ export function cutByCovers(face, covers, near = 0) {
   };
 }
 
-/** What faces marked already (one's, or the pieces of a split one there are) cover of another in their plane: at(q): a point on this plane, on theirs; back(q) the other way. */
+/** What faces marked already (one's, or the pieces of a split one there are) cover of another in their plane: at(q): a point on this plane, on theirs; back(q) the other way. rims: the outlines of their openings, opens(q): whether q is in one. */
 export const coverOfFaces = (faces, at, back) => ({
   held: true,
   lines: faces.flatMap(edgesOf).map(([a, b]) => [back(a), back(b)]),
   has: (q) => { const p = at(q); return faces.some((f) => isOnFace(f, p)); },
+  rims: faces.flatMap((f) => (f.gaps ?? []).flatMap((g) => [g, ...(g.holes ?? [])])).flatMap(sides).map(([a, b]) => [back(a), back(b)]),
+  opens: (q) => { const p = at(q); return faces.some((f) => f.gaps?.some((g) => inGap(g, p))); },
 });
 
 /** How much of a flat face (m²) a cover has. */

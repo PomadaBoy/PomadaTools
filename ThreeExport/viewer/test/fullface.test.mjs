@@ -1,107 +1,14 @@
-// A full face in place of its parts, in Node: the card itself (src/areapanel.js) with a stand-in for the page, on a slab's
+// A full face in place of its parts, in Node: the card itself (src/areapanel.js) with a stand-in for the page (areas-card.mjs), on a slab's
 // top of 10 x 10 m with walls across it. It takes only the m² it marks itself: what others have beside that stays, with
 // its values; what the Areas show adds up to the same before and after, and Undo gives all of it back: the cases that
 // went wrong once, and some hundred made up at random.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import * as THREE from 'three';
 import { Areas } from '../src/areas.js';
-import { Frames } from '../src/frames.js';
-import { OwnParams, valueText } from '../src/ownparams.js';
-import { Parts } from '../src/partscene.js';
-import { Zones, ownShare, zoneCells } from '../src/zones.js';
 import { isOnFace } from '../src/facecut.js';
 import { to2 } from '../src/sketch.js';
+import { BY, HALF, SPLIT, keeps, near, scene, slab, wall, zone } from './areas-card.mjs';
 import { box, prism } from './rooms-sample.mjs';
-
-const V = (...a) => new THREE.Vector3(...a), UP = V(0, 1, 0);
-/** An element of the page that takes anything and does nothing. */
-const nothing = () => new Proxy(function () {}, { get: (t, k) => (k === Symbol.toPrimitive ? () => '' : k in t ? t[k] : k === 'length' ? 0 : nothing()), set: (t, k, v) => { t[k] = v; return true; }, apply: () => nothing() });
-globalThis.document ??= { querySelector: nothing, querySelectorAll: () => [], createElement: nothing, activeElement: null };
-globalThis.CSS ??= { escape: (x) => x };
-const { areaPanel } = await import('../src/areapanel.js');
-
-const slab = { name: 'slab', category: 'Floors', solid: box(0, 0, 0, 10, 2, 10) };
-const wall = (x) => ({ name: `wall ${x}`, category: 'Walls', solid: box(x, 2, 0, x + 0.2, 2.3, 10) });
-/** A Zone over the slab from x0 to x1 and z0 to z1. */
-const zone = (x0, x1, z0 = -1, z1 = 11) => ({ kind: 'box', min: [x0, -1, z0], max: [x1, 5, z1], angle: 0 });
-const HALF = [zone(-1, 11, -1, 5)];   // z1: z up to 5; the rest in none
-
-/** The card on these solids, cut by these Zones, with Paint in kg: click(x, z, how), full(...ids) and by(...ids): the buttons in the details, whole(...ids): Split at zones there switched off, undo(), noteUndo(): the button in the note, divide(specs): other Zones, cutting(run): what is done while the Elements are being cut, set({ key: kg }), now(), kg(), lost(). */
-async function scene(solids, zoneSpecs = []) {
-  const frames = new Frames({}), rec = { key: 'm1', name: 'R', info: {}, move: [0, 0, 0], rotate: 0, pivot: null, root: new THREE.Group() };
-  frames.place(rec);
-  const els = solids.map(({ name, category, solid }) => {
-    const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(solid.positions, 3)).setAttribute('normal', new THREE.BufferAttribute(solid.normals, 3)).setIndex([...solid.indices]);
-    const obj = new THREE.Group(), mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'Concrete' }));
-    obj.add(mesh);
-    rec.root.add(obj);
-    rec.root.updateMatrixWorld(true);
-    return { key: `m1/${name}`, d: { id: 7, category, type: name, level: 'L1', file: 'R' }, obj, meshes: [mesh], offset: V(), model: rec, box0: new THREE.Box3().setFromObject(obj, true) };
-  });
-  const zones = new Zones(), own = new OwnParams(), steps = [], notes = [], waiting = [], panel = { on: {}, addEventListener(k, f) { this.on[k] = f; } };
-  let hit = null, selected = [], items = null, areas = null, busy = false, noted = null;
-  const update = ({ placed } = {}) => {   // as viewer.js updateAreas and placeAreas do it
-    if (placed) waiting.push(placed);
-    if (busy) return;
-    items.update(areas, { element: (k) => els.find((e) => e.key === k), toScene: (m, p, n) => frames.fromOwn(m, p, n), toOwn: (m, p, n) => frames.toOwn(m, p, n), zoneName: (id) => zones.get(id)?.name ?? '' });
-    for (const run of waiting.splice(0)) run();
-  };
-  const card = areaPanel({
-    esc: String, noteIn: (_, text, button) => { if (text) notes.push(text); noted = button; }, look: { of: () => 'shown', refreshThese() {} }, selection: { get all() { return selected; }, set: () => false, current: null }, selectionChanged() {}, frames,
-    clickModes: { is: () => false, start() {}, end: () => false }, zones, ownParams: own, overlay: { add() {}, remove() {} }, viewport: nothing(), panel, invalidate() {}, nameOf: (e) => e.d?.type, select() {}, swatchLabel: () => '',
-    itemAt: () => null, element: (k) => els.find((e) => e.key === k), faceHit: () => hit, pressed: () => false, tip() {}, card: { open() {}, close() {} }, changed() {}, update,
-    step: (s) => steps.push(s), dropStep: (s) => { const i = steps.indexOf(s); return i < 0 ? [] : steps.splice(i).slice(1); }, picker: { type: () => null }, quantities: {}, sketch: { form: () => null, begin() {}, changed() {}, render() {}, end() {} },
-  }, null);
-  ({ items, areas } = card);
-  items.around = { list: () => els, now: () => '' };
-  items.zonesOf = (e, c) => zones.list.map((z) => ({ id: z.id, cells: zoneCells(z).map((cell) => cell.map(({ n, d }) => ({ n, d: d - n[0] * c.x - n[1] * c.y - n[2] * c.z }))) }));
-  const parts = new Parts(), cut = (specs) => { Object.assign(zones, new Zones()); if (specs.length) zones.add(specs); return parts.update(zones.list, els); };
-  await cut(zoneSpecs);
-  card.setup();
-  own.define({ name: 'Paint', kind: 'number', unit: 'kg' });
-  const shown = (a, name = 'Paint') => {   // as viewer.js takes() has it
-    const def = own.def(name), mine = own.get(a.key, name), whole = a.split && mine == null ? own.get(`${a.of.key}#${a.id}`, name) : null;
-    return whole == null ? mine : ownShare(name, valueText(def, whole), whole, a.m.net / a.mark.items.reduce((n, x) => n + x.m.net, 0))?.value ?? whole;
-  };
-  let at = 0;
-  const press = (act) => (...ids) => { selected = items.all.filter((a) => ids.includes(a.id)); panel.on.click({ target: { closest: () => ({ dataset: { areaAct: act } }) } }); return notes.at(-1); };
-  const o = {
-    areas, items, own,
-    click(x, z, { by = null, split = false, on = 'slab' } = {}) {
-      areas.cutBy(by); areas.splitBy(split);
-      const e = els.find((y) => y.d.type === on), part = e.parts?.find(({ box0: b }) => x >= b.min.x && x <= b.max.x && z >= b.min.z && z <= b.max.z);
-      hit = { e: part ?? e, at: V(x, 2, z), normal: UP };
-      card.mode.click({ clientX: (at += 50), clientY: 0, pointerType: 'touch' });
-      return notes.at(-1);
-    },
-    full: press('full'), by: press('by'), update,
-    whole(...ids) { selected = items.all.filter((a) => ids.includes(a.id)); panel.on.change({ target: { id: 'a-split-these', checked: false } }); return notes.at(-1); },
-    async divide(specs) { await cut(specs); update(); },
-    undo: () => card.undo(steps.pop()),
-    noteUndo: () => noted.run(),
-    cutting(run) { busy = true; run(); busy = false; update(); },
-    set(values, name = 'Paint') { for (const [k, v] of Object.entries(values)) own.set([`m1/${k}`], name, v); },
-    now: (name) => items.all.map((a) => [`${a.id}${a.split ? ` ${a.zoneId || '-'}` : ''}`, Math.round(100 * a.m.net) / 100, shown(a, name)]),
-    kg: () => items.all.reduce((n, a) => n + (shown(a) ?? 0), 0),
-    lost: () => items.lost.map((a) => a.id),
-    /** Every value kept, to compare. */
-    kept: () => JSON.stringify([...own._values].filter(([, m]) => m.size).map(([k, m]) => [k, [...m].sort()]).sort()),
-  };
-  return o;
-}
-const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 1e-5 * Math.max(1, b), `${what}: ${b} kg became ${a}`);
-const BY = { by: 'elements' }, SPLIT = { by: 'elements', split: true };
-/** Runs a change: the kg the same after it, and after Undo everything as it was. Returns what there was in between. */
-function keeps(o, change) {
-  const kg = o.kg(), now = o.now(), kept = o.kept();
-  change();
-  const then = o.now();
-  near(o.kg(), kg, 'after');
-  o.undo();
-  assert.deepEqual([o.now(), o.kept()], [now, kept], 'after Undo');
-  return then;
-}
 
 test('60 and 40 kg on two parts: 100 on the full face, in the details and with a click', async () => {
   const o = await scene([slab, wall(3), wall(6)]);

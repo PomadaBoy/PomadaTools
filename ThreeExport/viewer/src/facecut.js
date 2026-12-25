@@ -10,6 +10,9 @@ import { sides } from './regions.js';
 /** Whether q ([x, y]) is in a piece ({ outline, holes, also: more of it apart from that, when there is }). */
 export const inPiece = (piece, q) => (inRing(q, piece.outline) && !piece.holes.some((h) => inRing(q, h))) || !!piece.also?.some((x) => inPiece(x, q));
 
+/** Whether q is in an opening of a flat face (one of its gaps: a ring, with holes). */
+export const inGap = (gap, q) => inPiece({ outline: gap, holes: gap.holes ?? [] }, q);
+
 /** The edges of a flat face, or of the piece of one it is: [[a, b], ...] on its plane. */
 export const edgesOf = (face) => (face.piece ? [face.piece.outline, ...face.piece.holes, ...(face.piece.also ?? []).flatMap((x) => [x.outline, ...x.holes])].flatMap(sides) : face.flat.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]));
 /** Whether q is on it. */
@@ -38,7 +41,8 @@ export function boxOf(points) {
   for (const [x, y] of points) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
   return b;
 }
-const apart = (a, b, gap = CRACK) => a[0] > b[2] + gap || b[0] > a[2] + gap || a[1] > b[3] + gap || b[1] > a[3] + gap;
+/** Whether two boxes are apart, by more than gap. */
+export const apart = (a, b, gap = CRACK) => a[0] > b[2] + gap || b[0] > a[2] + gap || a[1] > b[3] + gap || b[1] > a[3] + gap;
 
 /** How long the edges of ring run along sides ({ e: [c, d], box: boxOf(e) }; m). */
 export function sharedEdge(ring, list) {

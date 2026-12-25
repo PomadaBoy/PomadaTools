@@ -66,7 +66,11 @@ function inside(rings) {
   let y0 = Infinity, y1 = -Infinity, best = null, most = 0;
   for (const [, y] of rings[0]) { if (y < y0) y0 = y; if (y > y1) y1 = y; }
   for (const f of [0.31, 0.53, 0.74, 0.12, 0.91]) {
-    const y = y0 + f * (y1 - y0), xs = [];
+    // (between the corners next below and above it: on the level of one it may be on a side)
+    let y = y0 + f * (y1 - y0), low = y0, high = y1;
+    for (const r of rings) for (const q of r) { if (q[1] <= y) { if (q[1] > low) low = q[1]; } else if (q[1] < high) high = q[1]; }
+    y = low + 0.47 * (high - low);
+    const xs = [];
     for (const r of rings) for (let i = 0, j = r.length - 1; i < r.length; j = i++) {
       const a = r[i], b = r[j];
       if ((a[1] > y) !== (b[1] > y)) xs.push(a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]));
