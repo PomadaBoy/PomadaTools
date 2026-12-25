@@ -134,6 +134,19 @@ test('shapes drawn: what is inside is marked and nothing else; drawn anew each g
   const big = marked(cut(shape(...rect(0, 0, 10, 3))), [null, 'a1']);
   assert.deepEqual(big.map((x) => x.inside), [false, true]);
   assert.deepEqual(says(big, cut(shape(...rect(0, 0, 3, 3)))), ['a1', '-']);
+  // but where it was marked, it stays marked: that Area has what the shape leaves
+  assert.deepEqual(says(big.map((x) => ({ ...x, id: x.id ?? 'a2' })), cut(shape(...rect(0, 0, 3, 3)))), ['a1', 'a2']);
+  // what is the very piece it was, less, more, moved
+  const how = (was, now) => matchShapes(was, now).map((x) => ['same', 'less', 'more', 'moved', 'fresh'].filter((k) => x[k]).join());
+  const all = marked(first, ['a1', 'a2', 'a3']);
+  assert.deepEqual(how(all, first), ['same', 'same', 'same']);
+  assert.deepEqual(how(all, cut(one, two, shape(...rect(9, 1, 9.5, 2)))), ['fresh', 'same', 'same', 'less']);
+  assert.deepEqual(how(all, cut(shape(...rect(1, 1, 2, 2)), two)), ['less', 'same', 'more']);
+  assert.deepEqual(how(all, cut(shape(...rect(9, 1, 11, 2)), two)), ['moved', 'same', '']);
+  // two moved: a shape goes before what was beside it, a big one before a small one
+  const bits = marked(cut(shape(...rect(1, 1, 3, 3)), shape(...rect(5, 0, 5.2, 3))), ['a1', 'a2', 'a3', 'a4']);
+  assert.deepEqual(bits.map((x) => +x.area.toFixed(6)), [0.6, 4, 11, 20.4]);
+  assert.deepEqual(says(bits, cut(shape(...rect(8, 0.5, 10, 2.5)))), ['a2', 'a4']);
 });
 
 test('how much of each new piece was which Area: all of one, some of two, none of what was not marked, not a hair of the one beside it', () => {

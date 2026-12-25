@@ -26,7 +26,7 @@ import { fileOfKey } from './keys.js';
 import { partKey, NO_ZONE } from './zones.js';
 import { area as areaText, len as lenText, keptNumber } from './units.js';
 import { cleanTransparency } from './colour.js';
-import { fold, plural } from './text.js';
+import { andOf, fold, plural } from './text.js';
 
 /** Colours for types, in the order they are given: none is the Selection's blue or the wall grey. */
 export const AREA_COLOURS = ['#eda100', '#1baf7a', '#e87ba4', '#4a3aa7', '#eb6834', '#008300', '#e34948', '#0f9bb3'];
@@ -72,8 +72,8 @@ const underOf = (list, is = () => true) => { const under = [...new Set((Array.is
 /** The Zones an Area's pieces were taken off in, cleaned: { not }, or {} for none. */
 const notIn = (list) => { const not = [...new Set((Array.isArray(list) ? list : []).filter((x) => typeof x === 'string' && /^(z\d+)?$/.test(x)))]; return not.length ? { not } : {}; };
 /** "A1", "A1 and A4", "A1, A4 and A5"; many: how many. */
-const namesOf = (list) => (list.length > 4 ? plural(list.length, 'area')
-  : [list.slice(0, -1).map(areaName).join(', '), areaName(list.at(-1))].filter(Boolean).join(' and '));
+export const namesOf = (list) => (list.length > 4 ? plural(list.length, 'area')
+  : andOf(list.map((a) => areaName(a))));
 
 /** An Area's key: its Element's (or Part's) with its id, so own values and Views follow it as they follow an Element. */
 export const areaKey = (a) => `${a.part == null ? a.on : partKey(a.on, a.part)}#${a.id}`;
@@ -223,8 +223,8 @@ export class Areas {
 
   /** What full faces (of: these Areas now) take in of the others there, for a step's text; others: _giveUp's. */
   _othersText(of, { drop = [], keep = {} }) {
-    const gone = this.list.filter((a) => drop.includes(a.id)), by = new Map(), and = (list) => [list.slice(0, -1).join(', '), list.at(-1)].filter(Boolean).join(' and ');
-    for (const a of this.list) if (keep[a.id]?.names.length) { const zones = keep[a.id].names; by.set(and(zones), [...(by.get(and(zones)) ?? []), a]); }
+    const gone = this.list.filter((a) => drop.includes(a.id)), by = new Map();
+    for (const a of this.list) if (keep[a.id]?.names.length) { const zones = keep[a.id].names; by.set(andOf(zones), [...(by.get(andOf(zones)) ?? []), a]); }
     const kept = [...by].map(([zones, list]) => `; ${namesOf(list)} ${list.length > 1 ? 'keep their' : 'keeps its'} ${list.length > 1 || keep[list[0].id].names.length > 1 ? 'pieces' : 'piece'} in ${zones}`);
     return `${gone.length ? `; ${namesOf(gone)}, ${gone.length === 1 ? 'a piece' : 'pieces'} of ${of.length === 1 ? 'it' : 'them'}, removed` : ''}${kept.join('')}`;
   }
@@ -260,30 +260,47 @@ export class Areas {
 
   /**
    * The Areas on one face (ids) become the pieces lines cut it into, or one whole again: pieces
-   * [{ from: the id of the Area it was of, keep: it goes on as that one, p }], cut: the lines
+   * [{ from: the id of the Area it was of, keep: it goes on as that one, p, back: also in the Zones its pieces were taken off in }], cut: the lines
    * (null: whole). An Area that goes on as none of them is gone. With from null and like, an id:
    * a shape new on the face, an Area like that one. Returns { step, added: [{ area, from: the
-   * Area it is of, or null }], made: [{ area, piece: that of pieces }], all of them }.
+   * Area it is of, or null }], made: [{ area, piece: that of pieces }], all of them, shapes: for shapes what
+   * became of each (again: of pieces: whether its shape was drawn again), records: { fresh: those new, again: those moved or
+   * of another size, parted: [{ a, now: [those it is now, itself first] }], gone } }.
    */
   cut(ids, pieces, cut) {
     const of = this.list.filter((a) => ids.includes(a.id));
     const lines = cleanCut(cut), added = [], all = [], after = new Map(of.map((a) => [a.id, []]));
-    // (isNew: a shape that was not there: nothing came over it yet)
-    const take = (a, id, p, isNew) => { const { cut: _, shape, under, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(under && !isNew ? { under } : {}), ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
+    // (isNew: a shape that was not there: nothing came over it yet, and no piece of it was taken off)
+    const take = (a, id, p, isNew, back) => { const { cut: _, shape, under, not, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(not && !isNew && !back ? { not } : {}), ...(under && !isNew ? { under } : {}), ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
     const mine = pieces.filter((x) => after.has(x.from ?? x.like));
     if (!of.length || !mine.length) return { step: null, added, made: all };
     for (const x of [...mine].sort((a, b) => !!b.keep - !!a.keep)) {   // the one going on first, then those new beside it
-      const a = this.get(x.from ?? x.like), made = take(a, x.keep ? a.id : `a${this._next++}`, x.p, x.from == null);
+      const a = this.get(x.from ?? x.like), made = take(a, x.keep ? a.id : `a${this._next++}`, x.p, x.from == null, x.back);
       after.get(a.id).push(made);
       all.push({ area: made, piece: x });
       if (!x.keep) added.push({ area: made, from: x.from == null ? null : a });
     }
-    const now = [...after.values()].flat();
+    const now = [...after.values()].flat(), shapes = of.some((a) => a.shape) ? this._shapesOf(of, all) : null;
     const text = !lines ? `${namesOf(now)} is the whole face again`
-      : of.some((a) => a.shape) ? `Drew ${namesOf(of)} again${namesOf(now) === namesOf(of) ? '' : `: now ${namesOf(now)}`}` : of.some((a) => a.cut) ? `Cut ${namesOf(of)} again: now ${namesOf(now)}` : `Cut ${namesOf(of)} into ${namesOf(now)}`;
+      : shapes ? this._shapesText(shapes) : of.some((a) => a.cut) ? `Cut ${namesOf(of)} again: now ${namesOf(now)}` : `Cut ${namesOf(of)} into ${namesOf(now)}`;
     // (what one of them came over, all of its pieces are over)
     const over = (x) => (x.under?.some((id) => after.has(id)) ? { ...x, under: x.under.flatMap((id) => after.get(id)?.map((m) => m.id) ?? [id]) } : x);
-    return { ...this._step(text, () => { this.list = this.list.flatMap((a) => after.get(a.id) ?? [over(a)]); }), added, made: all };
+    return { ...this._step(text, () => { this.list = this.list.flatMap((a) => after.get(a.id) ?? [over(a)]); }), added, made: all, shapes };
+  }
+  /** What became of Areas (of) whose shapes were drawn again: cut's shapes. made: cut's. */
+  _shapesOf(of, made) {
+    const its = of.map((a) => ({ a, all: made.filter((m) => m.piece.from === a.id) }));
+    return {
+      fresh: made.filter((m) => m.piece.from == null).map((m) => m.area), again: its.filter(({ all: [m, ...more] }) => m && !more.length && m.piece.again).map((x) => x.a),
+      parted: its.filter((x) => x.all.length > 1).map((x) => ({ a: x.a, now: x.all.map((m) => m.area) })), gone: its.filter((x) => !x.all.length).map((x) => x.a),
+    };
+  }
+  /** That in words, the first that is not empty: what was drawn, else cut in pieces, else taken away. What more it did the note says (areapanel.js). */
+  _shapesText({ fresh, again, parted, gone }) {
+    if (fresh.length) return `Drew ${namesOf(fresh)}, ${this.type(fresh[0].type).name}${again.length ? `, and ${namesOf(again)} again` : ''}`;
+    if (again.length) return `Drew ${namesOf(again)} again`;
+    if (parted.length) return `Drew ${namesOf(parted.map((x) => x.a))} again: now ${namesOf(parted.flatMap((x) => x.now))}`;
+    return gone.length ? `Removed ${namesOf(gone)}, ${this.type(gone[0].type).name}` : 'Drew the shapes again';
   }
 
   /**

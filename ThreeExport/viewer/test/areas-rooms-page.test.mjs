@@ -271,9 +271,9 @@ test('Draw a shape: only what is inside it is marked, less the window in it; mor
   let s = await page.evaluate(() => window.viewer.sketch());
   assert.deepEqual([s.shape, s.lines.length, s.unmarked, s.tool], [true, 2, 1, 'rect']);
   await rect([12, 3, 0], '1x1', [11.5, 2.5, 0]);
-  assert.equal(await says(), '3 shapes: 6.30 m², 1.00 m² and 1.00 m². Each becomes an area of its own.');
+  assert.equal(await says(), '1 shape: 1.00 m². It becomes an area.', 'the two there stay as they are: not named');
   await page.click('#z-form [data-za="finish"]');
-  assert.match(await note(page), /^Drew A1 and A2 again: now A1, A3 and A2\. Undo$|^Drew A1 and A2 again: now .*A3.*\. Undo$/);
+  assert.equal(await note(page), 'Drew A3, Formwork: 1.00 m². Undo');
   assert.deepEqual((await numbers(page)).map((x) => x[1]).sort(), [1, 1, 6.3]);
   // in its details: Edit the shape; the face around it taken by a click, as the lines leave it
   await page.keyboard.press('Escape');

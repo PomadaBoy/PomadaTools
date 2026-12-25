@@ -625,8 +625,11 @@ export class AreaItems {
       if (a.part !== y.a.part && order.get(y.a.id) < order.get(a.id)) divided.push([a.id, y.a.id]);
     }
     if (divided.length) {   // (one marked after it, on another Part or on all of the Element: still divided by it where it had a side again else that it never had)
-      const r = lay(list);
-      for (const [id, by] of divided) if (size(r, r.by.get(id)) - size(was, had.get(id)) > LEAST) take(id, by);
+      const r = lay(list), other = divided.filter(([id]) => size(r, r.by.get(id)) - size(was, had.get(id)) > LEAST);
+      for (const [id, by] of other) take(id, by);
+      // (but not where that would take a side from it that it had)
+      const its = (q, id) => { const x = q.by.get(id), w = had.get(id); return x ? this._shared(shown(q, x), x.m._c, faces(w, shown(was, w))) : 0; }, then = other.length ? lay(list) : r;
+      for (const [id, by] of other) if (its(r, id) - its(then, id) > LEAST) put(id, by);
     }
     // (of two that come, on a Part and on all of the Element, the first has what both mark)
     comers.forEach((y, k) => { for (const z of comers.slice(0, k)) if (z.a.part !== y.a.part && this._onOneFace(y.m, z.m) && !isLinked(y.a.id, z.a.id)) put(y.a.id, z.a.id); });
@@ -669,6 +672,31 @@ export class AreaItems {
       settled();
     }
     return { list, drop, took };
+  }
+
+  /**
+   * Which Areas a change leaves nothing of though no one came over them: what was between one and another on their face is gone (a shape moved away, an
+   * Area taken off), so both are in one piece of it now, and that counts once. next: the list (areas.js) then, now: as it was; changed: those (ids)
+   * that were changed themselves. Returns a Map: the id of one -> that of the one that has the piece.
+   */
+  joined(next, now, changed) {
+    const into = new Map(), place = (a) => `${a.type} ${a.on}`, of = next.concat(now).filter((a) => changed.includes(a.id));
+    if (!this._from || !of.length) return into;
+    const around = this._around(of), others = next.filter((a) => !changed.includes(a.id) && around(a)), count = new Map();
+    for (const a of others) count.set(place(a), (count.get(place(a)) ?? 0) + 1);
+    if (![...count.values()].some((n) => n > 1)) return into;
+    const lay = (list) => { const r = this._lay(list.filter(around), this._from.store.near); return { ...r, by: new Map([...r.claims.values()].map((x) => [x.a.id, x])) }; };
+    const was = lay(now), then = lay(next), size = (r, id) => (r.by.has(id) ? shownArea(r, r.by.get(id).a) : 0), both = (r, a, b) => { const x = r.by.get(a.id), y = r.by.get(b.id); return x && y && this._onOneFace(x.m, y.m) ? this._shared(x.faces, x.m._c, facesOf(y.m, y.faces)) : 0; };
+    for (const a of others) {
+      if (!(size(was, a.id) > LEAST) || size(then, a.id) > LEAST) continue;
+      const by = others.find((b) => b !== a && place(b) === place(a) && size(was, b.id) > LEAST && size(then, b.id) > LEAST && both(then, a, b) > LEAST && !(both(was, a, b) > LEAST));
+      if (by) into.set(a.id, by.id);
+    }
+    if (!into.size) return into;
+    // (not one that only a changed one lies over, where its point is: under that it has its own piece still)
+    const two = new Set([...into.keys(), ...into.values()]), under = lay(next.map((a) => (two.has(a.id) ? of.filter((b) => next.includes(b) && place(b) === place(a) && !oneIsOver(a, b)).reduce((x, b) => goesUnder(x, b.id), a) : a)));
+    for (const id of [...into.keys()]) if (size(under, id) > LEAST) into.delete(id);
+    return into;
   }
 
   /** Whether an Area may have to do with some (records): of their types, on their Elements, on those these touch, or on what those touch. */
@@ -737,13 +765,17 @@ export class AreaItems {
    * one as sketch.js has it, about nothing: its whole face, or the part of it Elements leave,
    * whole: that with its openings, c: the middle it is about, lines: those there now on its plane,
    * was: the Areas they make of it, [{ id, piece }], old: for shapes, every piece they make, with
-   * the id of the Area that has it, or null (facecut.js matchPieces, matchShapes), less: null, or less(face): what of a piece of it is not
+   * the id of the Area that has it, or null, and shapes: those of the lines it is inside (facecut.js matchPieces, matchShapes), less: null, or less(face): what of a piece of it is not
    * another's that goes before a, null for nothing }.
    */
   toDraw(a) {
     const whole = a.base, c = a._c, there = this.together(a), { plane } = whole.flat;
+    // (of shapes that are not cut by Elements, those of the same drawing that are too)
+    if (a.shape && a.lined && !a.by) there.push(...this.marks.filter((x) => x.by && x.lined && x.items.length && x.type === a.type && x.on === a.on && x.face.id === a.face.id && x.cutKey === a.cutKey));
     const lines = (a.lined || a.shape ? a.cutLines : []).map((l) => ({ points: l.points.map((q) => to2(plane, q)), closed: l.closed }));
-    const old = a.shape ? this.piecesOf(a).map((x) => ({ ...x, id: there.find((y) => !y.lined || y.face === x)?.id ?? null })) : null;
+    // (by where each is: one marked later has the same lines, but its face is another object)
+    const spots = there.map((y) => (y.lined ? to2(plane, to3(y.face.flat.plane, y.face.at)) : null));
+    const old = a.shape ? this.piecesOf(a).map((x) => ({ ...x, id: there.find((_, i) => !spots[i] || inPiece(x.piece, spots[i]))?.id ?? null, shapes: lines.filter((l) => l.closed && inRing(x.at, l.points)) })) : null;
     const ahead = this._ahead(there), less = ahead.length ? (face) => this._free(face, c, ahead) : null;
     return { less, face: aboutNothing(whole.flat, c), whole, c, lines, was: there.map((x) => ({ id: x.id, piece: x.lined ? x.face.piece : null })), old };
   }

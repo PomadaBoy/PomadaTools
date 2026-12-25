@@ -157,6 +157,7 @@ function overlaps(was) {
 }
 
 const HAIR = 1e-3;   // m²: pieces that have less in common only lie beside each other
+export const SEEN = 5e-3;   // m²: what a piece has more or less than before, to be told
 /** How much of each new piece was which Area: for each of now ([{ piece, area }]) [{ id, part: 0 to 1 }]; was: as matchPieces and matchShapes take it. */
 export function hadBefore(was, now) {
   const over = overlaps(was);
@@ -175,28 +176,31 @@ function keepMost(out) {
  * face only where it was. was: the pieces the old lines made, [{ piece, area, at, inside, id: its
  * Area's, or null when it was not marked }], none for a face with nothing drawn on it yet; now:
  * cutFace's pieces. For each new piece { from, keep } as above, and fresh: a shape new on the face,
- * an Area to be. A shape moved somewhere else, or made another size, goes on as its Area.
+ * an Area to be; same: whether it is the very piece it was; less, more: whether it is smaller, or bigger. A shape moved
+ * somewhere else (moved), or made another size, goes on as its Area.
  */
 export function matchShapes(was, now) {
   const over = overlaps(was);
   const out = now.map((x) => {
-    // inside: what it was most of, marked or not; the rest of the face: the Area most of it was
+    // inside: what it was most of, marked or not; the rest of the face: where more than half of it was marked, a shape's m² too, the Area of what was beside the shapes that has most of it
     let w = null, most = 0, sum = 0;
     over(x).forEach((o, i) => {
+      if (was[i].id != null) sum += o;
       if (was[i].inside !== x.inside || (!x.inside && was[i].id == null)) return;
-      sum += o;
       if (o > most) { most = o; w = was[i]; }
     });
     if (x.inside && !(most > Math.min(x.area, w?.area ?? 0) / 2)) return { from: null, most: 0, keep: false, fresh: true };
-    return { from: x.inside || sum > x.area / 2 ? w?.id ?? null : null, most, keep: false, fresh: false };
+    return { from: x.inside || sum > x.area / 2 ? w?.id ?? null : null, most, keep: false, fresh: false, same: !!w && most > Math.max(x.area, w.area) - SEEN, less: !!w && x.area < w.area - SEEN, more: !!w && x.area > w.area + SEEN };
   });
-  keepMost(out);
-  // a shape moved away from where it was: the nearest of those drawn new
+  // a shape moved away from where it was: the nearest of those drawn new (shapes before what was beside them, the big ones first); or, moved
+  // into another, the piece of that which has its size
   const far = (i, w) => Math.hypot(now[i].at[0] - w.at[0], now[i].at[1] - w.at[1]);
-  for (const w of was) {
+  for (const w of [...was].sort((a, b) => b.inside - a.inside || b.area - a.area)) {
     if (w.id == null || out.some((x) => x.from === w.id)) continue;
     const free = out.flatMap((x, i) => (x.fresh ? [i] : []));
-    if (free.length) Object.assign(out[free.reduce((a, b) => (far(b, w) < far(a, w) ? b : a))], { from: w.id, keep: true, fresh: false });
+    const i = free.length ? free.reduce((a, b) => (far(b, w) < far(a, w) ? b : a)) : w.inside ? out.findIndex((x, k) => now[k].inside && x.from != null && Math.abs(now[k].area - w.area) < SEEN && out.some((y) => y !== x && y.from === x.from)) : -1;
+    if (i >= 0) out[i] = { from: w.id, most: 0, keep: false, fresh: false, moved: true };
   }
-  return out.map(({ from, keep, fresh }) => ({ from, keep, fresh }));
+  keepMost(out);
+  return out.map(({ from, keep, fresh, same = false, less = false, more = false, moved = false }) => ({ from, keep, fresh, same, less, more, moved }));
 }

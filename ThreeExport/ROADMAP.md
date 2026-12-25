@@ -439,6 +439,9 @@ Decided:
 - An area whose clicked spot is covered or cut out by a change goes on as what is left of it.
 - A shape marks only what is inside it; the rest of the face stays unmarked. On a face with an Area of
   that type already, the shape cuts that one, so nothing is counted twice.
+- Shapes drawn again leave every Area on the face that they do not change as it is, the rest of the face
+  too when that was clicked. The m² that change hands take their share of an Area's numbers along; a shape
+  only moved keeps its own. What was taken off stays off (December 25, 2026).
 - Split at zones is a switch for what is marked from then on, and one in the details for Areas marked
   before. The pieces are worked out from the Zones each time, so they follow them; what is in no Zone
   is a piece too. An opening divided by a Zone counts by its whole size for the limit.

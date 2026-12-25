@@ -169,7 +169,7 @@ test('another shape in the same drawing has all that is drawn too, where a piece
   o.lines('a1', [[[0, 4], [5.8, 4]]]);
   o.full('a4');
   assert.deepEqual(sizes(o.now()), [['a1', 34.8], ['a4', 40], ['a2', 23], ['a3', 1]]);
-  assert.match(o.draw([5.9, 9], [rect(1, 1, 3, 3)]), /^Drew A3 again: now A3 and A5; A4 keeps 36\.00 m²/);
+  assert.match(o.draw([5.9, 9], [rect(1, 1, 3, 3)]), /^Drew A5, Formwork: 4\.00 m²; A4 keeps 36\.00 m²\.$/);
   assert.deepEqual([sizes(o.now()), m2(o)], [[['a1', 34.8], ['a4', 36], ['a2', 23], ['a3', 1], ['a5', 4]], 98.8]);
   for (const past of [0.0006, 0.001, 0.002]) {
     const p = await scene([slab, wall(5.8)]);

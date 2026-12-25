@@ -4,6 +4,8 @@
 export const fold = (s) => String(s ?? '').trim().toLocaleLowerCase();
 /** "1 element", "3 elements"; many: a plural of its own ("clashes"). */
 export const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** "a, b and c". */
+export const andOf = (list) => [list.slice(0, -1).join(', '), list.at(-1)].filter(Boolean).join(' and ');
 
 /**
  * What an Element is called, from its data and its File's source: an IFC one by its name, a

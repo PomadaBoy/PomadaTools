@@ -196,7 +196,16 @@ test('shapes drawn on a face: each an Area, in one step; drawn again with one mo
   assert.equal(s.draw([]).step, null);
   // again: a2 goes on, a3's shape is gone, one is new; its own values are not a2's
   const again = s.cut(['a2', 'a3'], [{ from: 'a2', keep: true, p: [0.4, 0.5, 0] }, { from: null, like: 'a2', p: [7.5, 0.5, 0] }], [square(0), square(7)]);
-  assert.equal(again.step.text, 'Drew A2 and A3 again: now A2 and A4');
+  assert.equal(again.step.text, 'Drew A4, Formwork');
+  const { fresh, again: moved, parted, gone } = again.shapes, ids = (l) => l.map((a) => a.id);
+  assert.deepEqual([ids(fresh), ids(moved), parted, ids(gone)], [['a4'], [], [], ['a3']], 'what the note says of the others');
+  // the words for each: moved, moved with a new one, in two, taken away, a line that changes no shape
+  const one = { from: 'a2', keep: true, again: true, p: [0.4, 0.5, 0] }, other = { from: 'a4', keep: true, p: [7.5, 0.5, 0] }, text = (...pieces) => { const x = s.cut(['a2', 'a4'], pieces, [square(0), square(7)]); s.undo(x.step); return x.step.text; };
+  assert.equal(text(one, other), 'Drew A2 again');
+  assert.equal(text(one, other, { from: null, like: 'a4', p: [9, 0.5, 0] }), 'Drew A5, Formwork, and A2 again');
+  assert.equal(text(one, { ...one, keep: false, p: [0.6, 0.5, 0] }, other), 'Drew A2 again: now A2 and A6');
+  assert.equal(text(other), 'Removed A2, Formwork');
+  assert.equal(text({ ...one, again: false }, other), 'Drew the shapes again');
   assert.deepEqual(again.added.map((x) => [x.area.id, x.from]), [['a4', null]]);
   assert.deepEqual(s.list.map((a) => [a.id, !!a.shape, a.p[0]]), [['a1', false, 1], ['a2', true, 0.4], ['a4', true, 7.5]]);
   assert.deepEqual(new Areas(JSON.parse(JSON.stringify(s.save()))).list, s.list);
