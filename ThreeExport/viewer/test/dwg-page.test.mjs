@@ -518,6 +518,78 @@ test('a drawing with a shape left far away: turned, exploded and cut by heights 
   assert.deepEqual(near.heights, ['0.000', '7.000']);
 });
 
+test('a drawing with one block round it that reaches 999,999 m down or up opens on the others, as without it; the block is listed, counted, selected and zoomed to', async () => {
+  // (a height of 1,000,000 m or more is left out as it is read) boxes of 2 m (four lines and one up) on a site of 200 x 200 m; the block: a line round the site, one to the far point
+  const file = (name, far) => {
+    const doc = makeDrawing(), at = (...p) => new acad.XYZ(...p), line = (a, b) => new acad.Line(at(...a), at(...b));
+    for (const e of [...doc.entities]) doc.entities.remove(e);
+    for (let i = 0; i < 40; i++) {
+      const x = (i % 8) * 28, y = Math.floor(i / 8) * 49, b = new acad.BlockRecord(`BOX${i}`);
+      doc.blockRecords.add(b);
+      for (const [p, q] of [[[0, 0, 0], [2, 0, 0]], [[2, 0, 0], [2, 2, 0]], [[2, 2, 0], [0, 2, 0]], [[0, 0, 0], [0, 0, 2]]]) b.entities.add(line(p, q));
+      const ins = new acad.Insert(b);
+      ins.insertPoint = at(x, y, 0);
+      doc.entities.add(ins);
+    }
+    if (far) {
+      const b = new acad.BlockRecord('GROUND'), l = new acad.Layer('GROUND');
+      doc.blockRecords.add(b);
+      doc.layers.add(l);
+      for (const [p, q] of [[[-5, -5, 0], [205, -5, 0]], [[205, -5, 0], [205, 205, 1]], [[205, 205, 1], [100, 100, far]]]) b.entities.add(line(p, q));
+      const ins = new acad.Insert(b);
+      ins.insertPoint = at(0, 0, 0);
+      ins.layer = l;
+      doc.entities.add(ins);
+    }
+    const p = path.join(out, name);
+    fs.writeFileSync(p, dxfBytes(doc));
+    return p;
+  };
+  const what = async (p, far) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
+    await page.route(/^https?:/, (route) => route.abort());
+    await page.goto(pathToFileURL(path.join(here, '..', 'dist', 'pb-viewer', 'index.html')).href);
+    await page.setInputFiles('#start-input', p);
+    await page.waitForFunction(() => window.viewer.models().length === 1);
+    await page.waitForSelector('#status', { state: 'hidden' });
+    const o = await page.evaluate(() => window.viewer.elements()[0].box[0]);
+    const boxes = () => page.evaluate((from) => window.viewer.elements().slice(0, 40).map((e) => e.box.flat().map((v, i) => Math.round((v - from[i % 3]) * 100) / 100 + 0)), o);
+    const seen = () => page.evaluate(() => { const c = window.viewer.camera(); return Math.round(Math.hypot(...c.position.map((v, i) => v - c.target[i]))); });
+    const r = { opens: await seen(), cells: await page.evaluate(() => window.viewer.state().grid) };
+    await page.click('#fit');
+    r.fit = await seen();
+    await page.click('#tb-files');
+    await page.click('#fl-list [data-a="zoom"]');
+    r.zoom = await seen();
+    if (far) {
+      await page.click('#fl-list .fl-dwg summary');
+      assert.match(await page.textContent('#fl-list .fl-dwg'), /1 element lies far from the others, 1000 km away: the view leaves it out/);
+      assert.equal((await page.evaluate(() => window.viewer.elements())).length, 41, 'counted');
+      await page.click('#fl-tab-tree');
+      await page.click('#tree li:has(.t-l:text-is("GROUND")) .t-name');
+      await page.click('#tree li[data-k^="e:"] .t-name');
+      assert.match(await page.textContent('#panel h2'), /GROUND/);
+      await page.click('#zoom');
+      assert.ok(await seen() > 100_000, `zoomed to it: ${await seen()} m away`);
+      await page.keyboard.press('Escape');
+      await page.click('#fit');
+      assert.equal(await seen(), r.fit);
+    }
+    await page.click('#tb-explode');
+    await page.fill('#explode-amount', '50');
+    r.exploded = await boxes();
+    await page.click('#explode-reset');
+    await page.click('#tb-zones');
+    await page.click('#z-heights');
+    r.heights = [await page.inputValue('#z-from'), await page.inputValue('#z-to')];
+    await page.close();
+    return r;
+  };
+  const without = await what(file('drawing-boxes.dxf', 0));
+  assert.deepEqual(without.heights, ['0.000', '2.000']);
+  for (const [name, far] of [['drawing-down.dxf', -999_999], ['drawing-up.dxf', 999_999]]) assert.deepEqual(await what(file(name, far), true), without, name);
+});
+
 for (const [format, bytesOf] of [['DWG', dwgBytes], ['DXF', dxfBytes]]) {
   test(`a ${format} with one very big object (200,000 lines saved with it) opens, with all of them`, async () => {
     // (as many as one call's arguments are too many, for a browser's worker sooner than for Node)

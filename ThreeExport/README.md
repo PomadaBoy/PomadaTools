@@ -272,7 +272,8 @@ contours, and Files says so: give it a style that shows triangles in Civil 3D an
 A drawing saved with `PROXYGRAPHICS` off holds no shapes of them, only a box where each is, or its
 name at 0,0: the boxes are drawn, the names are not, and Files says to enter 1 for it in Civil 3D
 and save again. The few elements of a drawing that lie far away from all the others (a point left
-kilometres off: over three times as far out as any of the rest) do not count for the view it
+kilometres off: over three times as far out as any of the rest; or a block that reaches as far down
+or up, over a kilometre, also where it lies round the middle of the drawing) do not count for the view it
 opens on, **Fit model** or the grid, nor for Explode, the heights **+ Heights** offers and the middle the drawing turns about; Files says how many and how far, and a zoom to one goes there.
 Text and hatches are left out for now. Under the file's row in **Files**: the drawing's units
 (a drawing without units is read in metres, with a choice of others while the page is open),
@@ -873,7 +874,8 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   without units read again in millimetres, replaced by a newer version (its units kept, what is new
   on a layer switched off hidden), saved, and the saved page added to another with its survey
   switch as it was, a line 900 km from the rest left out of the view (Files says so) and framed when
-  only it shows; an object with 200,000 lines saved with it, in a DWG and in a DXF, opened with
+  only it shows, a block round the drawing with a point 1,000 km down or up too, the view, the
+  heights and Explode as without it; an object with 200,000 lines saved with it, in a DWG and in a DXF, opened with
   all of them; zones from a drawing of pours: + Sketch in the open,
   Pick line over a closed outline's side naming its layer, a click laying it on the grid's level
   (its plan area), nothing there a note, Every line on its layer taking both outlines and the
@@ -891,8 +893,9 @@ RevitAPI.dll is never shipped: it comes from the reference-only
   `dwg.test.mjs` has them as parameters and in a note, `dwg-page.test.mjs` as groups in the
   properties and a sum in Quantities.
 - `viewer/test/strays.test.mjs`: which of a drawing's elements lie far away from all the others
-  (`src/strays.js`): a few far off, the last one of a small drawing, a border or an axis round the
-  middle that is none, a second part of the drawing that is none.
+  (`src/strays.js`): a few far off, the last one of a small drawing, a block round the middle with a
+  point far down or up, one that holds nearly everything; a border or an axis round the
+  middle, a mast or a shaft that is none, a second part of the drawing that is none.
 - `viewer/test/acis.test.mjs`: 3D solids' ACIS data (`src/dwg/acis.js`, `acismesh.js`), in its
   text form (ACIS before 7 too) and AutoCAD's binary one, on solids written in `acis-sample.mjs`
   (a box, a cylinder, cones, a hemisphere, a block with a round hole, with half a ball on it and

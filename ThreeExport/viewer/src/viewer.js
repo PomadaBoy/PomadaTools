@@ -8154,12 +8154,12 @@ function placeDrawing(info, how) {
   }
 }
 
-/** What Files says of a drawing's Elements far away from the others: '' without any. */
+/** What Files says of a drawing's Elements far away from the others: '' without any. How far: to their farthest corner. */
 function strayText(r) {
   const mine = elements.slice(r.first, r.first + r.count), far = mine.filter((e) => e.stray);
   if (!far.length) return '';
   const c = boxAround(mine, (e) => e.box0).getCenter(new THREE.Vector3());
-  const m = Math.max(...far.map((e) => e.center0.distanceTo(c)));
+  const m = far.reduce((most, { box0: { min, max } }) => Math.max(most, Math.hypot(...['x', 'y', 'z'].map((k) => Math.max(c[k] - min[k], max[k] - c[k])))), 0);
   const off = m < 1000 ? U.len(Math.round(m), { rough: true }) : `${Math.round(m / 1000)} km`;
   return far.length === 1 ? `1 element lies far from the others, ${off} away: the view leaves it out`
     : `${far.length} elements lie far from the others, up to ${off} away: the view leaves them out`;
