@@ -1357,6 +1357,7 @@ test('Cut: Align to a face from an arrow\'s prompt: a side arrow turns the box t
   const arrow = async (axis, side, kind = 'box') => (await page.evaluate(() => window.viewer.handles())).find((h) => h.kind === kind && h.axis === axis && h.side === side);
   // the box out past the wall: 20 m east, 5 m the other ways (typed with the view close on it: its arrows apart)
   await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [col.box[0].map((v) => v - 0.6), col.box[1].map((v) => v + 0.6)]);
+  await page.waitForTimeout(100);   // (until the view is there: an arrow clicked where it was before is missed)
   for (const [axis, side, by] of [['x', 'min', 5], ['x', 'max', 20], ['z', 'min', 5], ['z', 'max', 5]]) {
     await page.mouse.click(...(await arrow(axis, side)).at);
     await page.keyboard.type(String(by));
