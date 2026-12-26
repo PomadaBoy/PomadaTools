@@ -261,6 +261,51 @@ test('the laser goes on over joints sawn across a rounded road, narrow or 1 m wi
   }
 });
 
+/** A deck 24 m long, its top 12 m wide: over a web 7 m wide and as deep as that, out of it by 2.5 m at both sides, 0.4 m thick there and 0.3 at the ends. crown: how much higher its middle is. */
+const deck = (deep, crown = 0) => prism([[2.5, -deep], [9.5, -deep], [9.5, -0.4], [12, -0.3], [12, 0], [6, crown], [0, 0], [0, -0.3], [2.5, -0.4]], [], 0, 24);
+const up = (crown) => (x) => crown * (1 - Math.abs(x - 6) / 6);
+
+test('the laser on a deck with overhangs gives the length and the width of its whole top, over the web too', async () => {
+  const box2 = prism([[2.5, -2], [9.5, -2], [9.5, -0.4], [12, -0.3], [12, 0], [0, 0], [0, -0.3], [2.5, -0.4]], [[[3, -1.8], [9, -1.8], [9, -0.25], [3, -0.25]]], 0, 24);
+  const girder = prism([[4, -1.5], [8, -1.5], [8, -1.4], [6.01, -1.4], [6.01, -0.1], [12, -0.1], [12, 0], [0, 0], [0, -0.1], [5.99, -0.1], [5.99, -1.4], [4, -1.4]], [], 0, 24);
+  const beam = prism([[5.7, -0.8], [6.3, -0.8], [6.3, -0.2], [12, -0.2], [12, 0], [0, 0], [0, -0.2], [5.7, -0.2]], [], 0, 24);
+  const slanted = prism([[3, -2.5], [9, -2.5], [10.5, -0.4], [12, -0.25], [12, 0], [0, 0], [0, -0.25], [1.5, -0.4]], [], 0, 24);
+  const haunched = prism([[0.5, -3], [11.5, -3], [11.5, -1.5], [12, -0.25], [12, 0], [0, 0], [0, -0.25], [0.5, -1.5]], [], 0, 24);
+  const chamfered = prism([[2.5, -2], [9.5, -2], [9.5, -0.55], [12, -0.25], [12, -0.02], [11.98, 0], [0.02, 0], [0, -0.02], [0, -0.25], [2.5, -0.55]], [], 0, 24);
+  const kerbed = prism([[2.5, -2], [9.5, -2], [9.5, -0.55], [12, -0.25], [12, 0.2], [11.7, 0.2], [11.7, 0.0075], [6, 0.15], [0.3, 0.0075], [0.3, 0.2], [0, 0.2], [0, -0.25], [2.5, -0.55]], [], 0, 24);
+  const flat = () => 0, CROWN = 0.15;
+  for (const [what, solid, y, xs] of [
+    ['flat, 2 m deep', deck(2), flat, [6, 3, 9.2, 1, 11.5]], ['flat, 3 m deep', deck(3), flat, [6, 2.6, 1]],
+    ['crowned, 2 m deep', deck(2, CROWN), up(CROWN), [5, 3, 9.2, 1]], ['crowned, 3 m deep', deck(3, CROWN), up(CROWN), [5, 3, 9.2, 1, 11.5]],
+    ['a box', box2, flat, [6, 2.7, 9.3, 1]], ['an I', girder, flat, [6, 5, 1]], ['a slab with a beam under its middle', beam, flat, [6, 5.8, 2]], ['a box with slanted webs', slanted, flat, [6, 2, 10]],
+    ['steep haunches', haunched, flat, [6, 0.3]], ['a chamfered edge', chamfered, flat, [6, 3, 1]], ['kerbs on a crown', kerbed, up(CROWN), [5, 3, 9.2]],
+  ]) {
+    const { page, errors } = await open(glb([{ id: 1, name: 'Deck', category: 'Roads', solid }], 'Deck'));
+    await measuring(page, 'laser');
+    for (const x of xs) for (const z of [12, 3]) assert.match(await laser(page, [x, y(x), z], 8), /^length 24\.000 · width 12\.00[0-5] · /, `${what}, clicked at ${x}, ${z}`);
+    assert.deepEqual(errors(), []);
+    await page.close();
+  }
+});
+
+test('the laser meets an end that leans half way down still, at a chamfer or not; a kerb on an overhang is part of the width', async () => {
+  const kerb = prism([[2.5, -2], [9.5, -2], [9.5, -0.4], [12, -0.3], [12, 0.15], [11.5, 0.15], [11.5, 0], [0.5, 0], [0.5, 0.15], [0, 0.15], [0, -0.3], [2.5, -0.4]], [], 0, 24);
+  for (const [what, solid, xs, is] of [
+    ['sides leaning in by 45°', prism([[0.6, -0.6], [9.4, -0.6], [10, 0], [0, 0]], [], 0, 24), [5, 1, 9], 'length 24.000 · width 9.400 · thickness 0.600 · clear — m'],
+    ['and chamfered', prism([[0.6, -0.6], [9.4, -0.6], [9.95, -0.05], [9.9, 0], [0.1, 0], [0.05, -0.05]], [], 0, 24), [5, 1], 'length 24.000 · width 9.400 · thickness 0.600 · clear — m'],
+    ['and chamfered by 10 cm', prism([[1, -1], [9, -1], [9.9, -0.1], [9.8, 0], [0.2, 0], [0.1, -0.1]], [], 0, 24), [5, 1], 'length 24.000 · width 9.000 · thickness 1.000 · clear — m'],
+    ['and with kerbs', prism([[1, -1], [9, -1], [10, 0], [10, 0.15], [9.7, 0.15], [9.7, 0], [0.3, 0], [0.3, 0.15], [0, 0.15], [0, 0]], [], 0, 24), [5, 1], 'length 24.000 · width 9.000 · thickness 1.000 · clear — m'],
+    ['sides leaning out', prism([[-0.6, -0.6], [10.6, -0.6], [10, 0], [0, 0]], [], 0, 24), [5, 1], 'length 24.000 · width 10.600 · thickness 0.600 · clear — m'],
+    ['kerbs, over the web', kerb, [6, 3], 'length 24.000 · width 12.000 · thickness 2.000 · clear — m'],
+  ]) {
+    const { page, errors } = await open(glb([{ id: 1, name: 'Deck', category: 'Roads', solid }], 'Deck'));
+    await measuring(page, 'laser');
+    for (const x of xs) assert.equal(await laser(page, [x, 0, 12], 8), is, `${what}, clicked at ${x}`);
+    assert.deepEqual(errors(), []);
+    await page.close();
+  }
+});
+
 test('the laser on a top in two materials, the line between them slanted: the way of the whole top; a small patch of another one too', async () => {
   // 24 x 8 m, 0.3 thick, a mesh for each material as an export has them: that of `other`'s triangles, and the rest of the road
   const mesh = (tris) => ({ positions: Float32Array.from(tris.flat(2)), normals: Float32Array.from(tris.flatMap(() => [0, 1, 0, 0, 1, 0, 0, 1, 0])), indices: Uint32Array.from({ length: 3 * tris.length }, (_, i) => i) });

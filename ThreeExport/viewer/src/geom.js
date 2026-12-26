@@ -500,6 +500,17 @@ export function alongFace(face, dir) {
   return { pieces, length };
 }
 
+/** Whether a point lies on a face (faceUnder's), or over or under it. */
+export function isOnFace({ p, u, v, tris }, point) {
+  const d = point.clone().sub(p), x = d.dot(u), y = d.dot(v);
+  for (let i = 0; i < tris.length; i += 9) {
+    const ax = tris[i] - x, ay = tris[i + 1] - y, bx = tris[i + 3] - x, by = tris[i + 4] - y, cx = tris[i + 6] - x, cy = tris[i + 7] - y;
+    const A = ax * by - ay * bx, B = bx * cy - by * cx, C = cx * ay - cy * ax;
+    if (A + B + C !== 0 && ((A >= 0 && B >= 0 && C >= 0) || (A <= 0 && B <= 0 && C <= 0))) return true;
+  }
+  return false;
+}
+
 // ---------- boxes and planes ----------
 /** Convex hull of plan points (flat [x0, y0, x1, y1, ...]), anticlockwise, as [[x, y], ...]. */
 export function convexHull(flat) {

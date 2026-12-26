@@ -17,7 +17,7 @@ import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex,
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts, sideValues, normaliseAngle } from './cuts.js';
 import { Measure } from './measure.js';
-import { snapNormal, nearestWithin, faceUnder, faceEdgeDirection, alongFace, bestTurn, preciseBox } from './geom.js';
+import { snapNormal, nearestWithin, faceUnder, faceEdgeDirection, alongFace, isOnFace, bestTurn, preciseBox } from './geom.js';
 import * as U from './units.js';
 import { Frames, REVIT_AXES, hasSurvey, sceneFrame, sameFrame, keptTogether, normDeg, alignTwoPoints, drawnBox } from './frames.js';
 import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, moveField, qtoSpec, countColumn, AGGREGATES, VARIES } from './qto.js';
@@ -4008,7 +4008,8 @@ function meshCorners(meshes) {
  *   footing along its own sides, not the project grid; a road along the road, near a slanted end
  *   too); on a wall: along it and up it. These rays run half way into the element, so they leave
  *   it at its edges and don't graze small steps on the face, and curved faces don't end them
- *   early; what is cast in it (bars, a pipe) doesn't either. On a top that is a little rounded
+ *   early; what is cast in it (bars, a pipe) doesn't either. Where the face goes on past such an
+ *   edge, a deck over its web, so do they (laserOver). On a top that is a little rounded
  *   they follow it (laserWay). A cut ends them where it cuts. Rays just above the face
  *   (LASER_LIFT) and just under it stop each one sooner at another element standing in the way,
  *   as a laser on the surface would (a wall on a footing): to the element's own edges only where
@@ -4061,17 +4062,19 @@ function retakeLasers(items) {
  * little rounded (faceUnder: not flat) that would come out of the top or the bottom: there it goes
  * along the face to near its edge, and only from there straight on, under a kerb or past a joint;
  * where the element goes on for more than LASER_PAST, on from its top there. A flat piece of such a top (a
- * short one between two joints) is followed as well.
+ * short one between two joints) is followed as well. Where the face goes on over the side that the line came
+ * out of (a deck over its web), so does the line (laserOver): it is the clicked face that is measured.
  */
 function laserWay(e, P, n, way, face, thickness, straight, follow = !!face && !face.flat) {
   let from = P, dir = way, m = n, inset = thickness != null ? thickness / 2 : 0.001, gone = 0;
   const point = (d) => from.clone().addScaledVector(dir, d), done = (d, cut = false) => ({ d: gone + d, to: point(d), cut, bent: follow });
   for (let joints = 0; ; joints++) {
-    let left = 0;   // what of the face is ahead of where the straight line starts
+    let left = 0, top = null, went = 0;   // what of the face is ahead of where the straight line starts; the face along it, and how far on it that is
     if (follow) {
-      const { pieces, length } = alongFace(face, dir);
+      top = alongFace(face, dir);
+      const { pieces, length } = top;
       left = Math.min(length, 2 * inset);   // (an end that leans is met half way down)
-      let go = length - left;
+      let go = went = length - left;
       for (const x of pieces) {
         ({ from, dir } = x);
         m = n.clone().addScaledVector(dir, -n.dot(dir)).normalize();
@@ -4086,22 +4089,32 @@ function laserWay(e, P, n, way, face, thickness, straight, follow = !!face && !f
     }
     // half way in: square to the face; followed, straight down, as the ends of what rises and falls are upright
     const down = follow ? REVIT_AXES.Z.clone().multiplyScalar(-Math.sign(m.dot(REVIT_AXES.Z))) : m.clone().negate();
-    const hit = hitOf(e, from.clone().addScaledVector(down, inset), dir);
+    const inside = from.clone().addScaledVector(down, inset);
+    let hit = hitOf(e, inside, dir), far = hit?.distance;
+    if (face && !hit) {   // it may start on a side itself, which it then doesn't meet (a web just there)
+      const side = hitOf(e, inside.addScaledVector(dir, -0.001), dir);
+      if (side?.distance <= 0.002) { hit = side; far = 0; }
+    }
     if (!hit && !left) return null;
+    if (face && hit) {
+      top ??= alongFace(face, dir);
+      ({ hit, far, inset } = laserOver(e, n, face, top, went, follow, { hit, far, inset, dir }));
+      if (!far && !left) return null;   // clicked on the element's edge
+    }
     // out of the top or the bottom: no end
     const out = hit && Math.abs(hit.face.normal.clone().transformDirection(hit.object.matrixWorld).dot(dir)) < 0.5;
     // a flat piece of a rounded top: the line went on past it and came out, or is no longer at the top's level where it ends
-    if (!follow && face && hit && hit.distance > alongFace(face, dir).length + inset) {
-      const end = point(hit.distance - 0.005), top = out ? null : face.on(end, 1.5 * inset);
-      if (out || (top && top.p.distanceTo(end) > LASER_LIFT)) return laserWay(e, P, n, way, face, thickness, straight, true);
+    if (!follow && face && hit && far > top.length + inset) {
+      const end = point(far - 0.005), there = out ? null : face.on(end, 1.5 * inset);
+      if (out || (there && there.p.distanceTo(end) > LASER_LIFT)) return laserWay(e, P, n, way, face, thickness, straight, true);
     }
     // the ray met the face's own edge, or missed it: that edge
-    const edge = !hit || (follow && Math.abs(hit.distance - left) < inset / 5) ? left : hit.distance;
+    const edge = far === undefined || (follow && Math.abs(far - left) < inset / 5) ? left : far;
     // it goes on past a joint or under a kerb: on from its top there, about level with the face here (a surface it lies on is a whole thickness lower)
     let next = null;
-    if (follow && hit && joints < 1000) for (let far = LASER_PAST; !next && left + far < edge; far *= 2) {
-      const on = face.on(point(left + far), 1.5 * inset);
-      if (on) next = { d: left + far, on };
+    if (follow && hit && joints < 1000) for (let past = LASER_PAST; !next && left + past < edge; past *= 2) {
+      const on = face.on(point(left + past), 1.5 * inset);
+      if (on) next = { d: left + past, on };
     }
     const ends = next?.d ?? edge, stop = straight(from, dir, m, ends);
     if (stop.d <= ends) return done(stop.d, stop.cut);
@@ -4112,6 +4125,74 @@ function laserWay(e, P, n, way, face, thickness, straight, follow = !!face && !f
     dir = dir.clone().addScaledVector(n, -dir.dot(n)).normalize();
     m = n;
   }
+}
+
+/** The place d metres on along a face (top: alongFace's), no farther than its end: the point there and the way it goes on. */
+function placeOn({ pieces }, d) {
+  let i = 0;
+  for (; i < pieces.length - 1 && d > pieces[i].d; i++) d -= pieces[i].d;
+  const { from, dir, d: most } = pieces[i];
+  return { at: from.clone().addScaledVector(dir, Math.min(d, most)), dir };
+}
+
+/**
+ * Where the element ends along a face, the line inside having come out of it (line: { hit, far: so many
+ * metres on, inset: so deep under the face, dir }). There, when the face ends at the side it came out of: an
+ * end that leans is met half way down, its upper edge chamfered or not. When the face goes on over that side,
+ * over an overhang: on from there, half way into what is over it, until it is out of the end. top, went: the
+ * face from P on (alongFace's), and how far along it the line started. Returns the line's last
+ * { hit, far, inset }; hit null when it can't be followed: far is the face's own edge.
+ */
+function laserOver(e, n, face, top, went, follow, { hit, far, inset, dir }) {
+  if (!top.pieces.length) return { hit, far, inset };   // clicked on its edge: no face that way
+  const reach = top.length - went;
+  /** The face x metres on from where the line started, its normal there and the way into it (as laserWay's). */
+  const faceAt = (x) => {
+    const place = placeOn(top, went + x), m = n.clone().addScaledVector(place.dir, -n.dot(place.dir)).normalize();
+    return { ...place, m, down: follow ? REVIT_AXES.Z.clone().multiplyScalar(-Math.sign(m.dot(REVIT_AXES.Z))) : m.clone().negate() };
+  };
+  /** What is under a point of the face. */
+  const under = (p, down) => hitOf(e, p.clone().addScaledVector(down, 0.002), down);
+  /** The normal of what was hit, out of the element. */
+  const outward = ({ face: { normal }, object }) => { const side = normal.clone().transformDirection(object.matrixWorld); return side.dot(dir) < 0 ? side.negate() : side; };
+  /** Whether the element runs out to nothing at a side, as an end that leans does (a chamfer, a rim or a kerb on it or not); an overhang still has its edge there. */
+  const isEnd = (hit, { at: over, m, down }) => {
+    // out of the side, along the face: there the side, as if it went on, meets the face
+    const side = outward(hit), past = (p) => p.clone().sub(hit.point).dot(side), out = side.clone().addScaledVector(m, -side.dot(m)).normalize();
+    const d = -past(over) / out.dot(side), most = Math.max(LASER_LIFT, d / 20), near = (x, aside) => over.clone().addScaledVector(out, d + x).addScaledVector(m.clone().cross(out), aside);
+    if (!Number.isFinite(d) || isOnFace(face, near(most, 0))) return false;
+    const thin = 3 * LASER_LIFT * Math.max(1, Math.abs(side.dot(out) / side.dot(down)));
+    // here, or beside it when another end comes just here
+    return [0, 2 * d + 0.2, -2 * d - 0.2].some((aside) => {
+      let on = -Math.max(d, LASER_LIFT), off = most;
+      if (aside && (!isOnFace(face, near(on, aside)) || isOnFace(face, near(off, aside)))) return false;
+      const isThere = (x) => { const low = under(near(x, aside), down); return !!low && past(low.point) <= most; };
+      // where the element stops: at the edge just under the face, or, when it goes on lower than that (a chamfer, a rim), looked for
+      const edge = hitOf(e, near(on, aside).addScaledVector(down, 0.002), out), at = edge ? Math.min(off, on + edge.distance) : on;
+      if (edge && !isThere(at + LASER_LIFT / 5)) on = at;
+      else for (on = at; off - on > LASER_LIFT / 20;) { const x = (on + off) / 2; if (isThere(x)) on = x; else off = x; }
+      // a little way in from there: from its top (a chamfer, a rim) or, inside it, from the face's level to that side
+      const low = under(near(on - LASER_LIFT / 5, aside), down), next = low && hitOf(e, low.point.clone().addScaledVector(down, 0.001), down);
+      return !low || (next && Math.abs(past(next.point)) <= most ? next.distance : low.distance) <= thin;
+    });
+  };
+  for (let k = 0, last = false; hit && k < 100; k++) {
+    let x = far + 0.001;
+    if (far >= reach) {
+      // past the face's end, under a kerb, and out of an overhang's sloping underside there: once more from that end
+      const side = outward(hit);
+      if (last || side.dot(dir) >= 0.5 || side.dot(faceAt(reach).down) <= 0 || isEnd(hit, faceAt(reach))) break;
+      last = true;
+      x = reach - 0.001;
+    } else if (isEnd(hit, faceAt(far))) break;
+    const on = faceAt(x), low = x < reach ? under(on.at, on.down) : null;
+    if (!low) return { hit: null, far: reach, inset };
+    inset = (low.distance + 0.002) / 2;
+    dir = on.dir;
+    hit = hitOf(e, on.at.addScaledVector(on.down, inset), dir);
+    far = hit ? x + hit.distance : reach;
+  }
+  return { hit, far, inset };
 }
 
 /** The laser, in the model as built (see laser): P the clicked point, n the face's normal towards the viewer, mesh: of Element e, the one clicked. False when there is nothing to measure. */

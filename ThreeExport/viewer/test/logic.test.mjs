@@ -481,7 +481,7 @@ test('range labels keep enough decimals to tell steps apart', () => {
 
 // ---------- cuts and measuring ----------
 import { Vector2, Vector3, Plane, Ray, ShapeUtils } from 'three';
-import { axisParam, snapNormal, nearestWithin, keptBy, boxKeptBy, faceUnder, faceEdgeDirection, alongFace } from '../src/geom.js';
+import { axisParam, snapNormal, nearestWithin, keptBy, boxKeptBy, faceUnder, faceEdgeDirection, alongFace, isOnFace } from '../src/geom.js';
 import { metres } from '../src/units.js';
 import { toRevit } from '../src/frames.js';
 
@@ -757,6 +757,13 @@ test('alongFace: how long a rounded top is along it, the same wherever it is cli
       assert.ok(Math.abs(pieces.reduce((s, o) => s + o.d, 0) - length) < 1e-9);
       for (const o of pieces) for (const t of [0.001, 0.5, 0.999]) { const at = o.from.clone().addScaledVector(o.dir, t * o.d); assert.ok(Math.abs(onTop(tris, at.x, at.z).p.y - at.y) < 2e-3, 'on it'); }
     }
+  }
+});
+
+test('isOnFace: over a rounded top or its edge, not beside it', () => {
+  const { p, n } = onTop(roadTop({ h: ROUNDED.up }), 9, 1), tris = roadTop({ h: ROUNDED.up }), face = faceUnder({ at: (i) => tris[i], count: tris.length }, n, p);
+  for (const [x, z, on] of [[9, 1, true], [0.01, -3.99, true], [23.98, 3.99, true], [-0.02, 0, false], [12, 4.02, false], [12, -4.02, false]]) {
+    assert.equal(isOnFace(face, new Vector3(x, x >= 0 ? ROUNDED.up(x) : 0, z)), on, `${x}, ${z}`);
   }
 });
 
