@@ -11,6 +11,7 @@ import { Parts } from '../src/partscene.js';
 import { Zones, zoneCells } from '../src/zones.js';
 import { gapsIn, ringShares, splitFlat } from '../src/zonecut.js';
 import { sketchPlane, to2, to3, triangles } from '../src/sketch.js';
+import * as card from './areas-card.mjs';
 import { ROOMS, box, prism } from './rooms-sample.mjs';
 
 const V = (...a) => new THREE.Vector3(...a);
@@ -258,6 +259,42 @@ function column(n, r, h, hole = null) {
   return { positions: new Float32Array(pos), normals: new Float32Array(nor), indices: Uint32Array.from({ length: pos.length / 3 }, (_, i) => i) };
 }
 const strip = (n, r) => 2 * r * Math.sin(Math.PI / n);
+
+/** The slab with its top of these triangles, corners [x, z] in any order, all else as it is. */
+function topped(tris) {
+  const { positions: p, normals: n } = card.slab.solid, pos = [], nor = [];
+  for (let i = 0; i < p.length; i += 9) if (n[i + 1] < 0.5) { pos.push(...p.slice(i, i + 9)); nor.push(...n.slice(i, i + 9)); }
+  for (const [a, b, c] of tris) for (const [x, z] of (b[0] - a[0]) * (c[1] - a[1]) < (b[1] - a[1]) * (c[0] - a[0]) ? [a, b, c] : [a, c, b]) { pos.push(x, 2, z); nor.push(0, 1, 0); }
+  return { ...card.slab, solid: { positions: Float32Array.from(pos), normals: Float32Array.from(nor), indices: Uint32Array.from(Array.from({ length: pos.length / 3 }, (_, i) => i)) } };
+}
+
+test('a point asked for right on the line between two triangles is on their Part, whatever the order of their corners: a click, a shape drawn, a Zone moved, saved and opened again', async () => {
+  const SPLIT = { by: null, split: true }, from = (t, k) => t.map((_, i) => t[(i + k) % 3]), sizes = (o) => o.now().map((x) => x.slice(0, 2)), over = [card.zone(-1, 7, 4, 11)];
+  const tops = [0, 1, 2].flatMap((i) => [0, 1, 2].map((k) => [from([[10, 0], [0, 0], [0, 10]], i), from([[0, 10], [10, 10], [10, 0]], k)]));
+  for (const tris of tops) {
+    const what = JSON.stringify(tris), o = await card.scene([topped(tris)], over);
+    o.click(5, 5, SPLIT);
+    assert.deepEqual(sizes(o), [['a1 z1', 42], ['a1 -', 58]], what);
+    o.draw([7, 2], [card.rect(6.8, 0.9, 8.3, 3.1)], SPLIT);
+    const then = [['a1 z1', 42], ['a1 -', 54.7], ['a2 -', 3.3]], again = await card.scene([topped(tris)], over, o.saved());
+    assert.deepEqual([sizes(o), sizes(again)], [then, then], what);
+    for (const c of [o, again]) {
+      await c.divide([card.zone(-1, 6, 4, 11)]);
+      assert.deepEqual(sizes(c), [['a1 z1', 36], ['a1 -', 60.7], ['a2 -', 3.3]], what);
+      await c.divide(over);
+      assert.deepEqual(sizes(c), then, what);
+    }
+  }
+});
+
+test('how far beside its triangles a point is still on a Part: a hundredth of a millimetre, for a small one and a big one alike', () => {
+  const plane = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 1, 0] };
+  for (const size of [0.02, 1, 500]) {
+    const mesh = new THREE.Mesh(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array([0, 0, 0, size, 0, 0, 0, size, 0]), 3))), { has } = new AreaItems()._lying({ meshes: [mesh], offset: V(), zone: 'z1' }, plane, V());
+    const beside = (d) => [[size / 3, -d], [-d, size / 3], [size / 2 + d * Math.SQRT1_2, size / 2 + d * Math.SQRT1_2]].map(has);
+    assert.deepEqual([beside(0), beside(9e-6), beside(1.2e-5)], [[true, true, true], [true, true, true], [false, false, false]], `${size} m`);
+  }
+});
 
 test('a curved face: a round column in three pours; a hole in it divided too', async () => {
   const o = await scene([heights(0, 1), heights(1, 2.5)], [{ name: 'Round', category: 'Structural Columns', solid: column(24, 0.5, 4) }]), e = o.of('Round'), round1 = 24 * strip(24, 0.5);

@@ -613,7 +613,9 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   `src/areascene.js`): the pieces add up to the face, windows and holes shared by the Zones, flat and
   curved, a Zone in the middle of a face or in two places of it, with lines, shapes and elements
   against it; Zones changed, removed and renamed; a piece off and back; never counted twice with
-  one marked on a Part.
+  one marked on a Part; a point right on the line between two triangles is on their Part after a
+  click, a drawing, a moved Zone and Save file opened again, up to a hundredth of a millimetre
+  beside it, for small and big triangles alike.
 - `viewer/test/clash.test.mjs`: the clash check's measuring in Node (`src/body.js`, `src/clash.js`):
   how deep a beam's end, a slab, a pipe, a wall modelled twice and a bar inside go, straight and
   turned; what only touches; something thin gone right through (steel sections, pipes, plates, a nut

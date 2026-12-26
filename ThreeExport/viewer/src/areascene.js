@@ -40,6 +40,7 @@ const SIDES = 250;
 const DETAIL = 8000;   // triangles of those Elements together
 const CUTS = 6;        // ways a face is cut kept with it: of each type, up to what stands against it, or only to other Areas
 const SPOTS = 8;       // points of a face kept to find it again by
+const HAIR = 1e-5;     // metres: a point this near beside a triangle is on it: half of what makes two points one (regions.js), so no point of what another Part has
 /** How many triangles an Element is drawn with. */
 export const trianglesOf = (x) => x.meshes.reduce((t, m) => t + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
 
@@ -326,10 +327,11 @@ export class AreaItems {
         edges.add([a, b, d]);
       }
     }
-    const boxes = tris.map(boxOf), side = (p, a, b) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]);
+    // (a point asked for may lie right on the line between two triangles, by rounding outside of both)
+    const boxes = tris.map(boxOf), isLeft = (p, a, b) => (b[0] - a[0]) * (p[1] - a[1]) - (b[1] - a[1]) * (p[0] - a[0]) >= -HAIR * Math.hypot(b[0] - a[0], b[1] - a[1]);
     return {
       id: part.zone ?? '', lines: edges.list,
-      has: (q) => tris.some(([a, b, d], i) => { const x = boxes[i]; return q[0] >= x[0] && q[0] <= x[2] && q[1] >= x[1] && q[1] <= x[3] && side(q, a, b) >= 0 && side(q, b, d) >= 0 && side(q, d, a) >= 0; }),
+      has: (q) => tris.some(([a, b, d], i) => { const x = boxes[i]; return q[0] >= x[0] - HAIR && q[0] <= x[2] + HAIR && q[1] >= x[1] - HAIR && q[1] <= x[3] + HAIR && isLeft(q, a, b) && isLeft(q, b, d) && isLeft(q, d, a); }),
     };
   }
 
