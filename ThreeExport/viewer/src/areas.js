@@ -307,17 +307,18 @@ export class Areas {
 
   /**
    * Areas now the part of their face that the Elements against it leave (by 'elements'), or all
-   * of it (null). at: { id: the point it is found by from now on }; others: what those that are all
+   * of it (null). at: { id: the point it is found by from now on }, also: { id: those in its other pieces then, or null }; others: what those that are all
    * of a face now take in (_giveUp's), with at.
    */
-  setBy(ids, by, { at = {}, ...others } = {}) {
+  setBy(ids, by, { at = {}, also: more = {}, ...others } = {}) {
     const of = this.list.filter((a) => ids.includes(a.id) && (a.by ?? null) !== by && !others.drop?.includes(a.id));
     if (!of.length) return { step: null };
     const text = `${namesOf(of)} ${by ? 'cut by elements' : of.some((a) => a.cut) ? 'not cut by elements any more' : of.length === 1 ? 'is the full face' : 'are the full faces'}${this._othersText(of, others)}`;
     return this._step(text, () => {
       this.list = this.list.map((a) => {
         if (!of.includes(a)) return a;
-        return { ...notCut(a), p: point(at[a.id]) ?? a.p, ...(by ? { by } : {}) };
+        const { also, ...rest } = notCut(a), its = a.id in more ? more[a.id] : also;
+        return { ...rest, p: point(at[a.id]) ?? a.p, ...(its ? { also: its } : {}), ...(by ? { by } : {}) };
       });
       this._giveUp(others);
     });

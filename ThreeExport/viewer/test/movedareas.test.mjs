@@ -752,6 +752,76 @@ test('a slab longer in one version, and in the next an opening that ends where i
   }
 });
 
+test('a strip across a leg of an L-shaped slab, right at the inner corner, and one at an angle whose end is only partly past the edge: they go on to the edge too', async () => {
+  const plate = (ring) => { const g = prism(ring.map(([x, z]) => [x, -z]).reverse(), [], 0, 2), lay = (l) => l.map((_, i) => (i % 3 === 0 ? l[i] : i % 3 === 1 ? l[i + 1] : -l[i - 1])); return { ...slab, solid: { positions: lay(g.positions), normals: lay(g.normals), indices: g.indices } }; };
+  const leg = (w) => [plate([[0, 0], [10, 0], [10, 4], [w, 4], [w, 10], [0, 10]])], turned = rect(-5.35, -1, 5.35, 1).map(([x, z]) => [5 + 0.94 * x - 0.342 * z, 5 + 0.342 * x + 0.94 * z]);
+  const m2 = (o, id) => o.now().find((x) => x[0] === id)?.[1] ?? 0, first = (o) => JSON.stringify(o.now().map((x) => [x[0], x[1].toFixed(2)]));
+  const o = await scene(leg(4));
+  o.click(1, 1, ALL); o.draw([2, 5], [rect(0, 4, 4, 6)], ALL); o.click(2, 9, ALL);
+  const was = first(o);
+  await o.replace(leg(5));
+  near(m2(o, 'a1'), 40, 'beside it'); near(m2(o, 'a2'), 10, 'the strip');
+  await o.replace(leg(4));
+  assert.equal(first(o), was);
+  const t = await scene([slab]);
+  t.click(3, 0.5, ALL); t.draw([5, 5], [turned], ALL); t.click(3, 9.5, ALL);
+  const drawn = first(t);
+  await t.replace([slabOf([0, 0, 10, 10], [[1, 0.5, 2, 1.5]])]);   // (not longer: no more of it than was drawn)
+  near(m2(t, 'a2'), +JSON.parse(drawn).find((x) => x[0] === 'a2')[1], 'the same slab');
+  await t.replace([slabOf([0, 0, 12, 10])]);
+  assert.ok(!t.items.marks.some((a) => isOnFace(a.face, to2(a.face.flat.plane, [3 - a._c.x, 2 - a._c.y, 9.5 - a._c.z]))), 'what was taken off stays off');
+  assert.ok(m2(t, 'a1') < 60 && m2(t, 'a2') < 28, JSON.stringify(t.now()));
+  await t.replace([slab]);
+  assert.equal(first(t), drawn);
+});
+
+test('a strip an opening cut in two, cut by elements: both pieces stay its when the wall there goes, or is somewhere else; and made so when a wall stands in it', async () => {
+  const hole = [[4, 3, 6, 7]], strip = async (from, how) => { const o = await scene(from); o.click(3, 1, how); o.draw([1, 5], [rect(0, 4, 10, 6)], how); o.set({ 'slab#a2': 9 }); return o; };
+  const is = (o, m2, what) => { near(o.now().find((x) => x[0] === 'a2')[1], m2, what); near(o.kg(), 9, `${what}: kg`); };
+  const o = await strip([slab, wall(7)], BY);
+  is(o, 14, 'before');
+  await o.replace([slabOf([0, 0, 10, 10], hole), wall(7)]); is(o, 10, 'the opening');
+  await o.replace([slabOf([0, 0, 10, 10], hole)]); is(o, 16, 'no wall');
+  await o.replace([slab]); is(o, 20, 'no opening');
+  const p = await strip([slab, wall(7)], BY);
+  await p.replace([slabOf([0, 0, 10, 10], hole), wall(9)]); is(p, 14, 'both in one version');
+  const q = await strip([slab, wall(8)], ALL);
+  await q.replace([slabOf([0, 0, 10, 10], hole), wall(8)]); is(q, 16, 'not cut by it');
+  q.by('a2'); is(q, 12, 'cut by it');
+  const again = await scene([slabOf([0, 0, 10, 10], hole), wall(8)], [], q.saved());
+  near(again.now().find((x) => x[0] === 'a2')[1], 12, 'opened again');
+  q.undo(); is(q, 16, 'Undo');
+  // a shape drawn from the rest beside it, that is not cut by elements, over one of the two pieces: the other stays its
+  const t = await scene([slab, wall(7)]);
+  t.draw([1.2, 4.2], [rect(1, 4, 6.5, 6)], ALL); t.click(0.3, 0.3, ALL);
+  await t.replace([slabOf([0, 0, 10, 10], [[4, 3, 5, 7]]), wall(7)]);
+  t.by('a1');
+  const m2 = () => t.now().reduce((n, x) => n + x[1], 0), all = m2();
+  t.draw([3, 7.5], [rect(2, 5, 3, 8)], ALL);
+  near(m2(), all, 'none is lost'); near(t.now().find((x) => x[0] === 'a1')[1], 8, 'both of its pieces, without what the new shape has');
+});
+
+test('shapes drawn again where one is not cut by elements: what is cut by them stays on its side of the wall, in one piece or two', async () => {
+  // the rest beside a shape next to a wall, the shape made the full face, and drawn again as it is
+  for (const hole of [[], [[3.8, 3.8, 4.6, 7.4]]]) {
+    const o = await scene([slab, wall(5.8)]);
+    o.draw([4.6, 4.2], [rect(3, 4.1, 6.7, 7)], BY); o.click(0.3, 0.3, BY);
+    await o.replace([slabOf([0, 0, 10, 10], hole), wall(5.8)]);
+    o.full('a1');
+    const rest = () => o.now().find((x) => x[0] === 'a2')[1], was = rest();
+    o.lines('a1', o.areas.get('a1').cut.map((l) => l.points.map(([a, b]) => [a, -b])));
+    near(rest(), was, `the rest, ${hole.length ? 'with an opening' : 'no opening'}`);
+  }
+  // a shape in two pieces, its middle beyond the wall; a new one drawn far from it, on the full face
+  const o = await scene([slab, wall(6)]);
+  o.draw([1.2, 4.2], [rect(1, 4, 9, 6)], ALL); o.click(0.3, 0.3, ALL);
+  await o.replace([slabOf([0, 0, 10, 10], [[4, 3, 5, 7]]), wall(6)]);
+  o.by('a1');
+  const its = () => o.now().find((x) => x[0] === 'a1')[1], was = its();
+  o.draw([2, 8.5], [rect(1, 8, 3, 9)], ALL);
+  near(its(), was, 'the shape');
+});
+
 test('600 shapes on one face: a newer version takes about as long as one in which nothing moved', async () => {
   const n = 24, S = 5 * n + 1, big = (dx) => [{ ...slab, solid: box(dx, 0, 0, dx + S, 2, S) }], o = await scene(big(0));
   o.draw([2, 2], Array.from({ length: n * n }, (_, i) => { const x = 1 + 5 * (i % n), z = 1 + 5 * Math.floor(i / n); return rect(x, z, x + 3, z + 3); }), ALL);

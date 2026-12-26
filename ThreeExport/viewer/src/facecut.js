@@ -2,7 +2,7 @@
 // face for Zones (sketch.js sketchPieces): each piece as a face of its own, measured without the
 // openings in it, and what becomes of the Areas on the face when its lines change.
 // Pure: testable in Node.
-import { ringArea, sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, inRing, nearestOn, rayHit, segmentsOf, to3 } from './sketch.js';
+import { allOf, ringArea, sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, inRing, nearestOn, rayHit, segmentsOf, to3 } from './sketch.js';
 import { CRACK } from './split.js';
 import { kindOf } from './faces.js';
 import { sides } from './regions.js';
@@ -18,7 +18,7 @@ export const isBetween = (edges, q) => edges.reduce((is, [a, b]) => ((a[1] > q[1
 
 const borderOf = (face) => face.flat.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]);
 /** The edges of a flat face, or of the piece of one it is: [[a, b], ...] on its plane. */
-export const edgesOf = (face) => (face.piece ? [face.piece.outline, ...face.piece.holes, ...(face.piece.also ?? []).flatMap((x) => [x.outline, ...x.holes])].flatMap(sides) : borderOf(face));
+export const edgesOf = (face) => (face.piece ? allOf(face.piece).flatMap((x) => [x.outline, ...x.holes]).flatMap(sides) : borderOf(face));
 /** Whether q is on it. */
 export const isOnFace = (face, q) => (face.piece ? inPiece(face.piece, q) : inFace(face.flat, q));
 
@@ -46,7 +46,7 @@ export function boxOf(points) {
   return b;
 }
 /** The same around a piece. */
-export const boxOfPiece = (piece) => boxOf([piece, ...(piece.also ?? [])].flatMap((x) => x.outline));
+export const boxOfPiece = (piece) => boxOf(allOf(piece).flatMap((x) => x.outline));
 /** Whether two boxes are apart, by more than gap. */
 export const apart = (a, b, gap = CRACK) => a[0] > b[2] + gap || b[0] > a[2] + gap || a[1] > b[3] + gap || b[1] > a[3] + gap;
 
@@ -80,10 +80,10 @@ function intoGaps(lines) {
 function openingsOf(face, pieces, lines) {
   const out = pieces.map(() => []), plane = face.flat.plane;
   let cells = pieces.map((_, i) => i);
-  const edges = pieces.map((x) => [x.outline, ...x.holes, ...x.own].flatMap(sides).map((e) => ({ e, box: boxOf(e) })));
+  const edges = pieces.map((x) => [x.outline, ...x.holes, ...x.own].flatMap(sides).map((e) => ({ e, box: boxOf(e) }))), boxes = pieces.map((x) => boxOf(x.outline));
   const cuts = intoGaps(lines).map((l) => ({ l, box: boxOf(l.points) }));
   const drawn = lines.flatMap(segmentsOf).map((e) => ({ e, box: boxOf(e) }));
-  const isAlong = ({ e, box }) => drawn.some((x) => !apart(x.box, box) && e.every((q) => nearestOn(q, ...x.e).d <= CRACK));
+  const isAlong = ({ e, box }, some) => some.some((x) => !apart(x.box, box) && e.every((q) => nearestOn(q, ...x.e).d <= CRACK));
   for (const gap of face.gaps ?? []) {
     const box = boxOf(gap), over = cuts.filter((x) => !apart(x.box, box)).map((x) => x.l);
     // a part of a face (covered.js) may have only a part of an opening: of says how big all of it is; and one with holes
@@ -95,11 +95,11 @@ function openingsOf(face, pieces, lines) {
     }
     for (const part of parts) {
       let best = 0, most = -1;
-      const by = [];
-      edges.forEach((r, i) => { const n = sharedEdge(part.outline, r); if (n > CRACK) by.push(i); if (n > most) { most = n; best = i; } });
+      const by = [], at = boxOf(part.outline);
+      edges.forEach((r, i) => { const n = apart(boxes[i], at) ? 0 : sharedEdge(part.outline, r); if (n > CRACK) by.push(i); if (n > most) { most = n; best = i; } });
       // (one beside a line that runs along the opening's edge is on the other side of that line)
-      const its = by.length > 1 ? new Set(by.filter((i) => sharedEdge(part.outline, edges[i].filter((x) => !apart(x.box, box) && !isAlong(x))) > CRACK).map((i) => cells[i])) : by;
-      if (its.size > 1) { const [first] = its; cells = cells.map((x) => (its.has(x) ? first : x)); }
+      const close = by.length > 1 ? drawn.filter((x) => !apart(x.box, at)) : [], its = by.length > 1 ? new Set(by.filter((i) => sharedEdge(part.outline, edges[i].filter((x) => !apart(x.box, at) && !isAlong(x, close))) > CRACK).map((i) => cells[i])) : null;
+      if (its?.size > 1) { const [first] = its; cells = cells.map((x) => (its.has(x) ? first : x)); }
       out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own], ...kindOf(gap) });
     }
   }
@@ -158,6 +158,8 @@ const isOut = (face, q) => !inFace(face.flat, q) && !isInOpening(face, q);
 
 /** How far outside a side of a shape is looked whether there is some of the face (metres): one along the edge is on it by a hair, or beside it. */
 const BESIDE = 0.01;
+/** How much alike a side and the edge it goes over must run for it to be an end there (the cosine between them: up to some 40 degrees). */
+const ALIKE = 0.766;
 /** A closed shape's sides: [{ a, b, l: its length, d: the way from a to b, n: the way out of the shape }, ...]. */
 function sidesOf({ points }) {
   const way = ringArea(points) < 0 ? -1 : 1;
@@ -176,36 +178,47 @@ function bordersOf(face) {
   return borders.get(face);
 }
 /**
- * Which sides of a closed shape lie on the edge of a face, or past it (0; null: not that one). null for one that does not divide the face from edge to
+ * Which sides of a closed shape lie on the edge of a face, or past it (0; partly past it: how far the rest is from it, m; null: not that one). null for one that does not divide the face from edge to
  * edge: those sides are at one edge only, or at two that meet in the corner it is in, or there are none; or all are: it is beside the face, or all over it.
  */
 function sidesAtEdge(face, shape) {
   const { all: border, outer } = bordersOf(face), box = boxOf(shape.points);
   if (outer.every((x) => apart(x.box, box, 2 * BESIDE))) return null;   // (nowhere near it: most are)
-  const round = outer.map((x) => x.e);
-  /** Whether a side is off the face all along. */
+  const round = outer.map((x) => x.e), all = sidesOf(shape);
+  /** Whether a side is off the face all along (not looked at right in its corners: there another edge of the face may begin). */
   const isBeside = (s) => {
-    const from = beside(s, 0), its = boxOf([from, beside(s, s.l)]);
+    const in_ = Math.min(2 * BESIDE, s.l / 4), from = beside(s, in_), to = beside(s, s.l - in_), its = boxOf([from, to]);
     if (isBetween(round, from) || !isOut(face, from)) return false;
     const hit = rayHit(from, s.d, border.flatMap((x) => (apart(x.box, its) ? [] : [x.e])));
-    return !hit || Math.hypot(hit[0] - from[0], hit[1] - from[1]) > s.l;
+    return !hit || Math.hypot(hit[0] - from[0], hit[1] - from[1]) > s.l - 2 * in_;
   };
-  const all = sidesOf(shape), at = all.map((s) => (isBeside(s) ? 0 : null));
+  /** Whether a side goes over the edge where that runs nearly as it does: the end of a strip at an angle, partly past it. */
+  const isOver = (s) => {
+    const its = boxOf([s.a, s.b]);
+    return outer.some(({ e: [a, b], box }) => {
+      if (apart(box, its)) return false;
+      const d = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(...d) || 1, off = (q) => ((q[0] - a[0]) * d[1] - (q[1] - a[1]) * d[0]) / l, hit = rayHit(s.a, s.d, [[a, b]]);
+      return (s.n[0] * d[1] - s.n[1] * d[0]) / l > ALIKE && off(s.a) * off(s.b) < 0 && Math.min(Math.abs(off(s.a)), Math.abs(off(s.b))) > CRACK && !!hit;
+    });
+  };
+  const at = all.map((s) => (isBeside(s) ? 0 : isOver(s) ? farOf(face, s) : null));
   if (!at.includes(null)) return null;
   // (two edges across from each other, or the shape is between them: some of the face on both sides of it)
   const run = at.map((x, i) => (x == null ? -1 : at.slice(0, i).filter((y) => y == null).length)), last = run.at(-1), first = run[0];
   const runOf = (i) => (last >= 0 && first >= 0 && run[i] === last ? first : run[i]);
   return all.some((s, i) => at[i] != null && all.some((o, k) => { const turn = s.n[0] * o.n[0] + s.n[1] * o.n[1]; return at[k] != null && (turn < -0.5 || (turn < 0.9 && runOf(i) !== runOf(k))); })) ? at : null;
 }
+/** How far a side of a shape is from the edge of a face, where it is farthest from it (m; 0: all of it is off the face, or on its edge). */
+const farOf = (face, s, edgeFrom = toEdgeOf(face)) => Math.max(0, ...Array.from({ length: LOOKS }, (_, k) => {
+  const q = beside(s, ((k + 0.5) / LOOKS) * s.l), to = isOut(face, q) ? null : edgeFrom(q, s.n);
+  return to ? Math.hypot(to[0] - q[0], to[1] - q[1]) + BESIDE : 0;
+}));
 /** The way from a point of a face to its edge, over openings: (q, d: the way) -> where that is, or null. */
 const toEdgeOf = (face, border = borderOf(face)) => (q, d) => { for (let to = rayHit(q, d, border); to; to = rayHit(past(to, d), d, border)) if (isOut(face, past(to, d))) return to; return null; };
 const LOOKS = 9;   // places along such a side the edge is looked for from
 /** Where a closed shape has its corners once those sides (at: sidesAtEdge's) are on the edge of a face that is farther away: [{ end: which side, put: [[which corner, the point], ...] }, ...], each as far as it is anywhere along it. */
 function sidesToEdge(face, shape, at) {
-  const edgeFrom = toEdgeOf(face), all = sidesOf(shape), n = all.length, far = all.map((s, i) => (at[i] == null ? 0 : Math.max(0, ...Array.from({ length: LOOKS }, (_, k) => {
-    const q = beside(s, ((k + 0.5) / LOOKS) * s.l), to = isOut(face, q) ? null : edgeFrom(q, s.n);
-    return to ? Math.hypot(to[0] - q[0], to[1] - q[1]) + BESIDE : 0;
-  }))));
+  const edgeFrom = toEdgeOf(face), all = sidesOf(shape), n = all.length, far = all.map((s, i) => { const to = at[i] == null ? 0 : farOf(face, s, edgeFrom); return to > at[i] + CRACK ? to : 0; });
   /** Corner k, where the lines of the two sides that meet there do then. */
   const corner = (k) => {
     const j = (k + n - 1) % n, p = beside(all[j], all[j].l, far[j]), q = beside(all[k], 0, far[k]), [d, e] = [all[j].d, all[k].d], turn = d[0] * e[1] - d[1] * e[0];
@@ -213,7 +226,7 @@ function sidesToEdge(face, shape, at) {
     const t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / turn;
     return [p[0] + t * d[0], p[1] + t * d[1]];
   };
-  return all.flatMap((_, i) => (far[i] > CRACK ? [{ end: i, put: [i, (i + 1) % n].map((k) => [k, corner(k)]) }] : []));
+  return all.flatMap((_, i) => (far[i] ? [{ end: i, put: [i, (i + 1) % n].map((k) => [k, corner(k)]) }] : []));
 }
 
 /** Which ends of the lines that cut a face (cutFace's, extensions: from its answer) reach its edge or go past it, drawn so or carried on, not only an opening: for each line [its first, its last]: how far (m) it was carried on, or null; for a closed one that goes from edge to edge of the whole face

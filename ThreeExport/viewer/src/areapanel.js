@@ -10,10 +10,11 @@ import { AREA_NUMBERS, areaKey, areaName, Areas, backIn, goesUnder, limitText, m
 import { andOf, plural } from './text.js';
 import { aboutNothing, AreaItems } from './areascene.js';
 import { swatchBackground } from './colour.js';
-import { cutFace, hadBefore, matchPieces, matchShapes, SEEN } from './facecut.js';
+import { cutFace, hadBefore, inPiece, matchPieces, matchShapes, SEEN } from './facecut.js';
 import { ICONS } from './icons.js';
 import { valueText } from './ownparams.js';
-import { faceAxes, normalOf, to3 } from './sketch.js';
+import { sides } from './regions.js';
+import { allOf, faceAxes, nearestOn, normalOf, to2, to3 } from './sketch.js';
 import * as U from './units.js';
 import { asOne } from './zonecut.js';
 import { NO_ZONE, ownAdds, ownShares } from './zones.js';
@@ -638,7 +639,20 @@ export function areaPanel(v, saved) {
     }
     // (a shape new on the face is as the Area it has most of)
     const had = hadBefore(f.area.old ?? was, made.map((x) => x.face)), mostly = (i) => had[i].reduce((a, b) => (b.part > (a?.part ?? 0) ? b : a), null)?.id;
-    const pieces = made.map((x, i) => ({ from: x.from, keep: x.keep, again: x.again, back: x.back, p: own(x.at), also: x.face.ats?.map(own), drawn: x, had: had[i], ...(x.fresh ? { like: mostly(i) ?? was[0].id } : {}) }));
+    /**
+     * The points a piece is found by, the first its own: its middles. Of an Area cut by Elements that goes on as it, a middle that is not in what that had
+     * (it is on the other side of what cuts it, or covered) gives way to a point it had, well in the piece; those it had come first.
+     */
+    const pointsOf = (x) => {
+      const lots = allOf(x.face.piece ?? x), at = lots.map((_, k) => (k ? x.face.ats[k - 1] : x.at)), mark = x.keep ? items.mark(x.from) : null;
+      if (!mark?.by || !mark.face.piece) return at.map(own);
+      const { plane } = mark.face.flat, isIts = (q) => inPiece(mark.face.piece, to2(plane, new THREE.Vector3(...to3(pl, q)).sub(mark._c).toArray()));
+      const had = [mark.face.at, ...(mark.face.ats ?? [])].map((q) => to2(pl, new THREE.Vector3(...to3(plane, q)).add(mark._c).toArray()));
+      const isWellIn = ({ outline, holes }, q) => inPiece({ outline, holes }, q) && ![outline, ...holes].flatMap(sides).some(([a, b]) => nearestOn(q, a, b).d < 0.005);
+      const its = lots.map((lot, k) => (isIts(at[k]) ? at[k] : had.find((q) => isWellIn(lot, q)) ?? null));
+      return [...its.filter(Boolean), ...at.filter((_, k) => !its[k])].map(own);
+    };
+    const pieces = made.map((x, i) => ({ from: x.from, keep: x.keep, again: x.again, back: x.back, ...(([p, ...also]) => ({ p, also: also.length ? also : undefined }))(pointsOf(x)), drawn: x, had: had[i], ...(x.fresh ? { like: mostly(i) ?? was[0].id } : {}) }));
     const there = was.map((x) => areas.get(x.id)).filter(Boolean), before = itemsNow(), r = areas.cut(was.map((x) => x.id), pieces, cut);
     v.sketch.end();
     if (!r.step) { note(pieces.length ? 'That area is not in the list any more.' : 'Nothing of it would be left marked: it stays as it was.', null, true); return; }
@@ -811,10 +825,10 @@ export function areaPanel(v, saved) {
     const marks = [...new Set(list.map((a) => a.mark))];
     let r, left = '', less = null, own = null;
     if (by) {
-      const { ids: can, at, none } = items.byElements(marks, areas.near, (m, p, n) => frames.toOwn(m, p, n));
+      const { ids: can, at, also, none } = items.byElements(marks, areas.near, (m, p, n) => frames.toOwn(m, p, n));
       if (none.length) left = `${none.map((a) => areaName(a)).join(', ')} ${none.length === 1 ? 'is' : 'are'} covered all over: left as ${none.length === 1 ? 'it is' : 'they are'}`;
       own = givenBack(itemsNow(), can);
-      r = areas.setBy(can, by, { at });
+      r = areas.setBy(can, by, { at, also });
     } else {
       // one full face for its parts, as far as it marks them; a piece cut by lines, or a shape, comes over what is in it
       const before = itemsNow(), was = areas.list, t = takeIn(marks.filter((x) => x.by && !x.lined), notCut), lined = marks.filter((x) => x.by && x.lined && !t.into.has(x.id)).map((x) => x.id);

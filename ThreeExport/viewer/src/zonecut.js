@@ -7,7 +7,7 @@
 // A Zone here is { id, cells }: zones.js zoneCells about the solid's middle, as the face is; the
 // first one wins where two overlap. '' is the id of what is in none.
 // Pure: testable in Node.
-import { inRing, ringArea, to3, triangles } from './sketch.js';
+import { allOf, inRing, ringArea, to3, triangles } from './sketch.js';
 import { CRACK, SLIVER } from './split.js';
 import { kindOf, TINY } from './faces.js';
 import { Regions, parted, sides } from './regions.js';
@@ -168,7 +168,7 @@ function meshOf(list) {
  */
 export function openingsAt(face, q) {
   const own = face.gaps.map((g, i) => ({ area: face.opens[i].area, ring: Object.assign([...g], { of: face.opens[i].of, holes: g.holes ?? [], ...kindOf(face.opens[i]) }) }));
-  const lots = face.piece ? [face.piece, ...(face.piece.also ?? [])].map(({ outline, holes }) => ({ outline, holes })) : [];
+  const lots = face.piece ? allOf(face.piece).map(({ outline, holes }) => ({ outline, holes })) : [];
   if (lots.length < 2) return openingsOf(own);
   const at = lots.findIndex((l) => inPiece(l, q)), edges = lots.map((l) => [l.outline, ...l.holes].flatMap(sides).map((e) => ({ e, box: boxOf(e) })));
   return openingsOf(own.filter((g) => { const long = edges.map((e) => sharedEdge(g.ring, e)); return long.indexOf(Math.max(...long)) === at; }));

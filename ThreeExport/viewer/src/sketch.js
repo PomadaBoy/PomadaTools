@@ -325,6 +325,9 @@ export function inRing(q, ring) {
   return r;
 }
 
+/** A piece ({ outline, holes, also }) and what there is of it apart from that (also), one by one. */
+export const allOf = (piece) => [piece, ...(piece.also ?? [])];
+
 /** A ring with holes as triangles: { all: its points, tris: [[i, j, k], ...] into all, anticlockwise, none of no area }. */
 export function triangles(outline, holes = []) {
   const all = [...outline, ...holes.flat()];
@@ -1019,7 +1022,7 @@ export function pieceOverlap(a, b) {
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   };
   const ccw = (poly) => (ringArea(poly) < 0 ? [...poly].reverse() : poly);
-  const [pa, pb] = [a, b].map((x) => [x, ...(x.also ?? [])].flatMap((y) => convexParts(y.outline, y.holes ?? [])).map(ccw));
+  const [pa, pb] = [a, b].map((x) => allOf(x).flatMap((y) => convexParts(y.outline, y.holes ?? [])).map(ccw));
   const ba = pa.map(box), bb = pb.map(box);
   let sum = 0;
   pa.forEach((p, i) => pb.forEach((q, j) => {
