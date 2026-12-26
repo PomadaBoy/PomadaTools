@@ -72,6 +72,16 @@ test('openings: a window whole in a piece is its own, one cut by the line is sha
   }
 });
 
+test('pieces that only an opening divides, no line, are in one cell; an opening the lines cross is in the cells on both sides of them', () => {
+  const plane = { origin: [0, 0, 0], u: [1, 0, 0], v: [0, 0, -1] }, hole = [[4, 2], [6, 2], [6, 8], [4, 8]], ring = [[0, 0], [10, 0], [10, 10], [0, 10]];
+  const { all, tris } = triangles(ring, [hole]), edge = (r) => r.map((a, i) => [...a, ...r[(i + 1) % r.length]]);
+  const face = { flat: { plane, tris: tris.map((t) => t.flatMap((i) => all[i])), edges: [...edge(ring), ...edge(hole)], area: 88 }, area: 88, gaps: [Object.assign(hole, { of: 12 })] };
+  const cut = (...lines) => cutFace(face, lines.map((points) => ({ points, closed: points.length > 2 }))).pieces, cells = (pieces) => pieces.map((x) => [Math.round(x.area), pieces.findIndex((y) => y.cell === x.cell)]);
+  assert.deepEqual(cells(cut([[0, 3], [10, 3]], [[0, 7], [10, 7]])).sort(), [[16, 0], [16, 0], [28, 2], [28, 3]]);
+  assert.deepEqual(cells(cut([[3, 3], [7, 3], [7, 7], [3, 7]])), [[4, 0], [4, 0], [80, 2]]);
+  assert.deepEqual(cells(cut([[0, 3], [10, 3]], [[0, 7], [10, 7]], [[5, 0], [5, 10]])).map((x) => x[1]), [0, 1, 2, 3, 4, 5]);   // (a line through the opening, between the two)
+});
+
 test('the point kept for a piece is in it and on the face, whatever its shape', () => {
   const ring = cutFace(face(rect(0, 0, 6, 6)), [shape(...rect(1, 1, 5, 5))]);
   const l = cutFace(face([[0, 0], [6, 0], [6, 1], [1, 1], [1, 6], [0, 6]]), [line([3, 0], [3, 1])]);

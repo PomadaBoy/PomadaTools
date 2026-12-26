@@ -114,6 +114,14 @@ function joined(all, wants, plane) {
   };
 }
 
+/** Pieces of one face (facecut.js cutFace's) as one that is all of them, about the first; ats: a point in each of the others. The piece itself when it is the only one. */
+export function asOne(pieces) {
+  const [first, ...more] = pieces;
+  if (!more.length) return first;
+  const all = (k) => pieces.flatMap((x) => x[k]), sum = (k) => pieces.reduce((t, x) => t + x[k], 0), lots = pieces.map((x) => ({ outline: x.piece.outline, holes: x.piece.holes }));
+  return { ...first, area: sum('area'), openings: sum('openings'), opens: all('opens'), gaps: all('gaps'), border: all('border'), piece: { ...lots[0], also: lots.slice(1), mesh: meshOf(lots) }, ats: more.map((x) => x.at) };
+}
+
 /**
  * What of a flat face (or of a part or a piece of one) others in its plane do not have. covers: theirs (covered.js
  * coverOfFaces). The face itself when they have nothing of it or its openings, null when they have all; else one as splitFlat's, in however

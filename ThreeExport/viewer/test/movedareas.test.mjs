@@ -443,6 +443,106 @@ test('an opening that comes in the middle of a drawn shape: the shape has what i
   }
 });
 
+test('an opening that cuts a drawn shape or a strip in two: one Area with both pieces and all of its kg; the slab moved too; without the opening again; Undo; saved and opened again', async () => {
+  const S = [0, 0, 10, 10], at = (r, [dx, dz]) => [r[0] + dx, r[1] + dz, r[2] + dx, r[3] + dz], total = (o) => o.now().reduce((n, x) => n + x[1], 0);
+  const shape = (o, how) => o.draw([5, 3.5], [rect(4, 3, 6, 7)], how), rest = (o, how) => o.click(1, 1, how), strip = (o, how) => { o.click(5, 5, how); o.lines('a1', [[[0, 3], [10, 3]], [[0, 7], [10, 7]]]); };
+  const cases = [   // what is drawn, a point in the Area cut in two, the opening, its m² before and after it, all of them after it
+    ['a shape', [shape, rest], [5, 3.5], [3, 4.5, 7, 5.5], 8, 6, 96], ['a shape, its other side bigger', [shape, rest], [5, 3.5], [3, 3.5, 7, 4.5], 8, 6, 96], ['a shape, the rest marked first', [rest, shape], [5, 3.5], [3, 4.5, 7, 5.5], 8, 6, 96],
+    ['a shape alone', [shape], [5, 3.5], [3, 4.5, 7, 5.5], 8, 6, 6], ['a strip', [strip], [1, 5], [4, 2.5, 6, 7.5], 40, 32, 90], ['a strip, its point in the opening', [strip], [1, 5], [4.5, 2, 5.5, 8], 40, 36, 94],
+  ];
+  for (const [what, steps, spot, opening, before, after, all] of cases) for (const d of [[0, 0], ...FAR]) for (const split of [false, true]) {
+    const zones = split ? [zone(-1, 5.2)] : [], here = (z) => zonesAt(z, d), said = `${what}, moved ${d}${split ? ', split' : ''}`, cut = [slabOf(at(S, d), [at(opening, d)])], plain = [slabOf(at(S, d))];
+    const o = await scene([slab], zones);
+    for (const step of steps) step(o, split ? ZONED : ALL);
+    const m2Of = (id) => o.now().filter((x) => x[0].split(' ')[0] === id).reduce((n, x) => n + x[1], 0), its = o.items.all.find((a) => isOnFace(a.face, to2(a.face.flat.plane, [spot[0] - a._c.x, 2 - a._c.y, spot[1] - a._c.z]))).id;
+    const list = o.areas.list.map((a) => a.id);
+    o.set({ [`slab#${its}`]: 9 });
+    const was = state(o), sum = total(o);
+    near(m2Of(its), before, said);
+    const isRight = () => { near(m2Of(its), after, said); near(total(o), all, said); near(o.kg(), 9, said); assert.deepEqual([o.areas.list.map((a) => a.id), o.lost()], [list, []], said); };
+    await o.replace(cut, here(zones));
+    isRight();
+    const then = state(o), again = await scene(cut, here(zones), o.saved());
+    alike(state(again), then, `${said}: opened again`);
+    await again.replace(plain, here(zones));   // (nothing known of it but what the file has)
+    alike(state(again), was, `${said}: opened again, and then without the opening`);
+    await o.replace(plain, here(zones));
+    alike(state(o), was, `${said}: without the opening again`);
+    assert.ok(!o.areas.list.some((a) => 'also' in a), said);
+    await o.replace(cut, here(zones));
+    isRight();
+    await o.replace([slab], zones);
+    alike(state(o), was, `${said}: Undo of Replace`);
+    near(total(o), sum, said);
+  }
+});
+
+test('an Area an opening cut in two: a step from before the newer version taken back, one more opening, other pieces not marked, its lines and another shape drawn again, taken off', async () => {
+  const open = [slabOf([0, 0, 10, 10], [[4, 2.5, 6, 7.5]])], strip = async (off = null) => { const o = await scene([slab]); o.click(5, 5, ALL); o.lines('a1', [[[0, 3], [10, 3]], [[0, 7], [10, 7]]]); if (off) o.click(...off, ALL); return o; }, m2 = (o) => o.now().map((x) => x[1]).sort((a, b) => a - b);
+  // the strip taken off before it, and there again after it; the side taken off: that stays off
+  const o = await strip([5, 5]);
+  await o.replace(open);
+  assert.deepEqual(m2(o), [29, 29]);
+  o.undo();
+  assert.deepEqual([m2(o), o.lost()], [[29, 29, 32], []]);
+  alike(state(await scene(open, [], o.saved())), state(o));
+  const side = await strip([5, 1]);
+  await side.replace(open);
+  assert.deepEqual(m2(side), [29, 32]);
+  // one more opening across one of its pieces, one over all of the other
+  const more = await strip();
+  await more.replace(open);
+  await more.replace([slabOf([0, 0, 10, 10], [[4, 2.5, 6, 7.5], [7, 2.5, 8, 7.5]])]);
+  assert.deepEqual(m2(more), [28, 28.5, 28.5]);
+  await more.replace([slabOf([0, 0, 10, 10], [[0.5, 2.5, 6, 7.5]])]);
+  assert.deepEqual(m2(more), [18, 27.25, 27.25]);
+  // two Areas on both sides of an opening there was from the start stay two, also with one of them taken off
+  for (const off of [false, true]) {
+    const two = await scene(open);
+    two.click(1, 5, ALL);
+    two.lines('a1', [[[0, 3], [10, 3]], [[0, 7], [10, 7]]]);
+    assert.deepEqual(m2(two), [16, 16, 29, 29]);
+    if (off) two.click(9, 5, ALL);
+    const was = state(two);
+    await two.replace([slabOf([0, 0, 10, 10], [[4, 2.5, 6, 7.5], [1, 2.5, 2, 7.5]])]);
+    assert.deepEqual(m2(two), [12, ...(off ? [] : [16]), 28.5, 28.5]);
+    await two.replace(open);
+    alike(state(two), was);
+  }
+  // drawn again: the Area stays one, and another shape beside it changes nothing of it
+  const q = await scene([slab]);
+  q.draw([5, 3.5], [rect(4, 3, 6, 7)], ALL);
+  q.set({ 'slab#a1': 9 });
+  await q.replace([slabOf([0, 0, 10, 10], [[3, 4.5, 7, 5.5]])]);
+  assert.deepEqual(q.now(), [['a1', 6, 9]]);
+  q.draw([1, 1], [rect(0.5, 0.5, 1.5, 1.5)], ALL);
+  assert.deepEqual(q.now().sort(by), [['a1', 6, 9], ['a2', 1, null]]);
+  alike(state(await scene([slabOf([0, 0, 10, 10], [[3, 4.5, 7, 5.5]])], [], q.saved())), state(q));
+  q.undo();
+  q.lines('a1', [rect(4, 3, 7, 7)]);
+  assert.deepEqual(q.now(), [['a1', 9, 9]]);
+  q.undo();
+  assert.deepEqual(q.now(), [['a1', 6, 9]]);
+  await q.replace([slab]);
+  assert.deepEqual(q.now(), [['a1', 8, 9]]);
+  // a click on either of its pieces takes it off; Undo
+  for (const at of [[5, 3.5], [5, 6.5]]) {
+    await q.replace([slabOf([0, 0, 10, 10], [[3, 4.5, 7, 5.5]])]);
+    q.click(...at, ALL);
+    assert.deepEqual(q.now(), []);
+    q.undo();
+    assert.deepEqual(q.now(), [['a1', 6, 9]]);
+  }
+  // cut with one more line: what that divides is two Areas, together its m² and kg
+  const cut = await strip();
+  cut.set({ 'slab#a2': 9 });
+  await cut.replace(open);
+  const id = cut.now().find((x) => x[1] === 32)[0], kg = cut.kg();
+  cut.lines(id, [[[0, 3], [10, 3]], [[0, 7], [10, 7]], [[2, 3], [2, 7]]]);
+  assert.deepEqual(m2(cut), [8, 24, 29, 29]);
+  near(cut.kg(), kg, 'cut once more');
+});
+
 test('an opening in the middle of a shape, and a step from before the newer version taken back after it: as if it had not been done; the same split at Zones, and on a Part', async () => {
   const holed = ([dx, dz], [a, b, c, d]) => slabOf([dx, dz, 10 + dx, 10 + dz], [[a + dx, b + dz, c + dx, d + dz]]);
   for (const to of [[0, 0], ...FAR]) {

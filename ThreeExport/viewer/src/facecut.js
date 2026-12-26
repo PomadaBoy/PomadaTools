@@ -28,7 +28,7 @@ export function pieceAt(pieces, q, near = 0.005) {
   if (at >= 0) return at;
   let best = -1, d = near;
   pieces.forEach((x, i) => {
-    for (const ring of [x.piece.outline, ...x.piece.holes]) for (const [a, b] of sides(ring)) {
+    for (const [a, b] of edgesOf(x)) {
       const n = nearestOn(q, a, b).d;
       if (n < d) { d = n; best = i; }
     }
@@ -42,6 +42,8 @@ export function boxOf(points) {
   for (const [x, y] of points) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
   return b;
 }
+/** The same around a piece. */
+export const boxOfPiece = (piece) => boxOf([piece, ...(piece.also ?? [])].flatMap((x) => x.outline));
 /** Whether two boxes are apart, by more than gap. */
 export const apart = (a, b, gap = CRACK) => a[0] > b[2] + gap || b[0] > a[2] + gap || a[1] > b[3] + gap || b[1] > a[3] + gap;
 
@@ -68,9 +70,13 @@ function intoGaps(lines) {
   return lines.map((l) => (l.closed || l.points.length < 2 ? l : { closed: false, points: [...on(l.points[0], l.points[1]), ...l.points, ...on(l.points.at(-1), l.points.at(-2))] }));
 }
 
-/** The openings each piece has (faces.js opens, each with its outline: ring, holes): one the lines cross or stop at is divided by them too, each part going to the piece it borders most. */
+/**
+ * The openings each piece has (faces.js opens, each with its outline: ring, holes): one the lines cross or stop at is divided by them too, each part going
+ * to the piece it borders most. Returns { opens: for each piece its own, cells: for each a number, the same for those that only openings divide, no line }.
+ */
 function openingsOf(face, pieces, lines) {
   const out = pieces.map(() => []), plane = face.flat.plane;
+  let cells = pieces.map((_, i) => i);
   const edges = pieces.map((x) => [x.outline, ...x.holes, ...x.own].flatMap(sides).map((e) => ({ e, box: boxOf(e) })));
   const cuts = intoGaps(lines).map((l) => ({ l, box: boxOf(l.points) }));
   for (const gap of face.gaps ?? []) {
@@ -84,11 +90,13 @@ function openingsOf(face, pieces, lines) {
     }
     for (const part of parts) {
       let best = 0, most = -1;
-      edges.forEach((r, i) => { const n = sharedEdge(part.outline, r); if (n > most) { most = n; best = i; } });
+      const its = new Set();
+      edges.forEach((r, i) => { const n = sharedEdge(part.outline, r); if (n > CRACK) its.add(cells[i]); if (n > most) { most = n; best = i; } });
+      if (its.size > 1) { const [first] = its; cells = cells.map((x) => (its.has(x) ? first : x)); }
       out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own], ...kindOf(gap) });
     }
   }
-  return out;
+  return { opens: out, cells };
 }
 
 /** A point well inside a piece and on the face: where its Area is found again. */
@@ -113,17 +121,18 @@ export function middle(face, x) {
  *   at     a point in it, [x, y]
  *   whole  the face it is of
  *   inside whether it is in a closed shape drawn
+ *   cell   a number, the same for pieces that no line divides, only an opening
  * One piece: the lines cut nothing.
  */
 export function cutFace(face, lines) {
   const r = sketchPieces(face.flat, lines, { within: true });
   const carried = [...r.lines, ...r.extensions.map((points) => ({ points, closed: false }))];
-  const opens = openingsOf(face, r.pieces, carried), plane = face.flat.plane;
+  const { opens, cells } = openingsOf(face, r.pieces, carried), plane = face.flat.plane;
   const pieces = r.pieces.map((x, i) => {
     const holes = [...x.holes, ...x.own], at = middle(face, x);
     return {
       ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i].map((o) => ({ area: o.area, of: o.of, ...kindOf(o) })),
-      gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...kindOf(o) })), whole: face, at, inside: inShape(r.lines, at), piece: { outline: x.outline, holes },
+      gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...kindOf(o) })), whole: face, at, inside: inShape(r.lines, at), cell: cells[i], piece: { outline: x.outline, holes },
       border: [x.outline, ...holes].flatMap(sides).map(([a, b]) => [to3(plane, a), to3(plane, b)]),
     };
   });
@@ -194,8 +203,8 @@ export function matchPieces(was, now) {
 
 /** How much of each piece in was ([{ piece }], null: the whole face) a new one has: over(x) -> [m², ...]. */
 function overlaps(was) {
-  const boxes = was.map((w) => w.piece && boxOf(w.piece.outline));
-  return (x) => { const b = boxOf(x.piece.outline); return was.map((w, i) => (!boxes[i] ? x.area : apart(boxes[i], b, 0) ? 0 : pieceOverlap(x.piece, w.piece))); };
+  const boxes = was.map((w) => w.piece && boxOfPiece(w.piece));
+  return (x) => { const b = boxOfPiece(x.piece); return was.map((w, i) => (!boxes[i] ? x.area : apart(boxes[i], b, 0) ? 0 : pieceOverlap(x.piece, w.piece))); };
 }
 
 const HAIR = 1e-3;   // m²: pieces that have less in common only lie beside each other

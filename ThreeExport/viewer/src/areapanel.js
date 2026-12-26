@@ -15,6 +15,7 @@ import { ICONS } from './icons.js';
 import { valueText } from './ownparams.js';
 import { faceAxes, normalOf, to3 } from './sketch.js';
 import * as U from './units.js';
+import { asOne } from './zonecut.js';
 import { NO_ZONE, ownAdds, ownShares } from './zones.js';
 
 /**
@@ -343,6 +344,15 @@ export function areaPanel(v, saved) {
   /** The plane such a drawing was on ({ origin, u, v } in its File's own coordinates), where that is now. */
   const planeNow = (kept, e, plane) => ({ ...plane, origin: goneSince(kept, e).point(plane.origin) });
 
+  /** cutFace's answer with the pieces that only an opening divides as one again where an Area was in several (was: AreaItems.toDraw's; match: of pieces): it stays one Area. */
+  function asTheyWere(r, was, match) {
+    const several = new Set(was.filter((w) => w.id != null && w.piece?.also).map((w) => w.id));
+    if (!several.size) return r;
+    const of = match(r.pieces), key = (x, i) => (several.has(of[i].from) ? `${of[i].from} ${x.cell}` : i), lots = new Map();
+    r.pieces.forEach((x, i) => { const k = key(x, i); if (lots.has(k)) lots.get(k).push(x); else lots.set(k, [x]); });
+    return { ...r, pieces: [...lots.values()].map(asOne) };
+  }
+
   /** Whether a piece of the face is marked at Finish: of an Area there, or a shape new on it. */
   const willMark = (x) => x.from != null || !!x.fresh;
 
@@ -628,7 +638,7 @@ export function areaPanel(v, saved) {
     }
     // (a shape new on the face is as the Area it has most of)
     const had = hadBefore(f.area.old ?? was, made.map((x) => x.face)), mostly = (i) => had[i].reduce((a, b) => (b.part > (a?.part ?? 0) ? b : a), null)?.id;
-    const pieces = made.map((x, i) => ({ from: x.from, keep: x.keep, again: x.again, back: x.back, p: own(x.at), drawn: x, had: had[i], ...(x.fresh ? { like: mostly(i) ?? was[0].id } : {}) }));
+    const pieces = made.map((x, i) => ({ from: x.from, keep: x.keep, again: x.again, back: x.back, p: own(x.at), also: x.face.ats?.map(own), drawn: x, had: had[i], ...(x.fresh ? { like: mostly(i) ?? was[0].id } : {}) }));
     const there = was.map((x) => areas.get(x.id)).filter(Boolean), before = itemsNow(), r = areas.cut(was.map((x) => x.id), pieces, cut);
     v.sketch.end();
     if (!r.step) { note(pieces.length ? 'That area is not in the list any more.' : 'Nothing of it would be left marked: it stays as it was.', null, true); return; }
@@ -673,7 +683,7 @@ export function areaPanel(v, saved) {
       v.tip(a?.area ? `${nameOf(a)}\n${a.face.curved ? 'curved: lines cut flat faces only' : 'click to cut it'}` : '', ev, a?.area ? areas.type(a.type).colour : null);
     },
     cut(f, lines) {
-      const { whole, shape, old, was, less, type } = f.area, r = cutFace(whole, lines), match = (some) => (shape ? matchShapes(old, some) : matchPieces(was, some));
+      const { whole, shape, old, was, less, type } = f.area, match = (some) => (shape ? matchShapes(old, some) : matchPieces(was, some)), r = asTheyWere(cutFace(whole, lines), old ?? was, match);
       /** Whether an Area's shape was drawn again: one of its lines is not there as it was. (One that only has less for another in it was not.) */
       const isAgain = (id) => old.find((x) => x.id === id).shapes.some((o) => !lines.some((l) => l.closed && l.points.length === o.points.length && l.points.every((q, k) => Math.hypot(q[0] - o.points[k][0], q[1] - o.points[k][1]) < 1e-6)));
       // what others have that go before it stays theirs, but not of a new shape: that comes over them. (A piece with nothing left is no one's here)

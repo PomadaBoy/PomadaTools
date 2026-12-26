@@ -7334,7 +7334,7 @@ function drawSketch() {
   f.result.pieces.forEach((piece, i) => {
     const looks = f.goal.looks(f, piece);
     if (looks === 'none') return;   // the face around an Area's shapes
-    const { all, tris } = triangles(piece.outline, piece.holes);
+    const { all, tris } = piece.mesh ?? triangles(piece.outline, piece.holes);   // (mesh: of an Area's in several pieces)
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat().flatMap((k) => P(all[k])), 3));
     const sliver = f.slivers > 0 && !f.joined && isSliver(piece);   // red, to be joined or kept

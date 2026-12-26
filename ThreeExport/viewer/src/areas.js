@@ -11,7 +11,8 @@
 //     Z up: frames.js), so moving the File takes its Areas along; a newer Version with the Element
 //     somewhere else: they go along with it (areascene.js _follow); cut: only when the face was cut
 //     by lines, those lines ([{ points: [[x, y, z], ...], closed }], File's coordinates too): the
-//     Area is the piece of the face that p is in (facecut.js); p moves to another point of the Area
+//     Area is the piece of the face that p is in (facecut.js); also: only when an opening that came with
+//     a newer Version cut that piece in two or more: a point in each of the others, which are the Area's too; p moves to another point of the Area
 //     when the model changed and the one clicked is covered or cut out (settle); shape: true when those lines are
 //     shapes drawn on the face, of which only what is inside one was marked; by: 'elements' only when what
 //     stands against the face cuts it (covered.js): the Area is then the part of it p is in,
@@ -61,10 +62,10 @@ function cleanCut(cut) {
 function cleanArea(a) {
   const p = point(a?.p), n = point(a?.n);
   if (!p || !n || typeof a.on !== 'string' || !fileOfKey(a.on)) return null;
-  const cut = cleanCut(a.cut);
+  const cut = cleanCut(a.cut), also = (cut && Array.isArray(a.also) ? a.also : []).map(point).filter(Boolean);
   return {
     id: number(a.id) && String(a.id)[0] === 'a' ? a.id : null, type: String(a.type ?? ''), on: a.on, part: typeof a.part === 'string' ? a.part : null,
-    p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}), ...(cut && a.shape === true ? { shape: true } : {}), ...(a.by === 'elements' ? { by: 'elements' } : {}),
+    p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}), ...(cut && a.shape === true ? { shape: true } : {}), ...(also.length ? { also } : {}), ...(a.by === 'elements' ? { by: 'elements' } : {}),
     ...(a.split === true && typeof a.part !== 'string' ? { split: true, ...notIn(a.not) } : {}), ...underOf(a.under),
   };
 }
@@ -261,7 +262,7 @@ export class Areas {
 
   /**
    * The Areas on one face (ids) become the pieces lines cut it into, or one whole again: pieces
-   * [{ from: the id of the Area it was of, keep: it goes on as that one, p, back: also in the Zones its pieces were taken off in }], cut: the lines
+   * [{ from: the id of the Area it was of, keep: it goes on as that one, p, also (above), back: also in the Zones its pieces were taken off in }], cut: the lines
    * (null: whole). An Area that goes on as none of them is gone. With from null and like, an id:
    * a shape new on the face, an Area like that one. Returns { step, added: [{ area, from: the
    * Area it is of, or null }], made: [{ area, piece: that of pieces }], all of them, shapes: for shapes what
@@ -272,11 +273,11 @@ export class Areas {
     const of = this.list.filter((a) => ids.includes(a.id));
     const lines = cleanCut(cut), added = [], all = [], after = new Map(of.map((a) => [a.id, []]));
     // (isNew: a shape that was not there: nothing came over it yet, and no piece of it was taken off)
-    const take = (a, id, p, isNew, back) => { const { cut: _, shape, under, not, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(not && !isNew && !back ? { not } : {}), ...(under && !isNew ? { under } : {}), ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
+    const take = (a, id, { p, also, back }, isNew) => { const { cut: _, shape, under, not, also: __, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(lines && also ? { also } : {}), ...(not && !isNew && !back ? { not } : {}), ...(under && !isNew ? { under } : {}), ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
     const mine = pieces.filter((x) => after.has(x.from ?? x.like));
     if (!of.length || !mine.length) return { step: null, added, made: all };
     for (const x of [...mine].sort((a, b) => !!b.keep - !!a.keep)) {   // the one going on first, then those new beside it
-      const a = this.get(x.from ?? x.like), made = take(a, x.keep ? a.id : `a${this._next++}`, x.p, x.from == null, x.back);
+      const a = this.get(x.from ?? x.like), made = take(a, x.keep ? a.id : `a${this._next++}`, x, x.from == null);
       after.get(a.id).push(made);
       all.push({ area: made, piece: x });
       if (!x.keep) added.push({ area: made, from: x.from == null ? null : a });
@@ -322,8 +323,8 @@ export class Areas {
     });
   }
 
-  /** Areas found by another point of theirs from now on (areascene.js update: the model changed, and their own is covered or cut out), or gone along with their Element (_follow). at: Map id -> { p, n } or { p, c, cut }. Not a step. */
-  settle(at) { this.list = this.list.map((a) => (at.has(a.id) ? { ...a, ...at.get(a.id) } : a)); }
+  /** Areas found by another point of theirs from now on (areascene.js update: the model changed, and their own is covered or cut out), or gone along with their Element (_follow). at: Map id -> what is another then: p, n, c, cut, also (null: none). Not a step. */
+  settle(at) { this.list = this.list.map((a) => { if (!at.has(a.id)) return a; const { also, ...rest } = { ...a, ...at.get(a.id) }; return also ? { ...rest, also } : rest; }); }
 
   /** How far from a face an Element may stand and still cut it (metres), for every Area cut by Elements. */
   setNear(m) {

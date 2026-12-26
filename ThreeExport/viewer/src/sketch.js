@@ -1009,8 +1009,9 @@ export function labelPoint(outline, holes = []) {
 }
 
 /**
- * How much of piece a lies in piece b (m², on the same plane): pieces { outline, holes }, each
- * taken as its convex parts, and every pair of those clipped one by the other.
+ * How much of piece a lies in piece b (m², on the same plane): pieces { outline, holes, also: more of
+ * it apart from that, when there is }, each taken as its convex parts, and every pair of those clipped
+ * one by the other.
  */
 export function pieceOverlap(a, b) {
   const box = (poly) => {
@@ -1018,7 +1019,7 @@ export function pieceOverlap(a, b) {
     return [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)];
   };
   const ccw = (poly) => (ringArea(poly) < 0 ? [...poly].reverse() : poly);
-  const pa = convexParts(a.outline, a.holes ?? []).map(ccw), pb = convexParts(b.outline, b.holes ?? []).map(ccw);
+  const [pa, pb] = [a, b].map((x) => [x, ...(x.also ?? [])].flatMap((y) => convexParts(y.outline, y.holes ?? [])).map(ccw));
   const ba = pa.map(box), bb = pb.map(box);
   let sum = 0;
   pa.forEach((p, i) => pb.forEach((q, j) => {
