@@ -486,7 +486,8 @@ Decided:
   cylinders and cones, spheres and tori are meshed, and spline faces kept as an exact B-spline.
   December 26, 2026: those kept by how they were made (a loft, a sweep) too, from the B-spline that
   ACIS keeps near them, when the face's own edges lie on it; else they are left out and counted in
-  the File's details.
+  the File's details. The exact ones may go all the way round, with no edge where they meet
+  themselves; a solid whose exact face lies beside its own edges has no volume.
 - Solids are for quantities too: each edge is sampled once and the faces on either side share
   its points, so a solid stays closed, and a closed solid's volume is its Element's computed
   volume (`volume_m3`, as an IFC element's), for Filter, Quantities and Zone totals: from the

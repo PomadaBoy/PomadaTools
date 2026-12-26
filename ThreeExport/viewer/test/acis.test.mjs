@@ -169,6 +169,46 @@ test('3D solid: a loft that ends in a point, or so narrow that it is one, is lef
   }
 });
 
+// a face that is a B-spline itself: nothing says how near it is, nor that it goes round, ends in a point, or has its border along the face's edges
+const EXACT = { kind: 'exact_spl_sur', fit: 0 };
+
+test('3D solid: an exact spline face that goes all the way round, or whose edges run along its border, has the right volume to 0.1%', () => {
+  const piers = [{}, { arcs: 8 }, { arcs: 12 }, { to: [1, 1] }, { seam: 2 }, { turned: true, arcs: 8 }, { from: [2, 1], to: [2.4, 1], l: 6, twist: Math.PI / 4 }, { from: [0.3, 0.2], to: [0.25, 0.4], l: 12, arcs: 6 }];
+  const vaults = [
+    {}, { arcs: 5, past: 1.6 }, { from: [1.796, 0.508], to: [1.768, 1.336], l: 8.379 },
+    { from: [0.515829580812715, 2.2843914839671924], to: [1.7167549411766232, 0.9842787580098957], l: 11.230445611523464, arcs: 4 },   // (found by trying at random: 1.5% too much before)
+    { from: [2.3772236216347666, 0.46411285393405705], to: [0.5931825729086995, 2.5445842237444594], l: 11.650415378855541, arcs: 5 },   // (2.3%)
+  ];
+  for (const [make, share, shapes] of [[pierSat, 1, piers], [vaultSat, 0.5, vaults]]) for (const shape of shapes) {
+    const volume = share * loftVolume(shape);
+    for (const { tri, closed, skipped, bulge6, sure } of meshed(make({ ...shape, ...EXACT }))) {
+      assert.deepEqual([closed, sure, skipped, sidesPaired(tri)], [true, true, {}, 0], JSON.stringify(shape));
+      const v = (volume6(tri) + bulge6) / 6;
+      assert.ok(Math.abs(v - volume) <= volume * 1e-3, `${JSON.stringify(shape)}: ${v} for ${volume}`);
+    }
+  }
+});
+
+test('3D solid: an exact spline face whose edges wave both ways between two of their points keeps its volume', () => {
+  const up = [1, 1, 1.5, 1, 1.5], z = [up, up.toReversed(), up, up.toReversed(), up];
+  for (const { tri, closed, bulge6, sure, skipped } of meshed(splineTopSat(6, 6, z))) {
+    assert.deepEqual([closed, sure, skipped], [true, true, {}]);
+    assert.ok(Math.abs((volume6(tri) + bulge6) / 6 - 43.2) <= 0.0432, `${(volume6(tri) + bulge6) / 6} m³`);
+  }
+});
+
+test('3D solid: an exact spline face that ends in a point, or that is not where its edges are, has no volume: never guessed', () => {
+  for (const arcs of [2, 4]) for (const turned of [false, true]) for (const tip of [0, 1e-5]) for (const { closed, skipped } of meshed(tipSat({ arcs, turned, tip, ...EXACT }))) {
+    assert.deepEqual([closed, skipped], [false, { '3D solid face, not drawn': 1 }], `${arcs} arcs, tip ${tip}`);
+  }
+  for (const [name, make] of LOFTS) for (const move of [[0, 0, 0.005], [0, 0.02, 0], [0, 0, 0.02], [0, 0.3, 0], [0, 40, 0]]) for (const { closed, sure, tri } of meshed(make({ ...EXACT, move }))) {
+    assert.ok(!closed || !sure, `${name}, its surface ${move} m beside its edges`);
+    assert.ok(tri.length > 0, 'the flat faces are still drawn');
+  }
+  // no more beside them than a mesh may be off, or just not as long as they are: as before
+  for (const move of [[0, 0, 0.0005], [0.002, 0, 0]]) for (const { closed, sure, skipped } of meshed(vaultSat({ to: [1, 1], ...EXACT, move }))) assert.deepEqual([closed, sure, skipped], [true, true, {}], `${move}`);
+});
+
 test('3D solid: a loft known to 0.3 mm only is drawn, but a thin solid gets no volume by it', () => {
   // the same 0.3 mm: nothing to a vault 1 m high, too much for one of 10 cm
   for (const [size, sure] of [[1, true], [0.1, false]]) for (const m of meshed(vaultSat({ from: [size, size], to: [size, size], l: 5 }))) {

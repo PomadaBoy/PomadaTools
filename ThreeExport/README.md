@@ -290,11 +290,12 @@ or by how it was made: a loft ("skin"), a sweep, a ruled, net or offset surface,
 that, ACIS keeps a B-spline near the face and how near it is (0.3 mm, say). Whatever its kind, it
 is drawn from that one when it is certain that it belongs to the face: there is just one, whole, it
 does not end in a point, and the face's own edges lie on it. Else (ACIS may leave it out) the face is left out and counted as
-"3D solid face, spline of another kind". The faces of a solid meet edge to edge, so a closed solid has a
+"3D solid face, spline of another kind". A face that is a B-spline itself ("exact") may go all the way round too, with no edge
+where it meets itself: a pier's side; one that ends in a point is left out and counted as "3D solid face, not drawn". The faces of a solid meet edge to edge, so a closed solid has a
 volume: the element's `volume_m3` (computed, as an IFC element's), for Filter, Quantities and
 Zone totals, worked out from the faces themselves rather than their triangles. A volume is never
 guessed: a solid with a face that could not be read, or so thin that the 0.3 mm of its lofted faces
-may be more than 0.1% of it, has none. Its details then say *none: a face of its solid could not be read for
+may be more than 0.1% of it, or with an exact spline face that lies so far beside its own edges, has none. Its details then say *none: a face of its solid could not be read for
 certain*, Files says how many such elements there are, and **Volume source** in Filter finds them.
 A region has none either. Revit writes its solids into a DWG as polyface meshes
 unless its DWG export is set to ACIS solids: such meshes, and blocks of them, have a volume too when they
@@ -929,7 +930,8 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   meshed closed, every triangle side meeting one other the other way round, the volume to 1 part
   in 10,000; a face that cannot be meshed counted; vaults and piers lofted from one ellipse to another,
   one all the way round, by the B-spline kept near them, to 0.1%; one that ends in a point left out; other kinds kept the same way; that B-spline
-  missing, there twice, cut short or beside the face: left out, never guessed; a thin solid drawn without a volume.
+  missing, there twice, cut short or beside the face: left out, never guessed; a thin solid drawn without a volume; the same
+  vaults and piers with a side that is a B-spline itself, to 0.1%, and one that ends in a point left out.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file, the same ID in the model and in a link placed
   twice), and the Tree tab (ticks, Undo, a file's tick,
