@@ -404,10 +404,38 @@ function bsCurve(sub, reversed) {
   return bs ? { kind: 'bspline', reversed, bs, name: subName(sub) } : null;
 }
 
-// Spline surfaces drawn: those kept as their B-spline (an "exact" one).
+// Spline surfaces that are their B-spline (an "exact" one). The others are kept by how they were made.
 const EXACT_SPLINES = new Set(['exact_spl_sur', 'exactsur']);
 
-/** A surface: plane, cone (cylinders too), sphere, torus, or spline (its B-spline when exact). c: its fields. */
+/**
+ * The B-spline that a surface kept by how it was made (a loft: "skin", a sweep, an offset …) has beside
+ * that: { bs, fit }, fit how far it may be from the surface itself. Whatever the kind, it is looked for in
+ * one form, the one lofts have: the B-spline, then that number. null when it is not there (ACIS may leave it out), or when it can't be
+ * told for certain: a number that makes no sense, or more than one of them.
+ */
+function fittedSpline(sub) {
+  const found = [];
+  const whole = (i, lo, hi) => sub[i]?.k === 'n' && Number.isInteger(sub[i].v) && sub[i].v >= lo && sub[i].v <= hi;
+  sub?.forEach(({ k, v }, at) => {
+    if (k !== 'w' || (v !== 'nubs' && v !== 'nurbs')) return;
+    // degrees, four words on how it closes, how many knots each way, the knots with how often each comes
+    if (!whole(at + 1, 1, 25) || !whole(at + 2, 1, 25) || !whole(at + 7, 2, sub.length) || !whole(at + 8, 2, sub.length)) return;
+    let i = at + 9;
+    for (const [count, degree] of [[sub[at + 7].v, sub[at + 1].v], [sub[at + 8].v, sub[at + 2].v]]) {
+      for (let j = 0; j < count; j++, i += 2) if (sub[i]?.k !== 'n' || (j && !(sub[i].v > sub[i - 2].v)) || !whole(i + 1, 1, degree + 1)) return;
+    }
+    const c = new Cursor(sub);
+    c.i = at;
+    const bs = readBs(c, true), fit = c.peek()?.k === 'n' ? c.num() : NaN;
+    if (bs && fit >= 0 && Number.isFinite(fit) && bs.ctrl.every((x, j) => Number.isFinite(x) && (j % 4 < 3 || x > 0))) found.push({ bs, fit });
+  });
+  return found.length === 1 ? found[0] : null;
+}
+
+/**
+ * A surface: plane, cone (cylinders too), sphere, torus, or spline: its B-spline bs, with fit when that is
+ * only near it (null: none to be had for certain). c: its fields.
+ */
 function readSurface(r, c, subtypes) {
   if (baseOf(r.type) !== 'surface') return null;
   const kind = firstOf(r.type);
@@ -431,7 +459,7 @@ function readSurface(r, c, subtypes) {
       const reversed = c.logical();
       const sub = resolve(c.sub(), subtypes);
       const name = subName(sub);
-      if (!EXACT_SPLINES.has(name)) return { kind, name, reversed, bs: null };
+      if (!EXACT_SPLINES.has(name)) return { kind, name, reversed, ...(fittedSpline(sub) ?? { bs: null }) };
       const at = sub.findIndex((t) => t.k === 'w' && (t.v === 'nubs' || t.v === 'nurbs'));
       let bs = null;
       if (at >= 0) { const sc = new Cursor(sub); sc.i = at; bs = readBs(sc, true); }

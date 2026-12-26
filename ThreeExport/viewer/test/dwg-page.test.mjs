@@ -13,6 +13,7 @@ import { makeDrawing, makeBigObjectDrawing, dxfBytes, dwgBytes } from './dwg-sam
 import { walkDrawing } from '../src/dwg/read.js';
 import { drawingScene } from '../src/dwg/convert.js';
 import { writeGlb } from '../src/ifc/glbwrite.js';
+import { boxSat, vaultSat, loftVolume } from './acis-sample.mjs';
 import { setRecord, defRecord, drawing, PROPS, VALUES } from './propsets-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -609,3 +610,62 @@ for (const [format, bytesOf] of [['DWG', dwgBytes], ['DXF', dxfBytes]]) {
     await page.close();
   });
 }
+
+test('solids with a lofted face: one whole with its volume; one with a face that cannot be read says so, in its details, in Files and in Filter; no volume for its Parts either', async () => {
+  const doc = new acad.CadDocument();
+  doc.header.insUnits = 6;
+  const add = (layer, sat) => { const l = new acad.Layer(layer), s = new acad.Solid3D(); doc.layers.add(l); s.acisData = new TextEncoder().encode(sat); s.layer = l; doc.entities.add(s); };
+  add('PIER', vaultSat());
+  add('CAP', vaultSat({ from: [1, 1], to: [1, 1], keep: (f) => f.slice(0, f.indexOf('nubs')) }));
+  add('SHELL', vaultSat({ from: [0.1, 0.1], to: [0.1, 0.1] }));   // closed, but too thin for what is known of its face
+  add('FOOTING', boxSat(2, 3, 4));
+  const file = path.join(out, 'lofts.dwg');
+  fs.writeFileSync(file, dwgBytes(doc));
+  // by itself in PB Viewer: the heights are its own
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' }), errors = [];
+  page.setDefaultTimeout(10000);
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.route(/^https?:/, (route) => route.abort());
+  await page.goto(pathToFileURL(path.join(here, '..', 'dist', 'pb-viewer', 'index.html')).href);
+  await page.setInputFiles('#start-input', file);
+  await page.waitForFunction(() => window.viewer.models().length === 1, null, { timeout: 30000 });
+  await page.waitForSelector('#status', { state: 'hidden' });
+  const [[rec], els] = await page.evaluate(() => [window.viewer.models(), window.viewer.elements()]);
+  assert.equal(els.length, 4);
+  await page.click('#tb-files');
+  assert.match(await page.textContent('.fl-dwg'), /2 elements have no volume: a face of the solid in each could not be read for certain\. In Filter, Volume source finds them\./);
+  await page.click('#fl-tab-tree');
+  const details = async (layer) => {
+    const { key } = els.find((e) => e.category === layer);
+    if (!await page.isVisible(`#tree li[data-k="e:${key}"]`)) await page.locator(`#tree li[data-k^="d:${rec.key}/"] .t-name`, { hasText: layer }).first().click();
+    await page.click(`#tree li[data-k="e:${key}"] .t-name`);
+    return page.$$eval('#panel table.key tr', (l) => Object.fromEntries(l.map((x) => [x.querySelector('th').textContent, x.querySelector('.val')?.textContent])));
+  };
+  const pier = Number((await details('PIER')).Volume.replace(' m³ (computed)', '')), right = loftVolume() / 2;
+  assert.ok(Math.abs(pier - right) <= right * 1e-3, `${pier} m³ for ${right}`);
+  assert.equal((await details('FOOTING')).Volume, '24 m³ (computed)');
+  for (const layer of ['CAP', 'SHELL']) assert.equal((await details(layer)).Volume, 'none: a face of its solid could not be read for certain', layer);
+
+  // from its row, Filter finds every one of them
+  const why = page.locator('#panel table.key tr[data-f="Volume source"]');
+  await why.hover();
+  await why.locator('button[data-a="filter"]').click();
+  const found = await page.evaluate((k) => window.viewer.elements().filter((e) => e.model === k && e.shown).map((e) => e.category).sort(), rec.key);
+  assert.deepEqual(found, ['CAP', 'SHELL']);
+  await page.click('#f-clear');
+
+  // cut by a zone: a part of the pier has its share, the others' parts have no volume either
+  await page.keyboard.press('Escape');   // (with one selected it would divide only that one)
+  await page.click('#tb-zones');
+  await page.click('#z-heights');
+  await page.fill('#z-from', '-1');
+  await page.fill('#z-to', '0.05');
+  await page.locator('#z-to').press('Enter');
+  await page.waitForSelector('#z-list li');
+  await page.evaluate(() => window.viewer.recut());
+  const parts = await page.evaluate(() => window.viewer.parts()), of = (layer) => parts.filter((p) => p.of === els.find((e) => e.category === layer).key).map((p) => p.volume);
+  assert.ok(of('PIER').length === 2 && Math.abs(of('PIER')[0] + of('PIER')[1] - pier) < 1e-3, `${of('PIER')} of ${pier}`);
+  assert.deepEqual([of('CAP'), of('SHELL')], [[null, null], [null, null]]);
+  assert.deepEqual(errors, []);
+  await page.close();
+});

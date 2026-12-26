@@ -141,6 +141,8 @@ test('what a Part carries: its Zone, its share of the volume, the numbers that a
   // an element without a volume of its own: the Part's own volume; open shapes share by area
   assert.equal(partData({ params: {}, paramNumbers: {} }, { zone: '', share: 0.4, volume: 2.5 }).volume_m3, 2.5);
   assert.equal(partData({ volume_m3: 5 }, { zone: 'A', share: 0.5, by: 'area' }).volumeSource, 'shared by area');
+  // an element whose volume could not be told for certain: nor can its Parts', though their shapes close
+  assert.deepEqual([partData({ noVolume: 'why' }, { zone: 'A', share: 0.5, volume: 2.5 })].map((p) => [p.volume_m3, p.noVolume]), [[null, 'why']]);
   // a number of the type, one in feet or pounds, one a file has as text only: shared too, so the Parts add up to the Element
   const far = { params: { Volume: '70.63 CF', Load: '10 kip', Area: '12 m²', Width: '300 mm', Mark: '12' }, paramNumbers: { Volume: 70.63, Load: 10 }, typeParams: { Weight: '4800 kg', Height: '3 m' }, typeParamNumbers: { Weight: 4800, Height: 3 } };
   const [a, b] = [0.25, 0.75].map((share) => partData(far, { zone: 'A', share }));

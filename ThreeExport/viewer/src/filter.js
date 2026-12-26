@@ -62,8 +62,9 @@ export const FIELDS = {
   Link: (d) => d.link,
   'Unique ID': (d) => d.uniqueId,
   File: (d) => d.file,
-  // IFC: where Volume came from, the IFC's own quantity or computed from the shape; a Part's: shared
-  'Volume source': (d) => d.volumeSource,
+  // IFC: where Volume came from, the IFC's own quantity or computed from the shape; a Part's: shared;
+  // a drawing's solid that has none: why
+  'Volume source': (d) => (d.noVolume ? `none: ${d.noVolume}` : d.volumeSource),
   // a Part's Zone, or the Zone an Element lies wholly in (CONTEXT.md, Zone)
   Zone: (d) => d.zone,
 };

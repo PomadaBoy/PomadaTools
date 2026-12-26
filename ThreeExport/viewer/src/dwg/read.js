@@ -205,8 +205,8 @@ export function kindOf(e) {
  * Walks model space. Returns { items, skipped: { kind: count }, notes: [text], layers, units:
  * { insUnits, name } }. Each item: { handle, key, kind, name, layer, family, block?, hidden,
  * parts: [{ rgb, fg, tri, seg, pts }], length, elevation?, attributes?, propertySets? ([{ name,
- * values: [[property, text or number]] }]), volume? (closed solids' only, in drawing units), meshed?
- * (faces that are no ACIS solid's: meshes, which may close) }. options: { unitlessMetres }: a unit's metres, without units.
+ * values: [[property, text or number]] }]), volume? (closed solids' only, in drawing units), noVolume?
+ * (why a solid in it has none), meshed? (faces that are no ACIS solid's: meshes, which may close) }. options: { unitlessMetres }: a unit's metres, without units.
  */
 export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
   const env = drawingEnv(doc, { unitlessMetres });
@@ -262,7 +262,8 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
     const tris = item.parts.reduce((n, p) => n + p.tri.length, 0);
     item.meshed = tris > 0 && item.volumeOpen === undefined && item.solidTris === undefined;   // no ACIS solid in it: its meshes may close (convert.js)
     if (!(item.volume > 0) || item.volumeOpen || tris !== item.solidTris) delete item.volume;
-    delete item.volumeOpen; delete item.solidTris;
+    if (item.unread) item.noVolume = UNREAD;
+    delete item.volumeOpen; delete item.solidTris; delete item.unread;
     add(e, [item]);
   }
   if (env.standIns) {
@@ -512,14 +513,17 @@ function drawPolyline(e, ctx, item, colour) {
   }
 }
 
+/** Why an item with a solid that has a volume in the drawing has none here: never a guess instead. */
+const UNREAD = 'a face of its solid could not be read for certain';
+
 /**
  * A 3D solid, region or body: its ACIS data (acis.js) meshed (acismesh.js), to 1 mm as inserted.
  * Its faces that could not be meshed are counted; a closed solid adds its volume to the item's,
- * one that is not closed or could not be read leaves the item without.
+ * one that is not closed leaves the item without; unread: because a face could not be read for certain.
  */
 function drawSolid(e, ctx, item, colour, env) {
   const drew = meshSolid(e, ctx, item, colour, env);
-  if (!drew) item.volumeOpen = true;
+  if (!drew) { item.volumeOpen = true; item.unread ||= e.objectName !== 'REGION'; }
   return drew;
 }
 
@@ -541,7 +545,8 @@ function meshSolid(e, ctx, item, colour, env) {
   // mirrored (a block inserted with a negative scale): each triangle turned back to face out
   if (det < 0) for (let i = 0; i < flat.length; i += 9) for (let k = 0; k < 3; k++) [flat[i + 3 + k], flat[i + 6 + k]] = [flat[i + 6 + k], flat[i + 3 + k]];
   for (let i = 0; i < flat.length; i++) t.push(flat[i]);
-  if (mesh.closed && e.objectName !== 'REGION') {
+  if (e.objectName !== 'REGION' && (!mesh.sure || Object.keys(mesh.skipped).length)) item.unread = true;
+  if (mesh.closed && mesh.sure && e.objectName !== 'REGION') {
     item.volume = (item.volume ?? 0) + Math.abs(((volume6(mesh.tri) + mesh.bulge6) / 6) * det);
     item.solidTris = (item.solidTris ?? 0) + flat.length;
   } else item.volumeOpen = true;

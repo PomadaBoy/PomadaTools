@@ -6,7 +6,7 @@ import { readAcis, isBinaryAcis } from '../src/dwg/acis.js';
 import { meshAcis, volume6, edgePoints } from '../src/dwg/acismesh.js';
 import {
   boxSat, cylinderSat, coneSat, halfConeSat, hemisphereSat, holedBlockSat, halfTorusSat, splineTopSat, ballBlockSat, pitBlockSat, ballSat,
-  ringSat, hollowBlockSat, olderSat, toSab,
+  ringSat, hollowBlockSat, olderSat, toSab, vaultSat, pierSat, tipSat, loftVolume,
 } from './acis-sample.mjs';
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -116,4 +116,63 @@ test('3D solid: a face that cannot be meshed is counted, and the solid is not cl
   assert.equal(closed, false);
   assert.deepEqual(skipped, { '3D solid face, not drawn': 1 });
   assert.ok(tri.length > 0, 'the two flat faces are still drawn');
+});
+
+// a face kept by how it was made (a loft, "skin"): AutoCAD keeps a B-spline near it as well, and how near
+const LOFTS = [['a vault', vaultSat, 0.5], ['a pier, its side one face all the way round', pierSat, 1]];
+const meshed = (sat) => [enc(sat), toSab(sat)].map((data) => meshAcis(readAcis(data), { sag: 0.001 }));
+
+test('3D solid: a lofted face is meshed from the B-spline kept with it: closed, the volume to 0.1%', () => {
+  const shapes = [{}, { from: [3, 1.2], to: [1, 2], l: 12, fit: 0.0009 }, { from: [1, 1], to: [1, 1], l: 3 }];
+  const ofPiers = [...shapes.map((x) => ({ ...x, seam: 2 })), ...[10, 45, -57].map((deg) => ({ from: [2, 1], to: [2.4, 1], l: 6, twist: (deg * Math.PI) / 180 }))], ofVaults = shapes.map((x) => ({ ...x, past: 1.6, arcs: 5 }));
+  for (const [name, make, share] of LOFTS) for (const shape of [...shapes, ...shapes.map((x) => ({ ...x, turned: true })), ...(share === 1 ? ofPiers : ofVaults)]) {
+    const volume = share * loftVolume(shape);
+    for (const { tri, closed, skipped, bulge6, sure } of meshed(make(shape))) {
+      assert.deepEqual(skipped, {}, name);
+      assert.deepEqual([closed, sure, sidesPaired(tri)], [true, true, 0], name);
+      const v = (volume6(tri) + bulge6) / 6;
+      assert.ok(Math.abs(v - volume) <= volume * 1e-3, `${name}: ${v} for ${volume}`);
+    }
+  }
+});
+
+test('3D solid: so is a face made another way (a sweep, an offset …) that keeps its B-spline the same way', () => {
+  for (const kind of ['sweep_spl_sur', 'off_spl_sur', 'net_spl_sur', 'loft_spl_sur', 'some_new_spl_sur']) for (const m of meshed(vaultSat({ kind }))) {
+    assert.deepEqual([m.closed, m.sure, m.skipped], [true, true, {}], kind);
+  }
+});
+
+test('3D solid: a lofted face that cannot be read for certain is left out and counted, never guessed', () => {
+  const cut = (f) => ({ keep: f }), word = (x) => (f) => f.indexOf(x);
+  const cases = [
+    ['no B-spline kept', cut((f) => f.slice(0, word('nubs')(f)))],
+    ['how near it is not said', cut((f) => f.slice(0, -2))],
+    ['two of them: which one?', cut((f) => [...f, ...f.slice(word('nubs')(f))])],
+    ['a B-spline that is not this face\'s: its edges lie 5 mm beside it', { move: [0, 0, 0.005] }],
+    ['a B-spline of another face', { move: [0, 40, 0] }],
+    ['a control point missing', cut((f) => f.filter((_, i) => i !== word('nubs')(f) + 9))],
+    ['a knot that goes back', cut((f) => f.map((x) => (typeof x === 'string' && x.startsWith('0 3 0.5 3') ? x.replace('0.5', '-0.5').replace('0.25', '-0.25') : x)))],
+    ['a count beyond all measure', cut((f) => f.map((x, i) => (i === word('nubs')(f) + 4 ? 4e9 : x)))],
+  ];
+  for (const [name, make] of LOFTS) for (const [why, how] of cases) {
+    if (name !== 'a vault' && /goes back/.test(why)) continue;
+    for (const { closed, skipped, tri } of meshed(make(how))) {
+      assert.deepEqual([closed, skipped], [false, { '3D solid face, spline of another kind': 1 }], `${name}: ${why}`);
+      assert.ok(tri.length > 0, 'the flat faces are still drawn');
+    }
+  }
+});
+
+test('3D solid: a loft that ends in a point, or so narrow that it is one, is left out: where its edges run there cannot be told', () => {
+  for (const arcs of [2, 4]) for (const turned of [false, true]) for (const fit of [0, 1e-6, 0.0003]) for (const tip of [0, 1e-5, 0.002]) for (const { closed, skipped } of meshed(tipSat({ arcs, turned, fit, tip }))) {
+    assert.deepEqual([closed, skipped], [false, { '3D solid face, spline of another kind': 1 }], `${arcs} arcs, fit ${fit}, tip ${tip}`);
+  }
+});
+
+test('3D solid: a loft known to 0.3 mm only is drawn, but a thin solid gets no volume by it', () => {
+  // the same 0.3 mm: nothing to a vault 1 m high, too much for one of 10 cm
+  for (const [size, sure] of [[1, true], [0.1, false]]) for (const m of meshed(vaultSat({ from: [size, size], to: [size, size], l: 5 }))) {
+    assert.deepEqual([m.closed, m.sure, m.skipped], [true, sure, {}], `${size} m`);
+  }
+  for (const [name, sat] of SOLIDS) for (const m of meshed(sat)) assert.equal(m.sure, true, `${name}: no such face, nothing in doubt`);
 });

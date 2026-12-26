@@ -652,7 +652,7 @@ export const NO_ZONE = '(no zone)';
  * A Part's data from its Element's (d): its Zone's name, its share of the Element (of the
  * volume; by: 'area' for a shape that is not closed), and the numbers that add up (volume,
  * area, mass, lengths that add up) shared; everything else as the Element has it. volume: the
- * Part's own, used when the Element has no volume of its own. item: how a list of single
+ * Part's own, used when the Element has no volume of its own (none when it can't be told: d.noVolume). item: how a list of single
  * Parts names it, "843064 · Zone 1". A number of its type (a weight of each) is shared as one of
  * its own; so is one a file has as text only (exported before the exact numbers came). shared,
  * sharedOfType: the names of those shared, its own and its type's (one name can be in both).
@@ -671,7 +671,7 @@ export function partData(d, { zone, share, volume = null, by = 'volume' }) {
     return [params, numbers, shared];
   };
   const [params, paramNumbers, shared] = share1(d.params, d.paramNumbers), [typeParams, typeParamNumbers, sharedOfType] = share1(d.typeParams, d.typeParamNumbers);
-  const own = finite(d.volume_m3) && d.volume_m3 > 0 ? d.volume_m3 * share : volume;
+  const own = finite(d.volume_m3) && d.volume_m3 > 0 ? d.volume_m3 * share : d.noVolume ? null : volume;
   return {
     ...d, params, paramNumbers, ...(d.typeParams ? { typeParams, typeParamNumbers } : {}), zone, share, shared, sharedOfType, item: `${d.id} · ${zone || NO_ZONE}`,
     volume_m3: own, volumeSource: by === 'area' ? 'shared by area' : 'shared',

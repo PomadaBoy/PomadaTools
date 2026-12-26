@@ -164,6 +164,11 @@ export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', damag
       ...(shared ?? { origin: [0, 0, 0], basisX: [1, 0, 0], basisY: [0, 1, 0], basisZ: [0, 0, 1] }),
     };
   }
+  const without = elements.filter((e) => e.extras.noVolume).length;
+  if (without) {
+    notes.push(without === 1 ? '1 element has no volume: a face of its solid could not be read for certain. In Filter, Volume source finds it.'
+      : `${without} elements have no volume: a face of the solid in each could not be read for certain. In Filter, Volume source finds them.`);
+  }
   if (!elements.length) notes.push(damaged ? 'Nothing to show was found in it: the file is damaged.' : 'Nothing to show was found in its model space.');
   if (Object.keys(skipped).length) rootExtras.skipped = skipped;
   if (notes.length) rootExtras.notes = notes;
@@ -199,7 +204,7 @@ function extrasOf(it) {
   if (Object.keys(numbers).length) extras.paramNumbers = numbers;
   if (it.hidden) extras.hidden = true;
   // a closed solid's volume, as an IFC element's computed one
-  if (it.volume > 0) { extras.volume_m3 = round(it.volume, 6); extras.volumeSource = 'computed'; }
+  if (it.volume > 0) { extras.volume_m3 = round(it.volume, 6); extras.volumeSource = 'computed'; } else if (it.noVolume) extras.noVolume = it.noVolume;
   return extras;
 }
 

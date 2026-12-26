@@ -2,8 +2,8 @@
 // volume can be taken. Each edge is sampled once, and the faces on either side of it share
 // those points. A face is triangulated in its surface's own parameters (u, v), where its loops
 // are polygons, then split until every triangle is near its surface. Flat faces, cylinders and
-// cones, spheres and tori are meshed, and spline faces kept as their B-spline; other spline
-// faces are counted. Pure.
+// cones, spheres and tori are meshed, and spline faces by their B-spline: one that is only near its
+// face (a loft's) when the face's own edges lie on it. Faces that can't be are counted. Pure.
 import { Earcut } from 'three/src/extras/Earcut.js';
 import { curvePoint, curveRange, surfaceEval, surfaceRange, nearestUV, evalOut } from './nurbs.js';
 
@@ -11,12 +11,16 @@ const TAU = Math.PI * 2;
 // A chord may stray from its curve by sag, and by this much of its length (about 15° of arc).
 const BEND = Math.tan(Math.PI / 48) / 2;
 const MAX_FACE_VERTICES = 40000;
+// A B-spline near a face bends out of it to one side between the points it goes through, on average by
+// 8/15 of the most. What that may add up to, of a solid's volume, for the volume still to be told.
+const MEAN_FIT = 8 / 15, MOST_DOUBT = 0.001;
 
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const len = (a) => Math.hypot(a[0], a[1], a[2]);
 const unit = (a) => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const middle = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
 const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /** A direction square to n. */
@@ -231,24 +235,43 @@ export function surfaceMap(s) {
       const [ua, ub, va, vb] = surfaceRange(sf);
       if (!(ub > ua && vb > va)) return null;
       const e = evalOut();
+      let last = null;
       // a loop's points come in order: each found from the one before, unless that lands far off
-      // (more than 1% of the surface's size: another hollow of it), then from a grid over it
+      // (more than 1% of the surface's size, or than a fitted one may be off: another hollow of it), then
+      // from a grid over it
       let lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
       for (let i = 0; i < sf.ctrl.length; i += 4) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], sf.ctrl[i + k]); hi[k] = Math.max(hi[k], sf.ctrl[i + k]); }
-      const far = 0.01 * dist(lo, hi);
-      let last = null;
+      const size = dist(lo, hi), near = s.fit != null, far = near ? s.fit : 0.01 * size;
+      const at = (u, v) => { surfaceEval(sf, Math.min(ub, Math.max(ua, u)), Math.min(vb, Math.max(va, v)), e, false); return [e.p[0], e.p[1], e.p[2]]; };
+      // a loft may go all the way round and meet itself, with no edge there: u or v then goes round too
+      const meets = (one, other) => near && [0, 0.23, 0.5, 0.77, 1].every((t) => dist(one(t), other(t)) <= 1e-6 * size);
+      const periodU = meets((t) => at(ua, va + t * (vb - va)), (t) => at(ub, va + t * (vb - va))) ? ub - ua : 0;
+      const periodV = meets((t) => at(ua + t * (ub - ua), va), (t) => at(ua + t * (ub - ua), vb)) ? vb - va : 0;
+      // … or end in a point: one side of it is no longer than what is known of it, and where on that side a point lies can't be told
+      const pointed = near && [(t) => at(ua, va + t * (vb - va)), (t) => at(ub, va + t * (vb - va)), (t) => at(ua + t * (ub - ua), va), (t) => at(ua + t * (ub - ua), vb)]
+        .some((side) => [0.25, 0.5, 0.75, 1].every((t) => dist(side(0), side(t)) <= Math.max(1e-6 * size, 2 * s.fit)));
+      const into = (x, a, period) => (period ? a + ((((x - a) % period) + period) % period) : x);
       return {
-        flat: false, periodU: 0, periodV: 0, poles: [], out: s.reversed ? -1 : 1,
+        flat: false, periodU, periodV, poles: [], out: s.reversed ? -1 : 1, near, pointed,
         uv: (p) => {
           let r = last && nearestUV(sf, p, last[0], last[1]);
           if (!r || !(r[2] <= far)) { const g = nearestUV(sf, p); if (!r || !(r[2] <= g[2])) r = g; }
+          // where it meets itself the search stops: on from the other side
+          if (r[2] > far) for (const from of [periodU && [ua, r[1]], periodU && [ub, r[1]], periodV && [r[0], va], periodV && [r[0], vb]]) {
+            const g = from && nearestUV(sf, p, from[0], from[1]);
+            if (g && g[2] < r[2]) r = g;
+          }
           last = r;
-          return [r[0], r[1]];
+          if (!near) return [r[0], r[1]];
+          // on the surface's own border when it is no farther from it than the face is known: a border
+          // that wobbles by a millionth would make triangles as thin
+          let [u, v] = r;
+          const on = at(u, v), edge = (x, y) => dist(at(x, y), on) <= s.fit;
+          if (!periodU) u = edge(ua, v) ? ua : edge(ub, v) ? ub : u;
+          if (!periodV) v = edge(u, va) ? va : edge(u, vb) ? vb : v;
+          return [u, v];
         },
-        at: (u, v) => {
-          surfaceEval(sf, Math.min(ub, Math.max(ua, u)), Math.min(vb, Math.max(va, v)), e, false);
-          return [e.p[0], e.p[1], e.p[2]];
-        },
+        at: periodU || periodV ? (u, v) => at(into(u, ua, periodU), into(v, va, periodV)) : at,
       };
     }
     default: return null;
@@ -458,9 +481,9 @@ function wholeRing(map, sag, facing) {
 /**
  * Triangles of a face from its rings in (u, v): earcut, the winding of the outer ring (the face
  * lies left of its edges, seen from outside), then Delaunay flips and splits until near the
- * surface. Returns { tri (flat xyz), bulge6 (refine's) }, or null when it could not be done.
+ * surface; twisted: see stepsOf. Returns { tri (flat xyz), bulge6, done (refine's) }, or null when it could not be done.
  */
-function triangulate(map, rings, sag) {
+function triangulate(map, rings, sag, twisted = false) {
   const U = [], V = [], P = [], starts = [];
   const fixed = new Set();
   rings.forEach((r) => {
@@ -494,7 +517,7 @@ function triangulate(map, rings, sag) {
   const idx = Earcut.triangulate(coords, holeIndex, 2).map((i) => kept[i]);
   if (!idx.length) return null;
   const want = Math.sign(area2(rings[0].map((q) => q.uv))) || 1;
-  let bulge6 = 0;
+  let bulge6 = 0, done = true;
   const used = new Uint8Array(U.length);
   for (const i of idx) used[i] = 1;
   const ringOf = [];
@@ -529,10 +552,14 @@ function triangulate(map, rings, sag) {
     U.push((U[a] + U[b] + U[c]) / 3); V.push((V[a] + V[b] + V[c]) / 3); P.push(map.at(U[m], V[m]));
     for (let i = 0; i < poly.length; i++) T.push([m, poly[i], poly[(i + 1) % poly.length]]);
   }
-  T = unflatten(T, U, V);
+  const spread = ([a, b, c]) => (U[b] - U[a]) * (V[c] - V[a]) - (V[b] - V[a]) * (U[c] - U[a]);
+  // a loft's edge wobbles by a millionth in (u, v), so three of its points on a line may make a triangle that is flat there
+  // or turned over, though not on the surface: all stay, turned as most are, and so still meet side to side
+  const turn = map.near ? Math.sign(T.reduce((sum, t) => sum + spread(t), 0)) || want : 0;
+  if (!turn) T = unflatten(T, U, V);
   const tris = [];
   for (const [a, b, c] of T) {
-    const s = (U[b] - U[a]) * (V[c] - V[a]) - (V[b] - V[a]) * (U[c] - U[a]);
+    const s = turn || spread([a, b, c]);
     if (s === 0) continue;
     if (Math.sign(s) !== want) tris.push(a, c, b); else tris.push(a, b, c);
   }
@@ -540,20 +567,20 @@ function triangulate(map, rings, sag) {
     const M = metricOf(map, U, V);
     if (M) {
       // shaped by how far apart the surface's bend lets points be each way, where it bends
-      const steps = stepsOf(map, U, V, sag);
+      const steps = stepsOf(map, U, V, sag, twisted);
       const A = steps ? stretched(U, V, M, steps) : M;
       const topo = topology(tris);
       flip(tris, topo, A, fixed, [...topo.edges.keys()]);
       if (steps) seed(map, U, V, P, tris, fixed, rings, topo, A, want, steps);
     }
-    bulge6 = refine(map, U, V, P, tris, fixed, sag);
+    ({ bulge6, done } = refine(map, U, V, P, tris, fixed, sag));
   }
   const out = [];
   for (let t = 0; t < tris.length; t += 3) {
     if (tris[t] < 0) continue;
     for (let k = 0; k < 3; k++) out.push(...P[tris[t + k]]);
   }
-  return { tri: out, bulge6 };
+  return { tri: out, bulge6, done };
 }
 
 /**
@@ -651,9 +678,9 @@ function metricOf(map, U, V) {
 /**
  * The steps in u and in v (su, sv) at which a chord stays near the surface, the smallest over a
  * grid of places on the face; with the face's extent (u0, v0, eu, ev). null for a face of no
- * extent.
+ * extent. twisted: at which a chord across both stays near it too.
  */
-function stepsOf(map, U, V, sag) {
+function stepsOf(map, U, V, sag, twisted) {
   const [u0, u1, v0, v1] = extentOf(U, V);
   const eu = u1 - u0, ev = v1 - v0;
   if (!(eu > 0 && ev > 0)) return null;
@@ -677,7 +704,11 @@ function stepsOf(map, U, V, sag) {
     }
     return best;
   };
-  return { u0, v0, eu, ev, su: stepOf(0), sv: stepOf(1) };
+  let su = stepOf(0), sv = stepOf(1);
+  // a twisted face is straight each way, and yet bent across: then chords across must fit too
+  const across2 = (u, v, dv) => across(map, map.at(u, v), middle(map.at(u - su / 2, v - dv / 2), map.at(u + su / 2, v + dv / 2)), u, v) <= sag;
+  if (twisted) for (let k = 0; k < 16 && !samples.every(([u, v]) => across2(u, v, sv) && across2(u, v, -sv)); k++) if (sv / ev >= su / eu) sv /= 2; else su /= 2;
+  return { u0, v0, eu, ev, su, sv };
 }
 
 /**
@@ -844,7 +875,7 @@ function seed(map, U, V, P, tris, fixed, rings, topo, M, want, { u0, v0, eu, ev,
  * the triangle beyond that edge until it is its longest too (Rivara's bisection), so triangles
  * keep their shape. Length here is how far a chord strays from the surface. A triangle strays
  * when an inner edge's chord or its centre does. Returns the volume between the triangles and
- * the surface, six times over (bulge6).
+ * the surface, six times over (bulge6), and done: false when it gave up with too many.
  */
 function refine(map, U, V, P, tris, fixed, sag) {
   const { key, edges, link, unlink } = topology(tris);
@@ -936,6 +967,7 @@ function refine(map, U, V, P, tris, fixed, sag) {
     const t = queue.pop();
     if (strays(t)) refineTri(t, 0);
   }
+  const done = !queue.length;
   // six times the volume between the triangles and the surface: each triangle's area times the
   // mean of how far the surface stands out of it, from its sides' middles and its centre (a rule
   // exact to the third degree; a fan round a cone's tip, not a polynomial, to about 1%): the
@@ -965,19 +997,23 @@ function refine(map, U, V, P, tris, fixed, sag) {
     const centre = (sc[0] - (pa[0] + pb[0] + pc[0]) / 3) * n[0] + (sc[1] - (pa[1] + pb[1] + pc[1]) / 3) * n[1] + (sc[2] - (pa[2] + pb[2] + pc[2]) / 3) * n[2];
     bulge6 += 0.4 * sides + 1.35 * centre;
   }
-  return bulge6;
+  return { bulge6, done };
 }
+
+const OTHER_SPLINE = '3D solid face, spline of another kind';
 
 /**
  * Meshes a body (acis.js readAcis). opts: { sag } in the body's units, how far a triangle may
- * stray from its surface. Returns { tri (flat xyz), closed, skipped: { kind: count }, bulge6 }:
+ * stray from its surface. Returns { tri (flat xyz), closed, skipped: { kind: count }, bulge6, sure }:
  * closed when every face was meshed and every edge lies between two of them; bulge6 six times
  * the volume between the triangles and the faces, so a closed solid's volume is
- * (volume6(tri) + bulge6) / 6, nearer than its triangles'.
+ * (volume6(tri) + bulge6) / 6, nearer than its triangles'; sure: false when that can't be relied on for
+ * its faces known only by B-splines near them: it may be more than 0.1% off, by how near they are (a thin
+ * solid) and by what is lost where triangles don't meet, or one of them could not be meshed finely enough.
  */
 export function meshAcis(body, { sag = 0.001 } = {}) {
   const tri = [];
-  let bulge6 = 0;
+  let bulge6 = 0, doubt = 0;
   const skipped = {};
   const skip = (kind) => { skipped[kind] = (skipped[kind] ?? 0) + 1; };
   const edgeCache = new Map();
@@ -988,7 +1024,7 @@ export function meshAcis(body, { sag = 0.001 } = {}) {
     const map = s ? surfaceMap(s) : null;
     if (!map) {
       all = false;
-      skip(s?.kind === 'spline' && !s.bs ? '3D solid face, spline of another kind' : '3D solid face, not drawn');
+      skip(s?.kind === 'spline' && !s.bs ? OTHER_SPLINE : '3D solid face, not drawn');
       continue;
     }
     const loops = face.loops.filter((loop) => !loop.every(({ edge }) => isTip(edge))).map((loop) => {
@@ -1008,17 +1044,75 @@ export function meshAcis(body, { sag = 0.001 } = {}) {
     try {
       map.fit?.(loops.flatMap((l) => l.pts));
       const rings = faceRings(map, loops, sag, map.out * (face.reversed ? -1 : 1));
-      const r = rings && triangulate(map, rings, sag);
-      if (r) { out = r.tri; bulge6 += r.bulge6; }
+      // a B-spline near the face: is it this face's? Its own edges, read by themselves, must lie on it, between their points too
+      const off = s.fit != null && rings ? Math.max(...rings.map((ring) => ring.reduce((most, q) => Math.max(most, dist(map.at(...q.uv), q.p)), 0))) : 0;
+      const certain = s.fit == null || (rings && !map.pointed && off <= s.fit + sag && rings.every((ring) => follows(map, ring, s.fit + 2 * sag)));
+      let r = rings && certain && triangulate(map, rings, sag);
+      if (r && !r.done && s.fit != null) r = triangulate(map, rings, sag, true) ?? r;   // (a twisted loft)
+      if (r) { out = r.tri; bulge6 += r.bulge6; if (s.fit != null) doubt += r.done ? MEAN_FIT * Math.max(s.fit, off) * areaOf(out) : Infinity; }
     } catch { out = null; }
-    if (!out) { all = false; skip('3D solid face, not drawn'); continue; }
+    if (!out) { all = false; skip(s.fit != null ? OTHER_SPLINE : '3D solid face, not drawn'); continue; }
     for (const v of out) tri.push(v);
     for (const loop of face.loops) for (const { edge } of loop) if (!isTip(edge)) used.set(edge, (used.get(edge) ?? 0) + 1);
     if (face.double) all = false;
   }
   let closed = all && tri.length > 0;
   if (closed) for (const n of used.values()) if (n !== 2) { closed = false; break; }
-  return { tri, closed, skipped, bulge6 };
+  const sure = !doubt || doubt + (closed ? gapsOf(tri) : 0) <= (MOST_DOUBT * Math.abs(volume6(tri) + bulge6)) / 6;
+  return { tri, closed, skipped, bulge6, sure };
+}
+
+/**
+ * Whether a ring's sides, straight in (u, v), lie on the surface along the lines between its points, to
+ * within tol: else its (u, v) are not the face's. Beside the line, by up to a tenth of it, is fine where the
+ * surface is flat from there to the line (a slanted cut through a face that gets wider).
+ */
+function follows(map, ring, tol) {
+  return ring.every((a, i) => {
+    const b = ring[(i + 1) % ring.length], d = sub(b.p, a.p), l2 = dot(d, d);
+    return [0.25, 0.5, 0.75].every((t) => {
+      const u = a.uv[0] + t * (b.uv[0] - a.uv[0]), v = a.uv[1] + t * (b.uv[1] - a.uv[1]), q = map.at(u, v), w = sub(q, a.p), s = l2 && Math.min(1, Math.max(0, dot(w, d) / l2));
+      const on = [a.p[0] + s * d[0], a.p[1] + s * d[1], a.p[2] + s * d[2]], off = dist(q, on);
+      return off <= tol || (off <= 0.1 * Math.sqrt(l2) && across(map, q, on, u, v) <= tol);
+    });
+  });
+}
+
+/**
+ * How much volume may be missing where triangles (flat xyz) don't meet side to side, at most: along a line
+ * whose points wobble by a millionth in (u, v) flat triangles get lost. What such gaps enclose, each fanned
+ * from a point of it, times how far the solid goes. 0 when every side is another's too, the other way round.
+ */
+function gapsOf(tri) {
+  const ids = new Map(), at = [], sides = new Map(), SH = 2097152;
+  const id = (i) => { const k = `${tri[i]},${tri[i + 1]},${tri[i + 2]}`; let n = ids.get(k); if (n === undefined) { ids.set(k, (n = at.length)); at.push([tri[i], tri[i + 1], tri[i + 2]]); } return n; };
+  for (let i = 0; i < tri.length; i += 9) {
+    const c = [id(i), id(i + 3), id(i + 6)];
+    if (c[0] === c[1] || c[1] === c[2] || c[2] === c[0]) continue; // no area: at a pole
+    for (let k = 0; k < 3; k++) {
+      const a = c[k], b = c[(k + 1) % 3], key = a < b ? a * SH + b : b * SH + a;
+      sides.set(key, (sides.get(key) ?? 0) + (a < b ? 1 : -1));
+    }
+  }
+  const open = [...sides].filter(([, n]) => n).map(([key, n]) => [Math.floor(key / SH), key % SH, Math.abs(n)]);
+  // the open sides that hang together are one gap
+  const up = new Map(), root = (x) => { while ((up.get(x) ?? x) !== x) x = up.get(x); return x; };
+  for (const [a, b] of open) up.set(root(a), root(b));
+  let area = 0;
+  for (const [a, b, n] of open) { const o = at[root(a)]; area += (n * len(cross(sub(at[a], o), sub(at[b], o)))) / 2; }
+  if (!area) return 0;
+  const lo = [0, 1, 2].map((k) => at.reduce((m, p) => Math.min(m, p[k]), Infinity)), hi = [0, 1, 2].map((k) => at.reduce((m, p) => Math.max(m, p[k]), -Infinity));
+  return (area * dist(lo, hi)) / 3;
+}
+
+/** The area of triangles (flat xyz). */
+function areaOf(tri) {
+  let a = 0;
+  for (let i = 0; i < tri.length; i += 9) {
+    const p = [tri[i], tri[i + 1], tri[i + 2]];
+    a += len(cross(sub([tri[i + 3], tri[i + 4], tri[i + 5]], p), sub([tri[i + 6], tri[i + 7], tri[i + 8]], p))) / 2;
+  }
+  return a;
 }
 
 /** Six times the volume a closed mesh (flat xyz triangles) holds, taken about o (its first point). */

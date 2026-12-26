@@ -333,3 +333,78 @@ export function splineTopSat(a, b, z) {
     ],
   });
 }
+
+// ---------- lofts ----------
+/** Cubic Bézier arcs, end to end, near an ellipse from t0 to t1: their control points. Not on it: a quarter bulges out by 0.027% of the radius. */
+function nearArc({ c, m, k }, t0, t1, arcs) {
+  const at = (t) => c.map((x, i) => x + Math.cos(t) * m[i] + Math.sin(t) * k[i]), along = (t) => c.map((_, i) => -Math.sin(t) * m[i] + Math.cos(t) * k[i]);
+  const d = (t1 - t0) / arcs, f = (4 / 3) * Math.tan(d / 4), out = [at(t0)];
+  for (let i = 0; i < arcs; i++) {
+    const a = t0 + i * d, b = a + d;
+    out.push(at(a).map((x, j) => x + f * along(a)[j]), at(b).map((x, j) => x - f * along(b)[j]), at(b));
+  }
+  return out;
+}
+/**
+ * A lofted surface as AutoCAD keeps one: its two sections, then a B-spline near it (cubic round the
+ * sections, straight from one to the other) and how near, fit. sections: ellipses { c, nrm, m, k } (k: the short axis).
+ * kind: how it says it was made; move: the B-spline put beside it; keep(fields): what is left of its data;
+ * turned: its u from section to section and its v round them; seam: where round them it starts (a whole round).
+ */
+function loftSurface(sections, t1, arcs, { fit = 0.0003, kind = 'skin_spl_sur', move = [0, 0, 0], keep = (x) => x, turned = false, seam = 0 } = {}) {
+  const rows = sections.map((s) => nearArc(s, seam, seam + t1, arcs)), net = turned ? rows[0].flatMap((_, i) => rows.map((r) => r[i])) : rows.flat();
+  const ctrl = net.map((p) => v3(p.map((x, i) => x + move[i])));
+  const section = ({ c, nrm, m, k }) => ['-1 -1 -1 -1 0 1 1', 'ellipse', v3(c), v3(nrm), v3(m), n(Math.hypot(...k) / Math.hypot(...m)), `F 0 F ${n(t1)}`,
+    `null_surface nullbs forward 213 1 0 0 1 0 ${n(t1)} forward null_curve 0 -1 0 0 0 0 @8 null_law null_pcurve`];
+  const knots = Array.from({ length: arcs + 1 }, (_, i) => `${n(i / arcs)} 3`).join(' ');
+  const spline = turned ? ['nubs', 1, 3, '0 0 0 0', 2, arcs + 1, '0 1 1 1', knots, ...ctrl] : ['nubs', 3, 1, '0 0 0 0', arcs + 1, 2, knots, '0 1 1 1', ...ctrl];
+  return ['spline-surface', 'forward', '{', ...keep([kind, '22800 forward forward forward', 2, ...sections.flatMap(section), '0 0', ...spline, n(fit), '0 0 0 0 0 0 forward']), '}', 'I I I I'];
+}
+
+/** A vault lofted from one half ellipse (a wide each way, b high) to another, l further along x, flat below: half of loftVolume. past: how many times as far the loft goes as the solid (cut off across it). */
+export function vaultSat({ from = [1, 1], to = [2, 1.5], l = 5, arcs = 2, past = 1, ...how } = {}) {
+  const section = ([a, b], x) => ({ c: [x, 0, 0], nrm: [1, 0, 0], m: [0, a, 0], k: [0, 0, b] });
+  const arc = ([a, b], x) => ({ from: [x, a, 0], to: [x, -a, 0], t0: 0, t1: Math.PI, curve: ['ellipse-curve', v3([x, 0, 0]), '1 0 0', v3([0, a, 0]), n(b / a), 'I I'] });
+  const A0 = [0, -from[0], 0], B0 = [0, from[0], 0], A1 = [l, -to[0], 0], B1 = [l, to[0], 0];
+  return satSolid({
+    edges: { arc0: arc(from, 0), arc1: arc(to, l), chord0: line(A0, B0), chord1: line(A1, B1), left: line(A0, A1), right: line(B0, B1) },
+    faces: [
+      { surface: plane([0, 0, 0], [0, 0, -1]), loops: [[['chord0', false], ['right', false], ['chord1', true], ['left', true]]] },
+      { surface: plane([0, 0, 0], [-1, 0, 0]), loops: [[['chord0', true], ['arc0', true]]] },
+      { surface: plane([l, 0, 0], [1, 0, 0]), loops: [[['chord1', false], ['arc1', false]]] },
+      { surface: loftSurface([section(from, 0), section(to.map((x, i) => from[i] + past * (x - from[i])), past * l)], Math.PI, arcs, how), loops: [[['arc0', false], ['left', false], ['arc1', true], ['right', true]]] },
+    ],
+  });
+}
+/** Half a cone lofted from half an ellipse (a wide each way, b high) to a point, or to so narrow an end (tip: its half width) that it is one: a third of its half cylinder. */
+export function tipSat({ a = 2, b = 1.5, l = 5, arcs = 2, tip = 0, ...how } = {}) {
+  const T = [l, 0, 0], A = [0, -a, 0], B = [0, a, 0], none = tip || 1e-300;
+  const arc = { from: B, to: A, t0: 0, t1: Math.PI, curve: ['ellipse-curve', '0 0 0', '1 0 0', v3([0, a, 0]), n(b / a), 'I I'] };
+  const sections = [{ c: [0, 0, 0], nrm: [1, 0, 0], m: [0, a, 0], k: [0, 0, b] }, { c: T, nrm: [1, 0, 0], m: [0, none, 0], k: [0, 0, none] }];
+  return satSolid({
+    edges: { arc, chord: line(A, B), left: line(A, T), right: line(B, T) },
+    faces: [
+      { surface: plane([0, 0, 0], [0, 0, -1]), loops: [[['chord', false], ['right', false], ['left', true]]] },
+      { surface: plane([0, 0, 0], [-1, 0, 0]), loops: [[['chord', true], ['arc', true]]] },
+      { surface: loftSurface(sections, Math.PI, arcs, how), loops: [[['arc', false], ['left', false], ['right', true]]] },
+    ],
+  });
+}
+
+/** What lies between two ellipses with half axes from and to, l apart, the second turned by `twist`: the whole of it. */
+export const loftVolume = ({ from = [1, 1], to = [2, 1.5], l = 5, twist = 0 } = {}) => (Math.PI * l * (2 * from[0] * from[1] + (from[0] * to[1] + to[0] * from[1]) * Math.cos(twist) + 2 * to[0] * to[1])) / 6;
+
+/** A pier lofted from one ellipse to another, l higher and turned by `twist`: its side is one face all the way round, with no edge up it. */
+export function pierSat({ from = [1, 1], to = [2, 1.5], l = 5, arcs = 4, twist = 0, ...how } = {}) {
+  const c = Math.cos(twist), s = Math.sin(twist), axis = (a, z) => (z ? [a * c, a * s, 0] : [a, 0, 0]);
+  const section = ([a, b], z) => ({ c: [0, 0, z], nrm: [0, 0, 1], m: axis(a, z), k: z ? [-b * s, b * c, 0] : [0, b, 0] });
+  const round = ([a, b], z) => { const m = axis(a, z), p = [m[0], m[1], z]; return { from: p, to: p, t0: 0, t1: 2 * Math.PI, curve: ['ellipse-curve', v3([0, 0, z]), '0 0 1', v3(m), n(b / a), 'I I'] }; };
+  return satSolid({
+    edges: { bottom: round(from, 0), top: round(to, l) },
+    faces: [
+      { surface: plane([0, 0, 0], [0, 0, -1]), loops: [[['bottom', true]]] },
+      { surface: plane([0, 0, l], [0, 0, 1]), loops: [[['top', false]]] },
+      { surface: loftSurface([section(from, 0), section(to, l)], 2 * Math.PI, arcs, how), loops: [[['bottom', false]], [['top', true]]] },
+    ],
+  });
+}

@@ -1812,6 +1812,9 @@ function massShared(x, m) {
 }
 const volumeText = (d) => (d.volume_m3 ? `${U.volume(d.volume_m3)}${VOLUME_SOURCES[d.volumeSource] ?? ''}` : null);
 
+/** The Volume in the details; of a drawing's solid that has none: why, which Filter finds by its source. */
+const volumeRow = (d) => (d.noVolume ? ['Volume', 'Volume source', FIELDS['Volume source'](d)] : ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3]);
+
 /** An Area in the details panel: its numbers, its type, its own parameters, and the element it is on. */
 function showAreaPanel(item) {
   const d = item.d, f = item.face, host = item.on.d;
@@ -1862,12 +1865,12 @@ function keyRows(d, item) {
   const mass = massOf(d), amounts = [['Surface', SURFACE_FIELD, surfaceText(d), d.surface_m2], ['Mass', MASS_FIELD, massText(mass, item ? massShared(item, mass) : ''), mass?.kg]];
   return (isIfc(item) ? [
     ['IFC class', 'Category', d.category], ['Name', 'IFC.Name', d.name], ['Type', 'Type', d.type], ['Level', 'Level', d.level],
-    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3], ...amounts, zoneRow,
+    volumeRow(d), ...amounts, zoneRow,
     ['File', 'File', models.length > 1 ? d.file : null],
   ] : [
     ['Category', 'Category', d.category], ['Family', 'Family', d.family], ['Type', 'Type', d.type],
     ['Level', 'Level', d.level], ['Mark', 'Mark', d.mark], ['Comments', 'Comments', d.comments],
-    ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3], ...amounts, zoneRow,
+    volumeRow(d), ...amounts, zoneRow,
     ['Linked model', 'Link', d.link],
     ['File', 'File', models.length > 1 ? d.file : null],
   ]).filter(([, , v]) => v != null && v !== '');
@@ -3591,7 +3594,7 @@ function refreshFilterData() {
   const names = new Set(Object.keys(FIELDS));
   if (models.length < 2) names.delete('File');
   if (!zones.list.length) names.delete('Zone');
-  if (!elements.some((e) => e.d.volumeSource)) names.delete('Volume source');
+  if (!elements.some((e) => e.d.volumeSource || e.d.noVolume)) names.delete('Volume source');
   for (const e of [...elements, ...areaItems.all]) {
     for (const k of Object.keys(e.d.params ?? {})) names.add(k);
     for (const k of Object.keys(e.d.typeParams ?? {})) names.add(k);

@@ -11,7 +11,7 @@ import { customItems, customKind, isAnnotation } from '../src/dwg/civil.js';
 import { convertDrawing, drawingScene, SURVEY_DISTANCE } from '../src/dwg/convert.js';
 
 import { makeDrawing, dxfBytes, dwgBytes } from './dwg-sample.mjs';
-import { boxSat, cylinderSat, toSab } from './acis-sample.mjs';
+import { boxSat, cylinderSat, toSab, vaultSat, loftVolume } from './acis-sample.mjs';
 import { setRecord, defRecord, drawing as withSets, PROPS, VALUES } from './propsets-sample.mjs';
 import { volume6 } from '../src/dwg/acismesh.js';
 
@@ -195,6 +195,28 @@ test('3D solids: meshed closed, their volume a computed volume; a region, an ope
     for (const layer of ['PIERS', 'MIRRORED']) assert.ok(Math.abs(element(layer).volume_m3 - 2 * Math.PI) < 2 * Math.PI * 3e-3, `${layer}: ${element(layer).volume_m3}`);
     assert.equal(element('REGION').volume_m3, undefined, 'a region holds no volume');
     assert.equal(element('OPEN').volume_m3, undefined, 'nor a solid with a face left out');
+  }
+});
+
+test('3D solids with a lofted face: drawn whole with their volume, or said to have none, and counted', () => {
+  const noSpline = { keep: (f) => f.slice(0, f.indexOf('nubs')) }, UNREAD = 'a face of its solid could not be read for certain';
+  for (const [format, bytesOf] of BOTH) {
+    const doc = drawing(), on = (layer, e) => { const l = new acad.Layer(layer); doc.layers.add(l); e.layer = l; return e; };
+    doc.entities.add(on('PIER', solidOf(vaultSat())));
+    doc.entities.add(on('BOX', solidOf(boxSat(2, 3, 4))));
+    doc.entities.add(on('UNREAD', solidOf(vaultSat(noSpline))));
+    doc.entities.add(on('THIN', solidOf(vaultSat({ from: [0.1, 0.1], to: [0.1, 0.1] }))));
+    const open = new acad.Region(); open.acisData = new TextEncoder().encode(boxSat(1, 1, 1).replace('plane-surface', 'law-surface'));
+    doc.entities.add(on('REGION', open));
+    on('BLOCK', insertOf(doc, 'TWO', [solidOf(boxSat(2, 3, 4)), solidOf(vaultSat(noSpline))]));
+    const scene = drawingScene(walkDrawing(readDrawing(acad, bytesOf(doc)).doc), { name: 'lofts' });
+    const of = Object.fromEntries(scene.elements.map((e) => [e.category, e.extras])), volume = loftVolume() / 2;
+    assert.ok(Math.abs(of.PIER.volume_m3 - volume) < volume * 1e-3, `${format}: ${of.PIER.volume_m3} for ${volume}`);
+    assert.deepEqual([of.PIER.volumeSource, of.PIER.noVolume, of.BOX.volume_m3, of.BOX.noVolume], ['computed', undefined, 24, undefined]);
+    for (const layer of ['UNREAD', 'THIN', 'BLOCK']) assert.deepEqual([of[layer].volume_m3, of[layer].volumeSource, of[layer].noVolume], [undefined, undefined, UNREAD], `${format}: ${layer}`);
+    assert.deepEqual([of.REGION.volume_m3, of.REGION.noVolume], [undefined, undefined], 'a region never has one: nothing to say');
+    assert.deepEqual(scene.rootExtras.skipped, { '3D solid face, spline of another kind': 2, '3D solid face, not drawn': 1 });
+    assert.deepEqual(scene.rootExtras.notes, ['3 elements have no volume: a face of the solid in each could not be read for certain. In Filter, Volume source finds them.']);
   }
 });
 

@@ -483,14 +483,17 @@ Decided:
   and a reader of our own meshes it (`src/dwg/acis.js`, `acismesh.js`); no free reader does
   that in the page. Revit writes its solids as polyface meshes unless its DWG export is set to
   ACIS solids. Decided December 15, 2026, with a real drawing of such solids: flat faces,
-  cylinders and cones, spheres and tori are meshed, and spline faces kept as an exact B-spline;
-  other kinds of spline face (kept by how they were made, a loft, a sweep) are left out and
-  counted in the File's details.
+  cylinders and cones, spheres and tori are meshed, and spline faces kept as an exact B-spline.
+  December 26, 2026: those kept by how they were made (a loft, a sweep) too, from the B-spline that
+  ACIS keeps near them, when the face's own edges lie on it; else they are left out and counted in
+  the File's details.
 - Solids are for quantities too: each edge is sampled once and the faces on either side share
   its points, so a solid stays closed, and a closed solid's volume is its Element's computed
   volume (`volume_m3`, as an IFC element's), for Filter, Quantities and Zone totals: from the
   faces themselves (the triangles' volume and what the faces bulge out of them), not off by the
-  1 mm the triangles may stray. A region, or a solid with a face left out, has none.
+  1 mm the triangles may stray. A region, or a solid with a face left out, has none. Never a
+  guess: a solid so thin that what is known of its lofted faces may be more than 0.1% of it has none
+  either, and the element says why.
 - Civil 3D corridors come as solids through Civil 3D's Extract Corridor Solids. A drawing of that
   (December 23, 2026): the volumes are Civil 3D's own, and the property sets come along, read as
   parameters (`src/dwg/propsets.js`).
@@ -530,7 +533,7 @@ Built in this order, each step tested (December 14, 2026; 7 on December 15):
 6. Done: Files: .dwg and .dxf opened, placed (the survey switch), units, the Tree, the File's
    details.
 7. Done: 3DSOLID, REGION and BODY: the ACIS reader and mesher (`src/dwg/acis.js`,
-   `acismesh.js`, `nurbs.js`): flat faces, cylinders and cones, spheres, tori and B-spline faces,
+   `acismesh.js`, `nurbs.js`): flat faces, cylinders and cones, spheres, tori and spline faces,
    and closed solids' volumes.
 8. Done: README, the DLL's test pages, a run on real drawings.
 9. Done, December 22, 2026: a code review of the import, its findings mended, each with a test

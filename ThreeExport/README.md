@@ -285,11 +285,18 @@ or a local one with its point and north on it) or lies more than 10 km from the 
 grid), so it lands with the Revit model's shared coordinates; untick it for a drawing in its own
 local coordinates. A newer version of a drawing without units is read in the units chosen here. 3D solids (3DSOLID, REGION, BODY) come as their faces, read from the ACIS data the
 drawing keeps by a reader of our own (`src/dwg/acis.js`, `acismesh.js`): flat faces, cylinders
-and cones, spheres, tori, and spline faces kept as a B-spline, to within 1 mm; other spline
-faces are left out and counted. The faces of a solid meet edge to edge, so a closed solid has a
+and cones, spheres, tori, and spline faces, to within 1 mm. A spline face is kept as a B-spline,
+or by how it was made: a loft ("skin"), a sweep, a ruled, net or offset surface, a blend. Beside
+that, ACIS keeps a B-spline near the face and how near it is (0.3 mm, say). Whatever its kind, it
+is drawn from that one when it is certain that it belongs to the face: there is just one, whole, it
+does not end in a point, and the face's own edges lie on it. Else (ACIS may leave it out) the face is left out and counted as
+"3D solid face, spline of another kind". The faces of a solid meet edge to edge, so a closed solid has a
 volume: the element's `volume_m3` (computed, as an IFC element's), for Filter, Quantities and
-Zone totals, worked out from the faces themselves rather than their triangles. A region, or a
-solid with a face left out, has none. Revit writes its solids into a DWG as polyface meshes
+Zone totals, worked out from the faces themselves rather than their triangles. A volume is never
+guessed: a solid with a face that could not be read, or so thin that the 0.3 mm of its lofted faces
+may be more than 0.1% of it, has none. Its details then say *none: a face of its solid could not be read for
+certain*, Files says how many such elements there are, and **Volume source** in Filter finds them.
+A region has none either. Revit writes its solids into a DWG as polyface meshes
 unless its DWG export is set to ACIS solids: such meshes, and blocks of them, have a volume too when they
 close.
 **Property sets** (those Civil 3D gives a corridor's solids, Extract Corridor Solids; AutoCAD
@@ -901,7 +908,8 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   joining each to the piece beside it, Ctrl+Z and Ctrl+Y, Finish keeping it, Edit sketch
   joining them again. 3D solids in a drawing: a box's `volume_m3` to the
   last digit, a block of them inserted scaled (to 1 mm as inserted) and mirrored (facing out), a
-  region, a solid with a face left out and a block with a solid that cannot be read without one.
+  region, a solid with a face left out and a block with a solid that cannot be read without one; lofted
+  faces drawn with the solid's volume, or said to have none, in the details, Files, Filter and a zone's parts.
 - `viewer/test/propsets.test.mjs`: property sets (`src/dwg/propsets.js`), on records written the
   way Civil 3D keeps them (`propsets-sample.mjs`): read whole; with a bit or a text more or less, a
   type not known or a value that fits no property, not read and named; how the reader keeps them.
@@ -917,7 +925,9 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   sunk into it, with a conical pit and with a ball left empty inside, a whole ball and ring, half a
   torus, blocks with a Bézier top):
   meshed closed, every triangle side meeting one other the other way round, the volume to 1 part
-  in 10,000; a face that cannot be meshed counted.
+  in 10,000; a face that cannot be meshed counted; vaults and piers lofted from one ellipse to another,
+  one all the way round, by the B-spline kept near them, to 0.1%; one that ends in a point left out; other kinds kept the same way; that B-spline
+  missing, there twice, cut short or beside the face: left out, never guessed; a thin solid drawn without a volume.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file, the same ID in the model and in a link placed
   twice), and the Tree tab (ticks, Undo, a file's tick,
@@ -1123,7 +1133,7 @@ layer: `"1A2B:C-DTM Triangulation"`), `category` (the layer), `type` (the kind),
 block, or "Civil 3D" and the like), `block`, `params` (`Drawing.Block`, `Drawing.Length`,
 `Drawing.Elevation`, `Attributes.<TAG>`, `<property set>.<property>`), `paramNumbers`, `hidden` (true on a layer switched
 off or frozen), and `volume_m3` with `volumeSource: "computed"` for an element of closed 3D
-solids. Lines are glTF primitives of mode `LINES` (1), points of mode `POINTS` (0), with no
+solids, or `noVolume`, why it has none (a face that could not be read). Lines are glTF primitives of mode `LINES` (1), points of mode `POINTS` (0), with no
 normals; a material for AutoCAD's colour 7 has `extras.foreground`. A drawing's .glb is written
 compactly: all positions in one buffer view (stride 12) and all indices in another, an element's
 node moved by `translation`, and bounds as the shortest float32 decimals. **The drawing engine**
@@ -1172,9 +1182,9 @@ also inside it, and earcut's, ISC), unpacked only when a drawing is added.
 - Cut faces are open, not filled: you look into the cut elements.
 - Drawings: text, hatches and dimensions are not read yet. Property sets were worked out from one
   drawing (Civil 3D, 2018 format): one with a yes/no value, or kept otherwise, is left out and
-  named. Automatic properties, which Civil 3D works out when it shows them, are not in the file. A 3D solid's spline faces that ACIS
-  keeps by how they were made (a loft, a sweep) rather than as a B-spline are left out and
-  counted, and that solid has no volume. A geolocation given only in latitude and longitude does
+  named. Automatic properties, which Civil 3D works out when it shows them, are not in the file. A 3D solid's spline face that ACIS
+  keeps only by how it was made (a loft, a sweep), with no B-spline near it, or that ends in a point, is left out and
+  counted, and that solid has no volume and says so. Of these kinds only lofts have been seen in a real drawing. A geolocation given only in latitude and longitude does
   not place the drawing (Files says so). The shapes of a Civil 3D object are what Civil 3D saved
   with it: a surface with a contour style comes as contours. A drawing acad-ts cannot open can go through the ODA File Converter
   (DWG to DXF) first.
