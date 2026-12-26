@@ -6,7 +6,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium, devices } from 'playwright';
+import { devices } from 'playwright';
+import { downloaded, launch } from './browser.mjs';
 import { emptyFilter, matches, searchText } from '../src/filter.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -14,7 +15,6 @@ const out = path.join(here, '..', '..', 'tests', 'out');
 const html = path.join(out, 'synthetic.html');
 const stats = JSON.parse(fs.readFileSync(path.join(out, 'synthetic.stats.json'), 'utf8'));
 // software WebGL in headless Chromium
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 // element metadata straight from the .glb, to compute expected filter results
 const glb = fs.readFileSync(path.join(out, 'synthetic.glb'));
@@ -24,7 +24,7 @@ const expectIds = (state) => data.filter((d) => matches({ d, text: searchText(d)
 const ruleState = (...rules) => ({ ...emptyFilter(), rules: rules.map(([name, op, value = '']) => ({ name, op, value })) });
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open({ viewport = { width: 1280, height: 800 }, reducedMotion = 'reduce', init, file = html } = {}) {
@@ -298,8 +298,7 @@ test('Download .glb saves the model', async () => {
   const { page } = await open();
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#tb-download')]);
   assert.equal(download.suggestedFilename(), 'Sintetički model_Export.glb');
-  const file = await download.path();
-  assert.deepEqual(fs.readFileSync(file), glb);
+  assert.deepEqual(await downloaded(download), glb);
   await page.close();
 });
 
@@ -1783,7 +1782,7 @@ test('Views: Save file writes a page that opens as it was left, with its views; 
   assert.deepEqual(await viewState(third.page), before);
   // the model is the same .glb as the exported one
   const [dlGlb] = await Promise.all([third.page.waitForEvent('download'), third.page.click('#tb-download')]);
-  assert.ok(fs.readFileSync(await dlGlb.path()).equals(glb), 'the .glb inside is unchanged');
+  assert.ok((await downloaded(dlGlb)).equals(glb), 'the .glb inside is unchanged');
   assert.deepEqual(third.errors(), []);
   await third.page.close();
 });
@@ -2691,7 +2690,7 @@ test('Quantities: formula columns; Excel and CSV files; the setup is remembered'
   // Excel: numbers as numbers, a title block, the formula written down
   const [xl] = await Promise.all([page.waitForEvent('download'), page.click('#q-xlsx')]);
   assert.equal(xl.suggestedFilename(), 'Sintetički model_Export_quantities.xlsx');
-  const files = unzip(fs.readFileSync(await xl.path()));
+  const files = unzip(await downloaded(xl));
   const ws = files['xl/worksheets/sheet1.xml'];
   assert.ok(ws, 'the sheet is in the workbook');
   assert.match(ws, /<t>Quantities – Sintetički model<\/t>/);
@@ -2701,7 +2700,7 @@ test('Quantities: formula columns; Excel and CSV files; the setup is remembered'
   // CSV
   const [csv] = await Promise.all([page.waitForEvent('download'), page.click('#q-csv')]);
   assert.equal(csv.suggestedFilename(), 'Sintetički model_Export_quantities.csv');
-  const text = fs.readFileSync(await csv.path(), 'utf8');
+  const text = String(await downloaded(csv));
   assert.ok(text.startsWith('﻿'));
   const lines = text.slice(1).trim().split('\r\n');
   assert.equal(lines[0], ['Category', 'Type', 'Count', 'Volume (m³)', 'Area (m²)', 'Concrete (kg)'].join(','));
@@ -3173,7 +3172,7 @@ test('memory: the .glb is kept gzipped; Ghosts need no copy of their own; Downlo
   assert.equal((await page.evaluate(() => window.viewer.memory())).ghost, 0, 'Ghosts are drawn from the drawn copy');
   // Download .glb unpacks it: the same bytes as exported
   const [download] = await Promise.all([page.waitForEvent('download'), page.click('#tb-download')]);
-  assert.deepEqual(fs.readFileSync(await download.path()), glb);
+  assert.deepEqual(await downloaded(download), glb);
   assert.deepEqual(errors(), []);
   await page.close();
 });

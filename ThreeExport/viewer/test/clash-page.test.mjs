@@ -3,17 +3,15 @@
 // file. Opens dist/pb-viewer in headless Chromium, with workers, as a page has them.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { downloaded, launch } from './browser.mjs';
 import { readXlsx } from '../src/ownimport.js';
 import { box, roomsGlb } from './rooms-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const OUT = path.join(here, '..', '..', 'tests', 'out');
 const app = path.join(here, '..', 'dist', 'pb-viewer', 'index.html');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 // metres, y up. In the structure: a beam's end 20 mm in the wall, the slab only on it, a bar in
 // the slab, a wall modelled twice. The services: a pipe through the wall, a duct 30 mm before it.
@@ -33,7 +31,7 @@ const SERVICES = [
 const glb = (elements, name, more = {}) => ({ name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements, name, ...more })) });
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open({ file = app, files = [glb(STRUCTURE, 'Structure'), glb(SERVICES, 'Services')], init = null } = {}) {
@@ -280,7 +278,7 @@ test('a file moved: said, and run again the clash is resolved; Save file, a View
   assert.equal(await label(page), '150 mm deep');
   assert.equal(await page.isVisible('#clashes'), true);
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#cl-xlsx')]);
-  const rows = await readXlsx(new Uint8Array(fs.readFileSync(await file.path())));
+  const rows = await readXlsx(new Uint8Array(await downloaded(file)));
   const text = rows.map((r) => Array.from(r, (c) => (c && typeof c === 'object' ? c.v ?? c.text : c) ?? '').map(String));
   const line = text.find((r) => r.includes('Wall'));
   assert.ok(line, JSON.stringify(text));
@@ -456,7 +454,7 @@ test('a type left out from a clash, in every category and with its clashes; back
   await check(page, '#cl-run');
   assert.deepEqual(await pairs(), ['Beam Wall: active', 'Slab Wall: active'], 'nothing resolved: they are not looked at');
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#cl-xlsx')]);
-  assert.match(JSON.stringify(await readXlsx(new Uint8Array(fs.readFileSync(await file.path())))), /2 clashes · run [^"]* · Left out: HI/);
+  assert.match(JSON.stringify(await readXlsx(new Uint8Array(await downloaded(file)))), /2 clashes · run [^"]* · Left out: HI/);
 
   // kept in the file, and put back there
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(OUT, 'clash-out.html');
@@ -612,7 +610,7 @@ test('something thinner than the limit, gone right through: found and said so, i
   await page.locator('.cl-go').click();
   assert.equal(await label(page), 'Right through, 8 mm');
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#cl-xlsx')]);
-  const rows = await readXlsx(new Uint8Array(fs.readFileSync(await file.path())));
+  const rows = await readXlsx(new Uint8Array(await downloaded(file)));
   const text = rows.map((r) => Array.from(r, (c) => (c && typeof c === 'object' ? c.v ?? c.text : c) ?? '').map(String)), at = text.find((r) => r.includes('Right through')).indexOf('Right through');
   assert.equal(text.find((r) => r.includes('Rod'))[at], 'yes');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]), saved = path.join(OUT, 'clash-thin.html');

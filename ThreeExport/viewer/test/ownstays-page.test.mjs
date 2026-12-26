@@ -9,6 +9,7 @@ import path from 'node:path';
 import * as acad from '@node-projects/acad-ts';
 import { xlsx } from '../src/xlsx.js';
 import { pages } from './boxes-page.mjs';
+import { downloaded } from './browser.mjs';
 import { dxfBytes } from './dwg-sample.mjs';
 
 const { up, down, boxes, open, dir } = pages('ownstays');
@@ -102,7 +103,7 @@ test('two Versions of a File open: a table of every element comes back by Import
   await s.table(['File', 'Category'], ['Volume (m³)']);
   await page.check('#q-itemize');
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#q-csv')]);
-  const lines = fs.readFileSync(await file.path(), 'utf8').trim().split('\r\n'), sep = lines[0].includes(';') ? ';' : ',';
+  const lines = String(await downloaded(file)).trim().split('\r\n'), sep = lines[0].includes(';') ? ';' : ',';
   // a value for each row that says where it is from: its file and what it is
   const cells = lines.map((l) => l.split(sep)), head = cells[0], at = (r, h) => r[head.indexOf(h)];
   const mine = (r) => (at(r, 'Unique ID') ? `${at(r, 'File')} ${at(r, 'Element ID')}` : '');
@@ -114,7 +115,7 @@ test('two Versions of a File open: a table of every element comes back by Import
 
   // the Excel file too
   const [book1] = await Promise.all([page.waitForEvent('download'), page.click('#q-xlsx')]);
-  await page.setInputFiles('#oi-input', [{ name: 'table.xlsx', mimeType: 'application/octet-stream', buffer: fs.readFileSync(await book1.path()) }]);
+  await page.setInputFiles('#oi-input', [{ name: 'table.xlsx', mimeType: 'application/octet-stream', buffer: await downloaded(book1) }]);
   await page.waitForFunction(() => document.querySelector('#oi-file').textContent === 'table.xlsx' && document.querySelector('#own-import .oi-sum'));
   assert.match(await sum(), /^10 rows match elements\. Empty cells/);
 
@@ -137,7 +138,7 @@ test('two Versions of a File open: a table of every element comes back by Import
   await page.click('#fl-list li:nth-child(2) [data-a="remove"]');
   await s.settled();
   const [alone] = await Promise.all([page.waitForEvent('download'), page.click('#q-csv')]);
-  assert.deepEqual(fs.readFileSync(await alone.path(), 'utf8').trim().split('\r\n')[0].split(sep), head.filter((h) => h !== 'Element key'));
+  assert.deepEqual(String(await downloaded(alone)).trim().split('\r\n')[0].split(sep), head.filter((h) => h !== 'Element key'));
   await s.close();
 });
 
@@ -147,7 +148,7 @@ test('two Versions opened again in the other order: the table\'s File says which
     await s.table(group, []);
     if (!(await s.page.isChecked('#q-itemize'))) await s.page.check('#q-itemize');
     const [d] = await Promise.all([s.page.waitForEvent('download'), s.page.click('#q-csv')]);
-    return fs.readFileSync(await d.path(), 'utf8').trim().split('\r\n');
+    return String(await downloaded(d)).trim().split('\r\n');
   };
   const one = await open([v1, v2]);
   const lines = await table(one, ['Category']), sep = lines[0].includes(';') ? ';' : ',', head = lines[0].split(sep);
@@ -266,7 +267,7 @@ test('own parameters exported with their values, two Versions opened again in th
   await one.page.click('#panel .own [data-own-act="manage"]');
   await one.page.check('#own-exp-values');
   const [d] = await Promise.all([one.page.waitForEvent('download'), one.page.click('#panel .own [data-own-act="export"]')]);
-  const book = fs.readFileSync(await d.path());
+  const book = await downloaded(d);
   await one.close();
   const s = await open([v2, v1]), { page } = s;
   await page.setInputFiles('#oi-input', [{ name: 'own.xlsx', mimeType: 'application/octet-stream', buffer: book }]);

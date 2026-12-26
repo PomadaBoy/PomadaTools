@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './browser.mjs';
 import * as acad from '@node-projects/acad-ts';
 import { makeDrawing, makeBigObjectDrawing, dxfBytes, dwgBytes } from './dwg-sample.mjs';
 import { walkDrawing } from '../src/dwg/read.js';
@@ -17,11 +17,10 @@ import { setRecord, defRecord, drawing, PROPS, VALUES } from './propsets-sample.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 const near = (a, b, tol, msg) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= tol, `${msg}: ${a} vs ${b}`));
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function openPage() {
@@ -193,7 +192,7 @@ test('a drawing replaced by a newer version keeps its units, and what is new on 
   await page.click('#tb-views');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
   const saved = path.join(out, 'drawing-saved.html');
-  fs.copyFileSync(await dl.path(), saved);
+  await dl.saveAs(saved);
   assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);   // the internet is shut off
   await page.close();
   const other = await openPage();

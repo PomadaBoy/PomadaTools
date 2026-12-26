@@ -7,15 +7,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { downloaded, launch } from './browser.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
 const synthetic = path.join(out, 'synthetic.html');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open(file = synthetic) {
@@ -460,7 +459,7 @@ test('a file moved takes its Areas along; replaced by a newer version they are f
   near(top(now, b), up.box[1][1] + 0.002, 0.0015);
   // saved now: the Area whose face is gone is kept, and its own value
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]);
-  const text = fs.readFileSync(await dl.path(), 'utf8'), block = (id) => text.slice(text.indexOf(`<script id="${id}" type="application/json">{`)).split('</script>')[0];
+  const text = String(await downloaded(dl)), block = (id) => text.slice(text.indexOf(`<script id="${id}" type="application/json">{`)).split('</script>')[0];
   assert.ok(block('pb-params').includes(`${a.key}#a1`), 'its own value');
   assert.match(block('pb-areas'), /"id":"a1"/);
   await page.click('#fl-note button');

@@ -8,19 +8,18 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './browser.mjs';
 import { sampleIfc } from './ifc-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
 const dist = path.join(here, '..', 'dist', 'pb-viewer');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 const HOST = 'http://localhost:4310';
 // the PB icon, inside the page (not a file next to it), so it travels with every copy
 const ICON = /<link rel="icon" type="image\/svg\+xml" href="data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+">/g;
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 // where an offline copy looks for a newer build

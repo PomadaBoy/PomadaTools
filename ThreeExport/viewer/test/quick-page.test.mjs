@@ -5,8 +5,8 @@
 //   node build.mjs && node --test test/quick-page.test.mjs
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import { pages } from './boxes-page.mjs';
+import { downloaded } from './browser.mjs';
 
 const { up, down, boxes, open, save } = pages('quick');
 before(up);
@@ -489,7 +489,7 @@ const total = async (s) => (await s.rows()).at(-1).slice(1);
 const chip = (page, name) => page.locator('#q-cols .q-chip').filter({ has: page.locator('[data-edit]', { hasText: name }) });
 async function csv(page) {
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#q-csv')]);
-  return fs.readFileSync(await file.path(), 'utf8').replace('\uFEFF', '').trim().split('\r\n');
+  return String(await downloaded(file)).replace('\uFEFF', '').trim().split('\r\n');
 }
 
 test('a formula with a parameter nobody has, or only what is filtered away: no value, and its dates looked for once; kept in the browser and in a saved file too', async () => {

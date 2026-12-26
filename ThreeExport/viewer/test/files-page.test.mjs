@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './browser.mjs';
 import { writeGlb } from '../src/ifc/glbwrite.js';
 import { box } from './rooms-sample.mjs';
 import { makeDrawing, dxfBytes } from './dwg-sample.mjs';
@@ -14,10 +14,9 @@ import { makeDrawing, dxfBytes } from './dwg-sample.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const dir = path.join(here, '..', '..', 'tests', 'out', 'files');
 const app = path.join(here, '..', 'dist', 'pb-viewer', 'index.html');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 let browser;
-before(async () => { fs.mkdirSync(dir, { recursive: true }); browser = await chromium.launch({ args }); });
+before(async () => { fs.mkdirSync(dir, { recursive: true }); browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 /** Survey coordinates: E 7,412,000 + e, N 4,900,000 + n, turned deg anticlockwise. */

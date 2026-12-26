@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './browser.mjs';
 import { buildTree } from '../src/tree.js';
 import { sampleShapesIfc, SHAPES } from './ifc-sample.mjs';
 import * as WebIFC from 'web-ifc';
@@ -19,7 +19,6 @@ import { sampleIfc, SAMPLE } from './ifc-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 let api;
 before(async () => {
@@ -218,7 +217,7 @@ test('IFC convert: real files from PB_IFC_DIR (skipped without it)', { skip: !pr
 
 // ---------- in the page ----------
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open(viewport = { width: 1280, height: 800 }, file = path.join(out, 'synthetic.html')) {

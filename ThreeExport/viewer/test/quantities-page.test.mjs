@@ -3,22 +3,20 @@
 // dist/pb-viewer in headless Chromium. The table itself: qto.test.mjs, viewer.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { downloaded, launch } from './browser.mjs';
 import { readXlsx } from '../src/ownimport.js';
 import { box, roomsGlb } from './rooms-sample.mjs';
 
 const app = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'pb-viewer', 'index.html');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 const glb = (elements, name) => ({ name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements, name })) });
 const revit = (id, name, category, solid, v) => ({ id, name, category, solid, params: { Volume: `${v.toFixed(2)} m³` }, numbers: { Volume: v }, more: { volume_m3: v } });
 const A = [revit(1, 'Wall', 'Walls', box(0, 0, 0, 4, 3, 0.25), 3), revit(2, 'Slab', 'Floors', box(0, 3, 0, 4, 3.5, 4), 8)];
 const B = [{ id: 3, name: 'Pier', category: 'IfcColumn', solid: box(10, 0, 0, 11, 5, 1), more: { volume_m3: 5 } }];
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open(...files) {
@@ -44,7 +42,7 @@ const total = async (page) => (await table(page)).rows.at(-1).cells;
 /** The lines above the table in its Excel file: { label: text }, and its header row. */
 async function excel(page) {
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#q-xlsx')]);
-  const rows = (await readXlsx(new Uint8Array(fs.readFileSync(await file.path())))).map((r) => Array.from(r, (c) => String((c && typeof c === 'object' ? c.v ?? c.text : c) ?? '')));
+  const rows = (await readXlsx(new Uint8Array(await downloaded(file)))).map((r) => Array.from(r, (c) => String((c && typeof c === 'object' ? c.v ?? c.text : c) ?? '')));
   const head = rows.findIndex((r) => r.includes('Count'));
   return { meta: Object.fromEntries(rows.slice(1, head).filter((r) => r[0]).map((r) => [r[0], r[1]])), head: rows[head] };
 }
@@ -114,9 +112,9 @@ test('Volume (m³) has three decimals at most: a volume cut to 3.599999999999999
     assert.equal(await page.textContent('#q-table thead th:nth-last-child(2)'), 'Volume (m³)');
     const shown = await page.$$eval('#q-table tbody tr, #q-table tfoot tr', (rows) => rows.map((r) => r.cells[r.cells.length - 2].textContent));
     const [csv] = await Promise.all([page.waitForEvent('download'), page.click('#q-csv')]);
-    const lines = fs.readFileSync(await csv.path(), 'utf8').trim().split('\r\n').slice(1).map((l) => l.split(',').at(-1));
+    const lines = String(await downloaded(csv)).trim().split('\r\n').slice(1).map((l) => l.split(',').at(-1));
     const [file] = await Promise.all([page.waitForEvent('download'), page.click('#q-xlsx')]);
-    const cells = (await readXlsx(new Uint8Array(fs.readFileSync(await file.path())))).slice(-shown.length).map((r) => { const c = r.at(-1); return c && typeof c === 'object' ? c.v : c; });
+    const cells = (await readXlsx(new Uint8Array(await downloaded(file)))).slice(-shown.length).map((r) => { const c = r.at(-1); return c && typeof c === 'object' ? c.v : c; });
     assert.deepEqual(errors(), []);
     await page.close();
     return { shown, lines, cells: cells.map(Number) };

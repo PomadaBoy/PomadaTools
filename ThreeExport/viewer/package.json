@@ -5,9 +5,9 @@
   "description": "three.js viewer for the Revit 3D view exporter; built into the DLL as Resources/viewer.html",
   "scripts": {
     "build": "node build.mjs",
-    "test": "node --test test/",
-    "test:glb": "node --test test/glb.test.mjs",
-    "test:viewer": "node --test test/viewer.test.mjs"
+    "test": "node test/run.mjs",
+    "test:glb": "node test/run.mjs test/glb.test.mjs",
+    "test:viewer": "node test/run.mjs test/viewer.test.mjs"
   },
   "devDependencies": {
     "@node-projects/acad-ts": "3.10.0",

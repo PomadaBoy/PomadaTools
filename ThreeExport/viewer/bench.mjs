@@ -5,10 +5,10 @@
 // Opens the file in headless Chromium and prints how long it takes to load, how many frames
 // it draws per second while nothing moves, the time per frame while orbiting, the time a
 // click takes to select an element, and the draw calls and triangles of a frame. Without
-// --gpu it renders in software (SwiftShader), which behaves like a slow PC.
+// --gpu it renders in software (SwiftShader), which behaves like a slow PC and takes most of this one while it runs.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './test/browser.mjs';
 
 const argv = process.argv.slice(2);
 const file = argv.find((a) => !a.startsWith('--') && !/^\d+(x\d+)?$/.test(a) && !/^[\d.]+$/.test(a));
@@ -21,10 +21,7 @@ const gpu = argv.includes('--gpu');
 const [width, height] = opt('--size', '1280x800').split('x').map(Number);
 const dpr = Number(opt('--dpr', '1'));
 
-const args = gpu
-  ? ['--enable-gpu', '--ignore-gpu-blocklist', '--use-angle=d3d11']
-  : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
-const browser = await chromium.launch({ args });
+const browser = await launch({ software: !gpu });
 const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: dpr });
 await page.route(/^https?:/, (r) => r.abort());
 const nextFrame = () => page.evaluate(() => new Promise((r) => requestAnimationFrame(() => r())));

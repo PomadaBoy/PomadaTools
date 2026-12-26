@@ -4,16 +4,14 @@
 // dist/pb-viewer in headless Chromium. The sums themselves: amounts.test.mjs, outside.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { downloaded, launch } from './browser.mjs';
 import { box, roomsGlb } from './rooms-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
 const app = path.join(here, '..', 'dist', 'pb-viewer', 'index.html');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 // a pier the zone (up to 4 m) cuts in half; wholly in it: a slab, a beam of steel, a block of no
 // known material, a post of concrete in a steel tube beside it (two solids); above it: a roof
 const MODEL = [
@@ -28,7 +26,7 @@ const MODEL = [
 const SURFACE = 17 + 28.2 + 4.08 + 6 + 2 * (2.2 + 1.1 + 2), MASS = 4 * 2500 + 3.6 * 2500 + 0.2 * 7850 + 2 * 2500 + 0.2 * 7850;
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open({ file = app, model = MODEL, idle = true } = {}) {
@@ -310,7 +308,7 @@ test('m³ beside m3 in Quantities: one column in m³, a formula too, in CSV as w
   assert.equal(await at('Pour (m³)'), '15.4');
   assert.equal(await page.isVisible('#q-cols .q-warn'), false);
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#q-csv')]);
-  const csv = fs.readFileSync(await dl.path(), 'utf8').split('\r\n');
+  const csv = String(await downloaded(dl)).split('\r\n');
   assert.ok(csv[0].split(',').includes('Pour (m³)') && csv.some((l) => /^Total.*,15\.4/.test(l)), csv.join('\n'));
   await page.click('#settings-toggle');
   await page.selectOption('#set-units select[data-kind="volume"][data-what="unit"]', 'dm³');

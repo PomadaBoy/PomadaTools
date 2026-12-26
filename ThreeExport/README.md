@@ -342,6 +342,17 @@ RevitAPI.dll is never shipped: it comes from the reference-only
 
 ### Tests
 
+In `viewer`: `npm test` for all of them, `npm test -- test/units.test.mjs test/zones-page.test.mjs` for some
+(`dotnet test` first: it makes the pages some of them open). `test/run.mjs` runs the page tests (Playwright) one file
+after another in one browser, and the others beside them, four files at a time. A test may take 1 minute and a file 10; at the first that
+hangs the run stops.
+What each file wrote is in `tests/out/run/`.
+
+Every test browser starts through `launch()` in `viewer/test/browser.mjs`, also for a script of your own and `bench.mjs`:
+one at a time on the whole PC (a second run waits), drawn by the graphics card, and closed when its test fails, hangs or is
+killed (`browser-guard.mjs` stops a page left in a loop). In software (`PB_SOFTWARE=1`, for a PC with no graphics card)
+one browser takes about 14 processor cores while the view moves, on the card 0.2. No videos or traces are recorded.
+
 - `tests/RevitThreeExport.Tests` (xUnit): JSON escaping (Serbian letters, m³, control
   characters, lone surrogates), GLB layout, materials, axes, recentring, index types,
   gzip + base64 round trip, HTML streaming, shared vertices of flat facets, element origins

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './browser.mjs';
 import * as WebIFC from 'web-ifc';
 import { convertIfc } from '../src/ifc/convert.js';
 import { horizontalSegment, heightAt, alignmentAxis, stationText, stationMarks, autoInterval, pointAlong } from '../src/ifc/alignment.js';
@@ -14,7 +14,6 @@ import { sampleAlignmentIfc, SAMPLE_ALIGNMENT, SAMPLE_DECK } from './ifc-sample.
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 const close = (a, b, tol, msg) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= tol, `${msg}: ${a} vs ${b}`));
 
 // ---------- geometry ----------
@@ -107,7 +106,7 @@ test('alignment: an IFC 4.3 file in millimetres and degrees, at state-grid coord
 
 // ---------- in the page ----------
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 test('alignment in the page: the axis with its stations; its tree row hides it, zooms to it; Save file keeps it hidden', async () => {

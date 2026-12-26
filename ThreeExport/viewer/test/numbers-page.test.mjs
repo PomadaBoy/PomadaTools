@@ -6,18 +6,17 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './browser.mjs';
 import { build } from 'esbuild';
 import { box, roomsGlb } from './rooms-sample.mjs';
 
 const app = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'pb-viewer', 'index.html');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 const glb = (elements, name) => ({ name: `${name}.glb`, mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements, name })) });
 const slab = (id, name, x, w, v) => ({ id, name, category: 'Floors', solid: box(x, 0, 0, x + w, 0.5, 4), params: { Volume: `${v} m³`, Mark: `P${id}` }, numbers: { Volume: v }, more: { volume_m3: v } });
 const MODEL = [slab(1, 'Deck A', 0, 6, 12), slab(2, 'Deck B', 8, 10, 1234.5), slab(3, 'Deck C', 20, 4, 2000)];
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open(files, { units = null, locale = 'en-GB' } = {}) {

@@ -4,13 +4,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './browser.mjs';
 import { writeGlb } from '../src/ifc/glbwrite.js';
 import { box } from './rooms-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const APP = path.join(here, '..', 'dist', 'pb-viewer', 'index.html');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 /** A shape without its last face: not closed. */
 const opened = (g) => ({ ...g, indices: g.indices.slice(0, -6) });
@@ -21,7 +20,7 @@ export function pages(name) {
   let browser;
   return {
     dir,
-    async up() { fs.mkdirSync(dir, { recursive: true }); browser = await chromium.launch({ args }); },
+    async up() { fs.mkdirSync(dir, { recursive: true }); browser = await launch(); },
     async down() { await browser?.close(); },
     /**
      * An export of boxes, metres, y up: els [{ id, name, category, at, size (or solid: another shape, with its volume), volume (null: none), params,

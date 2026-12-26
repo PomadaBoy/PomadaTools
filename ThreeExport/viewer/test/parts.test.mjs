@@ -5,20 +5,18 @@
 // Opens tests/out/synthetic.html (written by the C# tests) in headless Chromium.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { downloaded, launch } from './browser.mjs';
 import { readXlsxBook } from '../src/ownimport.js';
 import { ringArea } from '../src/sketch.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
 const synthetic = path.join(out, 'synthetic.html');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open(file = synthetic) {
@@ -644,7 +642,7 @@ test('own values: a Zone\'s typed in the panel; a Part takes its own, else its Z
   await page.click('#panel .own [data-own-act="manage"]');
   await page.check('#own-exp-values');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#panel [data-own-act="export"]')]);
-  const book = await readXlsxBook(new Uint8Array(fs.readFileSync(await dl.path())));
+  const book = await readXlsxBook(new Uint8Array(await downloaded(dl)));
   const zonesSheet = book.find((s) => s.name === 'Zones');
   assert.ok(zonesSheet, 'a Zones sheet');
   assert.ok(zonesSheet.rows.some((r) => r[0] === 'Zone 1' && r[1] === 1));

@@ -5,13 +5,12 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { launch } from './browser.mjs';
 import { buildTree, indexTree, pathTo, firstOpen, NO_LEVEL, OUTSIDE } from '../src/tree.js';
 import { sampleIfc } from './ifc-sample.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 // ---------- building it ----------
 /** Element records as the viewer keeps them: d (the glTF extras), the file, the box's bottom. */
@@ -100,7 +99,7 @@ test('tree: an IFC by its spatial structure; assemblies and elements with parts 
 
 // ---------- in the page ----------
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open() {

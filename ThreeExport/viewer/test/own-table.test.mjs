@@ -4,21 +4,19 @@
 // headless Chromium. More: own.test.mjs; the reading itself: ownimport.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { downloaded, launch } from './browser.mjs';
 import { box, roomsGlb } from './rooms-sample.mjs';
 
 const app = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'pb-viewer', 'index.html');
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 const MODEL = [
   { id: 1, name: 'Pier', category: 'Structural Columns', solid: box(0, 0, 0, 1, 8, 1), more: { volume_m3: 8 } },
   { id: 2, name: 'Slab', category: 'Floors', solid: box(3, 0, 0, 6, 0.3, 4), more: { volume_m3: 3.6 } }, { id: 3, name: 'Wall', category: 'Walls', solid: box(8, 0, 0, 12, 1, 0.25), more: { volume_m3: 1 } },
 ];
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open() {
@@ -62,7 +60,7 @@ test('a cut element: each part\'s row of the table comes back to that part, an e
   await page.click('#tb-qto');
   await page.check('#q-itemize');
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#q-csv')]);
-  const lines = fs.readFileSync(await file.path(), 'utf8').trim().split('\r\n');
+  const lines = String(await downloaded(file)).trim().split('\r\n');
   assert.ok(lines[0].includes('Unique ID'), lines[0]);
   const filled = lines.map((l, i) => `${l},${i === 0 ? 'Poured' : /~z\d/.test(l) ? '2026-12-01' : /~,/.test(l) ? '2026-12-15' : l.includes('rooms-Slab') ? '2026-12-20' : ''}`);
   await importCsv(page, 'table.csv', filled.join('\r\n'));

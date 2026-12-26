@@ -7,7 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { chromium } from 'playwright';
+import { downloaded, launch } from './browser.mjs';
 import { Vector3 } from 'three';
 import { placement, placedBy, sceneFrame, worldMatrix, turnMatrix, normDeg, alignTwoPoints, toRevit, toShared } from '../src/frames.js';
 import { elementKeys, newKey } from '../src/keys.js';
@@ -16,7 +16,6 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
 const synthetic = path.join(out, 'synthetic.html');
 const glb = fs.readFileSync(path.join(out, 'synthetic.glb'));
-const args = ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'];
 
 // ---------- placement maths ----------
 const close = (a, b, tol, msg) => a.forEach((v, i) => assert.ok(Math.abs(v - b[i]) <= tol, `${msg}: ${a} vs ${b}`));
@@ -148,7 +147,7 @@ function twoModelPage(name, second, meta) {
 }
 
 let browser;
-before(async () => { browser = await chromium.launch({ args }); });
+before(async () => { browser = await launch(); });
 after(async () => { await browser?.close(); });
 
 async function open(file) {
@@ -342,8 +341,8 @@ test('two files: Save file writes both, with the files\' block; the copy opens w
   // each is unpacked first (kept gzipped): both come
   for (let t = 0; downloads.length < 2 && t < 100; t++) await new Promise((r) => setTimeout(r, 100));
   assert.deepEqual(downloads.map((d) => d.suggestedFilename()), ['Bridge.glb', 'Bridge, 10 m east.glb']);
-  assert.ok(fs.readFileSync(await downloads[0].path()).equals(glb), 'the first file\'s .glb is unchanged');
-  assert.ok(fs.readFileSync(await downloads[1].path()).equals(east), 'the second file\'s .glb is unchanged');
+  assert.ok((await downloaded(downloads[0])).equals(glb), 'the first file\'s .glb is unchanged');
+  assert.ok((await downloaded(downloads[1])).equals(east), 'the second file\'s .glb is unchanged');
   assert.deepEqual(second.errors(), []);
   await second.page.close();
 });
