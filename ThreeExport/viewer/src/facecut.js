@@ -2,7 +2,7 @@
 // face for Zones (sketch.js sketchPieces): each piece as a face of its own, measured without the
 // openings in it, and what becomes of the Areas on the face when its lines change.
 // Pure: testable in Node.
-import { sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, inRing, nearestOn, to3 } from './sketch.js';
+import { sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, inRing, nearestOn, rayHit, segmentsOf, to3 } from './sketch.js';
 import { CRACK } from './split.js';
 import { kindOf } from './faces.js';
 import { sides } from './regions.js';
@@ -13,8 +13,9 @@ export const inPiece = (piece, q) => (inRing(q, piece.outline) && !piece.holes.s
 /** Whether q is in an opening of a flat face (one of its gaps: a ring, with holes). */
 export const inGap = (gap, q) => inPiece({ outline: gap, holes: gap.holes ?? [] }, q);
 
+const borderOf = (face) => face.flat.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]);
 /** The edges of a flat face, or of the piece of one it is: [[a, b], ...] on its plane. */
-export const edgesOf = (face) => (face.piece ? [face.piece.outline, ...face.piece.holes, ...(face.piece.also ?? []).flatMap((x) => [x.outline, ...x.holes])].flatMap(sides) : face.flat.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]));
+export const edgesOf = (face) => (face.piece ? [face.piece.outline, ...face.piece.holes, ...(face.piece.also ?? []).flatMap((x) => [x.outline, ...x.holes])].flatMap(sides) : borderOf(face));
 /** Whether q is on it. */
 export const isOnFace = (face, q) => (face.piece ? inPiece(face.piece, q) : inFace(face.flat, q));
 
@@ -127,6 +128,47 @@ export function cutFace(face, lines) {
     };
   });
   return { pieces, lines: r.lines, extensions: r.extensions };
+}
+
+/** An open line's two ends: [{ q: it, d: the way the line goes on there, own: which of its stretches ends there }, ...]. */
+const endsOf = ({ points: p }) => [[p[0], p[1], 0], [p.at(-1), p.at(-2), p.length - 2]].map(([q, from, own]) => { const d = [q[0] - from[0], q[1] - from[1]], l = Math.hypot(...d) || 1; return { q, d: [d[0] / l, d[1] / l], own }; });
+const isNear = (q, segs) => segs.some(([a, b]) => nearestOn(q, a, b).d <= CRACK);
+
+/** A hair past q. */
+const past = (q, d) => [q[0] + 2 * CRACK * d[0], q[1] + 2 * CRACK * d[1]];
+const isInOpening = (face, q) => (face.gaps ?? []).some((g) => inGap(g, q));
+
+/** Which ends of the lines that cut a face (cutFace's, extensions: from its answer) reach its edge or go past it, drawn so or carried on, not only an opening: for each line [its first, its last]: how far (m) it was carried on, or null; null for a closed one. */
+export function endsAtEdge(face, lines, extensions) {
+  const border = borderOf(face);
+  return lines.map((l) => (l.closed ? null : endsOf(l).map(({ q, d }) => {
+    const at = extensions.find(([from]) => Math.hypot(from[0] - q[0], from[1] - q[1]) <= CRACK)?.[1] ?? q;
+    return (isNear(at, border) || !inFace(face.flat, at)) && !isInOpening(face, past(at, d)) ? Math.hypot(at[0] - q[0], at[1] - q[1]) : null;
+  })));
+}
+
+/**
+ * Where the ends of lines that reached the edge of a face (at: endsAtEdge's) go on to now it is farther away: along their last stretch, over closed shapes
+ * and openings, to the edge or the open line they meet first: [{ line: which, end: 0: its first or 1: its last, to: the point, isElse: whether cutFace,
+ * which stops at a shape or an opening, would not carry it on as far }, ...]. Not those it carries on by itself no farther than before.
+ */
+export function onToEdge(face, lines, at) {
+  const border = borderOf(face), out = [], isOut = (q) => !inFace(face.flat, q) && !isInOpening(face, q);
+  const edgeFrom = (q, d) => { for (let to = rayHit(q, d, border); to; to = rayHit(past(to, d), d, border)) if (isOut(past(to, d))) return to; return null; };
+  const all = lines.flatMap((l, i) => segmentsOf(l).map((s, k) => ({ s, i, k, closed: l.closed })));
+  const short = lines.flatMap((l, i) => (at[i] ? endsOf(l).map((e, k) => ({ ...e, i, k })).filter(({ q, d, k }) => at[i][k] != null && !isOut(past(q, d))) : []));
+  while (short.length) {
+    const { q, d, i, k, own } = short.shift(), others = all.filter((x) => x.i !== i || x.k !== own), there = others.filter((x) => isNear(q, [x.s]));
+    // (another line is there already; of two that end in one point the first goes on, and the other ends in it)
+    if (there.some((x) => !x.closed && !short.some((e) => e.i === x.i && isNear(e.q, [[q, q]])))) continue;
+    const away = (p) => (p ? Math.hypot(p[0] - q[0], p[1] - q[1]) : Infinity), segs = (some) => some.map((x) => x.s);
+    const [to] = [edgeFrom(q, d), rayHit(q, d, segs(others.filter((x) => !x.closed && !there.includes(x))))].sort((a, b) => away(a) - away(b));
+    if (!to) continue;
+    const isElse = there.length > 0 || isInOpening(face, q) || isNear(q, border) || Math.abs(away(rayHit(q, d, [...border, ...segs(others)])) - away(to)) > CRACK;
+    if (isElse || away(to) > at[i][k] + CRACK) out.push({ line: i, end: k, to, isElse });
+    all.push({ s: [q, to], i, k: -1, closed: false });
+  }
+  return out;
 }
 
 /**

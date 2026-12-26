@@ -267,7 +267,7 @@ function settle(face, lines) {
 }
 
 /** A line's stretches, [[a, b], ...]. */
-function segmentsOf(line) {
+export function segmentsOf(line) {
   const out = [];
   const q = line.points;
   for (let i = 0; i + 1 < q.length; i++) out.push([q[i], q[i + 1]]);
@@ -276,7 +276,7 @@ function segmentsOf(line) {
 }
 
 /** Where the ray from q along dir first meets one of segs, beyond SAME: [x, y], or null. */
-function rayHit(q, dir, segs) {
+export function rayHit(q, dir, segs) {
   let best = Infinity;
   for (const [a, b] of segs) {
     const sx = b[0] - a[0], sy = b[1] - a[1];

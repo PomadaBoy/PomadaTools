@@ -491,6 +491,92 @@ test('a step taken back two versions after it: the Areas it did not touch are wh
   assert.deepEqual(state(await scene(last, [], o.saved())).now, state(o).now, 'saved and opened again');
 });
 
+test('a line that ends in a shape at the edge, and the slab longer there: it goes on to the edge, so the half that was taken off stays off; two lines in one shape; back, saved and opened again', async () => {
+  const plate = (...ring) => [{ ...slab, solid: plan([...ring].reverse(), 0, 2) }], to = (...xz) => [slabOf(xz)], across = (z, x0 = 0, x1 = 10) => [[x0, z], [x1, z]];
+  // from: the slab, long: longer, more: longer still, corner: where its corner is then; lines, a click on what is taken off, shapes; the m² of what stays: before, longer, longer still; all: how many m² more all Areas have, where others get some too
+  const cases = {
+    'as in the issue': { long: to(0, 0, 11, 10), more: to(0, 0, 12, 10), m2: [48, 53, 58] },
+    'an opening in what is new, on the line': { long: [slabOf([0, 0, 12, 10], [[10.5, 4.5, 11, 5.5]])], more: [slabOf([0, 0, 13, 10], [[10.2, 4.5, 11, 5.5], [11.5, 4.5, 12, 5.5]])], m2: [48, 57.75, 62.35] },
+    'an opening over its old end': { long: [slabOf([0, 0, 11, 10], [[9.5, 4.5, 10.5, 5.5]])], more: [slabOf([0, 0, 12, 10], [[10, 4.5, 10.5, 5.5]])], shapes: [], m2: [50, 54.5, 59.75] },
+    'the other end': { long: to(-1, 0, 10, 10), more: to(-2, 0, 10, 10), shapes: [[[1, 4.5], rect(0, 4, 2, 6)]], m2: [48, 53, 58] },
+    'both ends': { long: to(-1, 0, 11, 10), more: to(-1.5, 0, 12, 10), shapes: [[[1, 4.5], rect(0, 4, 2, 6)], [[9, 4.5], rect(8, 4, 10, 6)]], m2: [46, 56, 63.5] },
+    'moved too': { corner: [2.5, -4], long: to(2.5, -4, 13.5, 6), more: to(2.5, -4, 14.5, 6), m2: [48, 53, 58] },
+    'a line drawn short of the edge': { long: to(0, 0, 11, 10), more: to(0, 0, 12, 10), lines: [across(5, 0, 9.7)], m2: [48, 53, 58] },
+    'a line, and the shape, drawn past the edge': { long: to(0, 0, 11, 10), more: to(0, 0, 12, 10), lines: [across(5, -0.3, 10.3)], shapes: [[[9, 4.5], rect(8, 4, 10.3, 6)]], m2: [48, 52.7, 57.7], all: [5, 10] },
+    'a slanted edge': { from: plate([0, 0], [10, 0], [8, 10], [0, 10]), long: plate([0, 0], [11, 0], [9, 10], [0, 10]), more: plate([0, 0], [12, 0], [10, 10], [0, 10]), shapes: [[[8, 4.5], [[7, 4], [9.2, 4], [8.8, 6], [7, 6]]]], m2: [45.4, 50.4, 55.4] },
+    'the short leg of an L': { from: plate([0, 0], [10, 0], [10, 4], [6, 4], [6, 10], [0, 10]), long: plate([0, 0], [10, 0], [10, 4], [7, 4], [7, 10], [0, 10]), more: plate([0, 0], [10, 0], [10, 4], [8, 4], [8, 10], [0, 10]), lines: [across(7, 0, 6)], off: [3, 9], shapes: [[[5, 6.5], rect(4, 6, 6, 8)]], m2: [56, 59, 62] },
+    'two lines in one shape': { long: to(0, 0, 11, 10), more: to(0, 0, 12, 10), lines: [across(3), across(7)], off: [5, 5], shapes: [[[9, 2.5], rect(8, 2, 10, 8)]], m2: [28, 31, 34], all: [6, 12] },
+    'two lines that meet at the edge': { long: to(0, 0, 11, 10), more: to(0, 0, 12, 10), lines: [[[0, 3], [10, 5]], [[0, 7], [10, 5]]], off: [1, 5], shapes: [], m2: [40, 45.1, 50.4], all: [10, 20] },
+  };
+  for (const [what, { from = [slab], long: longer, more, lines = [across(5)], off = [5, 8], shapes = [[[9, 4.5], rect(8, 4, 10, 6)]], m2, corner = [0, 0], all }] of Object.entries(cases)) {
+    const o = await scene(from), a1 = () => o.now().find((x) => x[0] === id)?.[1], sum = () => o.now().reduce((n, x) => n + x[1], 0), rest = () => sizes(o.now()).filter((x) => x[0] !== id);
+    o.click(3, 1, ALL);
+    o.lines('a1', lines);
+    o.click(...off, ALL);
+    const id = o.now().map((x) => x[0]).sort((x, y) => o.areas.get(y).p[1] - o.areas.get(x).p[1])[0];   // the one with the least z
+    for (const [at, shape] of shapes) o.draw(at, [shape], ALL);
+    o.set({ [`slab#${id}`]: 10 });
+    const first = state(o), others = rest(), before = sum();
+    near(a1(), m2[0], what);
+    for (const [solids, size, k] of [[longer, m2[1], 0], [more, m2[2], 1], [longer, m2[1], 0]]) {
+      await o.replace(solids);
+      near(a1(), size, `${what}, ${size} m²`);
+      if (!all) assert.deepEqual(rest(), others, what);
+      near(sum() - before, all?.[k] ?? size - m2[0], `${what}, all of them`);
+      assert.deepEqual(o.lost(), [], what);
+      const again = await scene(solids, [], o.saved());
+      alike(state(again), state(o), what);
+      // what was taken off is still there to click, and nothing of the rest is in it
+      const mark = on(again, solids === from ? [0, 0] : corner).click(...off, ALL);
+      assert.match(mark, /^Marked /, what);
+      assert.ok(again.now().find((x) => x[0] === id)[1] === a1() && again.now().reduce((n, x) => n + x[1], 0) > sum() + 5, `${what}: ${mark}`);
+    }
+    await o.replace(from);
+    alike(state(o), first, what);
+    alike(state(await scene(from, [], o.saved())), first, what);
+  }
+});
+
+test('a line up to the edge, and the slab longer there: a shape drawn over its old end divides nothing else; a line up to a wall that is farther away: on to it, and as drawn when it is back', async () => {
+  const cut = async (solids, how, end) => {
+    const o = await scene(solids);
+    o.click(2, 2, how);
+    o.lines('a1', [[[0, 5], [end, 5]]]);
+    o.click(2, 8, how);   // the other half taken off
+    return o;
+  }, lines = (o) => JSON.stringify(o.saved().areas.areas.map((a) => a.cut));
+  const o = await cut([slab], ALL, 10);
+  await o.replace([slabOf([0, 0, 12, 10])]);
+  near(o.now()[0][1], 60);
+  o.draw([9, 4.5], [rect(8, 4, 11, 6)], ALL);
+  assert.deepEqual(o.now().map((x) => x[1]).sort((a, b) => a - b), [3, 57]);
+  await o.replace([slab]);
+  assert.deepEqual(o.now().map((x) => x[1]).sort((a, b) => a - b), [2, 48]);
+  // nothing moved: a line drawn short of the edge ends where it was drawn; the slab longer and back: too, and with an opening between it and the edge it divides the face all the same
+  const s = await cut([slab], ALL, 9), drawn = lines(s);
+  for (const [solids, m2, isDrawn] of [[[slab], 50, true], [[slabOf([0, 0, 11, 10])], 55, false], [[slabOf([0, 0, 11, 10])], 55, false], [[slabOf([0, 0, 9.5, 10])], 47.5, true], [[slab], 50, true], [[slabOf([0, 0, 10, 10], [[9.3, 4.5, 9.7, 5.5]])], 49.8, false], [[slab], 50, true]]) {
+    await s.replace(solids);
+    near(s.now()[0][1], m2);
+    assert.equal(lines(s) === drawn, isDrawn, `${m2} m²`);
+  }
+  // cut by elements: the wall at 5 m, then at 7 m, then none
+  const at = (x) => [slab, { ...wall(x), name: 'wall' }], w = await cut(at(5), BY, 5);
+  w.draw([4, 4.5], [rect(3, 4, 5, 6)], BY);
+  const first = [state(w), lines(w)], sorted = () => w.now().map((x) => x[1]).sort((a, b) => a - b);
+  assert.deepEqual(sorted(), [2, 23]);
+  for (const [solids, m2] of [[at(7), 33], [[slab], 48], [at(7), 33]]) {
+    await w.replace(solids);
+    assert.deepEqual(sorted(), [2, m2]);
+    alike(state(await scene(solids, [], w.saved())), state(w));
+  }
+  w.click(2, 8, BY);
+  assert.deepEqual(sorted(), [2, 33, 33]);
+  w.undo();
+  await w.replace(at(5));
+  alike(state(w), first[0]);
+  assert.equal(lines(w), first[1]);
+});
+
 test('600 shapes on one face: a newer version takes about as long as one in which nothing moved', async () => {
   const n = 24, S = 5 * n + 1, big = (dx) => [{ ...slab, solid: box(dx, 0, 0, dx + S, 2, S) }], o = await scene(big(0));
   o.draw([2, 2], Array.from({ length: n * n }, (_, i) => { const x = 1 + 5 * (i % n), z = 1 + 5 * Math.floor(i / n); return rect(x, z, x + 3, z + 3); }), ALL);
