@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { isOnFace } from '../src/facecut.js';
 import { goingAlong } from '../src/areascene.js';
 import { to2 } from '../src/sketch.js';
-import { HALF, moved, near, rect, scene, slab, wall, zone } from './areas-card.mjs';
+import { HALF, moved, near, rect, scene, slab, slabOf, wall, zone } from './areas-card.mjs';
 import { box, plan, prism } from './rooms-sample.mjs';
 
 const ALL = { by: null }, BY = { by: 'elements' }, ZONED = { by: null, split: true }, ONE = rect(1, 1, 3, 3), TWO = rect(6, 6, 7, 7);   // 4 and 1 m²
@@ -418,6 +418,77 @@ test('on the Part of a Zone that stays: what of the face is in that Zone, wherev
     await q.replace([slab]);
     alike(state(q), was);
   }
+});
+
+test('an opening that comes in the middle of a drawn shape: the shape has what is left of it, the rest of the face stays the rest; the slab moved too; Undo of Replace; saved and opened again', async () => {
+  const W = [wall(5)], S = [10, 10], cases = [   // the walls, the shape, the opening, what is left of it, of the face beside it (the part up to the wall)
+    [[], rect(4, 3, 6, 7), [4.5, 4, 5.5, 6], 6, 92], [[], rect(3, 3, 7, 7), [4.5, 4.5, 5.5, 5.5], 15, 84], [W, rect(0.5, 3, 4.5, 7), [2, 4.5, 3, 5.5], 15, 34], [W, rect(1, 3, 4, 7), [1.5, 3.75, 3.5, 6.25], 7, 38],
+    // nearly all of it; past one of its sides; all of it, and then some
+    [[], rect(4, 3, 6, 7), [4.05, 3.05, 5.95, 6.95], 0.59, 92], [W, rect(1, 3, 4, 7), [1.05, 3.05, 3.95, 6.95], 0.69, 38], [[], rect(4, 3, 6, 7), [4.5, 2, 5.5, 6], 5, 91], [W, rect(1, 3, 4, 7), [1.5, 2, 3.5, 6], 6, 36],
+    [[], rect(4, 3, 6, 7), [3.5, 2.5, 6.5, 7.5], 0, 85], [W, rect(1, 3, 4, 7), [0.5, 2.5, 4.5, 7.5], 0, 30],
+  ];
+  for (const [walls, shape, opening, left, rest] of cases) for (const [dx, dz] of [[0, 0], ...FAR]) for (const marked of [false, true, 'first']) {
+    const how = walls.length ? BY : ALL, o = await scene([slab, ...walls]), what = `${JSON.stringify([shape, opening])} moved ${[dx, dz]}, the rest ${marked}`;
+    if (marked === 'first') o.click(3, 5, how);   // (its own point in the shape drawn over it then, and in the opening)
+    o.draw([shape[0][0] + 0.5, 5], [shape], how);
+    if (marked === true) o.click(0.3, 9.5, how);
+    const id = marked === 'first' ? 'a2' : 'a1', other = marked === 'first' ? 'a1' : 'a2', was = state(o);
+    await o.replace([slabOf([dx, dz, S[0] + dx, S[1] + dz], [[opening[0] + dx, opening[1] + dz, opening[2] + dx, opening[3] + dz]]), ...moved(walls, dx, 0, dz)]);
+    const then = [...(left ? [[id, left]] : []), ...(marked ? [[other, rest]] : [])].sort(by);
+    assert.deepEqual([sizes(o.now()).sort(by), o.lost()], [then, left ? [] : [id]], what);
+    const again = await scene([slabOf([dx, dz, S[0] + dx, S[1] + dz], [[opening[0] + dx, opening[1] + dz, opening[2] + dx, opening[3] + dz]]), ...moved(walls, dx, 0, dz)], [], o.saved());
+    alike(state(again), state(o), `${what}: opened again`);
+    await o.replace([slab, ...walls]);
+    alike(state(o), was, `${what}: back`);
+  }
+});
+
+test('an opening in the middle of a shape, and a step from before the newer version taken back after it: as if it had not been done; the same split at Zones, and on a Part', async () => {
+  const holed = ([dx, dz], [a, b, c, d]) => slabOf([dx, dz, 10 + dx, 10 + dz], [[a + dx, b + dz, c + dx, d + dz]]);
+  for (const to of [[0, 0], ...FAR]) {
+    // a shape beside a wall taken off, the rest clicked, the shape made the full face
+    const W = [wall(5)], shape = rect(1, 3, 4, 7), next = [holed(to, [1.05, 3.05, 3.95, 6.95]), ...moved(W, to[0], 0, to[1])];
+    for (const [step, left] of [[(o) => o.click(2.5, 5, BY), 0.69], [(o) => o.click(0.3, 9.5, BY), 0.69], [(o) => o.full('a1'), 0.69]]) {
+      const o = await scene([slab, ...W]);
+      o.draw([2.5, 5], [shape], BY);
+      step(o);
+      await o.replace(next);
+      o.undo();
+      assert.deepEqual([sizes(o.now()), o.lost()], [[['a1', left]], []], `${step}, ${to}`);
+    }
+    // over a Zone's end: each piece has what is left of it; and drawn on the Part of that Zone
+    const zones = [zone(-1, 5)], o = await scene([slab], zones), p = await scene([slab], zones), hole = holed(to, [3.1, 3.1, 6.9, 6.9]);
+    o.draw([4, 5], [rect(3, 3, 7, 7)], ZONED);
+    p.click(2, 2, ALL);
+    p.draw([2, 5], [rect(1, 3, 4, 7)], ALL);
+    assert.deepEqual([sizes(o.now()), sizes(p.now()).sort(by)], [[['a1 z1', 8], ['a1 -', 8]], [['a1', 38], ['a2', 12]]]);
+    const was = [state(o), state(p)];
+    for (const [c, solid, then] of [[o, hole, [['a1 -', 0.78], ['a1 z1', 0.78]]], [p, holed(to, [1.05, 3.05, 3.95, 6.95]), [['a1', 38], ['a2', 0.69]]]]) {
+      await c.replace([solid], zonesAt(zones, to));
+      assert.deepEqual([sizes(c.now()).sort(by), c.lost()], [then, []], String(to));
+      const again = await scene([solid], zonesAt(zones, to), c.saved());
+      alike(state(again), state(c));
+      await c.replace([slab], zones);
+    }
+    alike(state(o), was[0]);
+    alike(state(p), was[1]);
+  }
+});
+
+test('a step taken back two versions after it: the Areas it did not touch are what they are in the version there is, not in the one of that step', async () => {
+  const w = (x) => ({ ...wall(3), solid: box(x, 2, 0, x + 0.2, 2.3, 10) }), last = [slabOf([-4, 0, 6, 10]), w(-1)];
+  const o = await scene([slab, w(3)]);
+  o.click(4, 9, BY);
+  o.click(2, 9, BY);
+  assert.deepEqual(sizes(o.now()), [['a1', 68], ['a2', 30]]);
+  await o.replace([slabOf([-0.5, 0, 10, 10])]);   // no wall: A1 has it all
+  o.draw([5.7, 1.2], [rect(5.5, 1, 7.5, 2)], BY);
+  await o.replace([slabOf([-3, 0, 10, 10]), w(3)]);
+  await o.replace(last);
+  assert.deepEqual([sizes(o.now()).find(([id]) => id === 'a2'), o.lost()], [['a2', 30], []]);
+  o.undo();
+  assert.deepEqual([sizes(o.now()).sort(by), o.lost()], [[['a1', 68], ['a2', 30]], []]);
+  assert.deepEqual(state(await scene(last, [], o.saved())).now, state(o).now, 'saved and opened again');
 });
 
 test('600 shapes on one face: a newer version takes about as long as one in which nothing moved', async () => {

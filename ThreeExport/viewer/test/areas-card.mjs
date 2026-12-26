@@ -9,7 +9,7 @@ import { OwnParams, valueText } from '../src/ownparams.js';
 import { Parts } from '../src/partscene.js';
 import { Zones, ownShare, zoneCells } from '../src/zones.js';
 import { to2, to3 } from '../src/sketch.js';
-import { box } from './rooms-sample.mjs';
+import { box, prism } from './rooms-sample.mjs';
 
 export const V = (...a) => new THREE.Vector3(...a);
 const UP = V(0, 1, 0), heard = {};
@@ -23,6 +23,11 @@ globalThis.CSS ??= { escape: (x) => x };
 const { areaPanel } = await import('../src/areapanel.js');
 
 export const slab = { name: 'slab', category: 'Floors', solid: box(0, 0, 0, 10, 2, 10) };
+/** The slab from [x0, z0] to [x1, z1], with openings ([x0, z0, x1, z1] each) right through it. */
+export function slabOf([x0, z0, x1, z1], openings = []) {
+  const ring = ([a, b, c, d]) => [[a, -d], [c, -d], [c, -b], [a, -b]], g = prism(ring([x0, z0, x1, z1]), openings.map(ring), 0, 2), lay = (list) => list.map((_, i) => (i % 3 === 0 ? list[i] : i % 3 === 1 ? list[i + 1] : -list[i - 1]));
+  return { ...slab, solid: { positions: lay(g.positions), normals: lay(g.normals), indices: g.indices } };
+}
 export const wall = (x) => ({ name: `wall ${x}`, category: 'Walls', solid: box(x, 2, 0, x + 0.2, 2.3, 10) });
 /** The same solids somewhere else in a newer version: so far along x, up, and along z. */
 export const moved = (solids, dx, dy = 0, dz = 0) => solids.map((x) => ({ ...x, solid: { ...x.solid, positions: x.solid.positions.map((v, i) => v + [dx, dy, dz][i % 3]) } }));

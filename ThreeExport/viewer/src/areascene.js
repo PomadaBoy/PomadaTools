@@ -21,10 +21,10 @@
 import * as THREE from 'three';
 import { asBuiltSolid, numbers } from './partscene.js';
 import { wholeFace, curvedFace, lotsOf, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
-import { faceAxes, inFace, inRing, normalOf, pieceOverlap, to2, to3, triangles } from './sketch.js';
+import { faceAxes, inFace, inRing, normalOf, pieceOverlap, sketchPlane, to2, to3, triangles } from './sketch.js';
 import { woundOut } from './split.js';
 import { apart, cutFace, edgesOf, inPiece, isOnFace, pieceAt, boxOf } from './facecut.js';
-import { OuterEdges } from './regions.js';
+import { OuterEdges, sides } from './regions.js';
 import { coverOf, coverOfFaces, coveredArea, coversFaces, cutByCovers, reachOf, FRONT } from './covered.js';
 import { addUp, LEAST, openingsAt, restOf, ringShares, splitFlat } from './zonecut.js';
 import { areaKey, pieceKey, areaData, goesOn, goesUnder, measured, NEAR, oneIsOver } from './areas.js';
@@ -191,6 +191,8 @@ export class AreaItems {
     this._from = null;            // what update was given last, for _lay: { store, element, toScene, toOwn }
     this._marks = new Map();      // Area id -> its mark
     this._were = new Map();       // Area id -> what it was last, to know it by when its point is covered or cut out (_remember); v: how its Element stood then (_standing); p: the Area's own point then; went: it went along since (_goneAlong): true, or 'turned'
+    this._list = [];              // the records (areas.js) there were at the last update
+    this._past = new WeakMap();   // a record that is not in the list any more (or has another point since) -> _were's of it then: Undo brings the very record back (_recall)
     this._ownBoxes = new WeakMap();  // an Element -> { meshes, box: ownBox's answer }
     this._versions = new Map();   // the key of an Element with Areas -> how it stands: _standing's answer
     this._ways = new WeakMap();   // a flat face -> the directions it lies in, { ways, face: their key } (standsBy)
@@ -848,8 +850,9 @@ export class AreaItems {
   /**
    * What an Area is kept in mind by, for when the point it is found by is covered or cut out in a
    * newer Version, or by something put there: { spots: other points of its face, [{ p, n }], rings:
-   * the outline and the holes of the piece of a flat one it is, or null for all of it }, in its
-   * File's own coordinates, where its own point is kept.
+   * the outline and the holes of the piece of a flat one it is, or null for all of it }, in its File's own
+   * coordinates, where its own point is kept; border: null, or of all of a flat one its edges (_borderOf), but not of
+   * one with very many: its spots are all over it.
    */
   _remember(m, toOwn) {
     const { face, _s: s, _c: c } = m, own = (q, n) => toOwn(m.of.model, new THREE.Vector3(...q).add(c), new THREE.Vector3(...n));
@@ -866,7 +869,26 @@ export class AreaItems {
     const some = Array.from({ length: SPOTS - 1 }, (_, i) => Math.floor(((i + 0.5) * count) / (SPOTS - 1)));
     const spots = [...new Set([big, ...some])].map(tri).filter((t) => Math.hypot(...t.n) > 1e-9).map((t) => own(t.p, t.n));
     const n = plane && normalOf(plane);
-    return { spots, rings: face.piece ? [face.piece.outline, ...face.piece.holes].map((ring) => ring.map((q) => own(to3(plane, q), n).p)) : null };
+    let border = null;
+    if (plane && !face.piece && face.border.length <= SIDES) { const { p: at, n: x } = own([0, 0, 0], XYZ[0]), { n: y } = own([0, 0, 0], XYZ[1]); border = { edges: face.border, at, x, y, went: [] }; }
+    return { spots, rings: face.piece ? [face.piece.outline, ...face.piece.holes].map((ring) => ring.map((q) => own(to3(plane, q), n).p)) : null, border };
+  }
+
+  /** The edges of the whole face _remember kept, [[p, q], ...] in its File's own coordinates: laid there from its solid's (at: that one's middle, x and y: the ways of its first two axes), then as far as they went along (went: goingAlong's line, one after the other). */
+  _borderOf({ edges, at, x, y, went }) {
+    const z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
+    return edges.map((e) => e.map((q) => went.reduce((p, line) => line(p), at.map((v, i) => v + q[0] * x[i] + q[1] * y[i] + q[2] * z[i]))));
+  }
+
+  /** What an Area was (_were) is kept with its record when that leaves the list, and is there again when that comes back, unless what is known of it is from the Version there is and that is not. */
+  _recall(list) {
+    if (list === this._list) return;
+    const now = new Set(list), had = new Set(this._list);
+    for (const a of this._list) if (!now.has(a) && this._were.has(a.id)) this._past.set(a, this._were.get(a.id));
+    for (const a of list) {
+      const was = had.has(a) ? null : this._past.get(a), { box } = this._versions.get(a.on) ?? {}, isOfNow = (x) => !!x?.v && !!box && isAlike(x.v.box, box);
+      if (was && (isOfNow(was) || !isOfNow(this._were.get(a.id)))) this._were.set(a.id, was);
+    }
   }
 
   /** How far the ends of an Element's shape as built are from a point c along three directions (ways: [x, y, z] each, square to each other), all in its File's own coordinates: { min, max, many, spread }: min, max: a number for each; many, spread: how many points it is made of, and how far they are from their middle (squared, m²): the same however it is moved or turned. toOwn: update's. */
@@ -955,6 +977,7 @@ export class AreaItems {
   _follow(store) {
     const { element, toScene, toOwn } = this._from, went = new Map(), strange = new Map(), cuts = new Map();
     for (const key of this._versions.keys()) { const e = element(key); if (e?.meshes.length) this._standing(e, toOwn); }   // (also those whose Areas are not in the list now)
+    this._recall(store.list);
     for (const a of store.list) {
       const e = element(a.on);
       if (!e?.meshes.length) continue;
@@ -974,6 +997,7 @@ export class AreaItems {
   /** What becomes of an Area's p, c and cut (areas.js) as its Element (e) stands now (v: _standing's): { p, c, cut }. stood: _stood's of it, or null; goes(): goneSince's. cuts: Map: the lines of each face as they are then, so its pieces still have the same. */
   _goneAlong(a, { e, v, stood, goes }, cuts) {
     const { box } = v;
+    if (this._were.has(a.id)) this._past.set(a, this._were.get(a.id));
     // a Version it was in before, and nothing done to it since: as it was
     for (let kept = a, x = stood; x?.was?.v && x.ps.has(kept.p) && x.kept.cut === kept.cut; x = this._stood.get(kept.c)) {
       ({ kept } = x.was);
@@ -1000,23 +1024,47 @@ export class AreaItems {
     // (a face is found by any point on it: also by one as far along the Element as its own was)
     const { kept } = now, then = stood?.v.box, asFar = then ? [{ p: a.p.map((x, i) => box.min[i] + ((x - then.min[i]) * (box.max[i] - box.min[i])) / Math.max(then.max[i] - then.min[i], 1e-9)), n: a.n }] : [];
     if (were) {
-      this._were.set(a.id, { spots: [...were.spots.map((s) => ({ ...s, p: point(s.p) })), ...asFar], rings: were.rings && were.rings.map((r) => r.map(line)), v: now.v, p: were.p === a.p ? kept.p : null, went });   // (p: null: it became another piece since, not counted: that outline is not its)
+      this._were.set(a.id, { spots: [...were.spots.map((s) => ({ ...s, p: point(s.p) })), ...asFar], rings: were.rings && were.rings.map((r) => r.map(line)), border: were.border && { ...were.border, went: [...were.border.went, line] }, v: now.v, p: were.p === a.p ? kept.p : null, went });   // (p: null: it became another piece since, not counted: that outline is not its)
     } else if (last?.v && isAlike(last.v.box, box)) { if (last.p !== kept.p) this._were.set(a.id, { ...last, p: null, went }); }   // what it was in this Version later: points of its face
     else this._were.set(a.id, { spots: asFar, v: now.v, p: null, went });
     return kept;
   }
 
+  /** The triangles of x that face so (n), no farther than most (m) in front of or behind a point (Vector3s, as built): [{ at: its corners, mid: its middle, about its solid's, size: m², off: how far }]. */
+  _facing(x, point, n, most) {
+    const { s, c } = this._solid(x), q = [point.x - c.x, point.y - c.y, point.z - c.z], N = arr(n), at = (f, k) => AXES.map((i) => s.p[3 * s.t[3 * f + k] + i]), out = [];
+    for (let f = 0; f < s.t.length / 3; f++) {
+      const a = at(f, 0), off = Math.abs(dot(q.map((v, i) => v - a[i]), N));
+      if (off > most) continue;
+      const b = at(f, 1), d = at(f, 2), u = b.map((v, i) => v - a[i]), w = d.map((v, i) => v - a[i]), m = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...m);
+      if (l > 0 && dot(m, N) > 0.9999 * l) out.push({ at: [a, b, d], mid: a.map((v, i) => (v + b[i] + d[i]) / 3), size: l / 2, off });
+    }
+    return out;
+  }
+
   /** Of the triangles of x that face so (n) and lie in the plane of a point (Vector3s, as built), or nearly, the middle of the one nearest to it; null for none. */
   _nearestOn(x, point, n) {
-    const { s, c } = this._solid(x), q = [point.x - c.x, point.y - c.y, point.z - c.z], N = arr(n), at = (f, k) => AXES.map((i) => s.p[3 * s.t[3 * f + k] + i]);
-    let best = null, least = Infinity;
-    for (let f = 0; f < s.t.length / 3; f++) {
-      const [a, b, d] = [at(f, 0), at(f, 1), at(f, 2)], u = b.map((v, i) => v - a[i]), w = d.map((v, i) => v - a[i]), m = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
-      if (!(dot(m, N) > 0.9999 * Math.hypot(...m)) || !(Math.hypot(...m) > 0) || Math.abs(dot(q.map((v, i) => v - a[i]), N)) > 0.01) continue;
-      const mid = a.map((v, i) => (v + b[i] + d[i]) / 3), far = Math.hypot(...mid.map((v, i) => v - q[i]));
-      if (far < least) { least = far; best = mid; }
-    }
-    return best && new THREE.Vector3(...best).add(c);
+    const { c } = this._solid(x), q = arr(point.clone().sub(c)), far = (t) => Math.hypot(...t.mid.map((v, i) => v - q[i]));
+    const best = this._facing(x, point, n, 0.01).reduce((a, b) => (a && far(a) <= far(b) ? a : b), null);
+    return best && new THREE.Vector3(...best.mid).add(c);
+  }
+
+  /**
+   * What x still has of the flat face, or the piece of one, that an Area was (were: _remember's), when no point it is remembered by is on it any more:
+   * the middle of the biggest triangle that is in what it was, else of the one with most of that; null for none. point, n: as _facing's; lay(q): a point of were in Scene coordinates.
+   */
+  _leftOf(x, were, point, n, lay) {
+    const kept = this._solid(x);
+    if (kept.without?.has(were)) return null;   // (asked before)
+    const edges = were.rings ? were.rings.flatMap(sides) : this._borderOf(were.border);
+    const { c } = kept, plane = sketchPlane(arr(point.clone().sub(c)), arr(n)), at = (q) => to2(plane, arr(lay(q).sub(c))), old = edges.map((e) => e.map(at)), box = boxOf(old.flat());
+    const near = this._facing(x, point, n, REACH).map((t) => ({ ...t, outline: t.at.map((q) => to2(plane, q)) })).filter((t) => !apart(box, boxOf(t.outline), 0));
+    const isIn = (q) => old.reduce((is, [a, b]) => ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < ((b[0] - a[0]) * (q[1] - a[1])) / (b[1] - a[1]) + a[0] ? !is : is), false);
+    const most = (list) => { const least = list.reduce((m, t) => Math.min(m, t.off), Infinity); return list.filter((t) => t.off < least + 0.01).reduce((a, b) => (a && a.size >= b.size ? a : b), null); };   // (in the plane nearest to its own)
+    let best = most(near.filter((t) => isIn(to2(plane, t.mid))));
+    if (!best && were.rings) { const [outline, ...holes] = were.rings.map((r) => r.map(at)); best = most(near.map((t) => ({ ...t, size: pieceOverlap(t, { outline, holes }) })).filter((t) => t.size > LEAST)); }
+    if (!best) (kept.without ??= new WeakSet()).add(were);
+    return best && new THREE.Vector3(...best.mid).add(c);
   }
 
   /**
@@ -1028,6 +1076,10 @@ export class AreaItems {
     for (const spot of [null, ...(were?.spots ?? [])]) {
       const { p, n } = toScene(model, (spot ?? a).p, (spot ?? a).n), r = this._find(on, p, n, REACH);
       if (r) return { r, p: at, spot: spot && { p, n: spot.n } };
+    }
+    if (were?.rings || were?.border) {   // an opening where all of them were: what is left of it beside that
+      const { n } = toScene(model, a.p, a.n), p = this._leftOf(on, were, at, n, (q) => toScene(model, q, a.n).p), r = p && this._find(on, p, n, REACH);
+      if (r) return { r, p: at, spot: { p, n: a.n } };
     }
     if (were?.went === 'turned' && !on.part) {   // the Element has the same faces still: where it is nearest to its point on this one
       const n = toScene(model, a.p, a.n).n, p = this._nearestOn(on, at, n), r = p && this._find(on, p, n, REACH);
@@ -1050,12 +1102,14 @@ export class AreaItems {
    * the Area was (was(): that as a piece, null: all of the face, undefined: not known), the most
    * of it; full: of a full face any that has some of that. free(i): not one that another Area is found in.
    * went: whether its Element is somewhere else, and what stands against it maybe not, so that its point may be in another's: first the one with most of what it was.
+   * isOff: whether its point says nothing: only that one, where what it was is known.
    */
-  _pick(pieces, q, was, free, full = false, went = false) {
-    const its = went ? was() : null;
+  _pick(pieces, q, was, free, full = false, went = false, isOff = false) {
+    const its = went || isOff ? was() : null;
     if (its) {
       const box = boxOf(its.outline), has = pieces.map((x) => (apart(box, this._box(x)) ? 0 : pieceOverlap(x.piece, its))), most = has.reduce((t, x) => Math.max(t, x), 0);
       if (most > LEAST) return has.indexOf(most);
+      if (isOff) return -1;
     }
     const i = pieceAt(pieces, q);
     if (i >= 0) return i;
@@ -1209,11 +1263,13 @@ export class AreaItems {
     };
     /** One of the pieces of its face for an Area (_pick); others: whether two Areas may be in one of them; isFull: whether it is a full face; mayBe(piece): of one with lines that went along with its Element, off its face or out of its Zone: whether it can be that, the nearest then. */
     const pick = (a, t, pieces, plane, others, isFull = false, mayBe = null) => {
-      const on = (q) => to2(plane, q), known = this._were.get(a.id), isElse = !!known?.went && known.p === a.p && (others || t.p !== t.q || !!t.on.part);
-      let i = this._pick(pieces, on(t.p), () => outlineOf(a, t, plane), (k) => others || ![...at].some(([b, u]) => b !== a && b.type === a.type && u.on === t.on && u.r.face.id === t.r.face.id && (b.by ?? null) === (a.by ?? null) && pieceAt(pieces, on(u.p)) === k), isFull, isElse);
+      const on = (q) => to2(plane, q), known = this._were.get(a.id), isIts = !!known && known.p === a.p, isElse = isIts && !!known.went && (others || t.p !== t.q || !!t.on.part);
+      // (of one with lines, whose point is cut out, or that has the one of the part round it since: what the lines give it, no other piece of that part)
+      const isMoved = !others && t.p !== t.q, own = on(isMoved ? t.q : t.p), isOff = isIts && !!a.cut && (isMoved || (!!t.spot && pieceAt(pieces, own) < 0));
+      let i = this._pick(pieces, own, () => outlineOf(a, t, plane), (k) => others || ![...at].some(([b, u]) => b !== a && b.type === a.type && u.on === t.on && u.r.face.id === t.r.face.id && (b.by ?? null) === (a.by ?? null) && pieceAt(pieces, on(u.p)) === k), isFull, isElse, isOff);
       if (i < 0 && isFull && full.has(a)) i = this._pick(pieces, on(t.p), () => full.get(a).piece ?? null, () => true, true);
-      if (i < 0 && known?.went && (mayBe || t.on.part)) { const some = mayBe ? pieces.filter((x) => mayBe(x)) : pieces; i = pieces.indexOf(some[pieceAt(some, on(t.p), Infinity)]); }
-      if (i >= 0 && pieceAt(pieces, on(t.p)) !== i) { t.p = to3(plane, pieces[i].at); settled.set(a.id, t); }
+      if (i < 0 && (known?.went ? mayBe || t.on.part : isMoved && !isIts)) { const some = mayBe ? pieces.filter((x) => mayBe(x)) : pieces; i = pieces.indexOf(some[pieceAt(some, own, Infinity)]); }
+      if (i >= 0 && (t.spot || pieceAt(pieces, on(t.p)) !== i)) { t.p = to3(plane, pieces[i].at); settled.set(a.id, t); }
       return i;
     };
     /** The piece of base a's lines leave it in: { piece: which, face, lines }; piece -1: they cut nothing; null: none is it. */
@@ -1410,12 +1466,13 @@ export class AreaItems {
         const { c, p: was } = store.get(id), { ps, kept } = this._stood.get(c) ?? {}, were = this._were.get(id);
         if (ps?.has(was)) ps.add(p);
         if (kept?.p === was) kept.p = p;
-        if (were?.p === was) were.p = p;
+        if (were?.p === was) { this._past.set(store.get(id), { ...were }); were.p = p; }
       }
       store.settle(own);
       for (const id of own.keys()) this._marks.get(id)._p = store.get(id).p;
     }
     this._scene = scene;
+    this._list = store.list;
     return out;
   }
 
