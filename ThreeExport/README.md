@@ -606,7 +606,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   stand-in: what is done after it is done on a slab that always stood there too, and both have the same m², kg and notes:
   the rest of the face clicked, shapes, lines, Full face, Cut by elements, a piece put back, Zones, a wall; the numbers when it is
   longer, thicker, turned, up and down, on its end and on a round column; two versions and more, also with an Area taken off in between; the file moved and turned by hand, Undo of
-  each step and of Replace, saved and opened again; an opening in the middle of a shape, whose own point is gone with it, and one that cuts a shape or a strip in two; lines up to the edge of a slab that is longer, that end in a shape there or not, and up to a wall; shapes from edge to edge of one, and at one edge or none, with an opening across them too; and at random, with several versions, spot by spot.
+  each step and of Replace, saved and opened again; an opening in the middle of a shape, whose own point is gone with it, and one that cuts a shape or a strip in two; lines up to the edge of a slab that is longer, that end in a shape there or not, and up to a wall; shapes from edge to edge of one, and at one edge or none, with an opening across them too, and at the inner corner of an L; what is cut in two when a wall goes, or a shape is drawn over a piece of it; and at random, with several versions, spot by spot.
 - `viewer/test/areaby.test.mjs`: Areas cut by elements in Node: the choice and the distance saved,
   the parts clicked, the corner two walls share, lines on a part, a newer version, exploded and
   mirrored elements.
