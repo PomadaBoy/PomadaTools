@@ -143,6 +143,37 @@ test('a zone says all that is in it: volume, area, surface, mass, and of how man
   await again.close();
 });
 
+test('a set of bars has the volume its file gives, not that of its shape (drawn with the ribs): the same in the details, Mass, a zone and Quantities, and its parts add up to it', async () => {
+  // 100 bars of 20 mm, 10 m high, drawn 23 mm thick (here as one square bar of the same section)
+  const list = 100 * 10 * Math.PI * 0.02 ** 2 / 4, side = Math.sqrt(100 * Math.PI * 0.023 ** 2 / 4), kg = list * 7850;
+  const { page, close, errors } = await open({ model: [
+    { id: 1, name: 'Bars', category: 'Structural Rebar', solids: [[box(0, 0, 0, side, 10, side), 'Armatura B500B']], more: { volume_m3: +list.toFixed(9) } },
+    { id: 2, name: 'Slab', category: 'Floors', solid: box(3, 20, 0, 6, 20.3, 4), more: { volume_m3: 3.6 } },
+  ] });
+  const details = () => page.$$eval('#panel table.key tr', (l) => Object.fromEntries(l.map((x) => [x.querySelector('th').textContent, x.querySelector('.val')?.textContent])));
+  await pick(page, 'Structural Rebar');
+  assert.deepEqual([(await details()).Volume, (await details()).Mass], ['0.314 m³', '2466 kg (7850 kg/m³)']);
+  await page.keyboard.press('Escape');
+
+  await zone(page, -1, 4);   // four tenths of them
+  assert.match(await row(page), new RegExp(`^Volume 0\\.126 m³ .* · Mass ${mass(0.4 * kg)}$`));
+  const parts = await page.evaluate(() => window.viewer.parts().map((p) => [p.zone, p.volume]));
+  assert.equal(parts.length, 2);
+  const inIt = parts.find(([z]) => z)[1], rest = parts.find(([z]) => !z)[1];
+  assert.ok(Math.abs(inIt - 0.4 * list) < 1e-6 && Math.abs(inIt + rest - list) < 1e-8, `${inIt} + ${rest} of ${list}`);
+
+  await page.click('#z-list [data-za="values"]');
+  await page.click('#z-qto');
+  const q = await page.evaluate(() => window.viewer.qto()), col = (name) => q.head.indexOf(name);
+  const cells = (k) => { const c = q.rows.find((r) => r.cells[0] === k).cells; return [c[col('Volume (m³)')], c[col('Mass (kg)')]]; };
+  for (const [name, share] of [['Zone 1', 0.4], ['(none)', 0.6]]) {
+    const [v, m] = cells(name), slab = name === 'Zone 1' ? 0 : 3.6;
+    assert.ok(Math.abs(v - slab - share * list) < 1e-5 && Math.abs(m - slab * 2500 - share * kg) < 0.1, `${name}: ${v} m³, ${m} kg`);
+  }
+  assert.deepEqual(errors(), []);
+  await close();
+});
+
 test('a number typed on a zone is all of the zone\'s: shared by volume, once in every total; a price is on each; its own wins', async () => {
   const { page, close, errors } = await open();
   await zone(page, -1, 4);

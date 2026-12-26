@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Structure;
 using RevitThreeExport.Core;
 
 namespace RevitThreeExport
@@ -10,7 +11,7 @@ namespace RevitThreeExport
     /// <summary>
     /// Element metadata in the prototype's format (revit_export.py: pval, params_of,
     /// type_names). Keys: id, uniqueId, category, family, type, level, mark, comments,
-    /// volume_m3, materials, materialVolumes (<see cref="MaterialVolumes"/>, when they say more
+    /// volume_m3 (<see cref="ElementVolume"/>), materials, materialVolumes (<see cref="MaterialVolumes"/>, when they say more
     /// than materials), params, paramNumbers, typeRef, and link / linkInstanceId for elements
     /// from linked models. paramNumbers: the unrounded value of each number
     /// parameter, in the unit its display text uses (params has "86 m²", paramNumbers
@@ -59,7 +60,8 @@ namespace RevitThreeExport
             var numbers = new JsonObject();
             var ps = ParamsOf(doc, e, numbers);
             var typeRef = _typeParams ? TypeRef(rec) : null;
-            var volume = Volume(rec) * Ft3;
+            var bar = BarVolume(e);
+            var volume = ElementVolume.Of(bar, () => SolidsOf(rec), () => ComputedVolume(e)) * Ft3;
             var drawn = rec.ByMaterial.Keys
                 .Select(i => i >= 0 && i < materials.Count ? materials[i] : new GlbMaterial())
                 .OrderBy(m => m.RevitMaterialId)
@@ -79,7 +81,8 @@ namespace RevitThreeExport
                 { "params", ps },
                 { "paramNumbers", numbers },
             };
-            var each = MaterialVolumes.Of(VolumesIn(doc, e, drawn.Count), drawn, volume);
+            // (a bar's would be those of its solids, which are not its volume)
+            var each = bar > 0 ? null : MaterialVolumes.Of(VolumesIn(doc, e, drawn.Count), drawn, volume);
             if (each != null) o["materialVolumes"] = each;
             if (typeRef != null) o["typeRef"] = typeRef;
             if (rec.Frame.IsLink)
@@ -278,31 +281,47 @@ namespace RevitThreeExport
             return o;
         }
 
-        /// <summary>
-        /// Volume in cubic feet: the element's solids, as the prototype summed them,
-        /// else the HOST_VOLUME_COMPUTED parameter.
-        /// </summary>
-        private double Volume(ElementRecord rec)
+        /// <summary>What the element's solids add up to, as the prototype summed them, in cubic feet.</summary>
+        private double SolidsOf(ElementRecord rec)
         {
-            var e = rec.Element;
-            if (e == null) return 0;
-            double vol = 0;
             try
             {
-                var geo = e.get_Geometry(rec.Frame.IsLink ? _linkOptions : _hostOptions);
-                if (geo != null) vol = SolidVolume(geo, !rec.Frame.IsLink, 0);
+                var geo = rec.Element?.get_Geometry(rec.Frame.IsLink ? _linkOptions : _hostOptions);
+                return geo != null ? SolidVolume(geo, !rec.Frame.IsLink, 0) : 0;
             }
-            catch { vol = 0; }
-            if (vol <= 0)
+            catch { return 0; }
+        }
+
+        /// <summary>Revit's Volume parameter, in cubic feet; 0 without one.</summary>
+        private static double ComputedVolume(Element e) => Parameter(e, BuiltInParameter.HOST_VOLUME_COMPUTED) ?? 0;
+
+        /// <summary>
+        /// Revit's Reinforcement Volume of a bar, a set of bars, a bar of an area or path
+        /// reinforcement, or a container of them, in cubic feet; null for any other element.
+        /// (A fabric sheet has none, only a mass: its wires are drawn as thick as they are.)
+        /// </summary>
+        private static double? BarVolume(Element e)
+        {
+            if (!(e is Rebar || e is RebarInSystem || e is RebarContainer)) return null;
+            var said = Parameter(e, BuiltInParameter.REINFORCEMENT_VOLUME);
+            if (said > 0) return said;
+            try
             {
-                try
-                {
-                    var p = e.get_Parameter(BuiltInParameter.HOST_VOLUME_COMPUTED);
-                    if (p != null && p.HasValue) vol = p.AsDouble();
-                }
-                catch { /* no volume */ }
+                if (e is Rebar set) return set.Volume;
+                if (e is RebarInSystem bar) return bar.Volume;
+                return ((RebarContainer)e).Sum(item => item.Volume);
             }
-            return vol;
+            catch { return null; }
+        }
+
+        private static double? Parameter(Element e, BuiltInParameter bip)
+        {
+            try
+            {
+                var p = e?.get_Parameter(bip);
+                return p != null && p.HasValue ? p.AsDouble() : (double?)null;
+            }
+            catch { return null; }
         }
 
         /// <summary>

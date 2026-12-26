@@ -18,7 +18,9 @@ explode the model and filter it by properties.
    - **Include linked models**: elements of loaded links shown in the view.
    - **Include type parameters**.
    - **Include rebar**: rebar is often most of the triangles. Leaving it out made the
-     test bridge 19 MB instead of 50 MB.
+     test bridge 19 MB instead of 50 MB. A bar's volume, and so its mass, is Revit's
+     *Reinforcement Volume*, as in a reinforcement list, not that of the bar as drawn (see
+     Known limits, "The volume").
    - **Open the file when done**.
 3. Choose where to save. The progress bar has **Cancel**. Nothing in the model changes,
    and no transaction is opened.
@@ -357,7 +359,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   characters, lone surrogates), GLB layout, materials, axes, recentring, index types,
   gzip + base64 round trip, HTML streaming, shared vertices of flat facets, element origins
   and turned elements, shared meshes, how much of an element is of each material (its layers, paint,
-  what has none), and a box 20 km out that keeps its 1234.5 × 16 mm to the micrometre. Writes `tests/out/` (cube, synthetic model, a 28,000-element steel hall
+  what has none), which volume a bar has and which any other element, and a box 20 km out that keeps its 1234.5 × 16 mm to the micrometre. Writes `tests/out/` (cube, synthetic model, a 28,000-element steel hall
   `stress.html`, `far.html`, and `turned.html` with skewed elements for the section box).
 - `viewer/test/glb.test.mjs`: the Khronos glTF validator and three's GLTFLoader on those files.
 - `viewer/test/logic.test.mjs`: filter operators (Zone as a facet, a rule and in the search), number parsing (thousands set apart
@@ -532,7 +534,8 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   in the CSV, kept in the browser and in a saved file.
 - `viewer/test/zonetotals-page.test.mjs` (Playwright): what a zone holds in its row, its details and
   Quantities by zone, against numbers worked out by hand; kN, lb and ft³ too, m³ beside m3 in a
-  column; a density typed, the element's own surface and mass, Save file; a Revit slab with layers, its materials and their volumes; a number typed on a
+  column; a density typed, the element's own surface and mass, Save file; a Revit slab with layers, its materials and their volumes; a set of bars
+  drawn thicker than its volume, cut by a zone; a number typed on a
   zone or on an area split at the zones, once in every total; the surfaces worked out while the page
   is idle, and at once when a zone comes before that.
 - `viewer/test/owntab-page.test.mjs` (Playwright): Tab and Shift+Tab from field to field in own
@@ -1042,10 +1045,11 @@ The .glb inside the page (gzip + base64 in `<script id="model-glb" data-encoding
 uses the prototype's layout: a root node with the export info in `extras`, one node per category,
 and one node per element. Each element has its metadata in `extras` (`id, uniqueId, category,
 family, type, level, mark, comments, volume_m3, materials, params, paramNumbers, typeRef`, plus
-`link` and `linkInstanceId` for linked elements). `materials` are those of the faces drawn;
+`link` and `linkInstanceId` for linked elements). `volume_m3` is the element's solids', a rebar
+element's its *Reinforcement Volume*. `materials` are those of the faces drawn;
 `materialVolumes` (`{ "<material>": m³ }`) is how much of the element is of each, as Revit counts
 it from its solids or its layers, those inside too: written for an element drawn in several
-materials, or a wall, floor, roof or ceiling made of others than it shows; `"Default"` is what has no
+materials, or a wall, floor, roof or ceiling made of others than it shows, never for rebar; `"Default"` is what has no
 material. Exports made before December 23, 2026 don't have it. `params` hold Revit's display text;
 `paramNumbers` the exact value of each number parameter, in the unit of its text
 (`"Area": "86 m²"` next to `"Area": 86.3712`), rounded to 10 significant digits. Type
@@ -1141,6 +1145,9 @@ also inside it, and earcut's, ISC), unpacked only when a drawing is added.
 - [x] A model with a loaded link: the link's elements are exported with the link name (Revit 2025,
       Autodesk's samples; a link inside a link too, and one placed twice: every element keeps a key
       of its own).
+- [ ] Rebar: a bar's Volume in the page is its *Reinforcement Volume* in Revit, and the Mass of all
+      bars in Quantities is that of a reinforcement schedule; single bars, sets of varying lengths,
+      an area and a path reinforcement, a rebar container.
 - [ ] A large model: the time and size are reported, and Cancel works.
 - [ ] Rebuild the DLL while Revit is open, then export again: no locked file.
 
@@ -1153,7 +1160,14 @@ also inside it, and earcut's, ISC), unpacked only when a drawing is added.
 - Very large models (several million triangles) make big files. Leave out rebar, or export
   a view with a section box. After an export the button lists the ten elements with the most
   triangles, with a link that selects each in Revit.
-- The volume comes from the element's solids, or else the Revit volume parameter.
+- The volume comes from the element's solids, or else the Revit volume parameter. Rebar is
+  the exception: Revit draws a bar with its *Model Bar Diameter*, with the ribs in it, so its
+  solids are too much. Bars, sets of bars (of varying lengths too), the bars of an area or path
+  reinforcement and rebar containers have Revit's *Reinforcement Volume* (length × the section of
+  the *Bar Diameter*), and their mass, a zone's totals and Quantities follow from it. Fabric sheets
+  have no such value in Revit and keep the volume of their wires as drawn; couplers that of their
+  solids, and so does an area or path reinforcement that Revit keeps without bars of its own. **Pages exported before December 26, 2026 have too much rebar** (32% for a bar of 20 mm
+  drawn with 23): export them again, opening them in a newer viewer does not change their numbers.
 - A face with a damaged point is left out of the export, with a warning that names its element.
 - Cut faces are open, not filled: you look into the cut elements.
 - Drawings: text, hatches and dimensions are not read yet. Property sets were worked out from one
