@@ -677,6 +677,81 @@ test('a line up to the edge, and the slab longer there: a shape drawn over its o
   assert.equal(lines(w), first[1]);
 });
 
+test('a shape from edge to edge, and the slab longer there: it goes on to the edge, as a line does, so the part that was taken off stays off; one that touches one edge, or none, keeps its size; with an opening across it too; back, Undo, saved and opened again', async () => {
+  const plate = (...ring) => [{ ...slab, solid: plan([...ring].reverse(), 0, 2) }], to = (at, ...holes) => [slabOf(at, holes)], S = [0, 0, 10, 10], strip = rect(0, 4, 10, 6), walled = (x, x1 = 10) => [slabOf([0, 0, x1, 10]), wall(x)];
+  // from: the slab; shape, off: a click on what is taken off, null: nothing; then, one after the other, the slab with the m² of A1 (what is beside the shape) and of the shape on it
+  const cases = {
+    'as in the issue': { m2: [40, 20], then: [[to([0, 0, 11, 10]), 44, 22], [to([0, 0, 13, 10]), 52, 26], [to([0, 0, 11, 10]), 44, 22]] },
+    'the other edge': { m2: [40, 20], then: [[to([-1, 0, 10, 10]), 44, 22], [to([-2.5, 0, 10, 10]), 50, 25]] },
+    'both edges': { m2: [40, 20], then: [[to([-1, 0, 11, 10]), 48, 24], [to([-1, 0, 10, 10]), 44, 22], [to([-1, 0, 12, 10]), 52, 26]] },
+    'moved too': { m2: [40, 20], then: [[to([2.5, -4, 13.5, 6]), 44, 22], [to([5, 5, 17, 15]), 48, 24]] },
+    'wider, not longer': { m2: [40, 20], then: [[to([0, 0, 10, 12]), 40, 20], [to([0, 0, 11, 12]), 44, 22]] },
+    'drawn past the edges': { shape: rect(-0.3, 4, 10.3, 6), m2: [40, 20], then: [[to([0, 0, 11, 10]), 44, 22], [to([-1, 0, 11, 10]), 48, 24]] },
+    'an opening right across it': { m2: [40, 20], then: [[to([0, 0, 11, 10], [7, 3.5, 8, 6.5]), 43.5, 20], [to([0, 0, 12, 10], [7, 3.5, 8, 6.5], [10.5, 3.5, 11, 6.5]), 47.25, 21]] },
+    'an opening over its old end': { m2: [40, 20], then: [[to([0, 0, 12, 10], [9.5, 3.5, 10.5, 6.5]), 47.5, 22]] },
+    'an opening past its old end': { m2: [40, 20], then: [[to([0, 0, 13, 10], [10.5, 3.5, 11.5, 6.5]), 51.5, 24]] },
+    'a slanted edge': { from: plate([0, 0], [10, 0], [8, 10], [0, 10]), shape: [[0, 4], [9.2, 4], [8.8, 6], [0, 6]], m2: [38.4, 18], then: [[plate([0, 0], [11, 0], [9, 10], [0, 10]), 42.4, 20], [plate([0, 0], [11, 0], [11, 10], [0, 10]), 44, 22]] },
+    'all of the end of the slab': { shape: rect(6, 0, 10, 10), off: null, m2: [60, 40], then: [[to([0, 0, 10, 11]), 66, 44], [to([0, 0, 11, 11]), 66, 55], [to([0, 0, 11, 10]), 60, 50]] },
+    'across a corner of the slab': { shape: [[6, 0], [8, 0], [10, 2], [10, 4]], off: [9.7, 0.3], m2: [92, 6], then: [[to([0, 0, 11, 10]), 97.5, 8]] },
+    'over a wall, cut by elements': { from: walled(5), how: BY, m2: [20, 10], then: [[walled(5, 11), 20, 10], [walled(6, 11), 24, 12]] },
+    // these keep their size
+    'in a corner of the slab': { shape: rect(7, 0, 10, 3), off: null, m2: [91, 9], then: [[to([0, 0, 11, 10]), 101, 9], [to([0, -1, 11, 10]), 112, 9]] },
+    'at one edge and up to a wall': { from: walled(5), shape: rect(0, 7, 5.1, 10), off: null, how: BY, m2: [35, 15], then: [[[slabOf([-1, 0, 10, 10]), wall(5)], 45, 15]] },
+    'at one edge': { shape: rect(8, 4, 10, 6), off: null, m2: [96, 4], then: [[to([0, 0, 11, 10]), 106, 4], [to([-1, 0, 11, 10]), 116, 4]] },
+    'past one edge': { shape: rect(8, 4, 10.3, 6), off: null, m2: [96, 4], then: [[to([0, 0, 11, 10]), 105.4, 4.6]] },
+    'most of it past one edge': { shape: rect(9.9, 4, 12, 6), off: null, m2: [99.8, 0.2], then: [[to([0, 0, 11, 10]), 107.8, 2.2]] },
+    'at none': { shape: rect(4, 4, 6, 6), off: null, m2: [96, 4], then: [[to([0, 0, 11, 10]), 106, 4]] },
+    'from an edge to an opening': { from: to(S, [6, 3, 8, 7]), shape: rect(0, 4, 6, 6), off: null, m2: [80, 12], then: [[to([-1, 0, 10, 10], [6, 3, 8, 7]), 90, 12]] },
+  };
+  for (const [what, { from = [slab], shape = strip, off = [3, 8], how = ALL, m2, then }] of Object.entries(cases)) {
+    const o = await scene(from), of = (o, id) => o.now().find((x) => x[0] === id)?.[1] ?? 0, isRight = (o, [a, b], more) => { near(of(o, id), a, `${what}, beside it, ${more}`); near(of(o, on), b, `${what}, the shape, ${more}`); near(o.now().reduce((n, x) => n + x[1], 0), a + b, `${what}, all, ${more}`); };
+    const spot = [(Math.max(0, shape[0][0]) + Math.min(9.99, shape[1][0])) / 2 + 0.003, shape[0][1] + 0.5], at = ([x, z]) => o.items.marks.find((a) => isOnFace(a.face, to2(a.face.flat.plane, [x - a._c.x, 2 - a._c.y, z - a._c.z])))?.id;
+    o.click(3, 1, how);
+    o.draw(spot, [shape], how);
+    if (off) o.click(...off, how);
+    const id = at([3, 1]), on = at(spot);
+    o.set({ [`slab#${on}`]: 9 });
+    const first = state(o), lines = o.areas.get(on).cut;
+    isRight(o, m2, 'before');
+    for (const [k, [solids, a, b]] of then.entries()) {
+      await o.replace(solids);
+      isRight(o, [a, b], k);
+      assert.deepEqual([o.lost(), o.now().find((x) => x[0] === on)[2]], [[], 9], what);
+      const again = await scene(solids, [], o.saved());
+      alike(state(again), state(o), `${what}: opened again`);
+      // back there after it: as in the file, on the slab there was
+      await again.replace(from);
+      if (!['moved too', 'a slanted edge'].includes(what)) isRight(again, m2, 'opened again, and back');
+    }
+    await o.replace(from);
+    alike(state(o), first, `${what}: back`);
+    assert.deepEqual(o.areas.get(on).cut, lines, `${what}: as drawn`);
+    if (!off) continue;
+    // what was taken off, back with Undo in the longer one
+    await o.replace(then[0][0]);
+    o.undo();
+    assert.equal(o.now().length, 3, what);
+    if (what === 'as in the issue') assert.deepEqual(sizes(o.now()).sort(by), [['a1', 44], ['a2', 22], ['a3', 44]]);
+  }
+});
+
+test('a slab longer in one version, and in the next an opening that ends where its edge was, or 3 mm past it: the lines, and a shape, still go on to the edge there is now', async () => {
+  for (const [isShape, past] of [[false, 0], [true, 0], [false, 0.003], [true, 0.003]]) {
+    const o = await scene([slab]), what = isShape ? 'a shape' : 'lines', is = (rest, strip) => { near(o.now().find((x) => x[0] === on)[1], strip, `${what}: the strip`); near(o.now().reduce((n, x) => n + x[1], 0), rest + strip, `${what}: all`); };
+    o.click(5, 1, ALL);
+    if (isShape) o.draw([5, 5.5], [rect(0, 5, 10, 6)], ALL); else o.lines('a1', [[[0, 5], [10, 5]], [[0, 6], [10, 6]]]);
+    const on = o.items.marks.find((a) => isOnFace(a.face, to2(a.face.flat.plane, [5 - a._c.x, 2 - a._c.y, 5.5 - a._c.z]))).id;
+    o.click(5, 9, ALL);   // the far side taken off
+    is(50, 10);
+    await o.replace([slabOf([0, 0, 12, 10])]);
+    is(60, 12);
+    await o.replace([slabOf([0, 0, 12, 10], [[9 + past, 4, 10 + past, 7]])]);
+    is(59, 11);
+    await o.replace([slab]);
+    is(50, 10);
+  }
+});
+
 test('600 shapes on one face: a newer version takes about as long as one in which nothing moved', async () => {
   const n = 24, S = 5 * n + 1, big = (dx) => [{ ...slab, solid: box(dx, 0, 0, dx + S, 2, S) }], o = await scene(big(0));
   o.draw([2, 2], Array.from({ length: n * n }, (_, i) => { const x = 1 + 5 * (i % n), z = 1 + 5 * Math.floor(i / n); return rect(x, z, x + 3, z + 3); }), ALL);

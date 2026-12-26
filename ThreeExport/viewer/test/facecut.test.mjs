@@ -79,6 +79,7 @@ test('pieces that only an opening divides, no line, are in one cell; an opening 
   const cut = (...lines) => cutFace(face, lines.map((points) => ({ points, closed: points.length > 2 }))).pieces, cells = (pieces) => pieces.map((x) => [Math.round(x.area), pieces.findIndex((y) => y.cell === x.cell)]);
   assert.deepEqual(cells(cut([[0, 3], [10, 3]], [[0, 7], [10, 7]])).sort(), [[16, 0], [16, 0], [28, 2], [28, 3]]);
   assert.deepEqual(cells(cut([[3, 3], [7, 3], [7, 7], [3, 7]])), [[4, 0], [4, 0], [80, 2]]);
+  assert.deepEqual(cells(cut([[0, 4], [10, 4]])).map((x) => x[1]), [0, 1]);   // (a line along the opening's edge)
   assert.deepEqual(cells(cut([[0, 3], [10, 3]], [[0, 7], [10, 7]], [[5, 0], [5, 10]])).map((x) => x[1]), [0, 1, 2, 3, 4, 5]);   // (a line through the opening, between the two)
 });
 

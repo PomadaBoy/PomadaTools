@@ -22,9 +22,9 @@
 import * as THREE from 'three';
 import { asBuiltSolid, numbers } from './partscene.js';
 import { wholeFace, curvedFace, lotsOf, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
-import { faceAxes, inFace, inRing, normalOf, pieceOverlap, sketchPlane, to2, to3, triangles } from './sketch.js';
-import { woundOut } from './split.js';
-import { apart, cutFace, edgesOf, endsAtEdge, inPiece, isOnFace, onToEdge, pieceAt, boxOf, boxOfPiece } from './facecut.js';
+import { faceAxes, inFace, inRing, nearestOn, normalOf, pieceOverlap, sketchPlane, to2, to3, triangles } from './sketch.js';
+import { CRACK, woundOut } from './split.js';
+import { apart, cutFace, edgesOf, endsAtEdge, inPiece, isBetween, isOnFace, onToEdge, pieceAt, boxOf, boxOfPiece } from './facecut.js';
 import { OuterEdges, sides } from './regions.js';
 import { coverOf, coverOfFaces, coveredArea, coversFaces, cutByCovers, reachOf, FRONT } from './covered.js';
 import { addUp, asOne, LEAST, openingsAt, restOf, ringShares, splitFlat } from './zonecut.js';
@@ -66,8 +66,6 @@ function areApart(list) {
 /** A flat piece's outline and holes, and those of what of it is apart from that: [[outline, ...holes], ...]; and back. */
 const lotsOfPiece = (piece) => [piece, ...(piece.also ?? [])].map((x) => [x.outline, ...x.holes]);
 const pieceOfLots = (lots) => { const [first, ...also] = lots.map(([outline, ...holes]) => ({ outline, holes })); return also.length ? { ...first, also } : first; };
-/** Whether q is in what is between edges ([[a, b], ...]), even-odd. */
-const isBetween = (edges, q) => edges.reduce((is, [a, b]) => ((a[1] > q[1]) !== (b[1] > q[1]) && q[0] < ((b[0] - a[0]) * (q[1] - a[1])) / (b[1] - a[1]) + a[0] ? !is : is), false);
 const _p = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
 /**
  * A mesh laid on a plane about c, straight from its own numbers: { pos, index, count, u, v, n: at
@@ -200,7 +198,7 @@ export class AreaItems {
     this._list = [];              // the records (areas.js) there were at the last update
     this._past = new WeakMap();   // a record that is not in the list any more (or has another point since) -> _were's of it then: Undo brings the very record back (_recall)
     this._ends = new WeakMap();   // the lines of a record (its cut) -> Map: its by -> { scene, bases: the faces they cut there (_id), at: endsAtEdge's }
-    this._drawn = new WeakMap();  // lines that went on to the edge (_goOn) -> { cut: as they were drawn, ends: which: [[line, 0 or 1, how far they were carried on then: endsAtEdge's], ...] }
+    this._drawn = new WeakMap();  // lines that went on to the edge (_goOn) -> { cut: as they were drawn, ends: which: [[line, 0 or 1 (or a shape's side), how far they were carried on then: endsAtEdge's], ...] }
     this._ownBoxes = new WeakMap();  // an Element -> { meshes, box: ownBox's answer }
     this._versions = new Map();   // the key of an Element with Areas -> how it stands: _standing's answer
     this._ways = new WeakMap();   // a flat face -> the directions it lies in, { ways, face: their key } (standsBy)
@@ -1055,40 +1053,40 @@ export class AreaItems {
   /** The lines of an Area (cut: its own, or others in its place) in the frame of the solid of its Element (of), whose middle is c. */
   _inSolid(a, of, c, cut) { return cut.map((l) => ({ closed: l.closed, points: l.points.map((q) => arr(this._from.toScene(of.model, q, a.n).p.sub(c))) })); }
 
-  /** The same on the face they cut of its mark m, [{ points: [[x, y], ...], closed }]. */
-  _linesOn(a, m, cut) { return this._inSolid(a, m.of, m._c, cut).map((l) => ({ ...l, points: l.points.map((q) => to2(m.base.flat.plane, q)) })); }
+  /** The same on the face they cut of its mark m, [{ points: [[x, y], ...], closed }] (its own: the mark has them in that frame). */
+  _linesOn(a, m, cut) { return (cut === m.cut && m.cutLines ? m.cutLines : this._inSolid(a, m.of, m._c, cut)).map((l) => ({ ...l, points: l.points.map((q) => to2(m.base.flat.plane, q)) })); }
 
-  /** Keeps which ends of the lines of an Area (its mark: m) reach the edge of the face they cut (_ends); where they cut more than one: on each. scene: now. */
+  /** Keeps which ends of the lines of an Area (its mark: m), and which sides of a shape from edge to edge, reach the edge of the face they cut (_ends); where they cut more than one: on each. scene: now. */
   _atEdge(a, m, scene) {
-    if (!m.cutLines?.some((l) => !l.closed)) return;
+    if (!m.cutLines) return;
     const by = this._ends.get(a.cut) ?? new Map(), was = by.get(m.by), had = was?.scene === scene ? was : null, base = this._id(m.base);
     if (had?.bases.has(base)) return;
-    const at = endsAtEdge(m.base, this._linesOn(a, m, a.cut), this._cut(m.base, m.cutLines).extensions);
-    this._ends.set(a.cut, new Map(by).set(m.by, { scene, bases: new Set([...(had?.bases ?? []), base]), at: had ? at.map((x, i) => x && x.map((far, k) => (far == null || had.at[i][k] == null ? null : Math.max(far, had.at[i][k])))) : at }));
+    const at = endsAtEdge(m.base, this._linesOn(a, m, a.cut), this._cut(m.base, m.cutLines).extensions, m.whole);
+    this._ends.set(a.cut, new Map(by).set(m.by, { scene, bases: new Set([...(had?.bases ?? []), base]), at: had ? at.map((x, i) => x && had.at[i] && x.map((far, k) => (far == null || had.at[i][k] == null ? null : Math.max(far, had.at[i][k])))) : at }));
   }
 
   /**
    * Lines whose ends reached the edge of the face they cut (_ends), and that is farther away now: they go on to it, for every Area with them, also over a shape
-   * drawn there or an opening; and they are as drawn again when the edge is back there. The store gets them (not a step), and laid (_lay's answer) too, its
+   * drawn there or an opening; so does a shape from edge to edge; and they are as drawn again when the edge is back there. The store gets them (not a step), and laid (_lay's answer) too, its
    * pieces being the same; or, when they cut it another way now, true is returned: all is to be laid again. scene: now.
    */
   _goOn(store, laid, scene) {
     const { toOwn } = this._from, keyOf = (on, by, cut) => `${on}\n${by ?? ''}\n${cut}`, now = new Map(), seen = new Set(), went = new Set();
     let isElse = false;
     for (const [a, m] of laid.found) {
-      const ends = m !== this._marks.get(a.id) && m.cutLines?.some((l) => !l.closed) ? this._ends.get(a.cut)?.get(m.by) : null, key = ends && keyOf(a.on, m.by, m.cutKey), base = ends && this._id(m.base);
+      const ends = m !== this._marks.get(a.id) && m.cutLines ? this._ends.get(a.cut)?.get(m.by) : null, key = ends && keyOf(a.on, m.by, m.cutKey), base = ends && this._id(m.base);
       if (!ends || ends.bases.has(base) || seen.has(`${key}\n${base}`)) continue;
       seen.add(`${key}\n${base}`);
       let cut = now.get(key) ?? a.cut;
       const was = this._drawn.get(cut), withFar = (at, list) => at.map((x, i) => x && x.map((far, k) => list.find(([line, end]) => line === i && end === k)?.[2] ?? far));
-      let { at: far } = ends, more = onToEdge(m.base, this._linesOn(a, m, cut), ends.at);
+      let { at: far } = ends, more = onToEdge(m.base, this._linesOn(a, m, cut), ends.at, m.whole);
       if (was && !was.ends.some(([i, k]) => more.some((x) => x.line === i && x.end === k))) {
-        const lines = this._linesOn(a, m, was.cut), at = endsAtEdge(m.base, lines, cutFace(m.base, lines).extensions);
-        if (was.ends.every(([i, k, far]) => at[i][k] != null && at[i][k] <= far + SAME)) { ({ cut } = was); isElse = true; far = withFar(far, was.ends); more = onToEdge(m.base, lines, ends.at).filter((x) => !was.ends.some(([i, k]) => x.line === i && x.end === k)); }
+        const lines = this._linesOn(a, m, was.cut), at = endsAtEdge(m.base, lines, cutFace(m.base, lines).extensions, m.whole);
+        if (was.ends.every(([i, k, far]) => at[i]?.[k] != null && at[i][k] <= far + SAME)) { ({ cut } = was); isElse = true; far = withFar(far, was.ends); more = onToEdge(m.base, lines, ends.at, m.whole).filter((x) => !was.ends.some(([i, k]) => x.line === i && x.end === k)); }
       }
       if (more.length) {
         const next = cut.map((l) => ({ ...l, points: [...l.points] }));
-        for (const { line, end, to } of more) next[line].points[end ? next[line].points.length - 1 : 0] = toOwn(m.of.model, new THREE.Vector3(...to3(m.base.flat.plane, to)).add(m._c), new THREE.Vector3(...a.n)).p.map((v) => rounded(v, 1e6));
+        for (const { line, put } of more) for (const [k, to] of put) next[line].points[k] = toOwn(m.of.model, new THREE.Vector3(...to3(m.base.flat.plane, to)).add(m._c), new THREE.Vector3(...a.n)).p.map((v) => rounded(v, 1e6));
         const { cut: drawn, ends: had } = this._drawn.get(cut) ?? { cut, ends: [] };
         this._drawn.set(next, { cut: drawn, ends: [...had, ...more.filter((x) => !had.some(([i, k]) => x.line === i && x.end === k)).map(({ line, end }) => [line, end, far[line][end]])] });
         far = withFar(far, more.map(({ line, end }) => [line, end, 0]));
@@ -1376,8 +1374,15 @@ export class AreaItems {
       const isOthers = (k) => [...at].some(([b, u]) => b !== a && b.cut && b.type === a.type && u.on === t.on && u.r.face.id === t.r.face.id && (b.by ?? null) === (a.by ?? null) && inPiece(pieces[k].piece, to2(plane, u.p)) && JSON.stringify(b.cut) === key);
       const free = some.filter((k) => !isOthers(k));
       if (!were) { const points = (a.also ?? []).map((q) => laidOn(a, t, plane, q)); return free.filter((k) => points.some((q) => inPiece(pieces[k].piece, q))); }
-      const on = (edges) => edges.map((e) => e.map((q) => laidOn(a, t, plane, q))), was = on(were.rings.flat().flatMap(sides)), face = on(this._borderOf(were.whole)), m2 = (k, lines, has) => coveredArea(pieces[k], { lines, has });
-      const its = new Map(free.map((k) => [k, m2(k, was, (q) => isBetween(was, q))])), not = new Map(free.map((k) => [k, m2(k, [...was, ...face], (q) => isBetween(face, q) && !isBetween(was, q))])), isNew = (k) => its.get(k) <= LEAST && not.get(k) <= LEAST;
+      const on = (edges) => edges.map((e) => e.map((q) => laidOn(a, t, plane, q))), was = on(were.rings.flat().flatMap(sides)), face = on(this._borderOf(were.whole)), m2 = (k, lines, has) => {
+        const x = pieces[k], box = boxOfPiece(x.piece), some = lines.filter((e) => !apart(boxOf(e), box)), its = edgesOf(x);
+        // (none goes through it, only along its edges: all of it or nothing)
+        if (some.every((e) => its.some(([p, q]) => e.every((r) => nearestOn(r, p, q).d <= CRACK)))) return has(x.at) ? x.area : 0;
+        return coveredArea(x, { lines: some, has });
+      };
+      /** isBetween for what is in piece k: without the edges no way from there to the right meets. */
+      const between = (k, edges) => { const box = boxOfPiece(pieces[k].piece), some = edges.filter(([p, q]) => Math.max(p[0], q[0]) >= box[0] && Math.max(p[1], q[1]) >= box[1] && Math.min(p[1], q[1]) <= box[3]); return (q) => isBetween(some, q); };
+      const its = new Map(free.map((k) => [k, m2(k, was, between(k, was))])), not = new Map(free.map((k) => [k, (([ofFace, ofIts]) => m2(k, [...was, ...face], (q) => ofFace(q) && !ofIts(q)))([between(k, face), between(k, was)])])), isNew = (k) => its.get(k) <= LEAST && not.get(k) <= LEAST;
       const mine = free.filter((k) => its.get(k) > LEAST && its.get(k) >= not.get(k));
       return mine.length + free.filter(isNew).length < some.length ? mine : free;
     };
@@ -1410,7 +1415,8 @@ export class AreaItems {
         at.set(a, { r: { x: on, c: old._c, s: old._s, face: old.whole, side: old.side }, on, sig, p: old._at, spot: null, old });
         continue;
       }
-      const t = this._where(a, on, toScene);
+      const had = this._placed?.get(a.id), t = had && had.on === on && had.sig === sig && had.p === a.p ? had.t : this._where(a, on, toScene);
+      this._placed?.set(a.id, { on, sig, p: a.p, t });
       if (!t) continue;
       // one face for all on it, the pointer's too: what cuts it is worked out once
       const key = `${on.key}\n${t.r.side}\n${t.r.face.id}`;
@@ -1510,8 +1516,11 @@ export class AreaItems {
     this.lost = [];
     this._from = { store, element, toScene, toOwn };
     this._follow(store);
+    this._placed = new Map();   // Area (id) -> where its face is (_where's), for all times it is laid here
     let laid = this._lay(store.list, store.near);
-    if (this._goOn(store, laid, scene)) laid = this._lay(store.list, store.near);
+    // (again where one went on: what another Area is on may reach the edge only then)
+    for (let k = 0; k < TRIES && this._goOn(store, laid, scene); k++) laid = this._lay(store.list, store.near);
+    this._placed = null;
     const { found, has, claims, settled } = laid;
     this._marks = new Map();
     for (const a of store.list) {
