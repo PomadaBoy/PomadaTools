@@ -53,7 +53,7 @@ What Areas are for: Formwork, Paint, or any other the user adds. It gives its Ar
 _Avoid_: area category, layer, paint
 
 **Surface**:
-The whole outside of an Element's shape, m², worked out: every face, top, bottom and sides, but not the faces its own solids have against each other. A Part's leaves its cut faces out, so the Parts add up to their Element.
+The whole outside of an Element's shape, m², worked out: every face, top, bottom and sides, but not the faces its own solids have against each other. A Part's leaves its cut faces out, so the Parts add up to their Element. Unknown when a face of a drawing's solid could not be read.
 _Avoid_: area (what the File gives for a slab, a wall or a roof; beams and columns have none); Area (a face marked to be measured)
 
 **Mass**:

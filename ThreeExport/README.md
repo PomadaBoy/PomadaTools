@@ -261,7 +261,9 @@ in every page and reads model space into the same kind of model. Each entity is 
 **layer** is the category, its kind (Line, Polyline, 3D face, Block …) the type, its handle the
 ID; a block insert is one element named by its block, with its attributes. Lines, arcs, circles,
 ellipses, splines, 2D polylines at their elevation and 3D polylines are drawn as lines, points as
-points, polyface and polygon meshes, 3D faces and meshes as faces, in their colours (ByLayer and
+points (arcs, circles, ellipses, a polyline's bulges and Civil 3D's arcs to within 1 mm of the curve,
+whatever their radius, their Length the curve's own; one of a radius beyond all measure, or
+hundreds of thousands of large ones in one drawing, get coarser and Files says so; a spline is not held to this), polyface and polygon meshes, 3D faces and meshes as faces, in their colours (ByLayer and
 ByBlock worked out; AutoCAD's colour 7 dark on the light theme and light on the dark one). Lines
 and points are clicked a few pixels off too, hidden, ghosted and coloured like any element, and
 Measure snaps to their ends. Elements on layers switched off or frozen start hidden (**Show all**
@@ -289,7 +291,8 @@ and cones, spheres, tori, and spline faces, to within 1 mm. A spline face is kep
 or by how it was made: a loft ("skin"), a sweep, a ruled, net or offset surface, a blend. Beside
 that, ACIS keeps a B-spline near the face and how near it is (0.3 mm, say). Whatever its kind, it
 is drawn from that one when it is certain that it belongs to the face: there is just one, whole, it
-does not end in a point, and the face's own edges lie on it. Else (ACIS may leave it out) the face is left out and counted as
+does not end in a point, and the face's own edges lie on it, as near as the face and the edge (one where two surfaces cross is
+approximated itself) say they are, and 1 mm. Else (ACIS may leave it out) the face is left out and counted as
 "3D solid face, spline of another kind". A face that is a B-spline itself ("exact") may go all the way round too, with no edge
 where it meets itself: a pier's side; one that ends in a point is left out and counted as "3D solid face, not drawn". The faces of a solid meet edge to edge, so a closed solid has a
 volume: the element's `volume_m3` (computed, as an IFC element's), for Filter, Quantities and
@@ -297,6 +300,10 @@ Zone totals, worked out from the faces themselves rather than their triangles. A
 guessed: a solid with a face that could not be read, or so thin that the 0.3 mm of its lofted faces
 may be more than 0.1% of it, or with an exact spline face that lies so far beside its own edges, has none. Its details then say *none: a face of its solid could not be read for
 certain*, Files says how many such elements there are, and **Volume source** in Filter finds them.
+One with a face left out has no **Surface** either, nor have its parts, for the same reason: Files counts those
+too, and **Surface source** in Filter finds them; one whose faces are all drawn has its Surface, also
+when its volume is not certain. A drawing in a file saved by an older version keeps the lines, volumes and
+surfaces it had until the drawing is added again (**Replace with a newer version**, or + Add).
 A region has none either. Revit writes its solids into a DWG as polyface meshes
 unless its DWG export is set to ACIS solids: such meshes, and blocks of them, have a volume too when they
 close.
@@ -574,7 +581,9 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   lines shuffled 300 times, a line drawn twice from either end, ends in the open, ends a hair from
   a corner or a crossing); a hole on the border: the line through it, two stopping at it, one along its
   side, lines that cross in it, each stopping at it, three zones meeting at it, a notch past the outer edge in none, by hand in m³ for floors, walls,
-  beams, columns, recesses, shafts and three storeys; Edit sketch of zones drawn before that.
+  beams, columns, recesses, shafts and three storeys; Edit sketch of zones drawn before that;
+  zones along an arc of 20, 300 and 1000 m, each m³ of a slab, a wall and a beam to 0.01 %; a deck cut by 20 joints and
+  10 arcs of 1000 m in time.
 - `viewer/test/faces.test.mjs`: the whole face at a point (`src/faces.js`): a wall's side with its
   windows left out and a door counted as an opening, a round column and a curved wall as one face,
   a box's side not going round its corner, a face found again after it moved a little.
@@ -920,7 +929,11 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   joining each to the piece beside it, Ctrl+Z and Ctrl+Y, Finish keeping it, Edit sketch
   joining them again. 3D solids in a drawing: a box's `volume_m3` to the
   last digit, a block of them inserted scaled (to 1 mm as inserted) and mirrored (facing out), a
-  region, a solid with a face left out and a block with a solid that cannot be read without one; lofted
+  region, a solid with a face left out and a block with a solid that cannot be read without one, nor a Surface;
+  arcs, circles, bulges, ellipses and Civil 3D arcs within 1 mm of their curve in every unit and in a scaled
+  block, never fewer pieces than 64 to a circle, a limit for damaged radii, their Length to 1 mm; an arc of 300 m
+  taken whole by one click of Pick line; why a solid has no Surface in the details, Files, Filter, Colour by, Quantities
+  and a Zone's totals, saved, and replaced by one that is whole; lofted
   faces drawn with the solid's volume, or said to have none, in the details, Files, Filter and a zone's parts.
 - `viewer/test/propsets.test.mjs`: property sets (`src/dwg/propsets.js`), on records written the
   way Civil 3D keeps them (`propsets-sample.mjs`): read whole; with a bit or a text more or less, a
@@ -939,7 +952,8 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   meshed closed, every triangle side meeting one other the other way round, the volume to 1 part
   in 10,000; a face that cannot be meshed counted; vaults and piers lofted from one ellipse to another,
   one all the way round, by the B-spline kept near them, to 0.1%; one that ends in a point left out; other kinds kept the same way; that B-spline
-  missing, there twice, cut short or beside the face: left out, never guessed; a thin solid drawn without a volume; the same
+  missing, there twice, cut short or beside the face: left out, never guessed; one a little over 1 mm beside an
+  edge that says it is no more exact than that: read, and refused when the edge says otherwise; a thin solid drawn without a volume; the same
   vaults and piers with a side that is a B-spline itself, to 0.1%, and one that ends in a point left out.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file, the same ID in the model and in a link placed
@@ -1201,7 +1215,7 @@ also inside it, and earcut's, ISC), unpacked only when a drawing is added.
   drawing (Civil 3D, 2018 format): one with a yes/no value, or kept otherwise, is left out and
   named. Automatic properties, which Civil 3D works out when it shows them, are not in the file. A 3D solid's spline face that ACIS
   keeps only by how it was made (a loft, a sweep), with no B-spline near it, or that ends in a point, is left out and
-  counted, and that solid has no volume and says so. Of these kinds only lofts have been seen in a real drawing. A geolocation given only in latitude and longitude does
+  counted, and that solid has no volume and no Surface, and says so. Of these kinds only lofts have been seen in a real drawing. A geolocation given only in latitude and longitude does
   not place the drawing (Files says so). The shapes of a Civil 3D object are what Civil 3D saved
   with it: a surface with a contour style comes as contours. A drawing acad-ts cannot open can go through the ODA File Converter
   (DWG to DXF) first.
