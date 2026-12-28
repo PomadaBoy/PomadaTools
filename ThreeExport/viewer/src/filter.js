@@ -65,6 +65,8 @@ export const FIELDS = {
   // IFC: where Volume came from, the IFC's own quantity or computed from the shape; a Part's: shared;
   // a drawing's solid that has none: why
   'Volume source': (d) => (d.noVolume ? `none: ${d.noVolume}` : d.volumeSource),
+  // why a drawing's solid has no Surface: a face of it is left out
+  'Surface source': (d) => d.noSurface && `none: ${d.noSurface}`,
   // a Part's Zone, or the Zone an Element lies wholly in (CONTEXT.md, Zone)
   Zone: (d) => d.zone,
 };

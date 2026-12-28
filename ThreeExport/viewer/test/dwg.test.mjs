@@ -217,7 +217,10 @@ test('3D solids with a lofted face: drawn whole with their volume, or said to ha
     for (const layer of ['UNREAD', 'THIN', 'BLOCK']) assert.deepEqual([of[layer].volume_m3, of[layer].volumeSource, of[layer].noVolume], [undefined, undefined, UNREAD], `${format}: ${layer}`);
     assert.deepEqual([of.REGION.volume_m3, of.REGION.noVolume], [undefined, undefined], 'a region never has one: nothing to say');
     assert.deepEqual(scene.rootExtras.skipped, { '3D solid face, spline of another kind': 2, '3D solid face, not drawn': 1 });
-    assert.deepEqual(scene.rootExtras.notes, ['3 elements have no volume: a face of the solid in each could not be read for certain. In Filter, Volume source finds them.']);
+    // a face left out: no Surface; one drawn whole keeps it, its volume certain or not
+    assert.deepEqual(['PIER', 'BOX', 'THIN', 'UNREAD', 'BLOCK', 'REGION'].map((layer) => of[layer].noSurface), [undefined, undefined, undefined, UNREAD, UNREAD, UNREAD], format);
+    assert.deepEqual(scene.rootExtras.notes, ['3 elements have no volume: a face of the solid in each could not be read for certain. In Filter, Volume source finds them.',
+      '3 elements have no Surface: a face of each is left out. In Filter, Surface source finds them.']);
   }
 });
 
@@ -230,6 +233,7 @@ test('a block with a solid that cannot be read has no volume', () => {
       const w = walked(doc, bytesOf);
       assert.equal(w.items.length, 1);
       assert.equal(w.items[0].volume === undefined ? undefined : +w.items[0].volume.toFixed(9), volume, `${format}: ${JSON.stringify(w.skipped)}`);
+      assert.equal(!w.items[0].noSurface, volume !== undefined, 'nor a Surface');
     }
   }
 });

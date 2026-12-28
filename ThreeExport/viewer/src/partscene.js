@@ -58,9 +58,9 @@ const sameShape = new WeakMap();
  */
 const placedKey = (meshes) => (meshes.length === 1 && Math.abs(Math.abs(meshes[0].M.determinant()) - 1) < 1e-6 ? ''
   : meshes.map(({ g, M }) => `${g.id}:${M.elements.map((x) => Math.round(x * 1e9)).join(',')}`).join('|'));
-/** The outside of an Element's shape, m² (outside.js), as built; undefined without a shape. */
+/** The outside of an Element's shape, m² (outside.js), as built; undefined without a shape, or one a face is left out of (d.noSurface). */
 export function surfaceOf(e) {
-  if (!e.meshes.length) return undefined;
+  if (!e.meshes.length || e.d.noSurface) return undefined;
   const box = e.box0.getCenter(new THREE.Vector3()), t = new THREE.Matrix4().makeTranslation(-box.x - e.offset.x, -box.y - e.offset.y, -box.z - e.offset.z);
   const meshes = e.meshes.map((m) => ({ g: m.geometry, M: new THREE.Matrix4().multiplyMatrices(t, m.matrixWorld) }));
   const key = placedKey(meshes);
@@ -238,7 +238,7 @@ export class Parts {
     p.zone = made.zone;
     p.d = partData(e.d, { zone: zone?.name ?? '', share: made.share, volume: made.volume, by: made.by });
     p.d.rowKey = p.key;   // its own in a table of every element, where its Unique ID is its Element's
-    p.d.surface_m2 = outsideArea(made.solid) || undefined;   // without its cut faces: the Parts' add up to the Element's
+    p.d.surface_m2 = (!e.d.noSurface && outsideArea(made.solid)) || undefined;   // without its cut faces: the Parts' add up to the Element's
     Object.defineProperty(p.d, 'mix', { get: () => e.d.mix });
     const group = new THREE.Group();
     group.name = `Part ${p.key}`;

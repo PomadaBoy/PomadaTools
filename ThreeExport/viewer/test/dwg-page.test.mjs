@@ -769,3 +769,102 @@ test('solids with a lofted face: one whole with its volume; one with a face that
   assert.deepEqual(errors, []);
   await page.close();
 });
+
+test('a solid with a face left out has no Surface and says why: in its details, Files, Filter, Colour by, Quantities, the totals of Zones and its Parts; saved, and replaced by one that is whole', async () => {
+  // a body of 10 x 5 x 2 m whose top is not read (110 m² without it), one that is whole (160 m²), and one drawn whole whose volume is not certain
+  const cap = (sat) => { const i = sat.lastIndexOf('plane-surface'); return `${sat.slice(0, i)}law-surface${sat.slice(i + 13)}`; };
+  const drawingOf = (body) => {
+    const doc = new acad.CadDocument();
+    doc.header.insUnits = 6;
+    for (const [layer, sat] of [['BODY', body], ['WHOLE', boxSat(10, 5, 2)], ['SHELL', vaultSat({ from: [0.1, 0.1], to: [0.1, 0.1] })]]) { const l = new acad.Layer(layer), s = new acad.Solid3D(); doc.layers.add(l); s.acisData = new TextEncoder().encode(sat); s.layer = l; doc.entities.add(s); }
+    return dwgBytes(doc);
+  };
+  const file = path.join(out, 'leftout.dwg'), newer = path.join(out, 'leftout-v2.dwg'), saved = path.join(out, 'leftout-saved.html'), why = 'none: a face of its solid could not be read for certain';
+  fs.writeFileSync(file, drawingOf(cap(boxSat(10, 5, 2))));
+  fs.writeFileSync(newer, drawingOf(boxSat(10, 5, 2)));
+  const errors = [], opened = async (url) => {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce', acceptDownloads: true });
+    page.setDefaultTimeout(10000);
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.route(/^https?:/, (route) => route.abort());
+    await page.addInitScript(() => { window.showSaveFilePicker = undefined; });
+    await page.goto(pathToFileURL(url).href);
+    return page;
+  };
+  const ready = async (page) => { await page.waitForFunction(() => window.viewer?.models().length === 1, null, { timeout: 30000 }); await page.waitForSelector('#status', { state: 'hidden' }); };
+  const details = async (page, layer) => {
+    const [[rec], els] = await page.evaluate(() => [window.viewer.models(), window.viewer.elements()]), { key } = els.find((e) => e.category === layer);
+    if (await page.isHidden('#files')) await page.click('#tb-files');
+    await page.click('#fl-tab-tree');
+    if (!await page.isVisible(`#tree li[data-k="e:${key}"]`)) await page.locator(`#tree li[data-k^="d:${rec.key}/"] .t-name`, { hasText: layer }).first().click();
+    await page.click(`#tree li[data-k="e:${key}"] .t-name`);
+    return page.$$eval('#panel table.key tr', (l) => Object.fromEntries(l.map((x) => [x.querySelector('th').textContent, x.querySelector('.val')?.textContent])));
+  };
+  let page = await opened(path.join(here, '..', 'dist', 'pb-viewer', 'index.html'));
+  await page.setInputFiles('#start-input', file);
+  await ready(page);
+  await page.click('#tb-files');
+  assert.match(await page.textContent('.fl-dwg'), /1 element has no Surface: a face of it is left out\. In Filter, Surface source finds it\./);
+  assert.deepEqual([(await details(page, 'WHOLE')).Surface, (await details(page, 'WHOLE')).Volume], ['160.00 m² (computed)', '100 m³ (computed)']);
+  const shell = await details(page, 'SHELL');
+  assert.equal(shell.Volume, why);
+  assert.match(shell.Surface, /^[\d.]+ m² \(computed\)$/, 'drawn whole: its Surface is right');
+  const body = await details(page, 'BODY');
+  assert.deepEqual([body.Surface, body.Volume], [why, why]);
+  // from its row, Filter finds it
+  const row = page.locator('#panel table.key tr[data-f="Surface source"]');
+  await row.hover();
+  await row.locator('button[data-a="filter"]').click();
+  assert.deepEqual(await page.evaluate(() => window.viewer.elements().filter((e) => e.shown).map((e) => e.category)), ['BODY']);
+  await page.click('#f-clear');
+  await page.click('#f-close');
+
+  // Quantities: not in the total, and said
+  await page.click('#tb-qto');
+  await page.waitForSelector('#q-col-add');
+  await page.fill('#q-col-add', 'Surface (m²)');
+  await page.press('#q-col-add', 'Enter');
+  await page.waitForFunction(() => window.viewer.qto().head.includes('Surface (m²)'));
+  assert.match((await page.$$eval('.q-without', (l) => l.map((x) => `${x.textContent} | ${x.title}`))).join(' ; '), /1 without \| 1 of 3 have no Surface \(m²\)/);
+  await page.click('#q-close');
+
+  // cut in two by a height: no Surface for its Parts either; the Zone's total says it is without one
+  await page.keyboard.press('Escape');
+  await page.click('#tb-zones');
+  await page.click('#z-heights');
+  await page.fill('#z-from', '-1');
+  await page.fill('#z-to', '0.05');
+  await page.locator('#z-to').press('Enter');
+  await page.waitForSelector('#z-list li');
+  await page.evaluate(() => window.viewer.recut());
+  assert.match(await page.textContent('#z-list li'), /Surface [\d.]+ m² \(1 without\)/);
+  const keys = await page.evaluate(() => window.viewer.parts().map((p) => [p.key, p.of]));
+  assert.ok(keys.length >= 4);
+
+  // Colour by: a row of its own for what has none
+  await page.keyboard.press('Control+z');
+  await page.evaluate(() => window.viewer.recut());
+  assert.equal((await page.evaluate(() => window.viewer.zones())).zones.length, 0);
+  await page.click('#tb-colour');
+  await page.fill('#c-field', 'Surface (m²)');
+  await page.press('#c-field', 'Enter');
+  await page.waitForSelector('#c-legend > li');
+  const rows = await page.$$eval('#c-legend > li', (l) => l.map((x) => x.textContent.replace(/\s+/g, ' ')));
+  assert.ok(rows.some((x) => /160/.test(x)) && !rows.some((x) => /110/.test(x)), `${rows}`);
+
+  // Save file, opened again: the same; then a newer version with the face read: its Surface, on its own
+  const [download] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]);
+  await download.saveAs(saved);
+  await page.close();
+  page = await opened(saved);
+  await ready(page);
+  assert.equal((await details(page, 'BODY')).Surface, why);
+  const key = (await page.evaluate(() => window.viewer.models()))[0].key;
+  await page.click('#fl-tab-files');
+  await Promise.all([page.waitForEvent('filechooser').then((c) => c.setFiles(newer)), page.click(`#fl-list li[data-key="${key}"] [data-a="replace"]`)]);
+  await page.waitForFunction(() => /Replaced/.test(document.querySelector('#fl-note').textContent), null, { timeout: 30000 });
+  await page.evaluate(() => window.viewer.recut());
+  assert.deepEqual([(await details(page, 'BODY')).Surface, (await details(page, 'BODY')).Volume], ['160.00 m² (computed)', '100 m³ (computed)']);
+  assert.deepEqual(errors, []);
+  await page.close();
+});

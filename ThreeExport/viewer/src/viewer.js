@@ -1816,6 +1816,9 @@ const volumeText = (d) => (d.volume_m3 ? `${U.volume(d.volume_m3)}${VOLUME_SOURC
 /** The Volume in the details; of a drawing's solid that has none: why, which Filter finds by its source. */
 const volumeRow = (d) => (d.noVolume ? ['Volume', 'Volume source', FIELDS['Volume source'](d)] : ['Volume', 'Volume (m³)', volumeText(d), d.volume_m3]);
 
+/** The Surface in the details, the same way. */
+const surfaceRow = (d) => (d.noSurface ? ['Surface', 'Surface source', FIELDS['Surface source'](d)] : ['Surface', SURFACE_FIELD, surfaceText(d), d.surface_m2]);
+
 /** An Area in the details panel: its numbers, its type, its own parameters, and the element it is on. */
 function showAreaPanel(item) {
   const d = item.d, f = item.face, host = item.on.d;
@@ -1863,7 +1866,7 @@ function keyRows(d, item) {
   // a Part's Zone (none: the rest of a cut Element), or the Zone an Element lies wholly in
   const zoneRow = item?.part ? ['Zone', 'Zone', d.zone || '(none: the rest of the element)']
     : item?.zone ? ['Zone', 'Zone', zones.get(item.zone)?.name] : ['Zone', 'Zone', null];
-  const mass = massOf(d), amounts = [['Surface', SURFACE_FIELD, surfaceText(d), d.surface_m2], ['Mass', MASS_FIELD, massText(mass, item ? massShared(item, mass) : ''), mass?.kg]];
+  const mass = massOf(d), amounts = [surfaceRow(d), ['Mass', MASS_FIELD, massText(mass, item ? massShared(item, mass) : ''), mass?.kg]];
   return (isIfc(item) ? [
     ['IFC class', 'Category', d.category], ['Name', 'IFC.Name', d.name], ['Type', 'Type', d.type], ['Level', 'Level', d.level],
     volumeRow(d), ...amounts, zoneRow,
@@ -3596,6 +3599,7 @@ function refreshFilterData() {
   if (models.length < 2) names.delete('File');
   if (!zones.list.length) names.delete('Zone');
   if (!elements.some((e) => e.d.volumeSource || e.d.noVolume)) names.delete('Volume source');
+  if (!elements.some((e) => e.d.noSurface)) names.delete('Surface source');
   for (const e of [...elements, ...areaItems.all]) {
     for (const k of Object.keys(e.d.params ?? {})) names.add(k);
     for (const k of Object.keys(e.d.typeParams ?? {})) names.add(k);
