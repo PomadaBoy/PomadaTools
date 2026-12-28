@@ -273,7 +273,7 @@ function same(got, want, tol = 1e-3) {
   got.forEach((g, i) => { for (const k of new Set([...Object.keys(g), ...Object.keys(want[i])])) assert.ok(Math.abs((g[k] ?? 0) - (want[i][k] ?? 0)) <= tol, `element ${i}, ${k}: ${JSON.stringify(g)} is not ${JSON.stringify(want[i])}`); });
 }
 /** Numbers from 0 to 1, the same each time. */
-const chance = (seed) => () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+const chance = (seed) => () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const shuffled = (list, rnd) => { const out = [...list]; for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; } return out; };
 
 test('a line that ends on another, 2 mm short of it to 2 mm past it: three zones, whichever was drawn first', () => {
@@ -305,6 +305,7 @@ test('the same lines in any order: the same zones', () => {
   lines.push({ pts: [[1, 1], [2, 7]] }, { pts: [[28, 19], [22.5, 14.2]] }, { pts: [[0, 10], [13, 10]] }, { pts: [[15, 8], [15, 5.5]] }, { pts: rect(24.5, 1, 26, 2.5), closed: true });
   assert.ok(lines.length > 30, `${lines.length} lines`);
   const of = (some) => JSON.stringify(sketchOn(e, some).map((z) => [z.outline, z.holes, z.area]));
+  lines.push({ pts: [[30, 0], [21, 20]] }, { pts: [[21, 20], [30, 0]] });   // drawn twice, from either end
   const first = of(lines);
   for (let i = 0; i < 300; i++) assert.equal(of(shuffled(lines, rnd)), first, `shuffle ${i}`);
 });
@@ -357,4 +358,123 @@ test('Edit sketch where most of the zones is over one pit: each piece keeps one 
   const r = zones.editSketch('Sketch 1', sketchOn(e, [up(14), up(24)], { at: [1, 1] }));
   assert.deepEqual([zones.list.length, new Set(zones.list.map(span)).size, r.removed.length], [4, 4, 0], zones.list.map((z) => `${z.name}: ${span(z)}`).join('; '));
   for (const [was, now] of [['was 0 0 10 20', '0 0 14 20'], ['was 20 0 30 20', '24 0 30 20']]) assert.equal(span(zones.list.find((z) => z.name === was)), now);
+});
+
+/** An outline in x and z (up) with holes, from y0 to y1: a wall's side, a slope, a step. */
+const upright = (outline, holes, y0, y1) => {
+  const g = prism(outline, holes, -y1, -y0), turn = (a) => a.map((_, i) => (i % 3 === 0 ? a[i] : i % 3 === 1 ? -a[i + 1] : a[i - 1]));   // (x, y, z) -> (x, -z, y)
+  return { positions: turn(g.positions), normals: turn(g.normals), indices: g.indices };
+};
+const arc = (x, y, r, from, to, n = 64) => Array.from({ length: n + 1 }, (_, i) => [x + r * Math.cos(from + ((to - from) * i) / n), y + r * Math.sin(from + ((to - from) * i) / n)]);
+const round = (x, y, r, n = 64) => arc(x, y, r, 0, 2 * Math.PI, n).slice(0, -1);
+const chords = (r, angle, n = 64) => (n / 2) * r * r * Math.sin(angle / n);   // m² of a sector drawn so
+const at2 = { left: [1, 1], right: [29, 1] };
+
+test('floors, walls, beams and columns under, over and across a border with a hole on it: each to the litre', async () => {
+  const L = (z) => [[0, z], [14, z], [14, z + 0.5], [30, z + 0.5], [30, z + 0.8], [13.7, z + 0.8], [13.7, z + 0.3], [0, z + 0.3]];
+  const halves = (n) => ({ left: n / 2, right: n / 2 });
+  const others = [
+    ['thin floor', prism(SLAB, [], -4, -3.9), halves(60)],
+    ['thick floor above', prism(SLAB, [], 5, 7), halves(1200)],
+    ['a step in it at x = 14', upright(L(-3), [], 0, 20), { left: (13.7 * 0.3 + 0.3 * 0.8 + 1 * 0.3) * 20, right: 15 * 0.3 * 20 }],
+    ['sloped', upright([[0, -5], [30, -2], [30, -1.7], [0, -4.7]], [], 0, 20), halves(180)],
+    ['a round end', prism([[5, 5], [20, 5], ...arc(20, 10, 5, -Math.PI / 2, Math.PI / 2).slice(1, -1), [20, 15], [5, 15]], [], -3, -2), { left: 100, right: 50 + chords(5, Math.PI) }],
+    ['larger', prism(rect(-5, -5, 40, 25), [], -9, -8.5), { left: 150, right: 150, none: (45 * 30 - 600) * 0.5 }],
+    ['smaller, in the pit', prism(rect(14, 9, 16, 11), [], -2, -1), halves(4)],
+    ['with a hole of its own on the border', prism(SLAB, [rect(14, 2, 16, 4)], -12, -11), halves(596)],
+    ['wall across, below', prism(rect(0, 9.85, 30, 10.15), [], -4, -1), halves(27)],
+    ['wall along, the line in its middle', prism(rect(14.85, 0, 15.15, 20), [], 0, 3), halves(18)],
+    ['wall along, the line on its face', prism(rect(15, 0, 15.3, 20), [], 0, 3), { right: 18 }],
+    ['wall along, its other face, below', prism(rect(14.7, 0, 15, 20), [], -4, -1), { left: 18 }],
+    ['curved wall', prism([...arc(15, 20, 10.15, Math.PI, 2 * Math.PI), ...arc(15, 20, 9.85, Math.PI, 2 * Math.PI).reverse()], [], 0, 3), halves(3 * (chords(10.15, Math.PI) - chords(9.85, Math.PI)))],
+    ['a door on the border', upright([[5, 0], [14.5, 0], [14.5, 2.1], [15.5, 2.1], [15.5, 0], [25, 0], [25, 3], [5, 3]], [], 4, 4.3), halves(18 - 0.63)],
+    ['a window on the border, over the hole', upright([[5, 0], [25, 0], [25, 3], [5, 3]], [rect(14, 1, 16.5, 2)], 10, 10.3), { left: 9 - 0.3, right: 9 - 0.45 }],
+    ['beam across', prism(rect(10, 9, 19, 9.3), [], -1.6, -1), { left: 0.9, right: 0.72 }],
+    ['beam along', prism(rect(14.8, 2, 15.2, 18), [], -1.6, -1), halves(16 * 0.4 * 0.6)],
+    ['sloped beam', upright([[10, -3], [20, -2], [20, -1.4], [10, -2.4]], [], 9, 9.3), halves(1.8)],
+    ['column in a zone', prism(rect(5, 5, 5.4, 5.4), [], -4, -1), { left: 0.48 }],
+    ['column on the border', prism(rect(14.9, 9.8, 15.3, 10.2), [], -4, -1), { left: 0.12, right: 0.36 }],
+    ['round column on the border', prism(round(15, 5, 0.25), [], -4, -1), halves(3 * chords(0.25, 2 * Math.PI))],
+  ];
+  for (const holes of [[], [HOLE], [rect(14.9, 9.9, 15.1, 10.1)], [rect(13, 3, 17, 6), rect(14, 12, 16, 15)], [rect(20, 5, 24, 9)], [round(15, 10, 2)]]) {
+    const e = element('a', prism(SLAB, holes.map((h) => h), -1, 0));
+    const got = await shares(e, [B], at2, others.map(([k, g]) => element(k, g)));
+    same(got.slice(1), others.map((x) => x[2]), 1.1e-3);
+    near(got.reduce((n, g) => n + (g.none ?? 0), 0), (45 * 30 - 600) * 0.5, 1e-3);
+  }
+});
+
+test('what is drawn on: a small opening, a shaft, a pit with its own bottom, two holes on one border', async () => {
+  const slabWith = async (holes, ...more) => (await shares(element('a', prism(SLAB, holes, -1, 0), ...more), [B], at2, []))[0];
+  same([await slabWith([rect(14.95, 9.95, 15.05, 10.05)])], [{ left: 299.995, right: 299.995 }]);
+  same([await slabWith([rect(20, 5, 24, 9)])], [{ left: 300, right: 284 }]);
+  same([await slabWith([rect(13, 3, 17, 6), rect(14.5, 12, 16, 15)])], [{ left: 300 - 6 - 1.5, right: 300 - 6 - 3 }]);
+  // a recess: the bottom of it is the same element, and divided where the line runs over it
+  same([await slabWith([HOLE], prism(SLAB, [], -1.5, -1))], [{ left: 292 + 150, right: 292 + 150 }]);
+  same([await slabWith([HOLE], prism(rect(12, 7, 18, 13), [], -1.5, -1))], [{ left: 292 + 9, right: 292 + 9 }]);
+});
+
+test('three zones that meet at a hole, or in a column; a beam over two borders', async () => {
+  const meet = { low: [1, 1], high: [1, 19], right: [29, 1] }, T = [{ pts: [[0, 10], [13, 10]] }, { pts: [[15, 0], [15, 8]] }, { pts: [[15, 12], [15, 20]] }];
+  const others = [boxAt('pit', 13, 8, -3, 17, 12, -2), boxAt('floor', 0, 0, -5, 30, 20, -4), boxAt('wall across', 0, 9.85, 0, 30, 10.15, 3), boxAt('column', 14.8, 9.8, -4, 15.2, 10.2, -1), element('round', prism(round(15, 10, 0.25), [], -4, -1))];
+  const r = 3 * chords(0.25, 2 * Math.PI), rest = [{ low: 150, high: 150, right: 300 }, { low: 6.75, high: 6.75, right: 13.5 }, { low: 0.12, high: 0.12, right: 0.24 }, { low: r / 4, high: r / 4, right: r / 2 }];
+  const e = element('a', slab(SLAB, [HOLE])), rnd = chance(3);
+  for (let i = 0; i < 6; i++) same(await shares(e, shuffled(T, rnd), meet, others), [{ low: 146, high: 146, right: 292 }, { low: 4, high: 4, right: 8 }, ...rest]);
+  same(await shares(element('b', slab(SLAB)), [{ pts: [[0, 10], [15.0005, 10]] }, B], meet, others), [{ low: 150, high: 150, right: 300 }, { low: 4, high: 4, right: 8 }, ...rest]);
+  // the hole on the first of two borders
+  const two = { left: [1, 1], middle: [18, 1], right: [29, 1] };
+  same(await shares(e, [B, { pts: [[20, 0], [20, 20]] }], two, [boxAt('beam', 10, 10, -1.6, 26, 10.3, -1)]), [{ left: 292, middle: 92, right: 200 }, { left: 0.9, middle: 0.9, right: 1.08 }]);
+});
+
+test('three storeys cut by the same lines, each with an opening of its own', async () => {
+  const lines = [{ pts: [[10, 0], [10, 20]] }, { pts: [[20, -1], [20, 21]] }], at = { a: [1, 1], b: [15, 1], c: [29, 1] };
+  const e = element('s1', prism(SLAB, [rect(8, 8, 12, 12)], -0.3, 0)), storeys = [element('s2', prism(SLAB, [rect(9, 9, 11, 11)], 2.9, 3.2)), element('s3', prism(SLAB, [], 6.1, 6.4)), boxAt('core wall', 0, 9.9, -6, 30, 10.1, 6.1)];
+  same(await shares(e, lines, at, storeys), [{ a: 57.6, b: 57.6, c: 60 }, { a: 59.4, b: 59.4, c: 60 }, { a: 60, b: 60, c: 60 }, { a: 24.2, b: 24.2, c: 24.2 }]);
+});
+
+test('what is past the outer edge stays in no zone: a notch the line runs over is no hole', async () => {
+  const notched = [[0, 0], [30, 0], [30, 20], [17, 20], [17, 12], [13, 12], [13, 20], [0, 20]];
+  same(await shares(element('a', slab(notched)), [B], at2, [boxAt('in the notch', 13, 12, -3, 17, 20, -2), boxAt('below', 0, 0, -5, 30, 20, -4)]), [{ left: 284, right: 284 }, { none: 32 }, { left: 284, right: 284, none: 32 }]);
+});
+
+test('a slab with thousands of edges and holes on its joints, 30 lines, some hundred elements: in moments', { timeout: 60000 }, async () => {
+  const holes = []; for (let x = 3; x < 100; x += 6) for (let y = 5; y < 50; y += 10) holes.push(round(x, y, 1, 48));
+  const e = element('a', slab([...rect(0, 0, 100, 50).slice(0, 2), ...arc(100, 25, 25, -Math.PI / 2, Math.PI / 2, 400).slice(1, -1), [100, 50], [0, 50]], holes));
+  const lines = [...Array(25)].map((_, i) => ({ pts: [[3 + 4 * i, 0], [3 + 4 * i, 50]] })).concat([...Array(5)].map((_, i) => ({ pts: [[0, 5 + 10 * i], [125, 5 + 10 * i]] })));
+  const others = [...Array(300)].map((_, i) => boxAt(`x${i}`, (i * 7) % 90, (i * 3) % 45, -3, ((i * 7) % 90) + 6, ((i * 3) % 45) + 0.3, -1));
+  let t = performance.now();
+  const zs = sketchOn(e, lines, { only: null }), drawing = performance.now() - t;
+  t = performance.now();
+  await new Parts().update(zs, [e, ...others]);
+  assert.ok(drawing < 3000 && performance.now() - t < 15000, `${Math.round(drawing)} ms to draw, ${Math.round(performance.now() - t)} ms to cut`);
+  for (const x of others) near((x.parts?.length ? x.parts : [{ d: { volume_m3: 3.6 }, zone: x.zone }]).reduce((n, p) => n + (p.zone ? p.d.volume_m3 : 0), 0), 3.6, 1e-3);
+});
+
+test('a line a hair beside the edge of a hole or of the slab, all along it: no zone as thin as that', () => {
+  const e = element('a', slab(SLAB, [HOLE])), sizes = (lines) => sketchOn(e, lines).map((z) => +z.area.toFixed(1));
+  for (const off of [-0.0015, -0.0005, 0, 0.0005, 0.0015]) {
+    assert.deepEqual(sizes([{ pts: [[13 + off, -1], [13 + off, 21]] }]), [260, 324], `${off * 1000} mm`);
+    assert.deepEqual(sizes([{ pts: [[13 + off, -1], [13 - off, 21]] }]), [260, 324]);
+    assert.deepEqual(sizes([B, { pts: [[0, 20 + off], [30, 20 - off]] }]), [292, 292]);
+  }
+});
+
+test('lines that cross a hair beside where a third one ends: every zone is there', () => {
+  // the third ends on the first, up to 1.5 mm off it and off where the second crosses that
+  const e = element('a', slab(SLAB)), rnd = chance(11);
+  for (let i = 0; i < 400; i++) {
+    const x = 10 + 8 * rnd(), y = 6 + 6 * rnd(), hair = () => (rnd() - 0.5) * 0.003, lean = 8 * (rnd() - 0.5), tilt = 5 * (rnd() - 0.5);
+    const lines = [{ pts: [[0, y - tilt * (x / 30)], [30, y + tilt * (1 - x / 30)]] }, { pts: [[x - (lean * y) / 20, 0], [x + lean * (1 - y / 20), 20]] }, { pts: [[0, 1 + 3 * rnd()], [x + hair(), y + hair()]] }];
+    const zs = sketchOn(e, shuffled(lines, rnd)).map((z) => z.area);
+    near(zs.reduce((a, b) => a + b, 0), 600, 1e-6);
+    assert.equal(zs.filter((a) => a > 0.05).length, 5, `${i}: ${JSON.stringify(lines)} ${zs}`);
+  }
+});
+
+test('a line that ends in a corner of a hole, a hair beside its line, or runs back over itself: no zone lost, the m² of the face', () => {
+  const near2 = (holes, lines, want) => assert.deepEqual(sketchOn(element('a', slab(SLAB, holes)), lines).map((z) => +z.area.toFixed(1)), want);
+  // the line goes on from the hole's corner to the slab's edge; the first one lost the zone on its right before
+  near2([rect(8, 3, 13, 5), rect(18.5, 4.5, 21.5, 5.5)], [{ pts: [[9.5, 8], [20.5, 8]] }, { pts: [[18.5, 0], [14.5, 0.0005]] }, { pts: [[22.5, 4], [22.5, 3]] }, { pts: [[0, 0], [0, 4]] }, { pts: [[13, 3], [30, 15]] }], [2.1, 92.6, 167, 325.3]);
+  near2([rect(1, 1, 6, 2)], [{ pts: [[25.5, 2], [6.5, 1.9999]] }], [595]);
+  near2([rect(15.5, 4.5, 20.5, 7)], [{ pts: [[20.5, 7], [4.5005, 7.00017], [18.5, 7]] }], [587.5]);
 });

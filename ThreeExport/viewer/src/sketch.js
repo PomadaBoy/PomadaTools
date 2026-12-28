@@ -236,12 +236,14 @@ class PointIndex {
 
 /** Whether two lines that meet are within this (metres) of each other: CRACK, and what rounding adds to it. */
 const MEET = CRACK + SAME;
+/** How far (metres) from a point that two lines run through by a hair they may cross as drawn, at a sharp angle too. */
+const BESIDE = 10 * CRACK;
 
 /** The lines in an order of their own, by where they are: whichever was drawn first, the same lines give the same pieces. [which, ...]. */
 function inOrder(lines) {
   const keys = lines.map((l) => {
-    const q = (l.points ?? []).flat(), back = [...(l.points ?? [])].reverse().flat(), k = q.findIndex((x, i) => x !== back[i]);
-    return [l.closed ? 1 : 0, ...(k >= 0 && back[k] < q[k] ? back : q)];   // (the same drawn from its other end)
+    const q = (l.points ?? []).flat(), back = [...(l.points ?? [])].reverse().flat(), k = q.findIndex((x, i) => x !== back[i]), isBack = k >= 0 && back[k] < q[k];
+    return [l.closed ? 1 : 0, ...(isBack ? back : q), isBack ? 1 : 0];   // (the same drawn from its other end beside it)
   });
   return keys.map((_, i) => i).sort((i, j) => {
     const a = keys[i], b = keys[j], k = a.findIndex((x, n) => x !== b[n]);
@@ -341,33 +343,38 @@ function holesOf(face) {
 function carryOn(face, outline, lines, inShape, holes) {
   outline = outline.filter(([a, b]) => !inShape([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]));
   const all = lines.flatMap((line, li) => segmentsOf(line).map((s, i) => ({ s, li, i }))), out = [];
-  const away = (a, b) => (b ? dist2(a, b) : Infinity);
   /** Whether q is on a segment: a hair beside it only between its ends. */
   const isOn = (q, [a, b]) => { const s = toSegment(q, a, b); return s.d <= SAME || (s.d <= MEET && s.f > 0 && s.f < 1); };
   const ends = lines.flatMap((line, li) => {
     const q = line.points;
     return line.closed ? [] : [[q[0], q[1], 0], [q.at(-1), q.at(-2), q.length - 2]].map(([end, before, own]) => { const l = dist2(end, before); return { end, li, own, d: [(end[0] - before[0]) / l, (end[1] - before[1]) / l] }; });
   });
-  /** Where the end goes on to: the first of segs, or a line's point it passes within a hair of. */
+  /** Where the end goes on to: the first of segs, or a corner of the face or a line's point it passes within a hair of. */
   const meets = ({ end, d, li, own }, segs) => {
-    let to = rayHit(end, d, segs), t = away(end, to) + 2 * CRACK;
-    for (const { s, li: k, i } of all) if (k !== li || i !== own) for (const p of s) {
+    let to = rayHit(end, d, segs), t = (to ? dist2(end, to) : Infinity) + 2 * CRACK;
+    const tried = (p) => {
       const x = p[0] - end[0], y = p[1] - end[1], along = x * d[0] + y * d[1];
       if (along > MEET && along < t && Math.abs(cross2(d[0], d[1], x, y)) <= MEET) { t = along; to = p; }
-    }
+    };
+    for (const [a] of outline) tried(a);
+    for (const { s: [a, b], li: k, i } of all) if (k !== li || i !== own) { tried(a); tried(b); }
     return to;
   };
   /** Carries on those of list that isOpen(x, the stretches of the lines but its own) says are open. */
   const carry = (list, isOpen) => {
-    const othersOf = (x) => all.filter(({ li, i }) => li !== x.li || i !== x.own), before = out.length;
-    const open = list.filter((x) => isOpen(x, othersOf(x))).map((x) => ({ x, segs: [...outline, ...othersOf(x).map((o) => o.s)] }));
-    for (const o of open) o.far = away(o.x.end, meets(o.x, o.segs));
+    const mine = [], open = [];
+    for (const x of list) {
+      const others = all.filter(({ li, i }) => li !== x.li || i !== x.own);
+      if (!isOpen(x, others)) continue;
+      const to = meets(x, [...outline, ...others.map((o) => o.s)]);
+      if (to) open.push({ x, to, far: dist2(x.end, to) });
+    }
     open.sort((a, b) => a.far - b.far);
-    for (const { x, segs } of open) {
-      const mine = out.slice(before).map((o) => o.s);
+    for (const { x, to, far } of open) {
       if (mine.some((s) => isOn(x.end, s) && dist2(s[0], x.end) > SAME)) continue;   // another came to it
-      const to = meets(x, [...segs, ...mine]);
-      if (to) out.push({ s: [x.end, to], li: x.li, d: x.d });
+      const hit = rayHit(x.end, x.d, mine), s = [x.end, hit && dist2(x.end, hit) < far ? hit : to];
+      mine.push(s);
+      out.push({ s, li: x.li, d: x.d });
     }
   };
   carry(ends, ({ end }, others) => (inFace(face, end) || inShape(end)) && !outline.some(([a, b]) => toSegment(end, a, b).d <= SAME) && !others.some((o) => isOn(end, o.s)));
@@ -438,16 +445,20 @@ export function sketchPieces(face, lines, { within = false } = {}) {
     ...settled.sorted.flatMap((l, li) => segmentsOf(l).map((s) => ({ s, mine: true, li }))), ...extensions.map((s, k) => ({ s, mine: true, li: of[k] })),
   ];
 
-  // every segment cut where another crosses it or ends on it
+  // every segment cut where another crosses it or ends on it (a line a hair beside another's end or a corner of the face runs through it)
   const index = new PointIndex();
-  const cuts = all.map(({ s }) => [[0, index.id(s[0])], [1, index.id(s[1])]]);
+  const cuts = all.map(({ s }) => [[0, index.id(s[0])], [1, index.id(s[1])]]), crossings = [];
+  const boxes = all.map(({ s: [a, b] }) => [Math.min(a[0], b[0]) - MEET, Math.min(a[1], b[1]) - MEET, Math.max(a[0], b[0]) + MEET, Math.max(a[1], b[1]) + MEET]);
   for (let i = 0; i < all.length; i++) {
+    const box = boxes[i];
     for (let j = i + 1; j < all.length; j++) {
       if (!all[i].mine && !all[j].mine) continue;   // the outline is whole already
+      const other = boxes[j];
+      if (box[0] > other[2] || other[0] > box[2] || box[1] > other[3] || other[1] > box[3]) continue;
       const [a, b] = all[i].s, [c, d] = all[j].s;
       const lr = dist2(a, b), ls = dist2(c, d);
       if (!(lr > 0) || !(ls > 0)) continue;
-      const tol = all[i].mine && all[j].mine && all[i].li !== all[j].li ? MEET : SAME;   // (two lines that meet by a hair do)
+      const tol = all[i].li !== all[j].li || Math.min(lr, ls) > BESIDE ? MEET : SAME;   // (the corners of a curve may be as close to each other)
       let met = false;
       for (const [q, onto, k] of [[c, [a, b], i], [d, [a, b], i], [a, [c, d], j], [b, [c, d], j]]) {
         const r = toSegment(q, onto[0], onto[1]);
@@ -460,12 +471,16 @@ export function sketchPieces(face, lines, { within = false } = {}) {
       const wx = c[0] - a[0], wy = c[1] - a[1];
       const t = cross2(wx, wy, sx, sy) / den, f = cross2(wx, wy, rx, ry) / den;
       const ti = SAME / lr, tj = SAME / ls;
-      if (t > ti && t < 1 - ti && f > tj && f < 1 - tj) {
-        const id = index.id([a[0] + t * rx, a[1] + t * ry]);
-        cuts[i].push([t, id]);
-        cuts[j].push([f, id]);
-      }
+      if (t > ti && t < 1 - ti && f > tj && f < 1 - tj) crossings.push({ i, j, t, f, q: [a[0] + t * rx, a[1] + t * ry] });
     }
+  }
+  // two that both run through a point right beside where they cross meet there, and only there
+  const through = cuts.map((c) => c.map((x) => x[1]));
+  for (const { i, j, t, f, q } of crossings) {
+    if (through[i].some((k) => through[j].includes(k) && dist2(index.pts[k], q) <= BESIDE)) continue;
+    const id = index.id(q);
+    cuts[i].push([t, id]);
+    cuts[j].push([f, id]);
   }
   const P = index.pts;
   const edges = new Map();   // "a,b" (a < b) -> [a, b], drawn: on a line drawn (or carried on)
@@ -534,18 +549,16 @@ export function sketchPieces(face, lines, { within = false } = {}) {
     for (const r of bounded) if (r.group !== h.group && (!home || r.area < home.area) && inRing(h.ring[0], r.ring)) home = r;
     if (home) (home.holes ??= []).push(h);
   }
-  // a region is a piece when it lies on the face or in a closed shape: tried at the middle of its biggest triangle
+  // a region is a piece when it lies on the face or in a closed shape: tried at the middle of its biggest triangle that is in it (of
+  // a ring that touches itself, as round a hole a line ends at a corner of, some may not be)
   for (const r of bounded) {
-    const { all: pts, tris } = triangles(r.ring, (r.holes ?? []).map((h) => h.ring));
-    let big = null, most = 0;
-    for (const [a, b, c] of tris) {
-      const s = cross2(pts[b][0] - pts[a][0], pts[b][1] - pts[a][1], pts[c][0] - pts[a][0], pts[c][1] - pts[a][1]);
-      if (s > most) { most = s; big = [a, b, c]; }
-    }
-    const mid = big && [(pts[big[0]][0] + pts[big[1]][0] + pts[big[2]][0]) / 3, (pts[big[0]][1] + pts[big[1]][1] + pts[big[2]][1]) / 3];
-    r.shape = !!big && inShape(mid);
-    r.piece = !!big && (r.shape || inFace(face, mid));
-    r.hole = !!big && !r.piece && holes.some((h) => inRing(mid, h));
+    const inner = (r.holes ?? []).map((h) => h.ring), { all: pts, tris } = triangles(r.ring, inner);
+    const size = ([a, b, c]) => cross2(pts[b][0] - pts[a][0], pts[b][1] - pts[a][1], pts[c][0] - pts[a][0], pts[c][1] - pts[a][1]);
+    const middles = tris.map((x) => [size(x), x]).sort((x, y) => y[0] - x[0]).map(([, [a, b, c]]) => [(pts[a][0] + pts[b][0] + pts[c][0]) / 3, (pts[a][1] + pts[b][1] + pts[c][1]) / 3]);
+    const mid = middles.find((q) => inRing(q, r.ring) && !inner.some((h) => inRing(q, h))) ?? middles[0], big = !!mid;
+    r.shape = big && inShape(mid);
+    r.piece = big && (r.shape || inFace(face, mid));
+    r.hole = big && !r.piece && holes.some((h) => inRing(mid, h));
   }
   // holes that are pieces (shapes drawn inside) are left out of the piece around them; holes in
   // the face itself are kept in it, so what lies under a recess goes with it
