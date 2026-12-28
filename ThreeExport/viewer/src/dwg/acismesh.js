@@ -1052,7 +1052,7 @@ export function meshAcis(body, { sag = 0.001 } = {}) {
       const drawn = meshOn(surfaceMap(s), loops, facing, sag);   // (drawn as it is, without a volume)
       return drawn && { ...drawn, doubt: Infinity };
     };
-    const m = s.fit != null ? meshNear(map, loops, facing, sag, s.fit) : meshOn(map, loops, facing, sag, between) ?? (between ? again() : null);
+    const m = s.fit != null ? meshNear(map, loops, facing, sag, s.fit, null, looseOf(face, edgeCache, sag)) : meshOn(map, loops, facing, sag, between) ?? (between ? again() : null);
     if (!m) { all = false; skip(s.fit != null ? OTHER_SPLINE : '3D solid face, not drawn'); continue; }
     made.push(m.isOpen ? { ...m, again } : m);
     for (const loop of face.loops) for (const { edge } of loop) if (!isTip(edge)) used.set(edge, (used.get(edge) ?? 0) + 1);
@@ -1093,6 +1093,20 @@ function edgesBetween(face, sag) {
   return (p, q) => { if (!its) read(); return its.get(key(p, q)) ?? []; };
 }
 
+/**
+ * How far a point of a face's edges may be from where the face is, for its edge's own sake: an edge
+ * where two surfaces cross is approximated itself, and says how near it is (its curve's fit), taken at
+ * its word up to sag. 0 for the points of an exact one, a corner it shares with such an edge too.
+ */
+function looseOf(face, edgeCache, sag) {
+  const by = new Map();
+  for (const { edge } of face.loops.flat()) {
+    const fit = Math.min(edge.curve?.fit ?? 0, sag), pts = edgeCache.get(edge)?.pts ?? [];
+    for (let i = 0; i < pts.length; i += 3) { const k = `${pts[i]},${pts[i + 1]},${pts[i + 2]}`; by.set(k, Math.min(by.get(k) ?? fit, fit)); }
+  }
+  return (p) => by.get(`${p[0]},${p[1]},${p[2]}`) ?? 0;
+}
+
 /** A face meshed on its surface: { tri, bulge6, doubt: how much volume it may be off }, or null. between: for a spline's that is it itself, edgesBetween's: null too when its edges don't go along that; isOpen: whether its triangles don't go all the way up to them. */
 function meshOn(map, loops, facing, sag, between = null) {
   try {
@@ -1106,14 +1120,15 @@ function meshOn(map, loops, facing, sag, between = null) {
   } catch { return null; }
 }
 
-/** The same for a B-spline that is only near its face, or goes round (map: surfaceMap's with this fit): null when it is not certain that it is this face's. isWatched: what is lost where the solid's triangles don't meet is to be looked at for its volume (gapsOf). */
-function meshNear(map, loops, facing, sag, fit, between = null) {
+/** The same for a B-spline that is only near its face, or goes round (map: surfaceMap's with this fit): null when it is not certain that it is this face's. loose: looseOf's. isWatched: what is lost where the solid's triangles don't meet is to be looked at for its volume (gapsOf). */
+function meshNear(map, loops, facing, sag, fit, between = null, loose = () => 0) {
   try {
     const rings = faceRings(map, loops, sag, map.out * facing);
     if (!rings || map.pointed) return null;
     // its own edges, read by themselves, must lie on it, between their points too
     const off = offOf(map, rings);
-    if (!(off <= fit + sag) || !rings.every((ring) => follows(map, ring, fit + 2 * sag, between))) return null;
+    const near = off <= fit + sag || rings.every((ring) => ring.every((q) => dist(map.at(...q.uv), q.p) <= fit + sag + loose(q.p)));
+    if (!near || !rings.every((ring) => follows(map, ring, fit + 2 * sag, between, loose))) return null;
     let r = triangulate(map, rings, sag);
     if (r && !r.done) r = triangulate(map, rings, sag, true) ?? r;   // (a twisted loft)
     return r && { tri: r.tri, bulge6: r.bulge6, doubt: r.done ? MEAN_FIT * (between ? off : Math.max(fit, off)) * areaOf(r.tri) : Infinity, isWatched: !!between };
@@ -1125,13 +1140,13 @@ const offLine = (q, pts) => Math.min(...pts.slice(1).map((b, i) => { const a = p
 
 /**
  * Whether a ring's sides, straight in (u, v), lie on the surface along the lines between its points, to
- * within tol: else its (u, v) are not the face's. Beside the line, by up to a tenth of it, is fine where the
+ * within tol (and what both points are loose by, looseOf): else its (u, v) are not the face's. Beside the line, by up to a tenth of it, is fine where the
  * surface is flat from there to the line (a slanted cut through a face that gets wider). between: edgesBetween's:
  * where the edge itself goes there, when it waves to both sides of the line.
  */
-function follows(map, ring, tol, between = null) {
+function follows(map, ring, most, between = null, loose = () => 0) {
   return ring.every((a, i) => {
-    const b = ring[(i + 1) % ring.length], d = sub(b.p, a.p), l2 = dot(d, d);
+    const b = ring[(i + 1) % ring.length], tol = most + Math.min(loose(a.p), loose(b.p)), d = sub(b.p, a.p), l2 = dot(d, d);
     return [0.25, 0.5, 0.75].every((t) => {
       const u = a.uv[0] + t * (b.uv[0] - a.uv[0]), v = a.uv[1] + t * (b.uv[1] - a.uv[1]), q = map.at(u, v), w = sub(q, a.p), s = l2 && Math.min(1, Math.max(0, dot(w, d) / l2));
       const on = [a.p[0] + s * d[0], a.p[1] + s * d[1], a.p[2] + s * d[2]], off = dist(q, on);

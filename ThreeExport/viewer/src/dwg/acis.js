@@ -393,7 +393,7 @@ function readCurve(r, c, subtypes) {
 
 const subName = (sub) => (sub?.[0]?.k === 'w' ? sub[0].v : '?');
 
-/** The B-spline an intcurve's subtype keeps (the curve itself, or its fitted approximation). */
+/** The B-spline an intcurve's subtype keeps: the curve itself, or its fitted approximation, and how near that says it is (fit; 0 when it does not). */
 function bsCurve(sub, reversed) {
   if (!sub) return null;
   const at = sub.findIndex((t) => t.k === 'w' && (t.v === 'nubs' || t.v === 'nurbs' || t.v === 'nullbs'));
@@ -401,7 +401,8 @@ function bsCurve(sub, reversed) {
   const c = new Cursor(sub);
   c.i = at;
   const bs = readBs(c, false);
-  return bs ? { kind: 'bspline', reversed, bs, name: subName(sub) } : null;
+  const fit = bs && c.peek()?.k === 'n' ? c.num() : 0;
+  return bs ? { kind: 'bspline', reversed, bs, fit: fit > 0 && Number.isFinite(fit) ? fit : 0, name: subName(sub) } : null;
 }
 
 // Spline surfaces that are their B-spline (an "exact" one). The others are kept by how they were made.

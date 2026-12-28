@@ -163,6 +163,27 @@ test('3D solid: a lofted face that cannot be read for certain is left out and co
   }
 });
 
+test('3D solid: a face whose edge lies a little more than 1 mm beside it, but says it is no more exact, is read: its volume and surface right to 0.1%', () => {
+  const area = (tri) => { let a = 0; for (let i = 0; i < tri.length; i += 9) { const [u, v] = [3, 6].map((k) => [0, 1, 2].map((j) => tri[i + k + j] - tri[i + j])); a += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; } return a; };
+  const big = { from: [4, 4], to: [5, 4.5], l: 12, fit: 0 }, [whole] = meshed(vaultSat({ ...big, rough: { off: 0, fit: 0 } })), volume = loftVolume(big) / 2, left = { '3D solid face, spline of another kind': 1 };
+  for (const [off, fit, isRead] of [
+    [0.0009, 0, true], [0.00103, 0.0001, true], [0.0014, 0.0005, true],
+    [0.00103, 0, false],         // the edge says it is exact: then it is not this face's
+    [0.0014, 0.0002, false],     // more beside it than it says
+    [0.005, 0.0002, false], [0.005, 0.005, false], [0.05, 1, false], [0.005, 1e9, false],   // clearly not its own, whatever it says of itself
+    [0.0014, -1, false],         // a number that makes no sense
+  ]) for (const { tri, closed, sure, skipped, bulge6 } of meshed(vaultSat({ ...big, rough: { off, fit } }))) {
+    const say = `${off} m beside it, exact to ${fit} m`;
+    assert.deepEqual([closed, skipped], isRead ? [true, {}] : [false, left], say);
+    if (!isRead) continue;
+    const v = (volume6(tri) + bulge6) / 6;
+    assert.ok(sure && Math.abs(v - volume) <= volume * 1e-3, `${say}: ${v} m³ for ${volume}`);
+    assert.ok(Math.abs(area(tri) - area(whole.tri)) <= 1e-3 * area(whole.tri), `${say}: ${area(tri)} m² for ${area(whole.tri)}`);
+  }
+  // its straight edges are exact: a face 1.1 mm beside those is not theirs, however rough the round ones are
+  for (const { closed, skipped } of meshed(vaultSat({ ...big, move: [0, 0.0011, 0], rough: { off: 0, fit: 0.0005 } }))) assert.deepEqual([closed, skipped], [false, left]);
+});
+
 test('3D solid: a loft that ends in a point, or so narrow that it is one, is left out: where its edges run there cannot be told', () => {
   for (const arcs of [2, 4]) for (const turned of [false, true]) for (const fit of [0, 1e-6, 0.0003]) for (const tip of [0, 1e-5, 0.002]) for (const { closed, skipped } of meshed(tipSat({ arcs, turned, fit, tip }))) {
     assert.deepEqual([closed, skipped], [false, { '3D solid face, spline of another kind': 1 }], `${arcs} arcs, fit ${fit}, tip ${tip}`);

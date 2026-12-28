@@ -361,10 +361,15 @@ function loftSurface(sections, t1, arcs, { fit = 0.0003, kind = 'skin_spl_sur', 
   return ['spline-surface', 'forward', '{', ...keep([kind, '22800 forward forward forward', 2, ...sections.flatMap(section), '0 0', ...spline, n(fit), '0 0 0 0 0 0 forward']), '}', 'I I I I'];
 }
 
-/** A vault lofted from one half ellipse (a wide each way, b high) to another, l further along x, flat below: half of loftVolume. past: how many times as far the loft goes as the solid (cut off across it). */
-export function vaultSat({ from = [1, 1], to = [2, 1.5], l = 5, arcs = 2, past = 1, ...how } = {}) {
+/** A vault lofted from one half ellipse (a wide each way, b high) to another, l further along x, flat below: half of loftVolume. past: how many times as far the loft goes as the solid (cut off across it).
+ * rough: its two round edges approximated, as where two surfaces cross: { off: how far over the loft their tops are, fit: how exact they say they are }. */
+export function vaultSat({ from = [1, 1], to = [2, 1.5], l = 5, arcs = 2, past = 1, rough = null, ...how } = {}) {
   const section = ([a, b], x) => ({ c: [x, 0, 0], nrm: [1, 0, 0], m: [0, a, 0], k: [0, 0, b] });
-  const arc = ([a, b], x) => ({ from: [x, a, 0], to: [x, -a, 0], t0: 0, t1: Math.PI, curve: ['ellipse-curve', v3([x, 0, 0]), '1 0 0', v3([0, a, 0]), n(b / a), 'I I'] });
+  const near = ([a, b], x) => {
+    const pts = nearArc({ c: [x, 0, 0], m: [0, a, 0], k: [0, 0, b] }, 0, Math.PI, 2).map((p, i) => (i > 1 && i < 5 ? [p[0], p[1], p[2] + rough.off] : p));   // (the middle one of the seven is the top)
+    return { from: [x, a, 0], to: [x, -a, 0], t0: 0, t1: 1, curve: ['intcurve-curve', 'forward', '{', 'int_int_cur', 'nubs', 3, 'open', 3, '0 3 0.5 3 1 3', ...pts.map(v3), n(rough.fit), '}', 'I I'] };
+  };
+  const arc = ([a, b], x) => rough ? near([a, b], x) : ({ from: [x, a, 0], to: [x, -a, 0], t0: 0, t1: Math.PI, curve: ['ellipse-curve', v3([x, 0, 0]), '1 0 0', v3([0, a, 0]), n(b / a), 'I I'] });
   const A0 = [0, -from[0], 0], B0 = [0, from[0], 0], A1 = [l, -to[0], 0], B1 = [l, to[0], 0];
   return satSolid({
     edges: { arc0: arc(from, 0), arc1: arc(to, l), chord0: line(A0, B0), chord1: line(A1, B1), left: line(A0, A1), right: line(B0, B1) },
