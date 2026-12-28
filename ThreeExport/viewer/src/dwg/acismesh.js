@@ -1140,7 +1140,7 @@ const offLine = (q, pts) => Math.min(...pts.slice(1).map((b, i) => { const a = p
 
 /**
  * Whether a ring's sides, straight in (u, v), lie on the surface along the lines between its points, to
- * within tol (and what both points are loose by, looseOf): else its (u, v) are not the face's. Beside the line, by up to a tenth of it, is fine where the
+ * within `most` (and what both points are loose by, looseOf): else its (u, v) are not the face's. Beside the line, by up to a tenth of it, is fine where the
  * surface is flat from there to the line (a slanted cut through a face that gets wider). between: edgesBetween's:
  * where the edge itself goes there, when it waves to both sides of the line.
  */

@@ -260,10 +260,10 @@ the drawing engine (acad-ts 3.10, MIT, a TypeScript port of ACadSharp; about 0.4
 in every page and reads model space into the same kind of model. Each entity is an element: its
 **layer** is the category, its kind (Line, Polyline, 3D face, Block …) the type, its handle the
 ID; a block insert is one element named by its block, with its attributes. Lines, arcs, circles,
-ellipses, splines, 2D polylines at their elevation and 3D polylines are drawn as lines, points as
-points (arcs, circles, ellipses, a polyline's bulges and Civil 3D's arcs to within 1 mm of the curve,
+ellipses, splines, 2D polylines at their elevation and 3D polylines are drawn as lines (arcs, circles, ellipses, a polyline's bulges and Civil 3D's arcs to within 1 mm of the curve,
 whatever their radius, their Length the curve's own; one of a radius beyond all measure, or
-hundreds of thousands of large ones in one drawing, get coarser and Files says so; a spline is not held to this), polyface and polygon meshes, 3D faces and meshes as faces, in their colours (ByLayer and
+hundreds of thousands of large ones in one drawing, get coarser and Files says so; a spline is not held to this), points as
+points, polyface and polygon meshes, 3D faces and meshes as faces, in their colours (ByLayer and
 ByBlock worked out; AutoCAD's colour 7 dark on the light theme and light on the dark one). Lines
 and points are clicked a few pixels off too, hidden, ghosted and coloured like any element, and
 Measure snaps to their ends. Elements on layers switched off or frozen start hidden (**Show all**
@@ -582,8 +582,8 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   a corner or a crossing); a hole on the border: the line through it, two stopping at it, one along its
   side, lines that cross in it, each stopping at it, three zones meeting at it, a notch past the outer edge in none, by hand in m³ for floors, walls,
   beams, columns, recesses, shafts and three storeys; Edit sketch of zones drawn before that;
-  zones along an arc of 20, 300 and 1000 m, each m³ of a slab, a wall and a beam to 0.01 %; a deck cut by 20 joints and
-  10 arcs of 1000 m in time.
+  zones along an arc of 20, 300 and 1000 m, each m³ of a slab, a wall and a beam to 0.01 %; a thin curved
+  wall an arc runs along and slowly over; a deck cut by 20 joints and 10 arcs of 1000 m in time.
 - `viewer/test/faces.test.mjs`: the whole face at a point (`src/faces.js`): a wall's side with its
   windows left out and a door counted as an opening, a round column and a curved wall as one face,
   a box's side not going round its corner, a face found again after it moved a little.
@@ -1164,7 +1164,7 @@ layer: `"1A2B:C-DTM Triangulation"`), `category` (the layer), `type` (the kind),
 block, or "Civil 3D" and the like), `block`, `params` (`Drawing.Block`, `Drawing.Length`,
 `Drawing.Elevation`, `Attributes.<TAG>`, `<property set>.<property>`), `paramNumbers`, `hidden` (true on a layer switched
 off or frozen), and `volume_m3` with `volumeSource: "computed"` for an element of closed 3D
-solids, or `noVolume`, why it has none (a face that could not be read). Lines are glTF primitives of mode `LINES` (1), points of mode `POINTS` (0), with no
+solids, or `noVolume`, why it has none (a face that could not be read), and `noSurface`, why it has no Surface (a face left out). Lines are glTF primitives of mode `LINES` (1), points of mode `POINTS` (0), with no
 normals; a material for AutoCAD's colour 7 has `extras.foreground`. A drawing's .glb is written
 compactly: all positions in one buffer view (stride 12) and all indices in another, an element's
 node moved by `translation`, and bounds as the shortest float32 decimals. **The drawing engine**

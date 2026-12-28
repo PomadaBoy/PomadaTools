@@ -11,6 +11,8 @@
 //   cut  Uint8Array, 1 for a triangle of a cut face
 //   src  Uint16Array, which of the meshes the solid was made of each triangle came from
 //        (CUT_SRC for a cut face): a Part keeps its Element's materials
+//   poly Uint32Array, only while planes are cut one after the other (splitByPlane): triangles in a
+//        row with the same number are a fan of one flat convex piece, cut as one
 // A plane is { n: unit normal, d }; its "below" side is where n·p < d. A cell (a convex piece of
 // space) is a list of planes, inside below all of them. A Zone is { cells }, the cells' union
 // (and its walls, when it has them: see cutByWalls).
@@ -374,6 +376,25 @@ export function facingOut(s) {
 
 // ---------- cutting ----------
 /**
+ * Whether a flat shape's corners, by how far each is from a plane (0: on it, to eps), go over to the other side
+ * once and back once, each time past one corner on it at most. One a hair off the plane can have two in a row there, or
+ * one between two of the same side: its two parts would not have the same cut between them.
+ */
+function inTwo(d) {
+  const n = d.length;
+  let turns = 0;
+  for (let j = 0; j < n; j++) {
+    if (d[j] === 0) continue;
+    let k = 1;
+    while (d[(j + k) % n] === 0) k++;
+    const same = d[j] > 0 === d[(j + k) % n] > 0;
+    if ((same && k > 1) || k > 2) return false;
+    turns += !same;
+  }
+  return turns === 2;
+}
+
+/**
  * The solid split by a plane: { below, above }, each closed by its cut face, or null when
  * nothing of the solid is on that side. A solid that only touches the plane is not cut; with
  * shave > 0, nor one that reaches less than that past it either way: it is whole on its side.
@@ -430,25 +451,16 @@ export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
       side.poly.push(f);
     }
   };
+  /** The triangles f to next - 1 as they are, all on one side. */
+  const keep = (side, f, next) => {
+    for (let k = 3 * f; k < 3 * next; k++) side.t.push(t[k]);
+    for (let k = 9 * f; k < 9 * next; k++) side.n.push(s.n[k]);
+    for (let k = f; k < next; k++) { side.cut.push(s.cut[k]); side.src.push(s.src[k]); side.poly.push(f); }
+  };
   const cornerN = (f, j) => [s.n[9 * f + 3 * j], s.n[9 * f + 3 * j + 1], s.n[9 * f + 3 * j + 2]];
-  const count = t.length / 3;
-  for (let f = 0, next = 1; f < count; f = next, next++) {
-    const v = [t[3 * f], t[3 * f + 1], t[3 * f + 2]], corners = [cornerN(f, 0), cornerN(f, 1), cornerN(f, 2)];
-    for (; s.poly && next < count && s.poly[next] === s.poly[f]; next++) { v.push(t[3 * next + 2]); corners.push(cornerN(next, 2)); }
-    const d = v.map((i) => dist[i]), neg = d.some((x) => x < 0), pos = d.some((x) => x > 0);
-    if (!neg || !pos) {
-      // on one side; a triangle lying in the plane goes to the side its face is on top of
-      let side = neg ? 0 : 1;
-      if (!neg && !pos) {
-        let up = 0;
-        for (let j = 1; j + 1 < v.length; j++) { const fn = faceNormal(P, v[0], v[j], v[j + 1]); up += fn[0] * nx + fn[1] * ny + fn[2] * nz; }
-        side = up > 0 ? 0 : 1;
-      }
-      put(sides[side], v, corners, f);
-      continue;
-    }
-    // crosses: clip it into its part below and its part above
-    const lo = [], loN = [], hi = [], hiN = [];
+  /** A convex shape of triangle f clipped into its part below and its part above. */
+  const clipOne = (v, corners, f) => {
+    const d = v.map((i) => dist[i]), lo = [], loN = [], hi = [], hiN = [];
     for (let j = 0; j < v.length; j++) {
       const j2 = (j + 1) % v.length;
       if (d[j] <= 0) { lo.push(v[j]); loN.push(corners[j]); }
@@ -461,8 +473,29 @@ export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
         hi.push(x); hiN.push(nn);
       }
     }
-    put(sides[0], lo, loN, f);
-    put(sides[1], hi, hiN, f);
+    if (d.some((x) => x < 0)) put(sides[0], lo, loN, f);
+    if (d.some((x) => x > 0) || !d.some((x) => x < 0)) put(sides[1], hi, hiN, f);
+  };
+  const count = t.length / 3;
+  for (let f = 0, next = 1; f < count; f = next, next++) {
+    while (s.poly && next < count && s.poly[next] === s.poly[f]) next++;
+    let neg = false, pos = false;
+    for (let k = 3 * f; k < 3 * next; k++) { const x = dist[t[k]]; if (x < 0) neg = true; else if (x > 0) pos = true; }
+    if (!neg || !pos) {
+      // on one side; a triangle lying in the plane goes to the side its face is on top of
+      let side = neg ? 0 : 1;
+      if (!neg && !pos) {
+        let up = 0;
+        for (let k = 3 * f; k < 3 * next; k += 3) { const fn = faceNormal(P, t[k], t[k + 1], t[k + 2]); up += fn[0] * nx + fn[1] * ny + fn[2] * nz; }
+        side = up > 0 ? 0 : 1;
+      }
+      keep(sides[side], f, next);
+      continue;
+    }
+    const v = [t[3 * f], t[3 * f + 1], t[3 * f + 2]], corners = [cornerN(f, 0), cornerN(f, 1), cornerN(f, 2)];
+    for (let k = f + 1; k < next; k++) { v.push(t[3 * k + 2]); corners.push(cornerN(k, 2)); }
+    if (inTwo(v.map((i) => dist[i]))) clipOne(v, corners, f);
+    else for (let k = f; k < next; k++) clipOne([t[3 * k], t[3 * k + 1], t[3 * k + 2]], [cornerN(k, 0), cornerN(k, 1), cornerN(k, 2)], k);
   }
   const onAll = new Uint8Array(P.length / 3);
   onAll.set(on);
@@ -496,7 +529,7 @@ function cutFace(P, side, onAll, facing) {
   for (let k = 0; k < t.length; k += 3) {
     for (let j = 0; j < 3; j++) {
       const a = t[k + j], b = t[k + (j + 1) % 3];
-      count.set(a * nv + b, (count.get(a * nv + b) ?? 0) + 1);
+      if (onAll[a] && onAll[b]) count.set(a * nv + b, (count.get(a * nv + b) ?? 0) + 1);
     }
   }
   // the cut face runs along those edges the other way round
@@ -506,7 +539,7 @@ function cutFace(P, side, onAll, facing) {
   for (const [key, c] of count) {
     const a = Math.floor(key / nv), b = key - a * nv;
     let open = c - (count.get(b * nv + a) ?? 0);
-    if (open <= 0 || !onAll[a] || !onAll[b]) continue;
+    if (open <= 0) continue;
     while (open-- > 0) {
       if (!out.has(b)) out.set(b, []);
       out.get(b).push(a);
@@ -595,7 +628,33 @@ function cutFace(P, side, onAll, facing) {
       face.push([ids[a], ids[b], ids[c]]);
     }
   }
-  return face;
+  return [...face, ...unfilled(loops, face)];
+}
+
+/**
+ * Triangles for the sides of a cut face's loops that its fill left out: a needle, or an outline that crosses
+ * itself, as one does where the shape is a hair off the plane. They have next to no area, but without
+ * them the piece had a slit there, as long as the needle, and a cut across that one left it open for good.
+ */
+function unfilled(loops, face) {
+  const left = new Map();   // vertex -> [vertices an unfilled side goes on to]
+  const go = (a, b) => {
+    const back = left.get(b), i = back ? back.indexOf(a) : -1;
+    if (i >= 0) back.splice(i, 1); else if (a !== b) { if (!left.has(a)) left.set(a, []); left.get(a).push(b); }
+  };
+  for (const ring of loops) ring.forEach((a, i) => go(a, ring[(i + 1) % ring.length]));
+  for (const [a, b, c] of face) { go(b, a); go(c, b); go(a, c); }
+  const out = [];
+  for (const [start, next] of left) while (next.length) {
+    // round to where it began (as many sides come to a vertex as leave it), as a fan
+    let last = next.pop();
+    while (last !== start) {
+      const to = left.get(last).pop();
+      if (to !== start) out.push([start, last, to]);
+      last = to;
+    }
+  }
+  return out;
 }
 
 /**
@@ -633,13 +692,13 @@ function inside(q, pts) {
 
 /** A side's triangles as a solid of its own, with only the vertices it uses. */
 function compact(P, side) {
-  const map = new Map(), p = [];
+  const now = new Int32Array(P.length / 3).fill(-1), p = [];   // each point's new number
   const t = new Uint32Array(side.t.length);
-  side.t.forEach((id, k) => {
-    let m = map.get(id);
-    if (m === undefined) { m = p.length / 3; map.set(id, m); p.push(P[3 * id], P[3 * id + 1], P[3 * id + 2]); }
-    t[k] = m;
-  });
+  for (let k = 0; k < t.length; k++) {
+    const id = side.t[k];
+    if (now[id] < 0) { now[id] = p.length / 3; p.push(P[3 * id], P[3 * id + 1], P[3 * id + 2]); }
+    t[k] = now[id];
+  }
   return { p: Float64Array.from(p), t, n: Float32Array.from(side.n), cut: Uint8Array.from(side.cut), src: Uint16Array.from(side.src), poly: side.poly && Uint32Array.from(side.poly) };
 }
 
@@ -730,22 +789,19 @@ export function crosses(s, wall, eps = ON_PLANE, sliver = 0) {
 }
 
 /**
- * Whether a side of the Element itself, none cut before, runs along the wall within by of it, where the
- * wall is: a curve drawn along a curved side, which has other chords. (Between the walls of one arc
- * only what was cut is that near.)
+ * Which of an arc's walls (arc: true) the solid is to be cut at however thin the wedge: those it really crosses,
+ * by more than sliver both ways, and those next to them along the arc, one after the other, as far as it meets
+ * them. An arc it meets by less all along runs along the Element's own side, drawn with other chords: none.
  */
-function besideOwn({ p, t, cut }, { n, d, w, ta, tb }, by) {
-  const dot = (v, i) => v[0] * p[3 * i] + v[1] * p[3 * i + 1] + v[2] * p[3 * i + 2];
-  for (let k = 0, f = 0; k < t.length; k += 3, f++) {
-    if (cut[f]) continue;
-    const ids = [t[k], t[k + 1], t[k + 2]], fn = faceNormal(p, ...ids), across = fn[0] * n[0] + fn[1] * n[1] + fn[2] * n[2];
-    if (!(Math.abs(across) > 0.98)) continue;   // (within about 11°)
-    const at = ids.map((i) => dot(w, i)), from = Math.max(ta, Math.min(...at)), to = Math.min(tb, Math.max(...at));
-    if (!(to > from)) continue;
-    const slope = -(fn[0] * w[0] + fn[1] * w[1] + fn[2] * w[2]) / across, off = (x) => dot(n, ids[0]) - d + slope * (x - at[0]), a = off(from), b = off(to);
-    if (a * b <= 0 || Math.min(Math.abs(a), Math.abs(b)) <= by) return true;
-  }
-  return false;
+function arcsCrossed(s, walls, eps, sliver) {
+  const box = boxOf(s), met = walls.filter((wall) => wall.arc && nearBox(box, wall, eps) && crosses(s, wall, eps)), ends = new Map();
+  // where a wall ends: in cells of a millimetre, of eight grids each half a cell beside another, so ends a hair apart share one
+  const endsOf = ({ n, d, w, ta, tb }) => [ta, tb].map((t) => [0, 1, 2].map((j) => n[j] * d + w[j] * t));
+  const cells = (q) => [0, 1, 2, 3, 4, 5, 6, 7].map((m) => q.map((x, j) => Math.floor(x * 1000 + (m >> j & 1 ? 0.5 : 0))).join(',') + `|${m}`);
+  for (const wall of met) for (const q of endsOf(wall)) for (const c of cells(q)) ends.set(c, [...(ends.get(c) ?? []), wall]);
+  const out = new Set(met.filter((wall) => crosses(s, wall, eps, sliver)));
+  for (const wall of out) for (const q of endsOf(wall)) for (const c of cells(q)) for (const next of ends.get(c)) out.add(next);   // (a Set gives those added meanwhile too)
+  return out;
 }
 
 /** Whether a box ({ min, max }) could be crossed by the wall: false when it lies wholly to one side of it or past its ends. */
@@ -773,16 +829,16 @@ function boxOf(s) {
  * The solid cut where the walls cross it, until none does: its pieces, each wholly on one side
  * of every wall where the wall is. A wall that crosses a piece cuts it along its whole plane.
  * divide cuts with eps = CRACK and sliver = SLIVER: a cut through a wedge thinner than a
- * crack could not close it again. A wall of an arc (arc: true) cuts a wedge under sliver too, or
- * the walls after it, a hair off its plane, would all be passed over: but not along the Element's own side.
+ * crack could not close it again. Where the solid crosses an arc (arcsCrossed) its walls cut a wedge under
+ * sliver too, or the walls after one, a hair off its plane, would all be passed over.
  */
 export function cutByWalls(s, walls, eps = ON_PLANE, sliver = 0) {
-  const out = [], todo = [[s, walls]];
+  const out = [], todo = [[s, walls]], arcs = sliver > 0 && walls.some((wall) => wall.arc) ? arcsCrossed(s, walls, eps, sliver) : null;
   while (todo.length) {
     const [x, list] = todo.pop();
     const box = boxOf(x);
     const left = list.filter((wall) => nearBox(box, wall, eps));
-    const k = left.findIndex((wall) => crosses(x, wall, eps, sliver) || (wall.arc && crosses(x, wall, eps) && !besideOwn(x, wall, sliver)));
+    const k = left.findIndex((wall) => crosses(x, wall, eps, sliver) || (arcs?.has(wall) && crosses(x, wall, eps)));
     if (k < 0) { out.push(x); continue; }
     // the walls before it do not cross this piece, so they cross neither half of it
     const rest = left.slice(k + 1);
@@ -811,14 +867,15 @@ export function uniqueWalls(walls) {
   return [...seen.values()].sort((a, b) => length(b) - length(a));
 }
 
-/** How far q is from the nearest of the walls, where they are. */
-function fromWalls(q, walls) {
+/** How far q is from the nearest of the walls, where they are; once within near of one, no other is looked at. */
+function fromWalls(q, walls, near = -1) {
   let least = Infinity;
   for (const { n, d, w, ta, tb } of walls) {
     const off = Math.abs(n[0] * q[0] + n[1] * q[1] + n[2] * q[2] - d);
     const at = w ? w[0] * q[0] + w[1] * q[1] + w[2] * q[2] : 0;
     const past = w ? Math.max(ta - at, at - tb, 0) : 0;
     least = Math.min(least, Math.hypot(off, past));
+    if (least <= near) break;
   }
   return least;
 }
@@ -846,7 +903,7 @@ export function pointClear(s, walls, margin = CRACK, want = null) {
   let best = null, most = -1, clear = null;
   for (const [a2, k] of order.slice(0, 256)) {
     if (!(a2 > 0)) break;
-    const q = middle(k), c = fromWalls(q, walls);
+    const q = middle(k), c = fromWalls(q, walls, Math.min(margin, most));
     if (c > margin) {
       if (!want || want(q)) return q;
       clear ??= q;

@@ -6767,7 +6767,7 @@ function modifyAt(ev) {
   const at = [ev.clientX - r.left, ev.clientY - r.top];
   const px = (q) => { const [x, y] = sketchScreen(q); return Math.hypot(x - at[0], y - at[1]); };
   let best = null, bestD = SKETCH_POINT;
-  f.lines.forEach((l, li) => cornersOf(l).forEach((q) => { const i = l.points.indexOf(q), d = px(q); if (d <= bestD) { bestD = d; best = { point: { line: li, i } }; } }));
+  f.lines.forEach((l, li) => cornersOf(l).forEach((q) => { const d = px(q); if (d <= bestD) { bestD = d; best = { point: { line: li, i: l.points.indexOf(q) } }; } }));
   if (best) return best;
   const q = planeHit(ev);
   if (!q) return null;

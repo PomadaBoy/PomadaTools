@@ -83,6 +83,19 @@ test('two Zones divided by an arc of 20, 300 or 1000 m: a slab, a wall and a bea
   }
 });
 
+test('a curved wall 15 cm thick that runs along an arc and slowly over it is divided there, not left whole', async () => {
+  // the wall's own circle a little beside the arc's: 24 chords, its inner side 2 cm outside a circle of 8 m, its middle 8 cm off each way
+  const pt = (r, i) => [-0.08 + r * Math.cos(3.77 + i / 10), 0.08 + r * Math.sin(3.77 + i / 10)], wall = [...Array.from({ length: 25 }, (_, i) => pt(8.17, i)), ...Array.from({ length: 25 }, (_, i) => pt(8.02, 24 - i))];
+  // within 8 m of the arc's middle: by strips, each a corner between two rays
+  const ring = (a, b, N = 20000) => { let m = 0; for (let i = 0; i < 24; i++) for (let k = 0; k < N / 24; k++) { const t = (k + 0.5) / (N / 24), at = (r) => { const p = pt(r, i), q = pt(r, i + 1); return [p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1])]; }, p = at(a), q = at(b), w = Math.hypot(q[0] - p[0], q[1] - p[1]), in0 = Math.hypot(...p), in1 = Math.hypot(...q), step = [pt((a + b) / 2, i), pt((a + b) / 2, i + 1)], long = Math.hypot(step[1][0] - step[0][0], step[1][1] - step[0][1]) / (N / 24); m += w * long * Math.cos(1 / 20) * Math.min(1, Math.max(0, (8 - in0) / (in1 - in0))); } return m; };
+  const on = element('b', slab(rect(-12, -12, 12, 12))), e = element('w', prism(wall, [], -2, -1));
+  const zs = sketchOn(on, [{ pts: drawnArc(0, 0, 8, 0, 2 * Math.PI).slice(0, -1), closed: true }], { at: [11.9, 11.9], only: null }), parts = new Parts();
+  await parts.update(zs, [on, e]);
+  assert.equal(e.parts.length, 2);
+  const inner = zs.reduce((a, b) => (a.area < b.area ? a : b)).id, want = ring(8.02, 8.17), got = e.parts.find((p) => p.zone === inner).d.volume_m3;
+  assert.ok(want > 0.5 && Math.abs(got - want) < 0.02 * want, `${got} m³ inside, not ${want}`);
+});
+
 test('a circle drawn along a round slab a centimetre inside its edge shaves nothing off it', async () => {
   const round = (r, n) => Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)]);
   const e = element('a', slab(round(5.01, 48))), on = element('b', slab(rect(-9, -9, 9, 9)));
