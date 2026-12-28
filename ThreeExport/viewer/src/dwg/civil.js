@@ -6,7 +6,7 @@
 // Civil 3D's annotation (section and profile views, bands, labels, sheets, tables, quantity
 // take-off sections) is 2D drawing in plan, often far from the model: skipped, counted.
 // Pure: testable in Node.
-import { mul, pushPoint, arc3d, circleThrough, ocs, Parts, hex } from './geom.js';
+import { mul, pushPoint, arc3d, arcAxes, arcLength, reachOf, turned, circleThrough, ocs, Parts, hex } from './geom.js';
 
 // proxy graphics record types (acad-ts GraphicsType)
 const G = {
@@ -182,14 +182,13 @@ export function customItems(e, ctx, env) {
         const o = ocs(n);
         const start = g.graphicsType === G.ARC ? [g.startVectorDirection.x, g.startVectorDirection.y, g.startVectorDirection.z] : [o[0], o[4], o[8]];
         const sweep = g.graphicsType === G.ARC ? g.sweepAngle : Math.PI * 2;
-        const local = arc3d([g.center.x, g.center.y, g.center.z], [n.x, n.y, n.z], g.radius, start, sweep);
-        addLocal(local);
+        addArc([g.center.x, g.center.y, g.center.z], [n.x, n.y, n.z], g.radius, start, sweep);
         break;
       }
       case G.CIRCLE_3PT: case G.ARC_3PT: {
         const c = circleThrough(g.point1, g.point2, g.point3);
         if (!c) break;
-        addLocal(arc3d(c.centre, c.normal, c.radius, c.start, g.graphicsType === G.CIRCLE_3PT ? Math.PI * 2 : c.sweep));
+        addArc(c.centre, c.normal, c.radius, c.start, g.graphicsType === G.CIRCLE_3PT ? Math.PI * 2 : c.sweep);
         break;
       }
       default: break; // text, extents, markers, clips: not drawn
@@ -202,11 +201,13 @@ export function customItems(e, ctx, env) {
       if (g.graphicsType === G.PUSH || g.graphicsType === G.PUSH2) break;
     }
   }
-  function addLocal(local) {
-    const out = [];
+  function addArc(centre, normal, radius, start, sweep) {
+    const [x, y] = arcAxes(normal, start).map((a) => turned(m, a)), stretch = reachOf(x, y);
+    const local = arc3d(centre, normal, radius, start, sweep, env.sagOf(radius * stretch, sweep) / stretch), out = [];
     for (let i = 0; i < local.length; i += 3) pushPoint(out, m, local[i], local[i + 1], local[i + 2]);
     const t = target();
-    t.length += t.parts.polyline(colour(), out, false);
+    t.parts.polyline(colour(), out, false);
+    t.length += radius * arcLength(x, y, 0, sweep);
   }
 
   const items = [];

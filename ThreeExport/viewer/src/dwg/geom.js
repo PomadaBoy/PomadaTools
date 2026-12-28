@@ -50,12 +50,43 @@ export function ocs(normal) {
   return [ax[0], ay[0], n[0], 0, ax[1], ay[1], n[1], 0, ax[2], ay[2], n[2], 0, 0, 0, 0, 1];
 }
 
-/** How many segments an arc of this sweep gets: 64 for a full circle, at least 2. */
-export const arcSegments = (sweep) => Math.max(2, Math.min(256, Math.ceil(Math.abs(sweep) / (Math.PI / 32))));
+/** The most segments one arc gets, for a damaged or huge radius: 1 mm all round at a radius of 3.4 km, or along 36 km at one of 10 km. */
+export const ARC_MOST = 4096;
 
-/** Points (x, y pairs) of an arc in its plane: centre, radius, start angle, signed sweep. */
-export function arcPoints(cx, cy, r, start, sweep) {
-  const n = arcSegments(sweep);
+/**
+ * How many segments an arc of this sweep gets: 64 for a full circle, at least 2; more when those
+ * would stray more than sag from it at this radius, to ARC_MOST.
+ */
+export function arcSegments(sweep, r = 0, sag = Infinity) {
+  const n = Math.max(2, Math.min(256, Math.ceil(Math.abs(sweep) / (Math.PI / 32))));
+  // a segment over the angle h strays by r (1 - cos(h / 2)), 2 r sin²(h / 4)
+  const h = r > sag ? 4 * Math.asin(Math.sqrt(sag / (2 * r))) : Infinity;
+  return Math.max(n, Math.min(ARC_MOST, Math.ceil(Math.abs(sweep) / h - 1e-9)));
+}
+
+/** A direction (or a half diameter) through m, without its shift. */
+export const turned = (m, [x, y, z]) => [m[0] * x + m[1] * y + m[2] * z, m[4] * x + m[5] * y + m[6] * z, m[8] * x + m[9] * y + m[10] * z];
+
+/** The longest half diameter of the ellipse cos t · a + sin t · b (a circle's radius; of a transform's x and y, how much it lengthens at most). */
+export function reachOf(a, b) {
+  const aa = a[0] * a[0] + a[1] * a[1] + a[2] * a[2], bb = b[0] * b[0] + b[1] * b[1] + b[2] * b[2], ab = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  return Math.sqrt((aa + bb + Math.hypot(aa - bb, 2 * ab)) / 2);
+}
+
+/** The length of cos t · a + sin t · b from t = start over sweep: the curve's own, not its segments'. */
+export function arcLength(a, b, start, sweep) {
+  const speed = (t) => { const c = Math.cos(t), s = Math.sin(t); return Math.hypot(c * b[0] - s * a[0], c * b[1] - s * a[1], c * b[2] - s * a[2]); };
+  const la = speed(-Math.PI / 2), lb = speed(0), r = Math.max(la, lb);
+  if (Math.abs(la - lb) <= 1e-12 * r && Math.abs(a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) <= 1e-12 * r * r) return Math.abs(sweep) * r;
+  const n = 256, h = sweep / n;   // Simpson's rule
+  let sum = speed(start) + speed(start + sweep);
+  for (let i = 1; i < n; i++) sum += (i % 2 ? 4 : 2) * speed(start + i * h);
+  return (Math.abs(h) * sum) / 3;
+}
+
+/** Points (x, y pairs) of an arc in its plane: centre, radius, start angle, signed sweep; no segment more than sag beside it. */
+export function arcPoints(cx, cy, r, start, sweep, sag) {
+  const n = arcSegments(sweep, r, sag);
   const out = [];
   for (let i = 0; i <= n; i++) {
     const a = start + (sweep * i) / n;
@@ -65,16 +96,22 @@ export function arcPoints(cx, cy, r, start, sweep) {
 }
 
 /**
- * The points (x, y pairs) after (x0, y0) up to and with (x1, y1) of a polyline segment with a
- * bulge (the tangent of a quarter of the arc's angle, positive anticlockwise); straight: just the end.
+ * The arc of a polyline segment from (x0, y0) to (x1, y1) with a bulge (the tangent of a quarter of
+ * the arc's angle, positive anticlockwise): { cx, cy, r, start, sweep }; null: straight.
  */
-export function bulgePoints(x0, y0, x1, y1, bulge) {
-  if (!bulge || Math.abs(bulge) < 1e-10 || (x0 === x1 && y0 === y1)) return [x1, y1];
+export function bulgeArc(x0, y0, x1, y1, bulge) {
+  if (!bulge || Math.abs(bulge) < 1e-10 || (x0 === x1 && y0 === y1)) return null;
   const dx = x1 - x0, dy = y1 - y0;
   const h = (1 - bulge * bulge) / (4 * bulge);
   const cx = (x0 + x1) / 2 - dy * h, cy = (y0 + y1) / 2 + dx * h;
-  const r = Math.hypot(x0 - cx, y0 - cy);
-  const pts = arcPoints(cx, cy, r, Math.atan2(y0 - cy, x0 - cx), 4 * Math.atan(bulge));
+  return { cx, cy, r: Math.hypot(x0 - cx, y0 - cy), start: Math.atan2(y0 - cy, x0 - cx), sweep: 4 * Math.atan(bulge) };
+}
+
+/** The points (x, y pairs) after (x0, y0) up to and with (x1, y1) of a polyline segment with a bulge; straight: just the end. sag: arcPoints'. */
+export function bulgePoints(x0, y0, x1, y1, bulge, sag) {
+  const a = bulgeArc(x0, y0, x1, y1, bulge);
+  if (!a) return [x1, y1];
+  const pts = arcPoints(a.cx, a.cy, a.r, a.start, a.sweep, sag);
   pts.splice(0, 2);
   pts[pts.length - 2] = x1;
   pts[pts.length - 1] = y1;
@@ -106,13 +143,17 @@ export function circleThrough(p1, p2, p3) {
   return { centre, normal, radius: Math.hypot(...off), start: unit([a[0] - centre[0], a[1] - centre[1], a[2] - centre[2]]), sweep: angle(c) };
 }
 
-/** World points (flat xyz) of an arc about centre in the plane of normal, from the unit vector start. */
-export function arc3d(centre, normal, radius, start, sweep) {
-  const n = unit(vec(normal)) ?? [0, 0, 1];
+/** The two directions an arc in the plane of normal is worked out in: that of its start, and the one square to it. */
+export function arcAxes(normal, start) {
   const u = unit(start) ?? [1, 0, 0];
-  const v = cross(n, u);
+  return [u, cross(unit(vec(normal)) ?? [0, 0, 1], u)];
+}
+
+/** World points (flat xyz) of an arc about centre in the plane of normal, from the unit vector start; no segment more than sag beside it. */
+export function arc3d(centre, normal, radius, start, sweep, sag) {
+  const [u, v] = arcAxes(normal, start);
   const out = [];
-  const k = arcSegments(sweep);
+  const k = arcSegments(sweep, radius, sag);
   for (let i = 0; i <= k; i++) {
     const a = (sweep * i) / k, c = Math.cos(a) * radius, s = Math.sin(a) * radius;
     out.push(centre[0] + u[0] * c + v[0] * s, centre[1] + u[1] * c + v[1] * s, centre[2] + u[2] * c + v[2] * s);

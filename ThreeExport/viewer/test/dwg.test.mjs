@@ -14,6 +14,7 @@ import { makeDrawing, dxfBytes, dwgBytes } from './dwg-sample.mjs';
 import { boxSat, cylinderSat, toSab, vaultSat, loftVolume } from './acis-sample.mjs';
 import { setRecord, defRecord, drawing as withSets, PROPS, VALUES } from './propsets-sample.mjs';
 import { volume6 } from '../src/dwg/acismesh.js';
+import { ARC_MOST } from '../src/dwg/geom.js';
 
 const { XYZ } = acad;
 const BOTH = [['dxf', dxfBytes], ['dwg', dwgBytes]];
@@ -249,6 +250,81 @@ test('a solid in a scaled block keeps to 1 mm, and is not made finer than that',
   }
 });
 
+/** How far an item's segments lie beside a curve at most (in the drawing's units); off(x, y): how far a point is from it. */
+function besideOf(it, off) {
+  const s = flat(it, 'seg');
+  let worst = 0;
+  for (let i = 0; i < s.length; i += 6) for (const t of [0, 0.25, 0.5, 0.75, 1]) worst = Math.max(worst, off(s[i] + t * (s[i + 3] - s[i]), s[i + 1] + t * (s[i + 4] - s[i + 1])));
+  return worst;
+}
+const piecesOf = (it) => flat(it, 'seg').length / 6;
+const circleOf = (r, c = [0, 0]) => { const e = new acad.Circle(); e.center = new XYZ(...c, 0); e.radius = r; return e; };
+const arcOf = (r, start, sweep) => { const e = new acad.Arc(); e.center = new XYZ(0, 0, 0); e.radius = r; e.startAngle = start; e.endAngle = start + sweep; return e; };
+const bulged = (r, sweep) => { const p = new acad.LwPolyline([new acad.XY(r, 0), new acad.XY(r * Math.cos(sweep), r * Math.sin(sweep))]); p.vertices[0].bulge = Math.tan(sweep / 4); return p; };
+const ellipseOf = (a, ratio) => { const e = new acad.Ellipse(); e.center = new XYZ(0, 0, 0); e.majorAxisEndPoint = new XYZ(a, 0, 0); e.radiusRatio = ratio; e.startParameter = 0; e.endParameter = 2 * Math.PI; return e; };
+
+test('arcs, circles, bulges and ellipses lie within 1 mm of their curve whatever the radius, in m, cm, mm and feet, and their Length is right to 1 mm', () => {
+  for (const [units, metre] of [[6, 1], [5, 100], [4, 1000], [2, 1 / 0.3048]]) {
+    for (const [r, sweep] of [[20, 2 * Math.PI], [100, 1], [300, 1 / 3], [300, 2 / 3], [1000, 0.3]]) {
+      const doc = drawing(units), R = r * metre, whole = sweep > 6;
+      if (whole) doc.entities.add(circleOf(R));
+      else for (const e of [arcOf(R, 1, sweep), bulged(R, sweep)]) doc.entities.add(e);
+      for (const it of walked(doc, dxfBytes).items) {
+        const say = `${it.kind} of radius ${r} m in unit ${units}`;
+        assert.ok(besideOf(it, (x, y) => Math.abs(Math.hypot(x, y) - R)) <= 0.001 * metre * 1.0001, `${say}: ${besideOf(it, (x, y) => Math.abs(Math.hypot(x, y) - R)) / metre} m beside`);
+        assert.ok(Math.abs(it.length / metre - r * sweep) < 0.001, `${say}: ${it.length / metre} m long`);
+        assert.ok(piecesOf(it) >= Math.ceil((sweep * 32) / Math.PI - 1e-9), `${say}: not fewer pieces than before`);
+      }
+    }
+    // an ellipse of half axes 50 and 30 m; a point's place on it from its angle there
+    const doc = drawing(units), [a, b] = [50 * metre, 30 * metre];
+    doc.entities.add(ellipseOf(a, 0.6));
+    const [it] = walked(doc, dxfBytes).items, s = flat(it, 'seg');
+    let worst = 0;
+    for (let i = 0; i < s.length; i += 6) {
+      const [t0, t1] = [Math.atan2(s[i + 1] / b, s[i] / a), Math.atan2(s[i + 4] / b, s[i + 3] / a)], t = t0 + Math.atan2(Math.sin(t1 - t0), Math.cos(t1 - t0)) / 2;
+      worst = Math.max(worst, Math.hypot((s[i] + s[i + 3]) / 2 - a * Math.cos(t), (s[i + 1] + s[i + 4]) / 2 - b * Math.sin(t)));
+    }
+    assert.ok(worst <= 0.001 * metre * 1.0001, `an ellipse in unit ${units}: ${worst / metre} m beside`);
+    assert.ok(Math.abs(it.length / metre - 4 * 50 * 1.2763499431699064) < 0.001);
+  }
+});
+
+test('an arc in a scaled block keeps to 1 mm as inserted, also when stretched one way, and is not made finer than that', () => {
+  // always 20 m as inserted: a circle, and a half circle by a bulge
+  for (const scale of [1000, 1, 0.01]) {
+    const doc = drawing(), ins = insertOf(doc, 'ROUND', [circleOf(20 / scale), bulged(20 / scale, Math.PI)]);
+    ins.xScale = ins.yScale = ins.zScale = scale;
+    const [it] = walked(doc, dxfBytes).items, off = besideOf(it, (x, y) => Math.abs(Math.hypot(x, y) - 20));
+    assert.ok(off > 0.0009 && off <= 0.001001, `scale ${scale}: ${off} m beside`);
+    assert.ok(Math.abs(it.length - 60 * Math.PI) < 0.001);
+  }
+  const doc = drawing(), ins = insertOf(doc, 'LONG', [circleOf(1)]);
+  ins.xScale = 50; ins.yScale = 30;
+  const [it] = walked(doc, dxfBytes).items, alone = drawing();
+  alone.entities.add(ellipseOf(50, 0.6));
+  const [same] = walked(alone, dxfBytes).items;
+  assert.equal(piecesOf(it), piecesOf(same), 'as the ellipse it is then');
+  assert.ok(Math.abs(it.length - same.length) < 1e-6);
+});
+
+test('small circles and arcs keep the pieces they had', () => {
+  const doc = drawing();
+  for (const r of [0.01, 0.1, 0.4, 0.8]) for (const e of [circleOf(r), arcOf(r, 0, Math.PI / 2)]) doc.entities.add(e);
+  assert.deepEqual(walked(doc, dxfBytes).items.map(piecesOf), [64, 16, 64, 16, 64, 16, 64, 16]);
+});
+
+test('damaged radii: no more than ARC_MOST pieces each, and as before once a drawing has very many; Files says how many', () => {
+  const doc = drawing(), many = Array.from({ length: 1200 }, (_, i) => circleOf(1e6 + i));
+  for (const e of many) doc.entities.add(e);
+  const w = walked(doc, dxfBytes), n = w.items.map(piecesOf);
+  assert.equal(n[0], ARC_MOST);
+  assert.equal(n.at(-1), 64);
+  assert.ok(n.reduce((a, b) => a + b, 0) < 2.2e6);
+  assert.ok(w.items.every((it, i) => Math.abs(it.length - 2 * Math.PI * (1e6 + i)) < 0.001), 'the Length is right all the same');
+  assert.ok(w.notes.some((t) => /^1200 arcs are too large, or too many, to be drawn to 1 mm/.test(t)), String(w.notes));
+});
+
 test('a block on a layer switched off or frozen starts Hidden, whatever is in it', () => {
   for (const [format, bytesOf] of BOTH) {
     for (const how of [{ off: true }, { frozen: true }]) {
@@ -458,6 +534,21 @@ test("a Civil 3D object's damaged shape is left out and counted, the rest of it 
   const items = customItems(object('AECC_PIPE', [seg(0), cut(G.PUSH), seg(5)]), MODEL, env);
   assert.deepEqual(items[0].parts[0].seg, [0, 0, 0, 0, 1, 0]);
   assert.deepEqual(env.skipped, { 'Pipe, a damaged shape': 1 });
+});
+
+test("a Civil 3D object's arcs lie within 1 mm of their curve, by centre and by three points, also under a transform; their Length is right", () => {
+  const { env } = civilEnv(), n = pt(0, 0, 1), on = (r, a) => pt(r * Math.cos(a), r * Math.sin(a), 0), half = { m00: 0.5, m01: 0, m02: 0, m03: 0, m10: 0, m11: 0.5, m12: 0, m13: 0, m20: 0, m21: 0, m22: 0.5, m23: 0 };
+  for (const [shape, sweep] of [
+    [{ graphicsType: G.ARC, center: pt(0, 0, 0), normal: n, radius: 600, startVectorDirection: pt(1, 0, 0), sweepAngle: 1 / 3 }, 1 / 3],
+    [{ graphicsType: 5, point1: on(600, 0), point2: on(600, 0.1), point3: on(600, 1 / 3) }, 1 / 3],
+    [{ graphicsType: G.CIRCLE, center: pt(0, 0, 0), normal: n, radius: 600 }, 2 * Math.PI],
+    [{ graphicsType: 3, point1: on(600, 0), point2: on(600, 1), point3: on(600, 2) }, 2 * Math.PI],
+  ]) for (const [push, r] of [[[], 600], [[{ graphicsType: G.PUSH, matrix: half }], 300]]) {
+    const [it] = customItems(object('AECC_ALIGNMENT', [...push, shape]), MODEL, env);
+    const off = besideOf(it, (x, y) => Math.abs(Math.hypot(x, y) - r));
+    assert.ok(off <= 0.001001 && off > 0.0008, `type ${shape.graphicsType}, radius ${r}: ${off} m beside`);
+    assert.ok(Math.abs(it.length - r * sweep) < 0.001, `type ${shape.graphicsType}: ${it.length} m`);
+  }
 });
 
 test('an entity that cannot be drawn is counted, the drawing still read', () => {

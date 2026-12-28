@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  IDENTITY, mul, translation, scaling, rotationZ, pushPoint, ocs, arcSegments, arcPoints, bulgePoints,
-  circleThrough, arc3d, Parts, hex,
+  IDENTITY, mul, translation, scaling, rotationZ, pushPoint, ocs, ARC_MOST, arcSegments, arcPoints, arcLength, reachOf,
+  bulgePoints, circleThrough, arc3d, Parts, hex,
 } from '../src/dwg/geom.js';
 
 function near(a, b, eps = 1e-9) {
@@ -36,6 +36,37 @@ test('arcs: 64 segments a full circle, the ends exact', () => {
   near(p.slice(0, 2), [1, 0]);
   near(p.slice(-2), [0, 1]);
   for (let i = 0; i < p.length; i += 2) assert.ok(Math.abs(Math.hypot(p[i], p[i + 1]) - 1) < 1e-12);
+});
+
+test('arcs: more segments where 64 a circle strays more than the sag, never fewer', () => {
+  // how far the middle of a segment is beside the arc: r (1 - cos(half its angle))
+  const beside = (r, sweep, n) => 2 * r * Math.sin(sweep / n / 4) ** 2;
+  for (const [r, sweep] of [[0.05, 2 * Math.PI], [0.8, 2 * Math.PI], [0.9, 2 * Math.PI], [20, 2 * Math.PI], [20, 1], [100, 1], [300, 1 / 3], [300, 2 / 3], [1000, 0.3], [1000, 1e-6], [50000, 0.02]]) {
+    const n = arcSegments(sweep, r, 0.001), was = arcSegments(sweep);
+    assert.ok(n >= was, `radius ${r}: ${n}, not fewer than ${was}`);
+    assert.ok(beside(r, sweep, n) <= 0.001 + 1e-12, `radius ${r}: ${beside(r, sweep, n)} m beside`);
+    assert.ok(n === was || beside(r, sweep, n - 1) > 0.001, `radius ${r}: no more than it takes`);
+  }
+  assert.equal(arcSegments(2 * Math.PI, 0.8, 0.001), 64, 'a small circle as before');
+});
+
+test(`arcs: a damaged or huge radius gets ${ARC_MOST} segments at most`, () => {
+  assert.equal(ARC_MOST, 4096);
+  for (const r of [1e7, 1e30, Infinity]) assert.equal(arcSegments(2 * Math.PI, r, 0.001), ARC_MOST);
+  assert.equal(arcSegments(1e12, 1e12, 0.001), ARC_MOST, 'a damaged angle too');
+  assert.equal(arcSegments(2 * Math.PI, NaN, 0.001), 64);
+  assert.equal(arcSegments(2 * Math.PI, 5, 0), ARC_MOST);
+});
+
+test('the length of an arc, a turned and stretched one too', () => {
+  assert.ok(Math.abs(arcLength([300, 0, 0], [0, 300, 0], 1, 1 / 3) - 100) < 1e-9);
+  assert.ok(Math.abs(arcLength([0, 0, 20], [0, -20, 0], 0, -2 * Math.PI) - 40 * Math.PI) < 1e-9);
+  // an ellipse of half axes 50 and 30 m: 4 a E(e), e = 0.8
+  assert.ok(Math.abs(arcLength([50, 0, 0], [0, 30, 0], 0, 2 * Math.PI) - 4 * 50 * 1.2763499431699064) < 1e-6);
+  // the same one given by two other half diameters, square to nothing
+  const c = Math.SQRT1_2;
+  assert.ok(Math.abs(arcLength([50 * c, 30 * c, 0], [-50 * c, 30 * c, 0], 0, 2 * Math.PI) - 4 * 50 * 1.2763499431699064) < 1e-6);
+  assert.ok(Math.abs(reachOf([50 * c, 30 * c, 0], [-50 * c, 30 * c, 0]) - 50) < 1e-9, 'its longest half diameter');
 });
 
 test('bulges: straight, and a half circle anticlockwise', () => {

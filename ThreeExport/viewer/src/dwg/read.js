@@ -3,7 +3,7 @@
 // each layer its parts are drawn on (civil.js). An item has its layer, kind, colours and geometry
 // in the drawing's world coordinates (doubles, in the drawing's units): triangles, line segments
 // and points (geom.js Parts). What is not read is counted by kind. Pure: testable in Node.
-import { IDENTITY, mul, translation, scaling, rotationZ, ocs, pushPoint, arcPoints, bulgePoints, Parts, hex } from './geom.js';
+import { IDENTITY, mul, translation, scaling, rotationZ, ocs, pushPoint, arcPoints, bulgeArc, bulgePoints, arcSegments, arcLength, reachOf, turned, ARC_MOST, Parts, hex } from './geom.js';
 import { customItems } from './civil.js';
 import { readAcis } from './acis.js';
 import { meshAcis, volume6 } from './acismesh.js';
@@ -266,6 +266,10 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
     delete item.volumeOpen; delete item.solidTris; delete item.unread;
     add(e, [item]);
   }
+  if (env.coarse) {
+    const n = env.coarse;
+    notes.push(`${n} arc${n > 1 ? 's are' : ' is'} too large, or too many, to be drawn to 1 mm: ${n > 1 ? 'they lie' : 'it lies'} farther beside ${n > 1 ? 'their curves' : 'its curve'}.`);
+  }
   if (env.standIns) {
     const n = env.standIns;
     notes.push(`${n} Civil 3D object${n > 1 ? 's were' : ' was'} saved as a box or a name only, without ${n > 1 ? 'their shapes' : 'its shape'}. In Civil 3D type PROXYGRAPHICS, enter 1, and save the drawing again to see ${n > 1 ? 'them' : 'it'}.`);
@@ -281,19 +285,34 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
 /** Model space's context: no transform, no insert's layer or colour. */
 export const MODEL = Object.freeze({ m: IDENTITY, layer: null, colour: null, depth: 0, inBlock: false });
 
+/** How many segments a drawing's arcs may have in all beyond 64 a full circle: past that (a damaged drawing) they get no more than those. */
+const ARCS_MOST = 2e6;
+
 /**
  * What the walk and civil.js share: the layers (in the drawing's order, and by name), what was
  * skipped and noted, the colour index's colours, and how layers and colours resolve, and how far
- * a solid's triangles may stray from its faces (sag, 1 mm in the drawing's units).
+ * a solid's triangles may stray from its faces (sag, 1 mm in the drawing's units), and how far an arc's
+ * segments from it (sagOf: the same, while there are not too many; coarse: how many stray farther).
  */
 export function drawingEnv(doc, { unitlessMetres = 1 } = {}) {
   const layers = layerTable(doc);
   const skipped = {};
   // the AutoCAD colour index's colours, from acad-ts (for the colours in Civil 3D objects' shapes)
   const Color = layers[0]?.layer?.color?.constructor;
+  const sag = 0.001 / unitMetres(doc, unitlessMetres);
+  let left = ARCS_MOST;
   return {
     doc, layers, layerByName: new Map(layers.map((l) => [l.name, l])), skipped, notes: [], notedXrefs: new Set(),
-    sag: 0.001 / unitMetres(doc, unitlessMetres), leftOff: false, standIns: 0,
+    sag, leftOff: false, standIns: 0, coarse: 0,
+    /** For an arc of this radius (its longest half diameter) in the world, and this sweep. */
+    sagOf(reach, sweep) {
+      const n = arcSegments(sweep, reach, sag), more = n - arcSegments(sweep);
+      if (!more) return Infinity;
+      if (n === ARC_MOST || more > left) this.coarse++;
+      if (more > left) return Infinity;
+      left -= more;
+      return sag;
+    },
     skip: (kind, n = 1) => { skipped[kind] = (skipped[kind] ?? 0) + n; },
     aci: (i) => (Color?.getIndexRGB ? Color.getIndexRGB(i).slice(0, 3) : [255, 255, 255]),
     layerFor, entityColour,
@@ -375,11 +394,12 @@ function draw(e, ctx, item, env) {
       const full = e.objectName === 'CIRCLE';
       let sweep = full ? Math.PI * 2 : e.endAngle - e.startAngle;
       if (!full && sweep <= 0) sweep += Math.PI * 2;
-      const flat2 = arcPoints(e.center.x, e.center.y, e.radius, full ? 0 : e.startAngle, sweep);
+      const o = mul(m, ocs(e.normal)), x = turned(o, [1, 0, 0]), y = turned(o, [0, 1, 0]), stretch = reachOf(x, y), start = full ? 0 : e.startAngle;
+      const flat2 = arcPoints(e.center.x, e.center.y, e.radius, start, sweep, env.sagOf(e.radius * stretch, sweep) / stretch);
       const flat = [];
-      const o = mul(m, ocs(e.normal));
       for (let i = 0; i < flat2.length; i += 2) pushPoint(flat, o, flat2[i], flat2[i + 1], e.center.z ?? 0);
-      item.length += parts.polyline(colour, flat, false);
+      parts.polyline(colour, flat, false);
+      item.length += e.radius * arcLength(x, y, start, sweep);
       return true;
     }
     case 'ELLIPSE': {
@@ -388,13 +408,15 @@ function draw(e, ctx, item, env) {
       const minor = [(n.y * M.z - n.z * M.y) * ratio, (n.z * M.x - n.x * M.z) * ratio, (n.x * M.y - n.y * M.x) * ratio];
       let t0 = e.startParameter ?? 0, t1 = e.endParameter ?? Math.PI * 2;
       if (t1 <= t0) t1 += Math.PI * 2;
-      const k = Math.max(8, Math.ceil(((t1 - t0) / (Math.PI * 2)) * 64));
+      const a = turned(m, [M.x, M.y, M.z]), b = turned(m, minor), reach = reachOf(a, b);
+      const k = Math.min(ARC_MOST, Math.max(8, Math.ceil(((t1 - t0) / (Math.PI * 2)) * 64), arcSegments(t1 - t0, reach, env.sagOf(reach, t1 - t0))));
       const flat = [];
       for (let i = 0; i <= k; i++) {
-        const t = t0 + ((t1 - t0) * i) / k, a = Math.cos(t), b = Math.sin(t);
-        flat.push(c.x + a * M.x + b * minor[0], c.y + a * M.y + b * minor[1], c.z + a * M.z + b * minor[2]);
+        const t = t0 + ((t1 - t0) * i) / k, cos = Math.cos(t), sin = Math.sin(t);
+        flat.push(c.x + cos * M.x + sin * minor[0], c.y + cos * M.y + sin * minor[1], c.z + cos * M.z + sin * minor[2]);
       }
-      line(flat);
+      parts.polyline(colour, transformFlat(m, flat), false);
+      item.length += arcLength(a, b, t0, t1 - t0);
       return true;
     }
     case 'SPLINE': {
@@ -403,8 +425,8 @@ function draw(e, ctx, item, env) {
       line(pts(points));
       return true;
     }
-    case 'LWPOLYLINE': return drawFlatPolyline(e, e.vertices ?? [], e.elevation ?? 0, m, item, colour);
-    case 'POLYLINE': return drawPolyline(e, ctx, item, colour);
+    case 'LWPOLYLINE': return drawFlatPolyline(e, e.vertices ?? [], e.elevation ?? 0, m, item, colour, env);
+    case 'POLYLINE': return drawPolyline(e, ctx, item, colour, env);
     case '3DFACE': {
       const c = [e.firstCorner, e.secondCorner, e.thirdCorner, e.fourthCorner];
       const same = (a, b) => a.x === b.x && a.y === b.y && a.z === b.z;
@@ -446,19 +468,21 @@ const drawnVertices = (e) => [...iter(e.vertices)].filter((v) => !(Number(v.flag
  * A 2D polyline: in its plane at z, with bulges. The item's elevation is the world height it
  * stands at, when level; NaN once two in a block differ.
  */
-function drawFlatPolyline(e, v, z, m, item, colour) {
+function drawFlatPolyline(e, v, z, m, item, colour, env) {
   const n = v.length;
   if (!n) return false;
+  const o = mul(m, ocs(e.normal)), x = turned(o, [1, 0, 0]), y = turned(o, [0, 1, 0]), stretch = reachOf(x, y);
   const flat2 = [v[0].location.x, v[0].location.y];
   for (let i = 0; i < n - 1 + (e.isClosed ? 1 : 0); i++) {
     const a = v[i].location, b = v[(i + 1) % n].location;
-    flat2.push(...bulgePoints(a.x, a.y, b.x, b.y, v[i].bulge));
+    const arc = bulgeArc(a.x, a.y, b.x, b.y, v[i].bulge);
+    flat2.push(...bulgePoints(a.x, a.y, b.x, b.y, v[i].bulge, arc && env.sagOf(arc.r * stretch, arc.sweep) / stretch));
+    item.length += arc ? arc.r * arcLength(x, y, arc.start, arc.sweep) : Math.hypot(...turned(o, [b.x - a.x, b.y - a.y, 0]));
   }
   const flat = [];
-  const o = mul(m, ocs(e.normal));
   for (let i = 0; i < flat2.length; i += 2) pushPoint(flat, o, flat2[i], flat2[i + 1], z);
   if (n === 1) { item.parts.point(colour, flat[0], flat[1], flat[2]); return true; }
-  item.length += item.parts.polyline(colour, flat, false);
+  item.parts.polyline(colour, flat, false);
   if (isFlat(e.normal) && Math.abs(m[8]) < 1e-12 && Math.abs(m[9]) < 1e-12) {
     const h = flat[2];
     item.elevation = item.elevation === undefined || Math.abs(item.elevation - h) < 1e-9 * (1 + Math.abs(h)) ? h : NaN;
@@ -466,7 +490,7 @@ function drawFlatPolyline(e, v, z, m, item, colour) {
   return true;
 }
 
-function drawPolyline(e, ctx, item, colour) {
+function drawPolyline(e, ctx, item, colour, env) {
   const m = ctx.m;
   const parts = item.parts;
   switch (e.objectType) {
@@ -508,7 +532,7 @@ function drawPolyline(e, ctx, item, colour) {
     }
     default: { // 2D polyline, at its elevation
       const v = drawnVertices(e);
-      return drawFlatPolyline(e, v, e.elevation || v[0]?.location.z || 0, m, item, colour);
+      return drawFlatPolyline(e, v, e.elevation || v[0]?.location.z || 0, m, item, colour, env);
     }
   }
 }
