@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Parts } from '../src/partscene.js';
-import { faceOf, sketchPieces, to2 } from '../src/sketch.js';
+import { faceOf, inRing, sketchPieces, to2 } from '../src/sketch.js';
 import { solidOf, volume, isClosed, bitsOf, facingOut } from '../src/split.js';
 import { zoneLength, faceArea } from '../src/zonesize.js';
 import { splitStations, axisPlan } from '../src/stations.js';
@@ -251,7 +251,7 @@ const boxAt = (key, x0, y0, z0, x1, y1, z1) => element(key, prism(rect(x0, y0, x
 /** What each Zone gets of each Element, m³ to a millilitre, by where the Zone is: at: { name: a point in it, on the slab }; every Element adds up to size (none: not looked at). */
 async function shares(e, lines, at, others, { sizes = [], only = null, start = [0.5, 0.5] } = {}) {
   const zs = sketchOn(e, lines, { at: start, only }), origin = to2(zs[0].plane, [0, 0, 0]);
-  const has = (z, [x, y]) => { const q = [x + origin[0], y + origin[1]], isIn = (r) => r.reduce((is, a, i) => { const b = r[(i + 1) % r.length]; return (a[1] > q[1]) !== (b[1] > q[1]) && q[0] < ((b[0] - a[0]) * (q[1] - a[1])) / (b[1] - a[1]) + a[0] ? !is : is; }, false); return isIn(z.outline) && !z.holes.some(isIn); };
+  const has = (z, [x, y]) => { const q = [x + origin[0], y + origin[1]], isIn = (r) => inRing(q, r); return isIn(z.outline) && !z.holes.some(isIn); };
   const names = new Map(zs.map((z) => [z.id, Object.keys(at).find((n) => has(z, at[n])) ?? z.id]));
   assert.equal(new Set(names.values()).size, zs.length, `a zone too many, or two in one: ${[...names]}`);
   assert.deepEqual([...names.values()].sort(), Object.keys(at).sort());
@@ -327,6 +327,17 @@ test('a hole on the border of two zones is divided by the line, for what is unde
   assert.deepEqual(sketchOn(e, [B]).map((z) => +z.area.toFixed(6)), [292, 292]);
 });
 
+test('lines that cross in a hole, each stopping at it on both sides: divided as if they went through; a third that ends at the hole goes on to them', async () => {
+  // a shaft 4 x 8 m, two joints across it 2 m apart and one up; its bottom 1 m thick
+  const e = element('a', slab(SLAB, [rect(13, 6, 17, 14)])), pit = boxAt('pit', 13, 6, -3, 17, 14, -2);
+  const across = [9, 11], through = [...across.map((y) => ({ pts: [[0, y], [30, y]] })), B], up = [{ pts: [[15, 0], [15, 6]] }, { pts: [[15, 14], [15, 20]] }];
+  const stop = across.flatMap((y) => [{ pts: [[0, y], [13, y]] }, { pts: [[17, y], [30, y]] }]);
+  const at = { a: [1, 1], b: [29, 1], c: [1, 10], d: [29, 10], e: [1, 19], f: [29, 19] }, want = [{ a: 129, b: 129, c: 26, d: 26, e: 129, f: 129 }, { a: 6, b: 6, c: 4, d: 4, e: 6, f: 6 }];
+  for (const lines of [through, [...through.slice(0, 2), ...up], [...stop, B], [...stop, ...up]]) for (const some of [lines, [...lines].reverse()]) same(await shares(e, some, at, [pit]), want);
+  // one up that stops at it on both sides, one across from the left only: three zones, that one going on to the first
+  same(await shares(e, [{ pts: [[0, 10], [13, 10]] }, ...up], { a: [1, 1], c: [1, 19], b: [29, 1] }, [pit]), [{ a: 142, c: 142, b: 284 }, { a: 8, c: 8, b: 16 }]);
+});
+
 test('a line along a side of the hole: all of the hole is in the zone it borders', async () => {
   const e = element('a', slab(SLAB, [HOLE])), others = [boxAt('pit', 13, 8, -3, 17, 12, -2), boxAt('below', 0, 0, -5, 30, 20, -4), boxAt('wall', 0, 9.85, 0, 30, 10.15, 3)];
   for (const lines of [[{ pts: [[13, -1], [13, 21]] }], [{ pts: [[13, 0], [13, 8]] }, { pts: [[13, 12], [13, 20]] }]]) {
@@ -397,7 +408,7 @@ test('floors, walls, beams and columns under, over and across a border with a ho
     ['round column on the border', prism(round(15, 5, 0.25), [], -4, -1), halves(3 * chords(0.25, 2 * Math.PI))],
   ];
   for (const holes of [[], [HOLE], [rect(14.9, 9.9, 15.1, 10.1)], [rect(13, 3, 17, 6), rect(14, 12, 16, 15)], [rect(20, 5, 24, 9)], [round(15, 10, 2)]]) {
-    const e = element('a', prism(SLAB, holes.map((h) => h), -1, 0));
+    const e = element('a', prism(SLAB, holes, -1, 0));
     const got = await shares(e, [B], at2, others.map(([k, g]) => element(k, g)));
     same(got.slice(1), others.map((x) => x[2]), 1.1e-3);
     near(got.reduce((n, g) => n + (g.none ?? 0), 0), (45 * 30 - 600) * 0.5, 1e-3);
