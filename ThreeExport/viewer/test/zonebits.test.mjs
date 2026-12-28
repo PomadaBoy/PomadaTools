@@ -10,6 +10,7 @@ import { faceOf, sketchPieces, to2 } from '../src/sketch.js';
 import { solidOf, volume, isClosed, bitsOf, facingOut } from '../src/split.js';
 import { zoneLength, faceArea } from '../src/zonesize.js';
 import { splitStations, axisPlan } from '../src/stations.js';
+import { Zones } from '../src/zones.js';
 import { prism, rect } from './rooms-sample.mjs';
 
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -241,4 +242,119 @@ test('Area: of the faces on the plane drawn on, on every Element in the Zone; no
   near(faceArea(z, into(deck)), 15);
   near(faceArea(z, all.flatMap(into)), 30);
   assert.equal(faceArea(z, [...into(lower), ...into(post)]), 0);
+});
+
+// ---------- zones from lines: where they meet, and holes on their border (issue 68) ----------
+// A slab of 30 × 20 m, 1 m thick, and a line B up at x = 15; elements about it lie or stand with their thickness along z, as the slab's.
+const SLAB = rect(0, 0, 30, 20), HOLE = rect(13, 8, 17, 12), B = { pts: [[15, -1], [15, 21]] };
+const boxAt = (key, x0, y0, z0, x1, y1, z1) => element(key, prism(rect(x0, y0, x1, y1), [], z0, z1));
+/** What each Zone gets of each Element, m³ to a millilitre, by where the Zone is: at: { name: a point in it, on the slab }; every Element adds up to size (none: not looked at). */
+async function shares(e, lines, at, others, { sizes = [], only = null, start = [0.5, 0.5] } = {}) {
+  const zs = sketchOn(e, lines, { at: start, only }), origin = to2(zs[0].plane, [0, 0, 0]);
+  const has = (z, [x, y]) => { const q = [x + origin[0], y + origin[1]], isIn = (r) => r.reduce((is, a, i) => { const b = r[(i + 1) % r.length]; return (a[1] > q[1]) !== (b[1] > q[1]) && q[0] < ((b[0] - a[0]) * (q[1] - a[1])) / (b[1] - a[1]) + a[0] ? !is : is; }, false); return isIn(z.outline) && !z.holes.some(isIn); };
+  const names = new Map(zs.map((z) => [z.id, Object.keys(at).find((n) => has(z, at[n])) ?? z.id]));
+  assert.equal(new Set(names.values()).size, zs.length, `a zone too many, or two in one: ${[...names]}`);
+  assert.deepEqual([...names.values()].sort(), Object.keys(at).sort());
+  const all = [e, ...others], parts = new Parts();
+  await parts.update(zs, all);
+  return all.map((x, i) => {
+    const out = {}, whole = Math.abs(volume(solidAt(x)));
+    if (x.parts?.length) for (const p of x.parts) out[names.get(p.zone) ?? 'none'] = +p.d.volume_m3.toFixed(6);
+    else out[names.get(x.zone) ?? 'none'] = +whole.toFixed(6);
+    near(Object.values(out).reduce((a, b) => a + b, 0), whole, 1e-5);
+    if (sizes[i] != null) near(whole, sizes[i], 1e-4);
+    return out;
+  });
+}
+const solidAt = (e) => solidOf(e.meshes.map((m) => ({ positions: m.geometry.getAttribute('position').array, normals: m.geometry.getAttribute('normal').array, index: m.geometry.index.array })));
+/** Each of got is as wanted ({ zone: m³ }), one left out 0, to tol. */
+function same(got, want, tol = 1e-3) {
+  assert.equal(got.length, want.length);
+  got.forEach((g, i) => { for (const k of new Set([...Object.keys(g), ...Object.keys(want[i])])) assert.ok(Math.abs((g[k] ?? 0) - (want[i][k] ?? 0)) <= tol, `element ${i}, ${k}: ${JSON.stringify(g)} is not ${JSON.stringify(want[i])}`); });
+}
+/** Numbers from 0 to 1, the same each time. */
+const chance = (seed) => () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+const shuffled = (list, rnd) => { const out = [...list]; for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; } return out; };
+
+test('a line that ends on another, 2 mm short of it to 2 mm past it: three zones, whichever was drawn first', () => {
+  const e = element('a', slab(SLAB));
+  for (const past of [-0.002, -0.001, -0.0005, -0.000005, 0, 0.000005, 0.001, 0.0005, 0.002]) {
+    for (const y of [[0, 20], [-1, 21]]) {
+      const A = { pts: [[0, 10], [15 + past, 10]] }, up = { pts: [[15, y[0]], [15, y[1]]] };
+      for (const lines of [[A, up], [up, A]]) assert.deepEqual(sketchOn(e, lines).map((z) => +z.area.toFixed(3)), [150, 150, 300], `${past * 1000} mm past, ${lines[0] === A ? 'A' : 'B'} first`);
+    }
+  }
+});
+
+test('a line that ends in the open is carried on, one short of another to it, one well past it to the edge', () => {
+  const e = element('a', slab(SLAB)), up = { pts: [[15, -1], [15, 21]] }, sizes = (...lines) => sketchOn(e, lines).map((z) => +z.area.toFixed(3));
+  for (const [end, want] of [[10, [150, 150, 300]], [14.99, [150, 150, 300]], [15.01, [150, 150, 150, 150]], [20, [150, 150, 150, 150]]]) {
+    const A = { pts: [[0, 10], [end, 10]] };
+    assert.deepEqual(sizes(A, up), want);
+    assert.deepEqual(sizes(up, A), want);
+  }
+  assert.deepEqual(sizes({ pts: [[4, 10], [6, 10]] }), [300, 300]);
+});
+
+test('the same lines in any order: the same zones', () => {
+  const e = element('a', slab(SLAB, [HOLE, rect(3, 3, 5, 5)])), rnd = chance(7), hair = () => (rnd() - 0.5) * 0.003;
+  // joints every 3 m up and every 4 m across, in pieces from one to the next, their ends a hair off; some end in the open, at the hole, or lean
+  const lines = [];
+  for (let x = 3; x < 30; x += 3) for (let y = 0; y < 20; y += 4) if (rnd() < 0.7) lines.push({ pts: [[x + hair(), y + hair()], [x + hair(), y + 4 + hair()]] });
+  for (let y = 4; y < 20; y += 4) for (let x = 0; x < 30; x += 6) if (rnd() < 0.7) lines.push({ pts: [[x + hair(), y + hair()], [x + 6 + hair(), y + hair()]] });
+  lines.push({ pts: [[1, 1], [2, 7]] }, { pts: [[28, 19], [22.5, 14.2]] }, { pts: [[0, 10], [13, 10]] }, { pts: [[15, 8], [15, 5.5]] }, { pts: rect(24.5, 1, 26, 2.5), closed: true });
+  assert.ok(lines.length > 30, `${lines.length} lines`);
+  const of = (some) => JSON.stringify(sketchOn(e, some).map((z) => [z.outline, z.holes, z.area]));
+  const first = of(lines);
+  for (let i = 0; i < 300; i++) assert.equal(of(shuffled(lines, rnd)), first, `shuffle ${i}`);
+});
+
+test('a hole on the border of two zones is divided by the line, for what is under, in and over it', async () => {
+  const e = element('a', slab(SLAB, [HOLE]));
+  const others = [
+    boxAt('pit bottom', 13, 8, -3, 17, 12, -2), boxAt('floor below', 0, 0, -5, 30, 20, -4), boxAt('floor above', -1.5, 0, 3, 31.5, 20, 4), boxAt('wall across', 0, 9.85, 0, 30, 10.15, 3),
+    boxAt('wall over the hole', 13, 9.85, 0, 17, 10.15, 3), boxAt('column', 13.5, 9.8, -3, 13.9, 10.2, 0), boxAt('beam beside', 0, 3, -1.6, 30, 3.4, -1),
+  ];
+  const want = [{ left: 292, right: 292 }, { left: 8, right: 8 }, { left: 300, right: 300 }, { left: 300, right: 300, none: 60 }, { left: 13.5, right: 13.5 }, { left: 1.8, right: 1.8 }, { left: 0.48 }, { left: 3.6, right: 3.6 }];
+  const at = { left: [1, 1], right: [29, 1] };
+  // through the hole; two that stop at it, or 1 mm short of it, or past its edge; one on one side only, and one carried on to it
+  for (const lines of [[B], [{ pts: [[15, 0], [15, 8]] }, { pts: [[15, 12], [15, 20]] }], [{ pts: [[15, 20], [15, 12.001]] }, { pts: [[15, 0], [15, 7.999]] }], [{ pts: [[15, 0], [15, 8.5]] }, { pts: [[15, 11], [15, 20]] }],
+    [{ pts: [[15, 0], [15, 6]] }, { pts: [[15, 14], [15, 20]] }]]) {
+    for (const some of [lines, [...lines].reverse()]) same(await shares(e, some, at, others), want);
+  }
+  // the m² on the face are as they were
+  assert.deepEqual(sketchOn(e, [B]).map((z) => +z.area.toFixed(6)), [292, 292]);
+});
+
+test('a line along a side of the hole: all of the hole is in the zone it borders', async () => {
+  const e = element('a', slab(SLAB, [HOLE])), others = [boxAt('pit', 13, 8, -3, 17, 12, -2), boxAt('below', 0, 0, -5, 30, 20, -4), boxAt('wall', 0, 9.85, 0, 30, 10.15, 3)];
+  for (const lines of [[{ pts: [[13, -1], [13, 21]] }], [{ pts: [[13, 0], [13, 8]] }, { pts: [[13, 12], [13, 20]] }]]) {
+    same(await shares(e, lines, { left: [1, 1], right: [29, 1] }, others), [{ left: 260, right: 324 }, { right: 16 }, { left: 260, right: 340 }, { left: 11.7, right: 15.3 }]);
+  }
+});
+
+test('Edit sketch on zones saved before a hole on their border was divided: Finish divides it, and each keeps its name, values and place', async () => {
+  const e = element('a', slab(SLAB, [HOLE])), pit = boxAt('pit', 13, 8, -3, 17, 12, -2);
+  const now = sketchOn(e, [B]), o = to2(now[0].plane, [0, 0, 0]), at = (x, y) => [x + o[0], y + o[1]];
+  // as they were: the hole cut out of both
+  const outline = { left: [[0, 0], [15, 0], [15, 8], [13, 8], [13, 12], [15, 12], [15, 20], [0, 20]], right: [[15, 0], [30, 0], [30, 20], [15, 20], [15, 12], [17, 12], [17, 8], [15, 8]] };
+  const zones = new Zones({ zones: ['left', 'right'].map((name, i) => ({ ...now[0], id: `z${i + 4}`, name, sketch: 'Sketch 1', only: ['a', 'pit'], outline: outline[name].map(([x, y]) => at(x, y)), holes: [], area: 292 })) });
+  assert.deepEqual((await cut(zones.list, e, [pit]))[1], { none: 'whole' });
+  const r = zones.editSketch('Sketch 1', now);
+  assert.equal(r.step.text, 'Edited Sketch 1: left, right kept');
+  assert.deepEqual(zones.list.map((z) => [z.id, z.name, z.only.length, z.area]), [['z4', 'left', 2, 292], ['z5', 'right', 2, 292]]);
+  assert.deepEqual((await cut(zones.list, e, [pit]))[1], { z4: 8, z5: 8 });
+  zones.undo(r.step);
+  assert.deepEqual((await cut(zones.list, e, [pit]))[1], { none: 'whole' });
+});
+
+test('Edit sketch where most of the zones is over one pit: each piece keeps one zone, the one it has most in common with', () => {
+  const e = element('a', slab(SLAB, [rect(2, 2, 28, 18)])), up = (x) => ({ pts: [[x, -1], [x, 21]] });
+  const span = (z) => { const o = to2(z.plane, [0, 0, 0]), [x, y] = [0, 1].map((k) => z.outline.map((q) => q[k] - o[k])); return [Math.min(...x), Math.min(...y), Math.max(...x), Math.max(...y)].map(Math.round).join(' '); };
+  const zones = new Zones();
+  zones.add(sketchOn(e, [up(10), up(20)], { at: [1, 1] }).map((z) => ({ ...z, sketch: 'Sketch 1', name: `was ${span(z)}` })));
+  assert.equal(zones.list.length, 4, 'left, right, and the slab before and after the pit');
+  const r = zones.editSketch('Sketch 1', sketchOn(e, [up(14), up(24)], { at: [1, 1] }));
+  assert.deepEqual([zones.list.length, new Set(zones.list.map(span)).size, r.removed.length], [4, 4, 0], zones.list.map((z) => `${z.name}: ${span(z)}`).join('; '));
+  for (const [was, now] of [['was 0 0 10 20', '0 0 14 20'], ['was 20 0 30 20', '24 0 30 20']]) assert.equal(span(zones.list.find((z) => z.name === was)), now);
 });

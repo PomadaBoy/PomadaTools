@@ -234,36 +234,57 @@ class PointIndex {
   }
 }
 
+/** Whether two lines that meet are within this (metres) of each other: CRACK, and what rounding adds to it. */
+const MEET = CRACK + SAME;
+
+/** The lines in an order of their own, by where they are: whichever was drawn first, the same lines give the same pieces. [which, ...]. */
+function inOrder(lines) {
+  const keys = lines.map((l) => {
+    const q = (l.points ?? []).flat(), back = [...(l.points ?? [])].reverse().flat(), k = q.findIndex((x, i) => x !== back[i]);
+    return [l.closed ? 1 : 0, ...(k >= 0 && back[k] < q[k] ? back : q)];   // (the same drawn from its other end)
+  });
+  return keys.map((_, i) => i).sort((i, j) => {
+    const a = keys[i], b = keys[j], k = a.findIndex((x, n) => x !== b[n]);
+    return k < 0 ? a.length - b.length : k >= b.length ? 1 : a[k] - b[k];
+  });
+}
+
 /**
  * Lines as drawn ({ points: [[x, y], ...], closed }), made to meet the face's outline and each
- * other: a point within CRACK of an outline corner, an earlier line's point, the outline or an
- * earlier line goes there; a point the same as the one before is dropped.
+ * other: a point within CRACK of an outline corner, another line's point, the outline or another
+ * line goes there; a point the same as the one before is dropped. Returns { outline, lines: as they
+ * were given, sorted: the same lines, inOrder }.
  */
 function settle(face, lines) {
   const outline = face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]);
   const corners = outline.map((s) => s[0]);
-  const done = [];
-  for (const line of lines) {
-    const pts = [];
-    const segs = [...outline, ...done.flatMap(segmentsOf)];
-    const near = [...corners, ...done.flatMap((l) => l.points)];
-    for (const q of line.points ?? []) {
-      let r = null, best = CRACK;
-      for (const c of near) { const d = dist2(c, q); if (d <= best) { best = d; r = c; } }
-      if (!r) {
-        best = CRACK;
-        for (const [a, b] of segs) { const s = toSegment(q, a, b); if (s.d <= best) { best = s.d; r = s.at; } }
-      }
-      r = r ? [r[0], r[1]] : [q[0], q[1]];
-      if (pts.length && dist2(r, pts.at(-1)) <= SAME) continue;
-      pts.push(r);
-    }
-    let closed = !!line.closed;
-    if (closed && pts.length > 1 && dist2(pts[0], pts.at(-1)) <= SAME) pts.pop();
-    if (pts.length < 3) closed = false;
-    if (pts.length >= 2) done.push({ points: pts, closed });
+  const done = [];   // inOrder: { points: [{ q, free: whether it met nothing yet }, ...], closed, i: which it was }
+  const stretches = ({ points: p, closed }) => segmentsOf({ points: p.map((x) => x.q), closed });
+  const nearest = (q, near, segs) => {
+    let r = null, best = MEET;
+    for (const c of near) { const d = dist2(c, q); if (d <= best) { best = d; r = c; } }
+    if (!r) for (const [a, b] of segs) { const s = toSegment(q, a, b); if (s.d <= best) { best = s.d; r = s.at; } }
+    return r && [r[0], r[1]];
+  };
+  for (const i of inOrder(lines)) {
+    const segs = [...outline, ...done.flatMap(stretches)], near = [...corners, ...done.flatMap((l) => l.points.map((x) => x.q))];
+    done.push({ i, closed: !!lines[i].closed, points: (lines[i].points ?? []).map((q) => { const r = nearest(q, near, segs); return { q: r ?? [q[0], q[1]], free: !r }; }) });
   }
-  return { outline, lines: done };
+  // a point that met none of the lines before its own may meet one after it: what lies on the point goes along
+  for (const l of done) for (const x of l.points) {
+    if (!x.free) continue;
+    const r = nearest(x.q, [], done.flatMap((o) => (o === l ? [] : stretches(o))));
+    if (!r) continue;
+    const was = x.q;
+    for (const o of done) for (const y of o.points) if (dist2(y.q, was) <= SAME) Object.assign(y, { q: r, free: false });
+  }
+  const sorted = done.map(({ i, closed, points }) => {
+    const pts = [];
+    for (const { q } of points) if (!pts.length || dist2(q, pts.at(-1)) > SAME) pts.push([q[0], q[1]]);
+    if (closed && pts.length > 1 && dist2(pts[0], pts.at(-1)) <= SAME) pts.pop();
+    return { i, line: { points: pts, closed: closed && pts.length >= 3 } };
+  }).filter((x) => x.line.points.length >= 2);
+  return { outline, lines: [...sorted].sort((a, b) => a.i - b.i).map((x) => x.line), sorted: sorted.map((x) => x.line) };
 }
 
 /** A line's stretches, [[a, b], ...]. */
@@ -289,30 +310,74 @@ export function rayHit(q, dir, segs) {
   return best < Infinity ? [q[0] + best * dir[0], q[1] + best * dir[1]] : null;
 }
 
-/**
- * Where the open lines' ends inside the face or inside a closed shape are carried on: along
- * their last stretch to the first edge or line they meet (not an edge of the face inside a
- * shape: the shape is whole). inShape(q): whether q is inside a closed shape. [[from, to], ...].
- */
-function carryOn(face, outline, lines, inShape) {
-  const out = [];
-  outline = outline.filter(([a, b]) => !inShape([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]));
-  lines.forEach((line, li) => {
-    if (line.closed) return;
-    const q = line.points;
-    const ends = [[q[0], q[1], 0], [q.at(-1), q.at(-2), q.length - 2]];
-    for (const [end, before, own] of ends) {
-      if (!inFace(face, end) && !inShape(end)) continue;
-      const others = [];
-      lines.forEach((l, k) => segmentsOf(l).forEach((s, i) => { if (k !== li || i !== own) others.push(s); }));
-      others.push(...out);
-      if ([...outline, ...others].some(([a, b]) => toSegment(end, a, b).d <= SAME)) continue;
-      const dx = end[0] - before[0], dy = end[1] - before[1], l = Math.hypot(dx, dy);
-      const hit = rayHit(end, [dx / l, dy / l], [...outline, ...others]);
-      if (hit) out.push([end, hit]);
+/** The holes in a face, each the ring round it, [[x, y], ...] clockwise: its outline followed with what is off the face kept on the right. */
+function holesOf(face) {
+  const key = (x, y) => `${x},${y}`, from = new Map();
+  for (const e of face.edges) { const k = key(e[0], e[1]); if (from.has(k)) from.get(k).push(e); else from.set(k, [e]); }
+  const used = new Set(), out = [];
+  for (const first of face.edges) {
+    const ring = [];
+    for (let e = first; e && !used.has(e);) {
+      used.add(e);
+      ring.push([e[0], e[1]]);
+      // where two edges go on (holes that touch at a corner): the one that stays round the same hole
+      const back = Math.atan2(e[1] - e[3], e[0] - e[2]), turn = (x) => (Math.atan2(x[3] - x[1], x[2] - x[0]) - back + 4 * Math.PI) % (2 * Math.PI) || 2 * Math.PI;
+      const next = (from.get(key(e[2], e[3])) ?? []).filter((x) => !used.has(x));
+      e = next.length ? next.reduce((a, b) => (turn(b) < turn(a) ? b : a)) : null;
     }
-  });
+    if (ring.length >= 3 && ringArea(ring) < 0) out.push(ring);
+  }
   return out;
+}
+
+/**
+ * Where the open lines' ends are carried on: along their last stretch to the first edge or line
+ * they meet, the one with the least to go first (a later one stops at it). An end inside the face
+ * or inside a closed shape is (not to an edge of the face inside a shape: the shape is whole); so
+ * is one at a hole of the face (holes: holesOf) or in it, its own or where it was carried on to,
+ * across the hole. inShape(q): whether q is inside a closed shape. { extensions: [[from, to], ...],
+ * of: for each which of the lines }.
+ */
+function carryOn(face, outline, lines, inShape, holes) {
+  outline = outline.filter(([a, b]) => !inShape([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]));
+  const all = lines.flatMap((line, li) => segmentsOf(line).map((s, i) => ({ s, li, i }))), out = [];
+  const away = (a, b) => (b ? dist2(a, b) : Infinity);
+  /** Whether q is on a segment: a hair beside it only between its ends. */
+  const isOn = (q, [a, b]) => { const s = toSegment(q, a, b); return s.d <= SAME || (s.d <= MEET && s.f > 0 && s.f < 1); };
+  const ends = lines.flatMap((line, li) => {
+    const q = line.points;
+    return line.closed ? [] : [[q[0], q[1], 0], [q.at(-1), q.at(-2), q.length - 2]].map(([end, before, own]) => { const l = dist2(end, before); return { end, li, own, d: [(end[0] - before[0]) / l, (end[1] - before[1]) / l] }; });
+  });
+  /** Where the end goes on to: the first of segs, or a line's point it passes within a hair of. */
+  const meets = ({ end, d, li, own }, segs) => {
+    let to = rayHit(end, d, segs), t = away(end, to) + 2 * CRACK;
+    for (const { s, li: k, i } of all) if (k !== li || i !== own) for (const p of s) {
+      const x = p[0] - end[0], y = p[1] - end[1], along = x * d[0] + y * d[1];
+      if (along > MEET && along < t && Math.abs(cross2(d[0], d[1], x, y)) <= MEET) { t = along; to = p; }
+    }
+    return to;
+  };
+  /** Carries on those of list that isOpen(x, the stretches of the lines but its own) says are open. */
+  const carry = (list, isOpen) => {
+    const othersOf = (x) => all.filter(({ li, i }) => li !== x.li || i !== x.own), before = out.length;
+    const open = list.filter((x) => isOpen(x, othersOf(x))).map((x) => ({ x, segs: [...outline, ...othersOf(x).map((o) => o.s)] }));
+    for (const o of open) o.far = away(o.x.end, meets(o.x, o.segs));
+    open.sort((a, b) => a.far - b.far);
+    for (const { x, segs } of open) {
+      const mine = out.slice(before).map((o) => o.s);
+      if (mine.some((s) => isOn(x.end, s) && dist2(s[0], x.end) > SAME)) continue;   // another came to it
+      const to = meets(x, [...segs, ...mine]);
+      if (to) out.push({ s: [x.end, to], li: x.li, d: x.d });
+    }
+  };
+  carry(ends, ({ end }, others) => (inFace(face, end) || inShape(end)) && !outline.some(([a, b]) => toSegment(end, a, b).d <= SAME) && !others.some((o) => isOn(end, o.s)));
+  if (holes.length) {
+    const isInto = ({ end, d }) => { const q = [end[0] + MEET * d[0], end[1] + MEET * d[1]]; return !inShape(q) && holes.some((h) => inRing(q, h)); };
+    const isEnd = (q, li) => !lines[li].closed && [lines[li].points[0], lines[li].points.at(-1)].some((p) => dist2(p, q) <= SAME);
+    // (two lines that end at one point of the hole's edge both go on; one that ends on another there does not)
+    carry([...ends, ...out.map(({ s, li, d }) => ({ end: s[1], li, own: -1, d }))].filter(isInto), ({ end }, others) => !others.some((o) => isOn(end, o.s) && !isEnd(end, o.li)));
+  }
+  return { extensions: out.map((x) => x.s), of: out.map((x) => x.li) };
 }
 
 /** Whether q is inside the ring (even-odd). */
@@ -345,15 +410,17 @@ export function triangles(outline, holes = []) {
 /**
  * The face divided by lines ({ points: [[x, y], ...], closed }, on the face's plane). An open
  * line's end inside the face (or inside a closed shape) is carried on along its last stretch to
- * the first edge or line it meets. A closed shape is a piece as drawn, also where it goes past
+ * the first edge or line it meets. The order of the lines makes no difference. A closed shape is a piece as drawn, also where it goes past
  * the face (the face's edges inside it divide nothing); lines across it divide it. The face
  * outside the shapes gives pieces too, unless nothing cut into it: then it is none (a shape
  * drawn beside the face, or on a plane with no face: planeFace). Returns { pieces, lines,
  * extensions }:
  *   pieces      [{ outline: [[x, y], ...] anticlockwise, holes: [ring, ...] clockwise (shapes
  *               drawn inside it, pieces of their own; a hole in the face itself stays in the
- *               piece), area (on the face; a shape's, all of it), shape: whether it is inside
- *               a closed shape drawn }], smallest first
+ *               piece, and one on the border of several is divided among them by the lines, carried
+ *               on across it), area (on the face; a shape's, all of it), shape: whether it is inside
+ *               a closed shape drawn, round: how long its sides are on the face, when it has some of
+ *               a hole }], smallest first
  *   lines       the lines as they were used (met to the outline and each other)
  *   extensions  [[from, to], ...]: the ends carried on
  * within (an Area's face cut, facecut.js): a closed shape divides the face as its other lines do.
@@ -364,9 +431,12 @@ export function sketchPieces(face, lines, { within = false } = {}) {
   const settled = settle(face, lines);
   const shapes = within ? [] : settled.lines.filter((l) => l.closed).map((l) => l.points);
   const inShape = (q) => shapes.some((r) => inRing(q, r));
-  const extensions = carryOn(face, settled.outline, settled.lines, inShape);
-  const drawn = [...settled.lines.flatMap(segmentsOf), ...extensions];
-  const all = [...settled.outline.map((s) => ({ s, mine: false })), ...drawn.map((s) => ({ s, mine: true }))];
+  const holes = within ? [] : holesOf(face);
+  const { extensions, of } = carryOn(face, settled.outline, settled.sorted, inShape, holes);
+  const all = [
+    ...settled.outline.map((s) => ({ s, mine: false })),
+    ...settled.sorted.flatMap((l, li) => segmentsOf(l).map((s) => ({ s, mine: true, li }))), ...extensions.map((s, k) => ({ s, mine: true, li: of[k] })),
+  ];
 
   // every segment cut where another crosses it or ends on it
   const index = new PointIndex();
@@ -377,10 +447,13 @@ export function sketchPieces(face, lines, { within = false } = {}) {
       const [a, b] = all[i].s, [c, d] = all[j].s;
       const lr = dist2(a, b), ls = dist2(c, d);
       if (!(lr > 0) || !(ls > 0)) continue;
+      const tol = all[i].mine && all[j].mine && all[i].li !== all[j].li ? MEET : SAME;   // (two lines that meet by a hair do)
+      let met = false;
       for (const [q, onto, k] of [[c, [a, b], i], [d, [a, b], i], [a, [c, d], j], [b, [c, d], j]]) {
         const r = toSegment(q, onto[0], onto[1]);
-        if (r.d <= SAME && r.f > 0 && r.f < 1) cuts[k].push([r.f, index.id(q)]);
+        if (r.d <= tol && r.f > 0 && r.f < 1) { cuts[k].push([r.f, index.id(q)]); met ||= r.d > SAME; }
       }
+      if (met) continue;   // there, not where they cross a hair beside it
       const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1];
       const den = cross2(rx, ry, sx, sy);
       if (Math.abs(den) <= 1e-12 * lr * ls) continue;
@@ -472,16 +545,19 @@ export function sketchPieces(face, lines, { within = false } = {}) {
     const mid = big && [(pts[big[0]][0] + pts[big[1]][0] + pts[big[2]][0]) / 3, (pts[big[0]][1] + pts[big[1]][1] + pts[big[2]][1]) / 3];
     r.shape = !!big && inShape(mid);
     r.piece = !!big && (r.shape || inFace(face, mid));
+    r.hole = !!big && !r.piece && holes.some((h) => inRing(mid, h));
   }
   // holes that are pieces (shapes drawn inside) are left out of the piece around them; holes in
   // the face itself are kept in it, so what lies under a recess goes with it
   const pieceGroups = new Set(bounded.filter((r) => r.piece).map((r) => r.group));
+  const shared = shareHoles(bounded, pieceGroups, P, (a, b) => !!edges.get(a < b ? `${a},${b}` : `${b},${a}`)?.drawn);
   const pieces = bounded.filter((r) => r.piece).map((r) => {
-    const holes = (r.holes ?? []).filter((h) => pieceGroups.has(h.group)).map((h) => h.ring.map((q) => [q[0], q[1]]));
-    const outline = r.ring.map((q) => [q[0], q[1]]);
+    const its = (r.holes ?? []).filter((h) => pieceGroups.has(h.group)).map((h) => h.ring), all = shared.get(r) ?? { outline: r.ring, holes: its };
+    const copy = (ring) => ring.map((q) => [q[0], q[1]]);
     // its area on the face: less every hole, the face's own too
-    const piece = { outline, holes, area: pieceArea(r.ring, (r.holes ?? []).map((h) => h.ring)), shape: r.shape };
-    if (within) piece.own = (r.holes ?? []).filter((h) => !pieceGroups.has(h.group)).map((h) => h.ring.map((q) => [q[0], q[1]]));
+    const piece = { outline: copy(all.outline), holes: all.holes.map(copy), area: pieceArea(r.ring, (r.holes ?? []).map((h) => h.ring)), shape: r.shape };
+    if (shared.has(r)) piece.round = [r.ring, ...its].reduce((n, x) => n + ringLength(x), 0);
+    if (within) piece.own = (r.holes ?? []).filter((h) => !pieceGroups.has(h.group)).map((h) => copy(h.ring));
     return piece;
   }).filter((x) => x.area > TINY);
   // with shapes drawn, the face outside them is no piece when nothing cut into it (all of it is left)
@@ -491,6 +567,47 @@ export function sketchPieces(face, lines, { within = false } = {}) {
   }
   pieces.sort((x, y) => x.area - y.area);
   return { pieces, lines: settled.lines, extensions };
+}
+
+/**
+ * The holes of a face that lie on the border of its pieces, given to them: each region the lines
+ * divide such a hole into goes to the piece it borders most, where no line is between them (else over
+ * a line; one that borders none, to the one of the region beside it). regions: sketchPieces', those with hole: true in a hole;
+ * groups: those of the pieces; P: the points; isDrawn(a, b): whether a line runs there. Map piece's region -> { outline, holes }
+ * with what it was given.
+ */
+function shareHoles(regions, groups, P, isDrawn) {
+  const cells = regions.filter((r) => r.hole && groups.has(r.group)), out = new Map();
+  if (!cells.length) return out;
+  const pieces = regions.filter((r) => r.piece && pieceArea(r.ring, (r.holes ?? []).map((h) => h.ring)) > TINY);
+  const sidesOf = (r) => [r, ...(r.holes ?? []).filter((h) => groups.has(h.group))].flatMap(({ ids }) => ids.map((a, i) => [a, ids[(i + 1) % ids.length]]));
+  const left = new Map();   // "a,b" -> the region on the left of that side
+  for (const r of [...pieces, ...cells]) for (const [a, b] of sidesOf(r)) left.set(`${a},${b}`, r);
+  const owner = new Map(pieces.map((r) => [r, r]));
+  /** The owner a cell borders most, over the sides wanted; null: none. */
+  const most = (cell, wants) => {
+    const by = new Map();
+    for (const [a, b] of sidesOf(cell)) {
+      const o = owner.get(left.get(`${b},${a}`));
+      if (o && wants(a, b)) by.set(o, (by.get(o) ?? 0) + dist2(P[a], P[b]));
+    }
+    return [...by].reduce((x, y) => (!x || y[1] > x[1] + SAME || (y[1] > x[1] - SAME && y[0].area > x[0].area) ? y : x), null)?.[0] ?? null;
+  };
+  for (const wants of [(a, b) => !isDrawn(a, b), () => true]) {
+    for (let todo = cells.filter((c) => !owner.has(c)); todo.length;) {
+      const got = todo.map((c) => [c, most(c, wants)]).filter((x) => x[1]);   // (all at once: what one gets does not hang on the next)
+      if (!got.length) break;
+      for (const [c, o] of got) owner.set(c, o);
+      todo = todo.filter((c) => !owner.has(c));
+    }
+  }
+  for (const r of new Set(cells.map((c) => owner.get(c)))) {
+    if (!r) continue;
+    const sides = [r, ...cells.filter((c) => owner.get(c) === r)].flatMap(sidesOf), keys = new Set(sides.map(([a, b]) => `${a},${b}`));
+    const rings = tracedRings(sides.filter(([a, b]) => !keys.has(`${b},${a}`)).map(([a, b]) => [P[a], P[b]])), outer = rings?.filter((x) => ringArea(x) > 0);
+    if (outer?.length === 1) out.set(r, { outline: outer[0], holes: rings.filter((x) => ringArea(x) < 0) });
+  }
+  return out;
 }
 
 /** A plane with no face on it (drawing in the open, as on the grid's level): no edges, nothing on it; only the shapes drawn make pieces. */
@@ -570,7 +687,7 @@ const pieceEdges = (x) => [x.outline, ...(x.holes ?? [])].flatMap((r) => r.map((
 
 /** Whether a piece (sketchPieces) is a sliver (SLIVER_WIDTH): a small square drawn is none, small as it is. */
 export function isSliver(piece, width = SLIVER_WIDTH) {
-  const p = ringLength(piece.outline) + (piece.holes ?? []).reduce((n, h) => n + ringLength(h), 0);
+  const p = piece.round ?? ringLength(piece.outline) + (piece.holes ?? []).reduce((n, h) => n + ringLength(h), 0);   // (with some of a hole it is as thin as on the face)
   const w = p > 0 ? (2 * Math.max(piece.area, 0)) / p : 0;
   return p > 0 && w < width && p > 20 * w;
 }
@@ -581,11 +698,8 @@ function sharedLength(a, b) {
   return pieceEdges(a).reduce((n, [p, q]) => n + (back.has(edgeKey(p, q)) ? Math.hypot(q[0] - p[0], q[1] - p[1]) : 0), 0);
 }
 
-/** Two pieces side by side as one (into's flags kept), its sides traced again; null when they do not make one ring. */
-function mergePieces(into, x) {
-  const all = [...pieceEdges(into), ...pieceEdges(x)];
-  const keys = new Set(all.map(([p, q]) => edgeKey(p, q)));
-  const left = all.filter(([p, q]) => !keys.has(edgeKey(q, p)));   // a side they share goes
+/** Sides ([[p, q], ...], what they go round on the left) joined into rings; null when one does not close. */
+function tracedRings(left) {
   const pk = (p) => `${p[0]},${p[1]}`, from = new Map();
   for (const e of left) { const k = pk(e[0]); if (!from.has(k)) from.set(k, []); from.get(k).push(e); }
   const used = new Set(), rings = [];
@@ -609,9 +723,17 @@ function mergePieces(into, x) {
     if (e !== e0) return null;
     rings.push(ring);
   }
-  const outer = rings.filter((r) => ringArea(r) > 0);
-  if (outer.length !== 1) return null;
-  return { ...into, outline: outer[0], holes: rings.filter((r) => ringArea(r) < 0), area: into.area + x.area };
+  return rings;
+}
+
+/** Two pieces side by side as one (into's flags kept), its sides traced again; null when they do not make one ring. */
+function mergePieces(into, x) {
+  const all = [...pieceEdges(into), ...pieceEdges(x)];
+  const keys = new Set(all.map(([p, q]) => edgeKey(p, q)));
+  const rings = tracedRings(all.filter(([p, q]) => !keys.has(edgeKey(q, p))));   // a side they share goes
+  const outer = rings?.filter((r) => ringArea(r) > 0);
+  if (outer?.length !== 1) return null;
+  return { ...into, outline: outer[0], holes: rings.filter((r) => ringArea(r) < 0), area: into.area + x.area, round: undefined };
 }
 
 /**

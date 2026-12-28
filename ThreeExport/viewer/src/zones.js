@@ -356,13 +356,12 @@ export class Zones {
     const old = this.list.filter((z) => z.sketch === name);
     const fresh = specs.map((x) => cleanZone({ ...x, id: null, name: '', sketch: name })).filter(Boolean);
     if (!old.length || !fresh.length) return { step: null };
-    // over half of each in the other: at most one old Zone for a piece, one piece for an old Zone
-    const keeps = new Map();
-    for (const z of old) {
-      const i = fresh.findIndex((f) => { const o = pieceOverlap(f, z); return o > f.area / 2 && o > z.area / 2; });
-      if (i >= 0) keeps.set(z, i);
-    }
-    const kept = new Set(keeps.values()), divides = (z) => { const keys = only === undefined ? z.only : only; return keys && [...keys]; };
+    // over half of each in the other, those with the most in common first: one old Zone for a piece, one piece for an old Zone (of a
+    // pit on their border each has some, which its area leaves out: more than one can be over half)
+    const keeps = new Map(), taken = new Set();
+    const pairs = old.flatMap((z) => fresh.map((f, i) => ({ z, i, o: pieceOverlap(f, z), least: Math.max(f.area, z.area) / 2 }))).filter((x) => x.o > x.least).sort((a, b) => b.o - a.o);
+    for (const { z, i } of pairs) if (!keeps.has(z) && !taken.has(i)) { keeps.set(z, i); taken.add(i); }
+    const divides = (z) => { const keys = only === undefined ? z.only : only; return keys && [...keys]; };
     const before = [...this.list];
     const at = before.indexOf(old[0]);   // none of the sketch's Zones before it
     this.list = before.flatMap((z) => {
@@ -371,7 +370,7 @@ export class Zones {
     });
     // the new pieces after the sketch's last Zone, or where its first was
     const last = this.list.findLastIndex((z) => z.sketch === name);
-    const added = fresh.filter((_, i) => !kept.has(i)).map((f) => {
+    const added = fresh.filter((_, i) => !taken.has(i)).map((f) => {
       const z = { ...f, only: divides(old[0]) };
       z.name = this.nextName();
       z.id = `z${this._next++}`;
