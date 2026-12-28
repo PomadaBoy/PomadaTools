@@ -23,6 +23,11 @@ const hex = (rgb) => rgb.map((c) => c.toString(16).padStart(2, '0')).join('');
 
 /** The volume quantities that are an element's own, the best first; any other (OpeningVolume …) is a property like the rest. */
 const OWN_VOLUMES = ['netvolume', 'grossvolume', 'volume'];
+/**
+ * A circle is drawn with this many straight pieces, its corners on it: the m³ and the m² of a round column are 0.16 % less
+ * than the circle's (with web-ifc's own 11 they were 5 % less). An arc gets as many, however short.
+ */
+const PIECES = 64;
 /** A smaller volume (m³) is none: rounding. */
 const NO_VOLUME = 1e-9;
 
@@ -35,7 +40,7 @@ export const det3 = (m) => m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * 
  */
 export function convertIfc(api, W, { read, name = 'IFC model', onProgress = () => {} }) {
   onProgress('Reading the file…');
-  const id = api.OpenModelFromCallback(read, { COORDINATE_TO_ORIGIN: true });
+  const id = api.OpenModelFromCallback(read, { COORDINATE_TO_ORIGIN: true, CIRCLE_SEGMENTS: PIECES + 1 });
   if (id < 0) throw new Error('web-ifc could not open this file');
   try {
     return convertOpen(api, W, id, name, onProgress);

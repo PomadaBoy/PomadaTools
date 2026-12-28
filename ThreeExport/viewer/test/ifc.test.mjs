@@ -10,12 +10,14 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launch } from './browser.mjs';
 import { buildTree } from '../src/tree.js';
-import { sampleShapesIfc, SHAPES } from './ifc-sample.mjs';
 import * as WebIFC from 'web-ifc';
 import { convertIfc, det3, surveyOf } from '../src/ifc/convert.js';
 import { readValue, unitFactor, unitFactors, numberOf } from '../src/ifc/units.js';
 import { writeGlb, toLinear } from '../src/ifc/glbwrite.js';
-import { sampleIfc, SAMPLE } from './ifc-sample.mjs';
+import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES, sampleRoundIfc, ROUND } from './ifc-sample.mjs';
+import { plane, solidOf, splitByPlane, volume as volumeOf } from '../src/split.js';
+import { outsideArea } from '../src/outside.js';
+import { wholeFace } from '../src/faces.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const out = path.join(here, '..', '..', 'tests', 'out');
@@ -183,6 +185,54 @@ test('IFC convert: volumes of mirrored, open and holed shapes; whose quantity it
     { Strength: '30 MPa', Wind: '0.5 kPa', ThermalTransmittance: '0.24 W/(m²·K)', Layers: '0.1 m, 0.2 m', Cover: '0.035 m', Ratio: '0.8' });
   assert.deepEqual([p.paramNumbers['Pset_Test.Strength'], p.paramNumbers['Pset_Test.Cover']], [30, 0.035]);
 });
+
+/** The solid (split.js) of each element of a .glb, about its middle: name -> solid. */
+function solidsOf(glb) {
+  const gl = gltfOf(glb), bin = glb.byteOffset + 28 + new DataView(glb.buffer, glb.byteOffset).getUint32(12, true);
+  const numbersOf = (i) => {
+    const a = gl.accessors[i], at = bin + gl.bufferViews[a.bufferView].byteOffset + (a.byteOffset ?? 0), n = a.count * (a.type === 'VEC3' ? 3 : 1);
+    return new { 5126: Float32Array, 5123: Uint16Array, 5125: Uint32Array }[a.componentType](glb.buffer.slice(at, at + n * (a.componentType === 5123 ? 2 : 4)));
+  };
+  return Object.fromEntries(elementsOf(gl).map((n) => {
+    const parts = n.mesh != null ? [n] : n.children.map((c) => gl.nodes[c]), m0 = parts[0].matrix ?? [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+    return [n.extras.name, solidOf(parts.map((c) => {
+      const { attributes: { POSITION, NORMAL }, indices } = gl.meshes[c.mesh].primitives[0], matrix = [...(c.matrix ?? m0)];
+      for (const k of [12, 13, 14]) matrix[k] -= m0[k];   // from the middle of its box: web-ifc has it there
+      return { positions: numbersOf(POSITION), normals: numbersOf(NORMAL), index: numbersOf(indices), matrix };
+    }))];
+  }));
+}
+const within = (got, want, share, what) => assert.ok(Math.abs(got / want - 1) <= share, `${what}: ${got}, by hand ${want} (${(100 * (got / want - 1)).toFixed(3)} %)`);
+
+for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'mm'], ['IFC2X3', 'ft'], ['IFC4', 'ft'], ['IFC4X3_ADD2', 'm']]) {
+  test(`IFC convert: round shapes have their m³ and m² to 0.2 % (${schema}, ${unit})`, () => {
+    const { glb } = convertText(sampleRoundIfc({ schema, unit })), els = Object.fromEntries(elementsOf(gltfOf(glb)).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb);
+    for (const [name, { volume, surface }] of Object.entries(ROUND)) {
+      within(els[name].volume_m3, volume, 0.002, `${name}, volume`);
+      assert.equal(els[name].volumeSource, 'computed');
+      within(outsideArea(solids[name]), surface, 0.002, `${name}, surface`);
+    }
+    // an Area on the side and on the top of the round column, on the slab round its hole, in the hole
+    const face = (name, point, normal) => wholeFace(solids[name], point, normal, { reach: 0.01 });
+    const side = face('Round column', [0.5 * Math.cos(0.05), 0, -0.5 * Math.sin(0.05)], [1, 0, 0]), top = face('Round column', [0.1, 2, 0.1], [0, 1, 0]);
+    assert.deepEqual([side.curved, side.openings, top.curved], [true, 0, false]);
+    within(side.area, 4 * Math.PI, 0.002, 'side');
+    within(top.area, Math.PI / 4, 0.002, 'top');
+    for (const name of ['Slab with a round hole', 'Slab with a round void']) {
+      const deck = face(name, [1.5, 0.15, 1.5], [0, 1, 0]), hole = face(name, [0.5 * Math.cos(0.05), 0, -0.5 * Math.sin(0.05)], [-1, 0, 0]);
+      within(deck.area, 16 - Math.PI / 4, 0.002, `${name}, top`);
+      within(deck.openings, Math.PI / 4, 0.002, `${name}, the opening`);
+      assert.equal(deck.opens.length, 1);
+      within(hole.area, Math.PI * 0.3, 0.002, `${name}, in the hole`);
+    }
+    // cut lengthwise off its middle, or on a slant: the pieces add up to it
+    for (const name of ['Round column', 'Pipe', 'Pile notched by an opening']) for (const cut of [plane([1, 0, 0], [0.2, 0, 0]), plane([1, 1, 0.3], [0, 0, 0])]) {
+      const pieces = Object.values(splitByPlane(solids[name], cut)).filter((s) => s?.t?.length).map((s) => volumeOf(s));
+      assert.equal(pieces.length, 2);
+      within(pieces[0] + pieces[1], els[name].volume_m3, 1e-6, `${name}, its pieces together`);
+    }
+  });
+}
 
 test('IFC tree: a site with a terrain holds its building; an element holds an assembly without a shape', () => {
   const gl = gltfOf(convertText(sampleShapesIfc()).glb), els = elementsOf(gl);

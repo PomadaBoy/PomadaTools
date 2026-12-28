@@ -390,3 +390,108 @@ export function sampleShapesIfc() {
     "FILE_SCHEMA(('IFC4'));", 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;', '',
   ].join('\n');
 }
+
+// ---------- round shapes ----------
+// What each is by hand, from its radius (metres): the volume, and the whole outside where it is
+// simple. The file gives no volume. In millimetres, feet or metres, in IFC2X3, IFC4 or IFC4X3_ADD2.
+const { PI } = Math;
+const tube = (r, h, i = 0) => ({ volume: PI * (r * r - i * i) * h, surface: 2 * PI * (r + i) * h + 2 * PI * (r * r - i * i) });
+const ringWall = (r, t, angle, h) => ({ volume: angle * r * t * h, surface: 2 * angle * r * h + 2 * t * h + 2 * angle * r * t });   // r: to its middle
+export const ROUND = {
+  'Round column': tube(0.5, 4),
+  Pipe: tube(0.5, 4, 0.4),
+  'Bar, a swept disk': tube(0.5, 10),
+  'Cylinder, CSG': tube(0.5, 4),
+  'Thin bar': tube(0.008, 6),
+  'Column used again 1': tube(0.3, 3),
+  'Column used again 2': tube(0.3, 3),
+  'Column used again, scaled': tube(0.6, 6),
+  'Curved wall': ringWall(20, 0.3, PI / 2, 3),
+  'Curved deck': ringWall(300, 12, 0.2, 0.98),
+  'Slab with a round hole': { volume: 4 * 4 * 0.3 - PI * 0.25 * 0.3, surface: 2 * (16 - PI * 0.25) + 16 * 0.3 + PI * 0.3 },
+  'Slab with a round void': { volume: 4 * 4 * 0.3 - PI * 0.25 * 0.3, surface: 2 * (16 - PI * 0.25) + 16 * 0.3 + PI * 0.3 },
+  'Pile cut by an opening': tube(0.5, 8),   // 10 m long, its top 2 m cut off
+  'Pile notched by an opening': { volume: PI * 0.25 * 10 - PI * 0.125 * 2, surface: PI * 10 + 2 * PI * 0.25 - PI + 2 },   // half of it cut away over the top 2 m
+  'Column cut by a slant': { volume: PI * 0.25 * 3, surface: PI * 3 + PI * 0.25 * (1 + Math.SQRT2) },   // 4 m high, cut at 45° through 3 m at its middle
+  Revolved: tube(0.5, 2),
+  'Column of an ellipse': { volume: PI * 0.5 * 0.25 * 4, surface: 4 * PI * (2.25 - Math.sqrt(1.75 * 1.25)) + 2 * PI * 0.125 },
+};
+export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0 } = {}) {   // bars: so many more, each with a shape of its own
+  const old = schema === 'IFC2X3', per = { mm: 1000, m: 1, ft: 1 / 0.3048 }[unit];
+  const L = [], add = (text) => `#${L.push(`#${L.length + 1}=${text};`)}`;
+  const f = (v) => { const s = String(+(v).toPrecision(15)); return /e/.test(s) ? v.toFixed(12) : /\./.test(s) ? s : `${s}.`; };
+  const u = (v) => f(v * per), list = (...a) => `(${a.join(',')})`;
+  let made = 0;
+  const g = () => `'0PBR${String(++made).padStart(18, '0')}'`;
+  const pt = (...p) => add(`IFCCARTESIANPOINT(${list(...p.map(u))})`), dir = (...d) => add(`IFCDIRECTION(${list(...d.map(f))})`);
+  const person = add("IFCPERSON($,'Tester',$,$,$,$,$,$)"), org = add("IFCORGANIZATION($,'PB',$,$,$)");
+  const both = add(`IFCPERSONANDORGANIZATION(${person},${org},$)`), app = add(`IFCAPPLICATION(${org},'1.0','PB Viewer tests','PBT')`);
+  const own = add(`IFCOWNERHISTORY(${both},${app},$,.ADDED.,$,$,$,0)`);
+  const metre = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
+  const foot = () => add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'FOOT',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),${metre})`)})`);
+  const length = unit === 'm' ? metre : unit === 'mm' ? add('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)') : foot();
+  const units = add(`IFCUNITASSIGNMENT(${list(length, add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'), add('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)'), add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)'))})`);
+  const O = pt(0, 0, 0), Z = dir(0, 0, 1), X = dir(1, 0, 0), Y = dir(0, 1, 0), world = add(`IFCAXIS2PLACEMENT3D(${O},${Z},${X})`);
+  const context = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${world},$)`);
+  const project = add(`IFCPROJECT(${g()},${own},'Round',$,$,$,$,(${context}),${units})`), ground = add(`IFCLOCALPLACEMENT($,${world})`);
+  const site = add(`IFCSITE(${g()},${own},'Site',$,$,${ground},$,$,.ELEMENT.,$,$,$,$,$)`);
+  const building = add(`IFCBUILDING(${g()},${own},'Building',$,$,${ground},$,$,.ELEMENT.,$,$,$)`);
+  const storey = add(`IFCBUILDINGSTOREY(${g()},${own},'Level 1',$,$,${ground},$,$,.ELEMENT.,0.)`);
+  for (const [a, b] of [[project, site], [site, building], [building, storey]]) add(`IFCRELAGGREGATES(${g()},${own},$,$,${a},(${b}))`);
+  const at3 = (x, y, z, axis = Z, ref = X) => add(`IFCAXIS2PLACEMENT3D(${pt(x, y, z)},${axis},${ref})`), at2 = (x, y) => add(`IFCAXIS2PLACEMENT2D(${pt(x, y)},$)`);
+  const middle = at2(0, 0);
+  const circle = (r) => add(`IFCCIRCLEPROFILEDEF(.AREA.,$,${middle},${u(r)})`);
+  const rect = (x, y, dx, dy) => add(`IFCRECTANGLEPROFILEDEF(.AREA.,$,${at2(x, y)},${u(dx)},${u(dy)})`);
+  const up = (profile, h, from = 0) => add(`IFCEXTRUDEDAREASOLID(${profile},${from ? at3(0, 0, from) : world},${Z},${u(h)})`);
+  const shape = (kind, ...items) => add(`IFCSHAPEREPRESENTATION(${context},'Body','${kind}',${list(...items)})`);
+  const all = [];
+  let place = 0;
+  const element = (name, rep, cls = 'IFCCOLUMN') => {
+    const where = add(`IFCLOCALPLACEMENT(${ground},${at3(6 * place++, 0, 0)})`), body = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${rep}))`);
+    const e = add(`${cls}(${g()},${own},'${name}',$,'${name}',${where},${body},$${cls === 'IFCBUILDINGELEMENTPROXY' ? ',$' : old && cls !== 'IFCSLAB' ? '' : cls === 'IFCSLAB' ? ',.FLOOR.' : ',$'})`);
+    all.push(e);
+    return [e, where];
+  };
+  const opening = ([e, where], solid) => {
+    const o = add(`IFCOPENINGELEMENT(${g()},${own},'Opening',$,$,${add(`IFCLOCALPLACEMENT(${where},${world})`)},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${shape('SweptSolid', solid)}))`)},$${old ? '' : ',.OPENING.'})`);
+    add(`IFCRELVOIDSELEMENT(${g()},${own},$,$,${e},${o})`);
+  };
+  const line = (...points) => add(`IFCPOLYLINE(${list(...points.map((p) => pt(...p)))})`);
+  // an arc about (0, 0), from angle a to angle b, anticlockwise or back
+  const arc = (r, a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); return [add(`IFCTRIMMEDCURVE(${add(`IFCCIRCLE(${middle},${u(r)})`)},(IFCPARAMETERVALUE(${f(lo)})),(IFCPARAMETERVALUE(${f(hi)})),.T.,.PARAMETER.)`), b > a]; };
+  const at = (r, a) => [r * Math.cos(a), r * Math.sin(a)];
+  const sector = (r, t, angle) => {
+    const [a, b] = [r - t / 2, r + t / 2], parts = [arc(b, 0, angle), [line(at(b, angle), at(a, angle)), true], arc(a, angle, 0), [line(at(a, 0), at(b, 0)), true]];
+    return add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCCOMPOSITECURVE(${list(...parts.map(([c, same]) => add(`IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,${same ? '.T.' : '.F.'},${c})`)))},.F.)`)})`);
+  };
+
+  const [column] = element('Round column', shape('SweptSolid', up(circle(0.5), 4)));
+  add(`IFCRELASSOCIATESMATERIAL(${g()},${own},$,$,(${column}),${add(`IFCMATERIAL('Concrete C30/37'${old ? '' : ',$,$'})`)})`);
+  element('Pipe', shape('SweptSolid', up(add(`IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,${middle},${u(0.5)},${u(0.1)})`), 4)));
+  element('Bar, a swept disk', shape('AdvancedSweptSolid', add(`IFCSWEPTDISKSOLID(${line([0, 0, 0], [0, 0, 10])},${u(0.5)},$,${f(0)},${f(1)})`)));
+  element('Cylinder, CSG', shape('CSG', add(`IFCCSGSOLID(${add(`IFCRIGHTCIRCULARCYLINDER(${world},${u(4)},${u(0.5)})`)})`)));
+  element('Thin bar', shape('SweptSolid', up(circle(0.008), 6)));
+  const map = add(`IFCREPRESENTATIONMAP(${world},${shape('SweptSolid', up(circle(0.3), 3))})`);
+  const again = (scale) => shape('MappedRepresentation', add(`IFCMAPPEDITEM(${map},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${O},${f(scale)},$)`)})`));
+  element('Column used again 1', again(1));
+  element('Column used again 2', again(1));
+  element('Column used again, scaled', again(2));
+  element('Curved wall', shape('SweptSolid', up(sector(20, 0.3, PI / 2), 3)), 'IFCWALL');
+  element('Curved deck', shape('SweptSolid', up(sector(300, 12, 0.2), 0.98)), 'IFCSLAB');
+  opening(element('Slab with a round hole', shape('SweptSolid', up(rect(0, 0, 4, 4), 0.3)), 'IFCSLAB'), up(circle(0.5), 1, -0.2));
+  const ring = add(`IFCCIRCLE(${middle},${u(0.5)})`), square = line([-2, -2], [2, -2], [2, 2], [-2, 2], [-2, -2]);
+  element('Slab with a round void', shape('SweptSolid', up(add(`IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${square},(${ring}))`), 0.3)), 'IFCSLAB');
+  opening(element('Pile cut by an opening', shape('SweptSolid', up(circle(0.5), 10))), up(rect(0, 0, 3, 3), 3, 8));
+  opening(element('Pile notched by an opening', shape('SweptSolid', up(circle(0.5), 10))), up(rect(1, 0, 2, 3), 3, 8));
+  const slant = add(`IFCHALFSPACESOLID(${add(`IFCPLANE(${at3(0, 0, 3, dir(Math.SQRT1_2, 0, Math.SQRT1_2), dir(Math.SQRT1_2, 0, -Math.SQRT1_2))})`)},.F.)`);
+  element('Column cut by a slant', shape('Clipping', add(`IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,${up(circle(0.5), 4)},${slant})`)));
+  element('Revolved', shape('SweptSolid', add(`IFCREVOLVEDAREASOLID(${rect(0.25, 1, 0.5, 2)},${world},${add(`IFCAXIS1PLACEMENT(${O},${Y})`)},${f(2 * PI)})`)));
+  element('Column of an ellipse', shape('SweptSolid', up(add(`IFCELLIPSEPROFILEDEF(.AREA.,$,${middle},${u(0.5)},${u(0.25)})`), 4)));
+  for (let i = 0; i < bars; i++) element(`Bar ${i + 1}`, shape('SweptSolid', up(circle(0.006 + 0.001 * (i % 10)), 3 + (i % 100) / 10)), 'IFCBUILDINGELEMENTPROXY');
+  add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${g()},${own},$,$,${list(...all)},${storey})`);
+  return [
+    'ISO-10303-21;', 'HEADER;', "FILE_DESCRIPTION(('ViewDefinition [ReferenceView_V1.2]'),'2;1');",
+    "FILE_NAME('round.ifc','2026-12-28T12:00:00',(''),(''),'PB Viewer tests','PB Viewer tests','');",
+    `FILE_SCHEMA(('${schema}'));`, 'ENDSEC;', 'DATA;', ...L, 'ENDSEC;', 'END-ISO-10303-21;', '',
+  ].join('\n');
+}
