@@ -414,18 +414,21 @@ export const ROUND = {
   'Pile notched by an opening': { volume: PI * 0.25 * 10 - PI * 0.125 * 2, surface: PI * 10 + 2 * PI * 0.25 - PI + 2 },   // half of it cut away over the top 2 m
   'Column cut by a slant': { volume: PI * 0.25 * 3, surface: PI * 3 + PI * 0.25 * (1 + Math.SQRT2) },   // 4 m high, cut at 45° through 3 m at its middle
   Revolved: tube(0.5, 2),
+  'Column of two half circles': tube(0.035, 1.2),
   'Column of an ellipse': { volume: PI * 0.5 * 0.25 * 4, surface: 4 * PI * (2.25 - Math.sqrt(1.75 * 1.25)) + 2 * PI * 0.125 },
 };
 /** With openings: true, elements with very many of them. */
 export const OPENINGS = {
   'Deck with 40 round holes': { volume: (20 * 10 - 40 * PI * 0.04) * 0.3, surface: 2 * (200 - 40 * PI * 0.04) + 60 * 0.3 + 40 * PI * 0.4 * 0.3 },
-  'Tower with 14 windows': { volume: (PI * (25 - 4.6 ** 2)) * 20 - 14 * windowIn(5, 4.6, 1) * 1.5 },
-  'Layer of a wall with 14 openings': { volume: 30 * 0.2 * 3 - 14 * 0.2, surface: 2 * (90 - 14) + 2 * 33 * 0.2 + 14 * 4 * 0.2 },
+  'Tower with 14 round windows': { volume: PI * (25 - 4.6 ** 2) * 20 - 14 * roundWindow(5, 4.6, 0.5) },
+  'Wall with 14 windows': { volume: (90 - 14) * 0.2, surface: 2 * (90 - 14) + 2 * 33 * 0.2 + 14 * 4 * 0.2 },
+  'Layer of a wall with 14 round openings': { volume: (90 - 14 * PI * 0.25) * 0.2, surface: 2 * (90 - 14 * PI * 0.25) + 2 * 33 * 0.2 + 14 * PI * 0.2 },
 };
-/** The plan of a radial window as wide as `w` through a round wall: between the two arcs. */
-function windowIn(R, r, w) {
-  const under = (q) => q * q * Math.asin(w / 2 / q) + (w / 2) * Math.sqrt(q * q - (w * w) / 4);
-  return under(R) - under(r);
+/** What a round window of radius a takes out of a round wall between the radii R and r. */
+function roundWindow(R, r, a) {
+  let v = 0;
+  for (let i = 0; i < 1e4; i++) { const y = a * Math.cos((PI * (i + 0.5)) / 1e4), s = Math.sqrt(a * a - y * y); v += 2 * s * (Math.sqrt(R * R - y * y) - Math.sqrt(r * r - y * y)) * s * (PI / 1e4); }
+  return v;
 }
 export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false } = {}) {   // bars: so many more, each with a shape of its own
   const old = schema === 'IFC2X3', per = { mm: 1000, m: 1, ft: 1 / 0.3048 }[unit];
@@ -497,20 +500,25 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
   const slant = add(`IFCHALFSPACESOLID(${add(`IFCPLANE(${at3(0, 0, 3, dir(Math.SQRT1_2, 0, Math.SQRT1_2), dir(Math.SQRT1_2, 0, -Math.SQRT1_2))})`)},.F.)`);
   element('Column cut by a slant', shape('Clipping', add(`IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,${up(circle(0.5), 4)},${slant})`)));
   element('Revolved', shape('SweptSolid', add(`IFCREVOLVEDAREASOLID(${rect(0.25, 1, 0.5, 2)},${world},${add(`IFCAXIS1PLACEMENT(${O},${Y})`)},${f(2 * PI)})`)));
+  const halves = old ? add(`IFCCOMPOSITECURVE(${list(...[[0, PI], [PI, 2 * PI]].map(([a, b]) => add(`IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,${arc(0.035, a, b)[0]})`)))},.F.)`)
+    : add(`IFCINDEXEDPOLYCURVE(${add(`IFCCARTESIANPOINTLIST2D(${list(...[0, 1, 2, 3].map((i) => list(...at(0.035, (i * PI) / 2).map(u))))})`)},(IFCARCINDEX((1,2,3)),IFCARCINDEX((3,4,1))),.F.)`);
+  element('Column of two half circles', shape('SweptSolid', up(add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${halves})`), 1.2)));
   element('Column of an ellipse', shape('SweptSolid', up(add(`IFCELLIPSEPROFILEDEF(.AREA.,$,${middle},${u(0.5)},${u(0.25)})`), 4)));
   if (openings) {
     const deck = element('Deck with 40 round holes', shape('SweptSolid', up(rect(0, 0, 20, 10), 0.3)), 'IFCSLAB');
     for (let i = 0; i < 40; i++) opening(deck, add(`IFCEXTRUDEDAREASOLID(${circle(0.2)},${at3((i % 10) * 2 - 9, Math.floor(i / 10) * 2 - 3, -0.2)},${Z},${u(1)})`));
-    const tower = element('Tower with 14 windows', shape('SweptSolid', up(add(`IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,${middle},${u(5)},${u(0.4)})`), 20)), 'IFCWALL');
+    const tower = element('Tower with 14 round windows', shape('SweptSolid', up(add(`IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,${middle},${u(5)},${u(0.4)})`), 20)), 'IFCWALL');
     for (let i = 0; i < 14; i++) {
       const a = (i * 2 * PI) / 7 + 0.1, z = i < 7 ? 3 : 12;
-      opening(tower, add(`IFCEXTRUDEDAREASOLID(${rect(5, 0, 2, 1)},${at3(0, 0, z, Z, dir(Math.cos(a), Math.sin(a), 0))},${Z},${u(1.5)})`));
+      opening(tower, add(`IFCEXTRUDEDAREASOLID(${circle(0.5)},${at3(4 * Math.cos(a), 4 * Math.sin(a), z, dir(Math.cos(a), Math.sin(a), 0), Z)},${Z},${u(2)})`));
     }
-    const [layer, where] = element('Layer of a wall with 14 openings', shape('SweptSolid', up(rect(0, 0.1, 30, 0.2), 3)), 'IFCBUILDINGELEMENTPROXY');
+    const straight = element('Wall with 14 windows', shape('SweptSolid', up(rect(0, 0.1, 30, 0.2), 3)), 'IFCWALL');
+    for (let i = 0; i < 14; i++) opening(straight, up(rect(2 * i - 13, 0.1, 1, 1), 1, 1));
+    const [layer, where] = element('Layer of a wall with 14 round openings', shape('SweptSolid', up(rect(0, 0.1, 30, 0.2), 3)), 'IFCBUILDINGELEMENTPROXY');
     const wall = add(`IFCWALL(${g()},${own},'The whole wall',$,$,${where},$,$${old ? '' : ',$'})`);
     add(`IFCRELAGGREGATES(${g()},${own},$,$,${wall},(${layer}))`);
     all[all.indexOf(layer)] = wall;
-    for (let i = 0; i < 14; i++) opening([wall, where], up(rect(2 * i - 13, 0.1, 1, 1), 1, 1));
+    for (let i = 0; i < 14; i++) opening([wall, where], add(`IFCEXTRUDEDAREASOLID(${circle(0.5)},${at3(2 * i - 13, -0.5, 1.5, Y, X)},${Z},${u(1)})`));
   }
   for (let i = 0; i < bars; i++) element(`Bar ${i + 1}`, shape('SweptSolid', up(circle(0.006 + 0.001 * (i % 10)), 3 + (i % 100) / 10)), 'IFCBUILDINGELEMENTPROXY');
   add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${g()},${own},$,$,${list(...all)},${storey})`);

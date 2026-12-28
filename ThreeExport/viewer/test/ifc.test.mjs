@@ -234,7 +234,7 @@ for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'mm'], ['IFC2X3', 'ft']
   });
 }
 
-test('IFC convert: elements with very many openings are cut in a pass of their own, in fewer pieces: their m³ and m², where they stand and their order stay right; a round tower keeps its pieces', () => {
+test('IFC convert: elements with very many openings, round ones among them, are cut in a pass of their own, in fewer pieces: their m³ and m², where they stand and their order stay right; a round tower keeps its pieces', () => {
   for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'ft']]) {
     const { glb, stats } = convertText(sampleRoundIfc({ schema, unit, openings: true })), nodes = elementsOf(gltfOf(glb)), solids = solidsOf(glb);
     const els = Object.fromEntries(nodes.map((n) => [n.extras.name, n]));
@@ -245,9 +245,10 @@ test('IFC convert: elements with very many openings are cut in a pass of their o
     const triangles = (name) => solids[name].t.length / 3;
     assert.ok(triangles('Deck with 40 round holes') < 40 * 4 * 40, `${triangles('Deck with 40 round holes')} triangles: 32 pieces a hole, not 64`);
     assert.equal(stats.computedVolumes, nodes.length, 'none left without its shape');
+    assert.equal(stats.cutApart, 3, 'the deck, the wall of the layer and the layer: not the round tower, nor the wall with windows only');
     // each stands 6 m from the one before, in the file's order
     const along = Object.keys({ ...ROUND, ...OPENINGS }).map((name) => { const n = els[name], c = n.matrix ? n : gltfOf(glb).nodes[n.children[0]]; return c.matrix[12]; });
-    for (const name of ['Deck with 40 round holes', 'Layer of a wall with 14 openings']) {
+    for (const name of ['Deck with 40 round holes', 'Layer of a wall with 14 round openings']) {
       const i = Object.keys({ ...ROUND, ...OPENINGS }).indexOf(name);
       assert.ok(near(along[i] - along[0], 6 * i, 1e-3), `${name}: ${along[i] - along[0]} m from the first, not ${6 * i}`);
     }

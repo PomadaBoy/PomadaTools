@@ -30,8 +30,9 @@ const OWN_VOLUMES = ['netvolume', 'grossvolume', 'volume'];
 const PIECES = 64;
 /**
  * But the time web-ifc takes to cut a slab with dozens of round openings grows far faster than their pieces do: an element with
- * more openings than MANY is cut in a pass of its own, its openings joined into one first (JOIN: from how many solids on) and
- * its circles in COARSE pieces, unless it is round itself. A hole is 0.6 % smaller there, which is nothing in the m³ of the slab.
+ * more openings than MANY, round ones among them, is cut in a pass of its own, its openings joined into one first (JOIN: from
+ * how many solids on) and its circles in COARSE pieces, unless it is round itself. A hole is 0.6 % smaller there, which is
+ * nothing in the m³ of the slab. Straight openings need no such pass, and their faces can come out otherwise in it.
  */
 const MANY = 12, COARSE = 32, JOIN = 2;
 /** A smaller volume (m³) is none: rounding. */
@@ -53,7 +54,7 @@ export function convertIfc(api, W, { read, name = 'IFC model', onProgress = () =
   };
   let id = open({ CIRCLE_SEGMENTS: PIECES + 1 });
   try {
-    const { elements, links } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null };
+    const { elements, links } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null, cutApart: elements.size };
     onProgress('Reading the geometry…');
     for (const rid of links) api.DeleteLine(id, rid);   // (only as it is in memory)
     readShapes(api, id, shapes, onProgress, elements);
@@ -88,19 +89,20 @@ const reader = (api, id) => ({
   },
 });
 
-/** Shapes that go all the way round, whose own m³ need their pieces; and the attributes that lead from an element to them. */
+/** Round shapes; the attributes that lead from an element to one that goes all the way round, and those that lead to an arc as well. */
 const ROUND = /^Ifc(Circle|CircleProfileDef|CircleHollowProfileDef|Ellipse|EllipseProfileDef|SweptDiskSolid|RevolvedAreaSolid|RightCircularCylinder|RightCircularCone|Sphere)$/;
 const INTO = ['Representation', 'Representations', 'Items', 'MappingSource', 'MappedRepresentation', 'SweptArea', 'OuterCurve', 'FirstOperand', 'TreeRootExpression'];
+const INTO_ARCS = [...INTO, 'Segments', 'ParentCurve', 'BasisCurve'];
 
 /**
- * The elements with very many openings that are not round themselves, with what they are made of (web-ifc cuts the layers
- * of a wall by the wall's openings); links: what says that those openings are theirs (IfcRelVoidsElement).
+ * The elements with very many openings, round ones among them, that are not round themselves, with what they are made of (web-ifc
+ * cuts the layers of a wall by the wall's openings); links: what says that those openings are theirs (IfcRelVoidsElement).
  */
 function manyOpenings(api, W, id) {
   const { line, idsOf } = reader(api, id), of = new Map(), parts = new Map(), elements = new Set(), links = [];
   for (const rid of idsOf(W.IFCRELVOIDSELEMENT)) {
-    const eid = ref(line(rid)?.RelatingBuildingElement);
-    if (eid != null) of.set(eid, [...(of.get(eid) ?? []), rid]);
+    const rel = line(rid), eid = ref(rel?.RelatingBuildingElement);
+    if (eid != null) of.set(eid, [...(of.get(eid) ?? []), [rid, ref(rel.RelatedOpeningElement)]]);
   }
   const many = [...of].filter(([, list]) => list.length > MANY);
   if (!many.length) return { elements, links };
@@ -108,16 +110,19 @@ function manyOpenings(api, W, id) {
     const rel = line(rid), whole = ref(rel?.RelatingObject);
     if (whole != null) parts.set(whole, [...(parts.get(whole) ?? []), ...refs(rel.RelatedObjects)]);
   }
-  const round = (eid, depth = 0) => {
+  const round = (eid, into, depth = 0) => {
     const l = depth < 20 ? line(eid) : null;
-    return !!l && (ROUND.test(api.GetNameFromTypeCode(l.type)) || INTO.some((k) => refs(l[k]).some((x) => round(x, depth + 1))));
+    if (!l) return false;
+    // (an IfcIndexedPolyCurve's Segments are lists of points, an arc's of three)
+    return ROUND.test(api.GetNameFromTypeCode(l.type)) || (into === INTO_ARCS && Array.isArray(l.Segments) && l.Segments.some((x) => x?.value?.length === 3))
+      || into.some((k) => refs(l[k]).some((x) => round(x, into, depth + 1)));
   };
   for (const [eid, list] of many) {
     const all = new Set([eid]);
     for (const x of all) for (const y of parts.get(x) ?? []) all.add(y);
-    if ([...all].some((x) => round(x))) continue;
+    if (!list.some(([, opening]) => round(opening, INTO_ARCS)) || [...all].some((x) => round(x, INTO))) continue;
     for (const x of all) elements.add(x);
-    links.push(...list);
+    links.push(...list.map(([rid]) => rid));
   }
   return { elements, links };
 }
@@ -168,7 +173,7 @@ function readShapes(api, id, shapes, onProgress, later, ids = null) {
   shapes.coord ??= coord;
 }
 
-function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgress) {
+function convertOpen(api, W, id, name, { elements, geometries, coord, cutApart }, onProgress) {
   const { line, idsOf } = reader(api, id);
   const text = (v) => {
     const x = v && typeof v === 'object' ? v.value : v;
@@ -451,7 +456,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgre
   return {
     glb,
     stats: {
-      ...stats, schema, application, products: out.length, geometries: geometries.length, placed, computedVolumes: computed,
+      ...stats, schema, application, products: out.length, geometries: geometries.length, placed, computedVolumes: computed, cutApart,
       survey: survey?.from ?? null, alignments: axes.length,
     },
   };
