@@ -240,8 +240,8 @@ stored once. Colours come from the IFC's surface styles.
 **Round shapes in an IFC** (columns, piles, pipes, bars, round openings, curved walls) are drawn in
 straight pieces, 64 for a circle, with their corners on it, and everything is worked out from that one
 shape: the computed volume, the Surface, an Area on the side or round a hole, the Parts, and the mass from
-the volume. So they fit together, and are at most 0.2% less than the exact ones (a round column 0.5 m in
-radius and 4 m high: 3.137 m³, exactly 3.142). An element whose IFC gives a volume keeps that one.
+the volume. So they fit together, and are within 0.2% of the exact ones (a round column 0.5 m in
+radius and 4 m high: 3.137 m³, exactly 3.142); the holes of elements with very many openings, below, are the exception. An element whose IFC gives a volume keeps that one.
 An arc gets 64 pieces too, however short it is (the rounded corner of a steel section). That makes a file with very many
 of them heavier to open: 10,000 made-up bars, each with a shape of its own, take 3 s and 2 GB of memory on a PC instead of
 1.5 s and 1 GB, 30,000 of them 8 s and 4.7 GB instead of 4 s and 1.8 GB. An element with more than 12 openings, round ones among them,
@@ -249,7 +249,7 @@ is cut in a second reading of the file, with 32 pieces for a circle, unless it i
 dozens of round holes would take minutes. Its holes are 0.6% too small, its volume is right to some hundredths of a percent.
 **Pages saved before December 28, 2026** have round IFC shapes in 11 pieces: 5% too little volume where the file gives none,
 too little surface, and an Area on the side of a round column is one strip of it only. Opening them in a newer viewer
-does not change their numbers: add the IFC again, or take it in with **Replace with a newer version**.
+does not change their numbers, and a saved page has the IFC engine of its day in it: add the IFC again in the newest PB Viewer.
 
 **Alignments (IFC 4.3).** An `IfcAlignment` is drawn as its axis over the model, with a tick and
 the station (`3+800`) every 5 to 5,000 m, chosen by its length so it gets some ten to forty marks;

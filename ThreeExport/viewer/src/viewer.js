@@ -697,7 +697,7 @@ function densityRow(name) {
     `<input class="field" inputmode="decimal" autocomplete="off" data-orig="" placeholder="${guessDensity(name) ?? 'none'}" aria-label="Density of ${esc(name)}"><span class="unit">kg/m³</span>`;
   return li;
 }
-/** The materials with their densities, those without one first. A material keeps its row, and that what is typed in it and not taken: a number not finished, a text refused. */
+/** The materials with their densities, those without one first. A material keeps its row, and with it what is typed there but not taken: a number not finished, a text refused. */
 function renderDensities() {
   if (!$('#densities').open) return;
   const list = [...materialsNow()].sort(([a], [b]) => (densityOf(a) != null) - (densityOf(b) != null) || a.localeCompare(b));

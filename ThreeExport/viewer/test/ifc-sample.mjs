@@ -407,7 +407,7 @@ export const ROUND = {
   'Column used again 2': tube(0.3, 3),
   'Column used again, scaled': tube(0.6, 6),
   'Curved wall': ringWall(20, 0.3, PI / 2, 3),
-  'Curved deck': ringWall(300, 12, 0.2, 0.98),
+  'Curved deck': ringWall(300, 12, 0.2, 1),
   'Slab with a round hole': { volume: 4 * 4 * 0.3 - PI * 0.25 * 0.3, surface: 2 * (16 - PI * 0.25) + 16 * 0.3 + PI * 0.3 },
   'Slab with a round void': { volume: 4 * 4 * 0.3 - PI * 0.25 * 0.3, surface: 2 * (16 - PI * 0.25) + 16 * 0.3 + PI * 0.3 },
   'Pile cut by an opening': tube(0.5, 8),   // 10 m long, its top 2 m cut off
@@ -430,7 +430,8 @@ function roundWindow(R, r, a) {
   for (let i = 0; i < 1e4; i++) { const y = a * Math.cos((PI * (i + 0.5)) / 1e4), s = Math.sqrt(a * a - y * y); v += 2 * s * (Math.sqrt(R * R - y * y) - Math.sqrt(r * r - y * y)) * s * (PI / 1e4); }
   return v;
 }
-export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false } = {}) {   // bars: so many more, each with a shape of its own
+/** The file with ROUND's shapes, 6 m apart; openings: OPENINGS' too; bars: so many bars more, each with a shape of its own (for the times in the README). */
+export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false } = {}) {
   const old = schema === 'IFC2X3', per = { mm: 1000, m: 1, ft: 1 / 0.3048 }[unit];
   const L = [], add = (text) => `#${L.push(`#${L.length + 1}=${text};`)}`;
   const f = (v) => { const s = String(+(v).toPrecision(15)); return /e/.test(s) ? v.toFixed(12) : /\./.test(s) ? s : `${s}.`; };
@@ -491,7 +492,7 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
   element('Column used again 2', again(1));
   element('Column used again, scaled', again(2));
   element('Curved wall', shape('SweptSolid', up(sector(20, 0.3, PI / 2), 3)), 'IFCWALL');
-  element('Curved deck', shape('SweptSolid', up(sector(300, 12, 0.2), 0.98)), 'IFCSLAB');
+  element('Curved deck', shape('SweptSolid', up(sector(300, 12, 0.2), 1)), 'IFCSLAB');
   opening(element('Slab with a round hole', shape('SweptSolid', up(rect(0, 0, 4, 4), 0.3)), 'IFCSLAB'), up(circle(0.5), 1, -0.2));
   const ring = add(`IFCCIRCLE(${middle},${u(0.5)})`), square = line([-2, -2], [2, -2], [2, 2], [-2, 2], [-2, -2]);
   element('Slab with a round void', shape('SweptSolid', up(add(`IFCARBITRARYPROFILEDEFWITHVOIDS(.AREA.,$,${square},(${ring}))`), 0.3)), 'IFCSLAB');

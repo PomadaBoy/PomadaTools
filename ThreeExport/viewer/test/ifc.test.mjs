@@ -202,34 +202,34 @@ function solidsOf(glb) {
     }))];
   }));
 }
-const within = (got, want, share, what) => assert.ok(Math.abs(got / want - 1) <= share, `${what}: ${got}, by hand ${want} (${(100 * (got / want - 1)).toFixed(3)} %)`);
+const within = (got, want, what, share = 0.002) => assert.ok(Math.abs(got / want - 1) <= share, `${what}: ${got}, by hand ${want} (${(100 * (got / want - 1)).toFixed(3)} %)`);
 
 for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'mm'], ['IFC2X3', 'ft'], ['IFC4', 'ft'], ['IFC4X3_ADD2', 'm']]) {
   test(`IFC convert: round shapes have their m³ and m² to 0.2 % (${schema}, ${unit})`, () => {
     const { glb } = convertText(sampleRoundIfc({ schema, unit })), els = Object.fromEntries(elementsOf(gltfOf(glb)).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb);
     for (const [name, { volume, surface }] of Object.entries(ROUND)) {
-      within(els[name].volume_m3, volume, 0.002, `${name}, volume`);
+      within(els[name].volume_m3, volume, `${name}, volume`);
       assert.equal(els[name].volumeSource, 'computed');
-      within(outsideArea(solids[name]), surface, 0.002, `${name}, surface`);
+      within(outsideArea(solids[name]), surface, `${name}, surface`);
     }
     // an Area on the side and on the top of the round column, on the slab round its hole, in the hole
     const face = (name, point, normal) => wholeFace(solids[name], point, normal, { reach: 0.01 });
     const side = face('Round column', [0.5 * Math.cos(0.05), 0, -0.5 * Math.sin(0.05)], [1, 0, 0]), top = face('Round column', [0.1, 2, 0.1], [0, 1, 0]);
     assert.deepEqual([side.curved, side.openings, top.curved], [true, 0, false]);
-    within(side.area, 4 * Math.PI, 0.002, 'side');
-    within(top.area, Math.PI / 4, 0.002, 'top');
+    within(side.area, 4 * Math.PI, 'side');
+    within(top.area, Math.PI / 4, 'top');
     for (const name of ['Slab with a round hole', 'Slab with a round void']) {
       const deck = face(name, [1.5, 0.15, 1.5], [0, 1, 0]), hole = face(name, [0.5 * Math.cos(0.05), 0, -0.5 * Math.sin(0.05)], [-1, 0, 0]);
-      within(deck.area, 16 - Math.PI / 4, 0.002, `${name}, top`);
-      within(deck.openings, Math.PI / 4, 0.002, `${name}, the opening`);
+      within(deck.area, 16 - Math.PI / 4, `${name}, top`);
+      within(deck.openings, Math.PI / 4, `${name}, the opening`);
       assert.equal(deck.opens.length, 1);
-      within(hole.area, Math.PI * 0.3, 0.002, `${name}, in the hole`);
+      within(hole.area, Math.PI * 0.3, `${name}, in the hole`);
     }
     // cut lengthwise off its middle, or on a slant: the pieces add up to it
     for (const name of ['Round column', 'Pipe', 'Pile notched by an opening']) for (const cut of [plane([1, 0, 0], [0.2, 0, 0]), plane([1, 1, 0.3], [0, 0, 0])]) {
       const pieces = Object.values(splitByPlane(solids[name], cut)).filter((s) => s?.t?.length).map((s) => volumeOf(s));
       assert.equal(pieces.length, 2);
-      within(pieces[0] + pieces[1], els[name].volume_m3, 1e-6, `${name}, its pieces together`);
+      within(pieces[0] + pieces[1], els[name].volume_m3, `${name}, its pieces together`, 1e-6);
     }
   });
 }
@@ -239,8 +239,8 @@ test('IFC convert: elements with very many openings, round ones among them, are 
     const { glb, stats } = convertText(sampleRoundIfc({ schema, unit, openings: true })), nodes = elementsOf(gltfOf(glb)), solids = solidsOf(glb);
     const els = Object.fromEntries(nodes.map((n) => [n.extras.name, n]));
     for (const [name, { volume, surface }] of Object.entries({ ...ROUND, ...OPENINGS })) {
-      within(els[name].extras.volume_m3, volume, 0.002, `${name}, volume`);
-      if (surface) within(outsideArea(solids[name]), surface, 0.002, `${name}, surface`);
+      within(els[name].extras.volume_m3, volume, `${name}, volume`);
+      if (surface) within(outsideArea(solids[name]), surface, `${name}, surface`);
     }
     const triangles = (name) => solids[name].t.length / 3;
     assert.ok(triangles('Deck with 40 round holes') < 40 * 4 * 40, `${triangles('Deck with 40 round holes')} triangles: 32 pieces a hole, not 64`);

@@ -24,15 +24,16 @@ const hex = (rgb) => rgb.map((c) => c.toString(16).padStart(2, '0')).join('');
 /** The volume quantities that are an element's own, the best first; any other (OpeningVolume …) is a property like the rest. */
 const OWN_VOLUMES = ['netvolume', 'grossvolume', 'volume'];
 /**
- * A circle is drawn with this many straight pieces, its corners on it: the m³ and the m² of a round column are 0.16 % less
- * than the circle's (with web-ifc's own 11 they were 5 % less). An arc gets as many, however short.
+ * A circle is drawn with this many straight pieces, its corners on it: the m³ of a round column and the m² of its ends are
+ * 0.16 % less than the circle's (with web-ifc's own 11 they were 5 % less), those of its side 0.04 %. An arc gets as many, however short.
  */
 const PIECES = 64;
 /**
  * But the time web-ifc takes to cut a slab with dozens of round openings grows far faster than their pieces do: an element with
  * more openings than MANY, round ones among them, is cut in a pass of its own, its openings joined into one first (JOIN: from
  * how many solids on) and its circles in COARSE pieces, unless it is round itself. A hole is 0.6 % smaller there, which is
- * nothing in the m³ of the slab. Straight openings need no such pass, and their faces can come out otherwise in it.
+ * nothing in the m³ of the slab. An element with straight openings only takes no longer than before, and stays out of it:
+ * joined, web-ifc leaves cracks in some walls that it cuts well one opening at a time, and the m² of their faces change.
  */
 const MANY = 12, COARSE = 32, JOIN = 2;
 /** A smaller volume (m³) is none: rounding. */
@@ -54,18 +55,20 @@ export function convertIfc(api, W, { read, name = 'IFC model', onProgress = () =
   };
   let id = open({ CIRCLE_SEGMENTS: PIECES + 1 });
   try {
-    const { elements, links } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null, cutApart: elements.size };
+    const { apart, links } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null };
     onProgress('Reading the geometry…');
-    for (const rid of links) api.DeleteLine(id, rid);   // (only as it is in memory)
-    readShapes(api, id, shapes, onProgress, elements);
-    if (elements.size) {
+    for (const rid of links) api.DeleteLine(id, rid);   // so this pass does not cut them (in memory only: the file stays as it is)
+    readShapes(api, id, shapes, onProgress, apart);
+    if (apart.size) {
       api.CloseModel(id);   // never two at once: each holds the file
       id = null;
       id = open({ CIRCLE_SEGMENTS: COARSE + 1, BOOLEAN_UNION_THRESHOLD: JOIN });
-      onProgress(`Cutting ${elements.size} elements with very many openings…`);
-      readShapes(api, id, shapes, onProgress, elements, [...elements]);
+      onProgress('Cutting what has very many openings…');
+      readShapes(api, id, shapes, onProgress, apart, true);
     }
-    return convertOpen(api, W, id, name, shapes, onProgress);
+    const out = convertOpen(api, W, id, name, shapes, onProgress);
+    out.stats.cutApart = apart.size;
+    return out;
   } finally {
     if (id !== null) api.CloseModel(id);
   }
@@ -95,17 +98,18 @@ const INTO = ['Representation', 'Representations', 'Items', 'MappingSource', 'Ma
 const INTO_ARCS = [...INTO, 'Segments', 'ParentCurve', 'BasisCurve'];
 
 /**
- * The elements with very many openings, round ones among them, that are not round themselves, with what they are made of (web-ifc
- * cuts the layers of a wall by the wall's openings); links: what says that those openings are theirs (IfcRelVoidsElement).
+ * What is cut in the pass of its own. apart: the elements with very many openings, round ones among them, that are not round
+ * themselves, with what they are made of (web-ifc cuts the layers of a wall by the wall's openings). links: the lines that say
+ * those openings are theirs (IfcRelVoidsElement): without them the first pass leaves them uncut, which takes no time.
  */
 function manyOpenings(api, W, id) {
-  const { line, idsOf } = reader(api, id), of = new Map(), parts = new Map(), elements = new Set(), links = [];
+  const { line, idsOf } = reader(api, id), openingsOf = new Map(), parts = new Map(), apart = new Set(), links = [];
   for (const rid of idsOf(W.IFCRELVOIDSELEMENT)) {
     const rel = line(rid), eid = ref(rel?.RelatingBuildingElement);
-    if (eid != null) of.set(eid, [...(of.get(eid) ?? []), [rid, ref(rel.RelatedOpeningElement)]]);
+    if (eid != null) openingsOf.set(eid, [...(openingsOf.get(eid) ?? []), [rid, ref(rel.RelatedOpeningElement)]]);
   }
-  const many = [...of].filter(([, list]) => list.length > MANY);
-  if (!many.length) return { elements, links };
+  const many = [...openingsOf].filter(([, list]) => list.length > MANY);
+  if (!many.length) return { apart, links };
   for (const rid of idsOf(W.IFCRELAGGREGATES)) {
     const rel = line(rid), whole = ref(rel?.RelatingObject);
     if (whole != null) parts.set(whole, [...(parts.get(whole) ?? []), ...refs(rel.RelatedObjects)]);
@@ -121,25 +125,25 @@ function manyOpenings(api, W, id) {
     const all = new Set([eid]);
     for (const x of all) for (const y of parts.get(x) ?? []) all.add(y);
     if (!list.some(([, opening]) => round(opening, INTO_ARCS)) || [...all].some((x) => round(x, INTO))) continue;
-    for (const x of all) elements.add(x);
+    for (const x of all) apart.add(x);
     links.push(...list.map(([rid]) => rid));
   }
-  return { elements, links };
+  return { apart, links };
 }
 
 /**
  * The shapes of the elements into `shapes`: elements (expressID -> { id, parts }), geometries (one part per placed geometry; one
- * used again is kept once) and coord, how web-ifc moved the model near the origin. later: these get their place in the order
- * only. ids: these alone, in a second pass; web-ifc moves the model by the first shape it reads, so they are moved to match.
+ * used again is kept once) and coord, how web-ifc moved the model near the origin. Those in `apart` get only their place in the
+ * order; again: now these, alone. web-ifc moves the model by the first shape it reads, so they are moved to match the others.
  */
-function readShapes(api, id, shapes, onProgress, later, ids = null) {
-  const { elements, geometries } = shapes, geoIndex = new Map(), placed = [];
+function readShapes(api, id, shapes, onProgress, apart, again = false) {
+  const { elements, geometries } = shapes, geoIndex = new Map(), read = [];
   let count = 0;
   const take = (mesh) => {
     const pgs = mesh.geometries;
     let e = elements.get(mesh.expressID);
     if (!e) { e = { id: mesh.expressID, parts: [] }; elements.set(mesh.expressID, e); }
-    if (!ids && later.has(mesh.expressID)) return;
+    if (!again && apart.has(mesh.expressID)) return;
     for (let i = 0; i < pgs.size(); i++) {
       const pg = pgs.get(i);
       let gi = geoIndex.get(pg.geometryExpressID);
@@ -163,17 +167,17 @@ function readShapes(api, id, shapes, onProgress, later, ids = null) {
         matrix: Array.from(pg.flatTransformation),
       };
       e.parts.push(part);
-      placed.push(part);
+      read.push(part);
     }
     if (++count % 2000 === 0) onProgress(`Reading the geometry: ${count} elements…`);
   };
-  if (ids) api.StreamMeshes(id, ids, take); else api.StreamAllMeshes(id, take);
+  if (again) api.StreamMeshes(id, [...apart], take); else api.StreamAllMeshes(id, take);
   const coord = Array.from(api.GetCoordinationMatrix(id));
-  if (shapes.coord) for (const { matrix } of placed) for (const k of [12, 13, 14]) matrix[k] += shapes.coord[k] - coord[k];
+  if (shapes.coord) for (const { matrix } of read) for (const k of [12, 13, 14]) matrix[k] += shapes.coord[k] - coord[k];
   shapes.coord ??= coord;
 }
 
-function convertOpen(api, W, id, name, { elements, geometries, coord, cutApart }, onProgress) {
+function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgress) {
   const { line, idsOf } = reader(api, id);
   const text = (v) => {
     const x = v && typeof v === 'object' ? v.value : v;
@@ -456,7 +460,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord, cutApart }
   return {
     glb,
     stats: {
-      ...stats, schema, application, products: out.length, geometries: geometries.length, placed, computedVolumes: computed, cutApart,
+      ...stats, schema, application, products: out.length, geometries: geometries.length, placed, computedVolumes: computed,
       survey: survey?.from ?? null, alignments: axes.length,
     },
   };
