@@ -551,6 +551,15 @@ test("a Civil 3D object's arcs lie within 1 mm of their curve, by centre and by 
   }
 });
 
+test("a Civil 3D object's arc that runs clockwise, or stands upright, is on its own side", () => {
+  const { env } = civilEnv(), on = (a) => pt(30 * Math.cos(a), 30 * Math.sin(a), 0), quarter = Math.PI / 2;
+  const drawn = (shape) => { const s = flat(customItems(object('AECC_ALIGNMENT', [shape]), MODEL, env)[0], 'seg'); return [s.slice(0, 3), s.slice(-3)]; };
+  const is = (got, want, say) => got.flat().forEach((v, i) => assert.ok(Math.abs(v - want.flat()[i]) < 1e-9, `${say}: ${got} for ${want}`));
+  is(drawn({ graphicsType: 5, point1: on(quarter), point2: on(quarter / 2), point3: on(0) }), [[0, 30, 0], [30, 0, 0]], 'by three points, clockwise');
+  is(drawn({ graphicsType: G.ARC, center: pt(0, 0, 0), normal: pt(0, 0, -1), radius: 30, startVectorDirection: pt(1, 0, 0), sweepAngle: quarter }), [[30, 0, 0], [0, -30, 0]], 'its normal down');
+  is(drawn({ graphicsType: G.ARC, center: pt(0, 0, 0), normal: pt(0, -1, 0), radius: 30, startVectorDirection: pt(1, 0, 0), sweepAngle: quarter }), [[30, 0, 0], [0, 0, 30]], 'upright');
+});
+
 test('an entity that cannot be drawn is counted, the drawing still read', () => {
   const bad = { objectName: 'CIRCLE', objectType: 18, handle: 7, layer: { name: '0' }, color: acad.Color.byLayer, center: null, radius: 1 };
   const good = { objectName: 'LINE', objectType: 19, handle: 8, layer: { name: '0' }, color: acad.Color.byLayer, startPoint: pt(0, 0, 0), endPoint: pt(1, 0, 0) };

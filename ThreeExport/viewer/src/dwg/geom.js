@@ -146,7 +146,7 @@ export function circleThrough(p1, p2, p3) {
 /** The two directions an arc in the plane of normal is worked out in: that of its start, and the one square to it. */
 export function arcAxes(normal, start) {
   const u = unit(start) ?? [1, 0, 0];
-  return [u, cross(unit(vec(normal)) ?? [0, 0, 1], u)];
+  return [u, cross(unit(normal) ?? [0, 0, 1], u)];
 }
 
 /** World points (flat xyz) of an arc about centre in the plane of normal, from the unit vector start; no segment more than sag beside it. */
