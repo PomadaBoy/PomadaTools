@@ -721,6 +721,11 @@ export function alongArc(points, closed = false) {
   return points.map((_, i) => n > 3 && !!(on(i - 1) || on(i - 2)));
 }
 
+/** The stretches of lines ({ points, closed }) that are pieces of an arc: [[a, b], ...]. */
+export function arcStretches(lines) {
+  return lines.flatMap((l) => { const on = alongArc(l.points, l.closed); return segmentsOf(l).filter((_, k) => on[k] || on[(k + 1) % on.length]); });
+}
+
 /**
  * The ends or corners of a drawing's line nearest to its segment k, one each way: past the points along
  * an arc (onArc), which are none. id(i): which vertex the i-th end is (two a segment, n segments), at(id): where it is.
@@ -1334,13 +1339,13 @@ export function faceEdges(outline, lines) {
  * A piece's walls (split.js cutByWalls): one for each edge of its outline and holes, square to
  * the plane, facing out of the piece, kept to the edge's length along it. edges: faceEdges of the
  * outline, or null; a wall on the face's own edge is marked edge: true (it bounds the piece, it
- * divides nothing: split.js divide does not cut there), one that is a piece of an arc arc: true.
+ * divides nothing: split.js divide does not cut there), one on a piece of an arc arc: true (arcs: arcStretches
+ * of the drawing's lines).
  */
-export function prismWalls(plane, outline, holes = [], edges = null) {
+export function prismWalls(plane, outline, holes = [], edges = null, arcs = []) {
   const { u, v } = plane;
   const out = [];
   for (const [r, ring] of [outline, ...holes].entries()) {
-    const curved = alongArc(ring, true);
     for (let k = 0; k < ring.length; k++) {
       const a = ring[k], b = ring[(k + 1) % ring.length];
       const dx = b[0] - a[0], dy = b[1] - a[1];
@@ -1350,7 +1355,7 @@ export function prismWalls(plane, outline, holes = [], edges = null) {
       const A = to3(plane, a), B = to3(plane, b);
       const wall = { n, d: dot(n, A), w, ta: dot(w, A), tb: dot(w, B) };
       if (r === 0 && edges?.[k]) wall.edge = true;
-      if (curved[k] || curved[(k + 1) % ring.length]) wall.arc = true;
+      if (arcs.some(([p, q]) => toSegment(a, p, q).d <= CRACK && toSegment(b, p, q).d <= CRACK)) wall.arc = true;
       out.push(wall);
     }
   }

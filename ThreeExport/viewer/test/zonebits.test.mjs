@@ -91,6 +91,21 @@ test('a circle drawn along a round slab a centimetre inside its edge shaves noth
   assert.deepEqual(got, [{ [zs.find((z) => z.area < 100).id]: 'whole' }]);
 });
 
+test('a deck of 300 x 60 m cut by 20 joints across it and 10 arcs of 1000 m along it: not slow, nothing lost', async () => {
+  const e = element('deck', box(-150, 0, -0.3, 150, 60, 0));
+  const zs = sketchOn(e, [...Array(20)].map((_, i) => ({ pts: [[-140 + 14.3 * i, -5], [-140 + 14.3 * i, 65]] }))
+    .concat([...Array(10)].map((_, i) => ({ pts: drawnArc(0, 8 + 5 * i - 1000, 1000, Math.PI / 2 - 0.155, 0.31) }))), { at: [0.1, 1] });
+  const parts = new Parts(), t = performance.now();
+  await parts.update(zs, [e]);
+  const ms = performance.now() - t;
+  assert.equal(zs.length, 229);
+  assert.equal(e.parts.length, 229);
+  near(e.parts.reduce((n, p) => n + p.d.volume_m3, 0), 5400, 1e-2);
+  const byZone = new Map(e.parts.map((p) => [p.zone, p.d.volume_m3]));
+  for (const z of zs) near(byZone.get(z.id), z.area * 0.3, 0.01);
+  assert.ok(ms < 10000, `${Math.round(ms)} ms`);   // about 1 s; over a minute when each triangle left of one was cut by itself
+});
+
 // ---------- separate bits ----------
 const U = [[0, 0], [20, 0], [20, 12], [15, 12], [15, 4], [5, 4], [5, 12], [0, 12]];
 

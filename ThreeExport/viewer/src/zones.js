@@ -23,7 +23,7 @@
 // Zones each Element needs, and what a Part carries. Pure: testable in Node.
 import { SHAVE } from './split.js';
 import { fileOfKey } from './keys.js';
-import { prismCells, prismWalls, faceEdges, pieceArea, pieceOverlap } from './sketch.js';
+import { prismCells, prismWalls, faceEdges, arcStretches, pieceArea, pieceOverlap } from './sketch.js';
 import { bandOutline } from './stations.js';
 import { numberOf } from './colour.js';
 import { toSI, keptNumber, unitName, sumPlaces, isFraction } from './units.js';
@@ -66,13 +66,17 @@ export function zoneCells(z) {
   return [];
 }
 
+const arcs = new WeakMap();
+/** The stretches of a drawing's lines along an arc (sketch.js arcStretches), kept: all its Zones have the same lines. */
+const arcsOf = (lines) => { if (!arcs.has(lines)) arcs.set(lines, arcStretches(lines)); return arcs.get(lines); };
+
 /**
  * A Zone's walls (split.js cutByWalls), Scene coordinates: a sketch's piece's edges, a band's
  * sides and ends; null for the other kinds. A sketch's piece kept with its drawing's lines marks
  * the walls on the face's own edges (sketch.js faceEdges): they do not cut.
  */
 export function zoneWalls(z) {
-  if (z.kind === 'sketch') return prismWalls(z.plane, z.outline, z.holes, Array.isArray(z.lines) ? faceEdges(z.outline, z.lines) : null);
+  if (z.kind === 'sketch') return Array.isArray(z.lines) ? prismWalls(z.plane, z.outline, z.holes, faceEdges(z.outline, z.lines), arcsOf(z.lines)) : prismWalls(z.plane, z.outline, z.holes);
   return z.kind === 'stations' ? prismWalls(PLAN, bandOutline(z)) : null;
 }
 

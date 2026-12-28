@@ -351,7 +351,7 @@ export function turned(s) {
     [t[k + 1], t[k + 2]] = [t[k + 2], t[k + 1]];
     for (let j = 0; j < 3; j++) [n[3 * k + 3 + j], n[3 * k + 6 + j]] = [n[3 * k + 6 + j], n[3 * k + 3 + j]];
   }
-  return { ...s, t, n };
+  return { ...s, t, n, poly: undefined };   // (its fans are none now)
 }
 
 /**
@@ -377,6 +377,9 @@ export function facingOut(s) {
  * The solid split by a plane: { below, above }, each closed by its cut face, or null when
  * nothing of the solid is on that side. A solid that only touches the plane is not cut; with
  * shave > 0, nor one that reaches less than that past it either way: it is whole on its side.
+ * What is left of a triangle is one flat convex shape however often it is cut: its triangles are a fan,
+ * one after the other with the same number in poly, and are cut as one (each alone, they would be
+ * half as many again with every cut).
  */
 export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
   const { p, t } = s;
@@ -416,7 +419,7 @@ export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
     }
     return id;
   };
-  const sides = [{ t: [], n: [], cut: [], src: [] }, { t: [], n: [], cut: [], src: [] }];   // below, above
+  const sides = [{ t: [], n: [], cut: [], src: [], poly: [] }, { t: [], n: [], cut: [], src: [], poly: [] }];   // below, above
   const put = (side, ids, nrm, f) => {
     // a convex polygon (3 or 4 corners) as a fan
     for (let j = 1; j + 1 < ids.length; j++) {
@@ -424,27 +427,30 @@ export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
       side.n.push(...nrm[0], ...nrm[j], ...nrm[j + 1]);
       side.cut.push(s.cut[f]);
       side.src.push(s.src[f]);
+      side.poly.push(f);
     }
   };
   const cornerN = (f, j) => [s.n[9 * f + 3 * j], s.n[9 * f + 3 * j + 1], s.n[9 * f + 3 * j + 2]];
-  for (let k = 0, f = 0; k < t.length; k += 3, f++) {
-    const v = [t[k], t[k + 1], t[k + 2]], d = v.map((i) => dist[i]);
-    const neg = d.some((x) => x < 0), pos = d.some((x) => x > 0);
-    const corners = [cornerN(f, 0), cornerN(f, 1), cornerN(f, 2)];
+  const count = t.length / 3;
+  for (let f = 0, next = 1; f < count; f = next, next++) {
+    const v = [t[3 * f], t[3 * f + 1], t[3 * f + 2]], corners = [cornerN(f, 0), cornerN(f, 1), cornerN(f, 2)];
+    for (; s.poly && next < count && s.poly[next] === s.poly[f]; next++) { v.push(t[3 * next + 2]); corners.push(cornerN(next, 2)); }
+    const d = v.map((i) => dist[i]), neg = d.some((x) => x < 0), pos = d.some((x) => x > 0);
     if (!neg || !pos) {
       // on one side; a triangle lying in the plane goes to the side its face is on top of
       let side = neg ? 0 : 1;
       if (!neg && !pos) {
-        const fn = faceNormal(P, v[0], v[1], v[2]);
-        side = fn[0] * nx + fn[1] * ny + fn[2] * nz > 0 ? 0 : 1;
+        let up = 0;
+        for (let j = 1; j + 1 < v.length; j++) { const fn = faceNormal(P, v[0], v[j], v[j + 1]); up += fn[0] * nx + fn[1] * ny + fn[2] * nz; }
+        side = up > 0 ? 0 : 1;
       }
       put(sides[side], v, corners, f);
       continue;
     }
-    // crosses: clip the triangle into its part below and its part above
+    // crosses: clip it into its part below and its part above
     const lo = [], loN = [], hi = [], hiN = [];
-    for (let j = 0; j < 3; j++) {
-      const j2 = (j + 1) % 3;
+    for (let j = 0; j < v.length; j++) {
+      const j2 = (j + 1) % v.length;
       if (d[j] <= 0) { lo.push(v[j]); loN.push(corners[j]); }
       if (d[j] >= 0) { hi.push(v[j]); hiN.push(corners[j]); }
       if ((d[j] < 0 && d[j2] > 0) || (d[j] > 0 && d[j2] < 0)) {
@@ -463,7 +469,10 @@ export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
   for (const id of onNew) onAll[id] = 1;
   // one cut face for both pieces, turned over for the one above: they cannot differ, so the
   // pieces add up even where cracks in the shape had to be bridged
+  let own = count;
   for (const [a, b, c] of cutFace(P, sides[0], onAll, [nx, ny, nz])) {
+    sides[0].poly.push(own);
+    sides[1].poly.push(own++);
     sides[0].t.push(a, b, c);
     sides[0].n.push(nx, ny, nz, nx, ny, nz, nx, ny, nz);
     sides[0].cut.push(1);
@@ -631,7 +640,7 @@ function compact(P, side) {
     if (m === undefined) { m = p.length / 3; map.set(id, m); p.push(P[3 * id], P[3 * id + 1], P[3 * id + 2]); }
     t[k] = m;
   });
-  return { p: Float64Array.from(p), t, n: Float32Array.from(side.n), cut: Uint8Array.from(side.cut), src: Uint16Array.from(side.src) };
+  return { p: Float64Array.from(p), t, n: Float32Array.from(side.n), cut: Uint8Array.from(side.cut), src: Uint16Array.from(side.src), poly: side.poly && Uint32Array.from(side.poly) };
 }
 
 /** Solids side by side as one (each stays closed, so the whole does). */
