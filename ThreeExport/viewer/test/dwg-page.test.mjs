@@ -47,6 +47,36 @@ async function addDrawing(page, file, n) {
   return { rec, els };
 }
 
+test('a layer switched off shown by hand, then a newer drawing without it: with the version back it is shown, as it was; Ctrl+Z then hides it', async () => {
+  const file = (name, off) => {
+    const doc = new acad.CadDocument(), l = new acad.Layer('OFF'), at = (x) => new acad.Line(new acad.XYZ(x, 0, 0), new acad.XYZ(x, 5, 0));
+    doc.header.insUnits = 6;
+    l.isOn = false;
+    doc.layers.add(l);
+    for (const x of [0, 1, 2]) doc.entities.add(at(x));
+    if (off) { const e = at(3); e.layer = l; doc.entities.add(e); }
+    fs.writeFileSync(path.join(out, name), dxfBytes(doc));
+    return path.join(out, name);
+  };
+  const { page, errors } = await openPage(), { rec, els } = await addDrawing(page, file('layers 1.dxf', true), 2);
+  const shown = () => page.evaluate((k) => window.viewer.elements().filter((e) => e.model === k).map((e) => e.shown), rec.key), z = () => page.evaluate(() => document.activeElement?.blur()).then(() => page.keyboard.press('Control+z'));
+  assert.deepEqual(els.map((e) => e.shown), [true, true, true, false]);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('h');
+  await page.keyboard.press('r');
+  assert.deepEqual(await shown(), [true, true, true, true]);
+  await Promise.all([page.waitForEvent('filechooser').then((c) => c.setFiles(file('layers 2.dxf', false))), page.click(`#fl-list li[data-key="${rec.key}"] [data-a="replace"]`)]);
+  await page.waitForFunction((k) => window.viewer.models().find((m) => m.key === k).count === 3, rec.key);
+  await z();
+  await page.waitForFunction((k) => window.viewer.models().find((m) => m.key === k).count === 4, rec.key);
+  assert.deepEqual(await shown(), [true, true, true, true]);
+  await page.waitForTimeout(200);
+  await z();
+  assert.deepEqual(await shown(), [true, true, true, false]);
+  assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);   // the internet is shut off
+  await page.close();
+});
+
 test('a drawing in the page: lines drawn and clicked, layers off Hidden, the foreground follows the theme, the Tree by layer', async () => {
   const file = path.join(out, 'drawing.dxf');
   fs.writeFileSync(file, dxfBytes(makeDrawing()));

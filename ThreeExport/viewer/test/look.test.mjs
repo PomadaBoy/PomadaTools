@@ -8,8 +8,8 @@ import { Look } from '../src/look.js';
  * into `drawn` (mesh -> what it was last drawn as); frames(): how often it asked for a frame.
  */
 function scene(n, options = {}) {
-  const model = { hidden: false };
-  const els = Array.from({ length: n }, (_, i) => ({ i, model, match: true, meshes: [{ name: `m${i}` }] }));
+  const model = { key: 'm1', hidden: false };
+  const els = Array.from({ length: n }, (_, i) => ({ i, key: `m1/${i}`, model, match: true, meshes: [{ name: `m${i}` }] }));
   const drawn = new Map();
   let frames = 0;
   const look = new Look(els, { draw: (m, l) => drawn.set(m, { ...l }), onDraw: () => { frames++; }, ...options });
@@ -272,13 +272,14 @@ test('a saved view gets the Elements hidden by hand in order; restoring them is 
   assert.deepEqual(look.snapshot(), view, 'Undo brings the view back');
 });
 
-test('removing a File\'s Elements keeps the rest hidden by hand and drops the steps to undo', () => {
+test('removing a File\'s Elements keeps the rest hidden by hand, and the steps to undo', () => {
   const { els, look } = scene(4);
   look.hide([els[0], els[3]]);
   look.isolate([els[2], els[3]]);
   look.remove([els[2], els[3]]);
   assert.deepEqual(look.snapshot(), { hidden: [els[0]], off: [], isolated: null }, 'only removed Elements were isolated: Isolate ends');
-  assert.equal(look.summary().undo, 0);
+  assert.equal(look.summary().undo, 2);
+  assert.deepEqual([look.undo(), look.undo(), look.snapshot().hidden], [false, true, []], 'Isolate was only on what is not there: nothing to see');
 
   const b = scene(3);
   b.look.isolate([b.els[0], b.els[1]]);
@@ -338,9 +339,13 @@ test('Elements come back with what was hidden on them: isolated ones join Isolat
   look.hide([els[0]]);
   look.admit({ hidden: [els[2]], off: [els[3]], isolated: [els[4]] });
   assert.deepEqual(look.snapshot(), { hidden: [els[0], els[2]], off: [els[3]], isolated: [els[0], els[1], els[4]] });
-  assert.equal(look.summary().undo, 0);
+  assert.equal(look.summary().undo, 2, 'the steps stay');
   look.refresh();
   assert.deepEqual(looks(look, els), ['hidden', 'shown', 'hidden', 'hidden', 'shown']);
+  // on a Layer that is off: hidden after a step back too
+  look.startHidden([els[1]]);
+  look.undo();
+  assert.deepEqual(look.snapshot().hidden, [els[1]]);
 
   const b = scene(2);
   b.look.admit({ isolated: [b.els[1]] });
@@ -569,14 +574,63 @@ test('the legend\'s rows change (coloured by Zone): what comes into an unticked 
   assert.deepEqual(looks(look, [a, b, c]), ['shown', 'shown', 'shown']);
 });
 
-test('the steps to undo dropped are told, for the page\'s one history', () => {
-  const { els, look } = scene(3);
-  let told = 0;
-  look.onDrop = () => { told++; };
-  look.hide([els[0]]);
-  assert.equal(told, 0);
-  look.admit({ hidden: [els[1]] });
-  assert.deepEqual([told, look.undo()], [1, false]);
+test('steps about a File that is replaced, or taken out: taken back when that version is there again, on its Elements, Parts and the File itself', () => {
+  const { els, look } = scene(3), byKey = new Map(), v1 = els[0].model, other = { i: 3, key: 'm2/0', model: { key: 'm2', hidden: false }, match: true, meshes: [] };
+  let file = v1;
+  Object.assign(look, { _find: (k) => byKey.get(k) ?? null, _findFile: (k) => (k === file.key ? file : null) });
+  els.push(other);
+  const part = (e) => ({ key: `${e.key}~z1`, part: true, of: e, model: e.model, meshes: [] }), p1 = part(els[1]);
+  look.setPartsAndAreas([p1]);
+  look.hide([els[0], p1, other]);
+  look.isolate([els[2]]);
+  look.switchFile(v1, true);
+  look.showAll();
+  /** The same Elements, those of these numbers, in another version. */
+  const version = (...n) => {
+    look.remove(els.splice(0, els.length - 1));
+    file = { key: 'm1', hidden: file.hidden };
+    els.unshift(...n.map((i) => ({ i, key: `m1/${i}`, model: file, match: true, meshes: [] })));
+    byKey.clear();
+    for (const e of els) byKey.set(e.key, e);
+    look.admit({});
+    return els;
+  };
+  version(1);
+  const back = version(0, 1, 2), p = part(back[1]);
+  byKey.set(p.key, p);
+  look.setPartsAndAreas([p]);
+  look.undo();
+  assert.deepEqual(look.snapshot(), { hidden: [back[0], p, other], off: [], isolated: [back[2]] });
+  assert.deepEqual([file.hidden, look.undo(), file.hidden, v1.hidden], [true, true, false, true], 'the File there now is switched on');
+  assert.deepEqual([look.undo(), look.snapshot().isolated, look.undo(), look.snapshot().hidden], [true, null, true, []]);
+  // hidden, isolated and left out on what a version has not, kept until one has it; Show all since goes along
+  look.hide([back[0]]);
+  look.isolate([back[0], back[1]]);
+  version(1);
+  assert.deepEqual(look.snapshot(), { hidden: [], off: [], isolated: [els[0]] }, 'what is not there does not count');
+  look.hide([other]);
+  version(0, 1, 2);
+  look.setPartsAndAreas([]);
+  assert.deepEqual([look.snapshot().hidden, new Set(look.snapshot().isolated)], [[other], new Set([els[0], els[1]])], 'Isolate had shown it again');
+  look.undo();
+  assert.deepEqual(new Set(look.snapshot().isolated), new Set([els[0], els[1]]));
+  look.hide([els[2]]);
+  version(1);
+  look.showAll();
+  version(0, 1, 2);
+  look.setPartsAndAreas([]);
+  assert.deepEqual(look.snapshot(), { hidden: [], off: [], isolated: null });
+  look.undo();
+  assert.deepEqual([look.snapshot().hidden, look.snapshot().isolated.length], [[els[2]], 2]);
+  look.undo();
+  look.undo();
+  look.undo();
+  // only what is gone was isolated: Isolate is off, not everything hidden
+  look.isolate([els[2]]);
+  look.showAll();
+  version(1);
+  look.undo();
+  assert.deepEqual(look.snapshot(), { hidden: [], off: [], isolated: null });
 });
 
 test('a File switched off or on by hand is a step in its order with Hide; one that is so already is none', () => {

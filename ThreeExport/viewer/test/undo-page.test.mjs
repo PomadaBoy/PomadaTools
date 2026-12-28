@@ -37,8 +37,12 @@ test('Ctrl+Z after a file is taken out, or replaced, brings it back; an own valu
   await page.keyboard.press('Control+z');
   await page.waitForFunction(() => window.viewer.models()[1].name === 'Other');
   assert.deepEqual(await s.values(), { 'm1/u-1': { Pour: 'P7' } });
-  // now the value; its place in the details is not open: said where the hint is
+  // now what was hidden before both, then the value; its place in the details is not open: said where the hint is
   await page.click('#fl-close');
+  const hidden = async () => Object.values(await s.looks()).filter((l) => l === 'hidden').length;
+  assert.equal(await hidden(), 1);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual([await hidden(), await s.values()], [0, { 'm1/u-1': { Pour: 'P7' } }]);
   await page.keyboard.press('Control+z');
   assert.deepEqual(await s.values(), {});
   assert.match(await page.textContent('#hint'), /^Undone: Pour = P7 on 1 element\.$/);

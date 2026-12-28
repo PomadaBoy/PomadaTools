@@ -2335,6 +2335,8 @@ const look = new Look(elements, {
   alphaOf,
   noColour: colourless,
   ghostCube: (() => { try { return localStorage.getItem(GHOST_KEY) === '1'; } catch { return false; } })(),
+  find: (key) => hereNow(key),
+  findFile: (key) => fileOf(key) ?? axes.get(key) ?? null,
 });
 
 let visibilityDraws = 0;   // for the tests: showing a view draws once
@@ -2400,14 +2402,14 @@ function waitForParts(share) {
   lookLater = Object.fromEntries(Object.entries(share).map(([k, list]) => [k, [...(lookLater?.[k] ?? []), ...list]]));
   laterTurn++;
 }
+/** The Element, Part or Area with that key; null for none (one of an Element that went, not cut away yet, is none). */
+const hereNow = (key) => { const x = byKey.get(key); return x && (!x.of || byKey.get(x.of.key) === x.of) ? x : null; };
 /** After Parts and Areas were made: those waited for get their Look; done: no more will come. */
 function giveLater(done) {
   if (!lookLater) return;
-  // (one of an Element that went, not cut away yet, is not it)
-  const there = (key) => { const x = byKey.get(key); return x && (!x.of || byKey.get(x.of.key) === x.of) ? x : null; };
-  const here = Object.fromEntries(Object.entries(lookLater).map(([k, list]) => [k, list.map(there).filter(Boolean)]));
+  const here = Object.fromEntries(Object.entries(lookLater).map(([k, list]) => [k, list.map(hereNow).filter(Boolean)]));
   if (Object.values(here).some((list) => list.length)) look.admit(here);
-  lookLater = done ? null : Object.fromEntries(Object.entries(lookLater).map(([k, list]) => [k, list.filter((x) => !there(x))]));
+  lookLater = done ? null : Object.fromEntries(Object.entries(lookLater).map(([k, list]) => [k, list.filter((x) => !hereNow(x))]));
 }
 /** The Look's last step taken back and drawn, the eyes in Files with it when it switched a file. False when there was nothing to see. */
 function undoLook() {
@@ -2417,12 +2419,11 @@ function undoLook() {
   if (eyes() !== were) renderFiles();
   return true;
 }
-/** The visibility bar's Undo: the last step of Hide, Isolate, a file or an alignment switched, or a view, one with nothing to see skipped (Ctrl+Z takes back the last change of any kind). */
+/** The visibility bar's Undo: the last step of Hide, Isolate, a file or an alignment switched, or a view, since a file last went or was replaced; one with nothing to see is skipped (Ctrl+Z takes back the last change of any kind). */
 function undoVisibility() {
   let done = false;
-  while (!done && look.summary().undo) {
-    const at = undoHistory.lastIndexOf(LOOK_STEP);
-    if (at >= 0) undoHistory.splice(at, 1);
+  while (!done && lookStepNow()) {
+    undoHistory.splice(undoHistory.lastIndexOf(LOOK_STEP), 1);
     done = undoLook();
   }
 }
@@ -2431,23 +2432,19 @@ function undoVisibility() {
 const LOOK_STEP = 'look';
 const undoHistory = [];
 look.onStep = () => { undoHistory.push(LOOK_STEP); if (undoHistory.length > 200) undoHistory.shift(); };
-/** Takes the steps which() is true for out of the history. */
-const forgetSteps = (which) => { for (let i = undoHistory.length - 1; i >= 0; i--) if (which(undoHistory[i])) undoHistory.splice(i, 1); };
-// files came or went: the Look's steps are gone, and what came before them is not the last change
-look.onDrop = () => forgetSteps((h) => h === LOOK_STEP);
-/**
- * A file taken out ('out') or replaced ('version'), as a step: Ctrl+Z puts it back, as the Undo in its
- * note does. One of a kind for each file: only the last version replaced is kept.
- */
-const fileStep = (kind, key) => (h) => h.file === key && h.kind === kind;
-function fileChanged(kind, key) {
-  forgetSteps(fileStep(kind, key));
-  undoHistory.push({ kind, file: key });
+/** A file taken out ('out') or replaced ('version'), as a step: Ctrl+Z puts it back, as the Undo in its note does. A step for each version replaced. */
+const fileChanged = (kind, key) => { undoHistory.push({ kind, file: key }); };
+/** That came back: its last step of that kind is no step any more. */
+function fileBack(kind, key) {
+  const at = undoHistory.findLastIndex((h) => h.file === key && h.kind === kind);
+  if (at >= 0) undoHistory.splice(at, 1);
 }
-let fileUndo = null;   // a file on its way back by Ctrl+Z: the next Ctrl+Z waits for it, not taking an older step
-function undoFile({ kind, file }) {
-  const rec = fileOf(file);
-  fileUndo = (kind === 'out' ? putBack(file) : backToPrevious(rec)).finally(() => { fileUndo = null; });
+/** Whether the Look has a step made since a file last went or was replaced: the ones before are about what is not there now, for Ctrl+Z once that is back. */
+const lookStepNow = () => look.summary().undo > 0 && undoHistory.lastIndexOf(LOOK_STEP) > undoHistory.findLastIndex((h) => h.file);
+let fileUndo = null;   // a file on its way back, with its Parts: Ctrl+Z waits for them, not taking an older step
+/** back: a file coming back (putBack, backToPrevious). */
+function whileBack(back) {
+  const now = fileUndo = back.then(() => recutting).finally(() => { if (fileUndo === now) fileUndo = null; });
 }
 /** What Ctrl+Z took back, said over the hint for a while when the card with its note is not open. */
 let hintText = null, hintTimer = 0;
@@ -2459,13 +2456,32 @@ function sayUndone(note) {
   el.textContent = text;
   hintTimer = setTimeout(() => { el.innerHTML = hintText; hintText = null; }, 6000);
 }
-/** Ctrl+Z: the last change, whichever it was. A step of the Look it has dropped, or with nothing to see (on Parts that are gone), is skipped; so is a sketch left whose Zones are gone. */
+/** Ctrl+Z: the last change, whichever it was. A step of the Look with nothing to see (on Parts that are gone) is skipped, and one it does not keep any more is said; so is a sketch left whose Zones are gone. */
 function undoLast() {
   if (cpTarget?.done) closeColourPicker();   // what is being picked is the last step
+  if (fileUndo && undoHistory.length) sayUndone({ textContent: 'A file is still coming back: press Ctrl+Z again when it is there.', offsetParent: null });
   while (undoHistory.length && !fileUndo) {
     const h = undoHistory.pop();
-    if (h === LOOK_STEP) { if (undoLook()) return; continue; }
-    if (h.file) { if (h.kind === 'out' ? removedFiles.some((f) => f.key === h.file) : fileOf(h.file)?.previous) { undoFile(h); return; } continue; }
+    if (h === LOOK_STEP) {
+      if (!look.summary().undo) {   // (it keeps its last ones only)
+        undoHistory.splice(0, Infinity, ...undoHistory.filter((x) => x !== LOOK_STEP));
+        sayUndone({ textContent: 'What was hidden or isolated before that is not kept any more. The next Ctrl+Z takes back the change before.', offsetParent: null });
+        return;
+      }
+      if (undoLook()) return;
+      continue;
+    }
+    if (h.file) {
+      const out = h.kind === 'out', rec = fileOf(h.file);
+      if (!(out ? removedFiles.some((f) => f.key === h.file) : rec?.previous)) continue;
+      undoHistory.push(h);   // a step until it is back (fileBack)
+      whileBack((out ? putBack(h.file) : backToPrevious(rec)).then(() => {
+        if (undoHistory.at(-1) !== h) return;
+        undoHistory.pop();   // it could not be read: said, and the next Ctrl+Z takes back the change before
+        sayUndone({ textContent: filesNote.textContent, offsetParent: null });
+      }));
+      return;
+    }
     if (h.left) { if (reopenSketch(h)) return; continue; }
     if (zoneSteps.has(h)) { undoZone(h); sayUndone($('#z-note')); return; }
     if (areaCard.undo(h)) { sayUndone($('#a-note')); return; }
@@ -3222,8 +3238,8 @@ function renderVisibility() {
   $('#vis-clash').hidden = !look.focused;
   $('#vis-ghost').setAttribute('aria-pressed', String(look.ghostCube));
   $('#vis-all').hidden = !handMade;
-  $('#vis-undo').hidden = !handMade && !v.undo;
-  $('#vis-undo').disabled = !v.undo;
+  $('#vis-undo').hidden = !handMade && !lookStepNow();
+  $('#vis-undo').disabled = !lookStepNow();
 }
 
 /** Elements like e: the same element, type, family, category, level or file (with several files). */
@@ -6662,7 +6678,7 @@ function chooseAxis(key) {
 
 // ---------- a sketch: lines drawn on a face (CONTEXT.md: Zone; sketch.js) ----------
 // zoneForm { kind: 'sketch', e: the Element drawn on, face: sketch.js faceOf (its plane as
-// built), axes: the face's own axes (faceAxes), lines: [{ points, closed }] ended, at: the points
+// built), axes: the face's own axes (faceAxes), lines: [{ points, closed, along? }] ended, at: the points
 // of the line being drawn (a rectangle: its first corner), result: sketchPieces of them all,
 // tool: 'line', 'rect', 'edge' (Pick edge), 'dwg' (Pick line: a drawing's) or 'modify', layerAll:
 // Pick line takes every line on the layer, chains: a drawing's lines on the plane, kept by
@@ -6953,7 +6969,7 @@ function pickLine(f, pick, d = offsetTyped()) {
 /** A drawing's line ends this near (m) are one: well under anything drawn, well over the noise of its coordinates as stored (float32). */
 const DRAWING_JOIN = 1e-4;
 
-/** An Element's lines (a drawing's) laid on the sketch's plane, straight along its normal, joined end to end: [{ points, closed }]; kept for the sketch. */
+/** An Element's lines (a drawing's) laid on the sketch's plane, straight along its normal, joined end to end: [{ points, closed, along? }]; kept for the sketch. */
 function drawingChains(f, e) {
   f.chains ??= new Map();
   let out = f.chains.get(e);
@@ -6966,7 +6982,7 @@ function drawingChains(f, e) {
 /**
  * Every line on e's layer in its file (its Elements shown), laid on the sketch's plane and joined
  * end to end across them (a polyline drawn as many lines is one), those that come onto the face
- * (all of them with no face): [{ points, closed }]; kept for the sketch while the same Elements show.
+ * (all of them with no face): [{ points, closed, along? }]; kept for the sketch while the same Elements show.
  */
 function layerChains(f, e) {
   const on = elements.filter((x) => x.model === e.model && x.d.category === e.d.category && x.lines?.length && look.of(x) === 'shown');
@@ -8561,8 +8577,7 @@ function noteWithUndo(text, undo) {
 
 /**
  * Takes a file out of the scene; it can be put back as it was until the page closes. Views
- * keep its elements; the scene keeps its frame. Ctrl+Z puts it back; the steps of Hide and Isolate
- * before it are dropped.
+ * keep its elements; the scene keeps its frame. Ctrl+Z puts it back.
  */
 function removeModel(rec) {
   if (models.length < 2) return;
@@ -8573,11 +8588,11 @@ function removeModel(rec) {
   const at = takeOut(rec);
   removedFiles.push({
     key: rec.key, name: rec.name, packed: rec.packed, count: rec.count, at, scene: rec.info === frames.info,
-    move: rec.move, rotate: rec.rotate, pivot: rec.pivot, placement: rec.placement, file: rec.file, hidden: !!rec.hidden, previous: rec.previous ?? null, share,
+    move: rec.move, rotate: rec.rotate, pivot: rec.pivot, placement: rec.placement, file: rec.file, hidden: !!rec.hidden, previous: rec.previous, share,
   });
-  filesChanged();
   fileChanged('out', rec.key);
-  noteWithUndo([`Took “${rec.name}” out of the scene.`, areaCard.news()].filter(Boolean).join(' '), () => putBack(rec.key));
+  filesChanged();
+  noteWithUndo([`Took “${rec.name}” out of the scene.`, areaCard.news()].filter(Boolean).join(' '), () => whileBack(putBack(rec.key)));
 }
 
 /** Brings back a file taken out, as it was: its place in the list, name, move, eye, what was hidden on it, its measurements. */
@@ -8585,7 +8600,6 @@ async function putBack(key) {
   const i = removedFiles.findIndex((f) => f.key === key);
   if (i < 0) return;
   const [f] = removedFiles.splice(i, 1);
-  forgetSteps(fileStep('out', key));
   endPickMove();
   filesNote.textContent = `Putting back “${f.name}”…`;
   let rec;
@@ -8595,10 +8609,10 @@ async function putBack(key) {
   } catch (err) {
     console.warn(err);
     removedFiles.splice(i, 0, f);
-    fileChanged('out', key);
     filesNote.textContent = `Could not put back “${f.name}”: ${err?.message ?? err}`;
     return;
   }
+  fileBack('out', key);
   rec.hidden = f.hidden;
   rec.previous = f.previous;
   moveTo(rec, f.at);
@@ -8640,9 +8654,9 @@ async function replaceFile(rec, file) {
  * the selection) goes to the same elements in the new version, by Element key; measurements
  * stay where they were; filter, colours, cuts, explode and quantities stay as they are. It
  * takes the new version's name. Unless `back`, the version it replaced is kept until the page
- * closes, for Undo and "Back to the previous version" (one step per file); fewer than half of
- * the elements found in the new one: the reader is asked first. Ctrl+Z goes back to the version
- * before; the steps of Hide and Isolate before it are dropped. read: it is the same file read
+ * closes, with the one before it and so on (previous), for Undo and "Back to the previous version", one at a time (what was
+ * hidden or isolated on what the new one has not: the Look keeps it). Fewer than half of
+ * the elements found in the new one: the reader is asked first. read: it is the same file read
  * otherwise, how, for the note ("read in feet").
  */
 async function swapVersion(rec, bytes, name, { back = false, packed = null, file, read = '' } = {}) {
@@ -8667,7 +8681,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   select(null);
   clearRow();
   const share = viewState.take(rec.key);
-  const old = { packed: rec.packed, name: rec.name, scene: rec.info === frames.info };
+  const old = { packed: rec.packed, name: rec.name, scene: rec.info === frames.info, previous: rec.previous };
   const moveWasOpen = moveOpen === rec.key;
   const at = takeOut(rec);
   // back to the version that set the scene's frame: it sets it again (the same numbers)
@@ -8677,12 +8691,12 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
     placement: rec.placement, file: file === undefined ? (back ? null : rec.file) : file,
   }, root, packed);
   next.hidden = rec.hidden;
-  next.previous = back ? null : old;
-  if (back) forgetSteps(fileStep('version', next.key)); else fileChanged('version', next.key);
+  next.previous = back ? rec.previous.previous : old;
+  (back ? fileBack : fileChanged)('version', next.key);
   moveTo(next, at);
   if (moveWasOpen) moveOpen = next.key;
   viewState.give(share);
-  startHidden(next, (e) => !was.has(e.key));   // (the others are as they were)
+  if (!back) startHidden(next, (e) => !was.has(e.key));   // (the others, and a version's that is back, are as they were)
   // the File facet names files: a value unticked stays unticked
   renameValueEverywhere('file', old.name, next.name);
   if (next.name !== old.name) renamePickedValues('File', new Map([[old.name, next.name]]));
@@ -8702,7 +8716,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
     if (back) filesNote.textContent = `Back to “${name}”: ${counts}${end}`;
     else {
       noteWithUndo((read ? `“${name}” ${read}${without ? `: ${without} with own parameter values no longer there, which Save file leaves out` : ''}`
-        : `Replaced “${old.name}” with “${name}”: ${counts}`) + end, () => backToPrevious(next));
+        : `Replaced “${old.name}” with “${name}”: ${counts}`) + end, () => whileBack(backToPrevious(next)));
     }
     return filesNote.textContent;
   };
@@ -8714,7 +8728,7 @@ async function swapVersion(rec, bytes, name, { back = false, packed = null, file
   });
 }
 
-/** Puts back the version a file replaced (what was done since goes with it, by key). */
+/** Puts back the version a file replaced, the last one (what was done since goes with it, by key). */
 async function backToPrevious(rec) {
   if (!models.includes(rec) || !rec.previous) return;
   endPickMove();
@@ -8784,7 +8798,7 @@ async function openFile(file, say = (t) => { filesNote.textContent = t; }) {
 /** A drawing's Elements on layers switched off or frozen start Hidden, as by Hide (Show all shows them): all, or those which() is true for. The file. */
 function startHidden(rec, which = () => true) {
   const list = elementsOf(rec).filter((e) => e.d.hidden && which(e));
-  if (list.length) look.admit({ hidden: list });
+  if (list.length) look.startHidden(list);
   return rec;
 }
 const PHONE_IFC_BYTES = 100 * 1048576;
@@ -9010,7 +9024,7 @@ function setupFiles() {
   $('#fl-close').addEventListener('click', () => togglePanel($('#tb-files'), $('#files'), false));
   $('#fl-list').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-a]');
-    if (b?.dataset.a === 'putback') { putBack(b.closest('li[data-out]')?.dataset.out); return; }
+    if (b?.dataset.a === 'putback') { whileBack(putBack(b.closest('li[data-out]')?.dataset.out)); return; }
     const rec = b && fileOf(b.closest('li[data-key]')?.dataset.key);
     if (!rec) return;
     const a = b.dataset.a;
@@ -9039,7 +9053,7 @@ function setupFiles() {
       replacing = rec;
       replaceInput.click();
     } else if (a === 'back') {
-      backToPrevious(rec);
+      whileBack(backToPrevious(rec));
     }
   });
   // a drawing's details: kept open or closed as the list is drawn again (toggle does not bubble)
@@ -9372,7 +9386,8 @@ window.viewer = {
     const size = (a) => { const b = a?.buffer ?? a; if (!b || seen.has(b)) return 0; seen.add(b); return b.byteLength; };
     const isGzip = (b) => { const u = new Uint8Array(b.buffer ?? b, b.byteOffset ?? 0, 2); return u[0] === 0x1f && u[1] === 0x8b; };
     const kept = await Promise.all(models.map((r) => r.packed));
-    const held = await Promise.all([...models.filter((r) => r.previous).map((r) => r.previous.packed), ...removedFiles.map((f) => f.packed)]);
+    const before = (f) => (f.previous ? [f.previous.packed, ...before(f.previous)] : []);
+    const held = await Promise.all([...models.flatMap(before), ...removedFiles.flatMap((f) => [f.packed, ...before(f)])]);
     const out = {
       kept: kept.reduce((n, b) => n + b.byteLength, 0), gzip: kept.every(isGzip),
       held: held.reduce((n, b) => n + b.byteLength, 0), heldGzip: held.every(isGzip),

@@ -46,9 +46,12 @@ export class Look {
    * colourOf(e, mesh): colour by parameter's colour for that mesh, '#rrggbb', or null when it is off.
    * alphaOf(e, mesh): how solid that colour is (1 - its Transparency), 1 when it is off.
    * noColour(e): true when colour by parameter is on and e has no value for it.
+   * find(key), findFile(key): the Element, Part or Area, or the File or axis, with that key now; null: none. For what
+   *   is kept by key about one that left the scene (remove).
    */
   constructor(elements, {
     draw = () => {}, onDraw = () => {}, colourOf = () => null, alphaOf = () => 1, noColour = () => false, ghostCube = false,
+    find = () => null, findFile = () => null,
   } = {}) {
     this.elements = elements;
     this._draw = draw;
@@ -56,6 +59,8 @@ export class Look {
     this._colourOf = colourOf;
     this._alphaOf = alphaOf;
     this._noColour = noColour;
+    this._find = find;
+    this._findFile = findFile;
     this._ghostCube = !!ghostCube;
     this._filter = { active: false, mode: 'isolate' };
     this._highlighted = new Set();
@@ -67,14 +72,13 @@ export class Look {
     this._focus = null;            // the Clash looked at: Element -> { colour, alpha }
     this._undo = [];
     this.onStep = null;            // called for each step to undo (the viewer's one Undo history)
-    this.onDrop = null;            // called when the steps to undo are dropped
     this._looks = new Map();       // Element -> 'hidden' | 'ghost' | 'shown', from the last refresh()
     this._drawn = { visible: true, ghost: false, colour: null, alpha: 1, highlighted: false };
     this.partsAndAreas = [];
   }
 
   /** The Parts (partscene.js) and Areas (areascene.js) in the scene, each with a Look of its own. Call refresh() afterwards. */
-  setPartsAndAreas(list) { this.partsAndAreas = list; }
+  setPartsAndAreas(list) { this.partsAndAreas = list; this._backAgain(); }
 
   /** The Elements, then the Parts and Areas. */
   *_all() {
@@ -209,12 +213,28 @@ export class Look {
   handHidden(e) { return this._byHide(e) || this._off.has(e) || this._isolatedAway(e, this._isolatedHere()); }
 
   // A Part whose Zone is gone has `gone` set and stays in what is kept here, so Undo of the Zone brings
-  // it back as it was (away). Until then it does not count.
-  _here(set) { return [...set].filter((e) => !e.gone); }
+  // it back as it was (away). So does what left the scene with its File, or a Version of it, by its key (remove).
+  // Until they are back they do not count.
+  _isAway(e) { return typeof e === 'string' || !!e.gone; }
+  _here(set) { return [...set].filter((e) => !this._isAway(e)); }
+  /** Changes every set kept, now and in the steps to undo: change(set) gives the set to keep. */
+  _changeSets(change) {
+    const of = (x) => { x.hidden = change(x.hidden); x.off = change(x.off); x.isolated = x.isolated && change(x.isolated); return x; };
+    const now = of({ hidden: this._hidden, off: this._off, isolated: this._isolated });
+    this._hidden = now.hidden;
+    this._off = now.off;
+    this._isolated = now.isolated;
+    for (const u of this._undo) of(u);
+  }
+  /** What is kept by key and in the scene again is that Element, Part or Area from now on. */
+  _backAgain() {
+    const now = (x) => (typeof x === 'string' ? this._find(x) : null) ?? x;
+    this._changeSets((set) => ([...set].some((x) => now(x) !== x) ? new Set([...set].map(now)) : set));
+  }
   /** The isolated ones, or null when Isolate is off: also when all it was for are gone. */
   _isolatedHere() {
     const only = this._isolated;
-    if (only) for (const e of only) if (!e.gone) return only;
+    if (only) for (const e of only) if (!this._isAway(e)) return only;
     return only?.size ? null : only;
   }
 
@@ -328,9 +348,9 @@ export class Look {
   undo() {
     const last = this._undo.pop();
     if (!last) return false;
-    const files = last.files.filter(([f, off]) => !!f.hidden !== off);
+    const files = last.files.map(([f, off]) => [typeof f === 'string' ? this._findFile(f) : f, off]).filter(([f, off]) => f && !!f.hidden !== off);
     for (const [f, off] of files) f.hidden = off;
-    const was = this.snapshot(), any = [this._hidden, this._off, this._isolated ?? []].some((set) => [...set].some((e) => e.gone));
+    const was = this.snapshot(), any = [this._hidden, this._off, this._isolated ?? []].some((set) => [...set].some((e) => this._isAway(e)));
     this._hidden = last.hidden;
     this._off = last.off;
     this._isolated = last.isolated;
@@ -345,12 +365,6 @@ export class Look {
     });
     if (this._undo.length > UNDO_STEPS) this._undo.shift();
     this.onStep?.();
-  }
-
-  /** No step back any more: onDrop is told, for the one Undo history of the page. */
-  _dropSteps() {
-    this._undo.length = 0;
-    this.onDrop?.();
   }
 
   /**
@@ -394,21 +408,20 @@ export class Look {
   }
 
   /**
-   * Elements taken out of the scene (a File removed). The rest keep what was hidden by hand.
-   * When only removed Elements were isolated, Isolate ends. The steps to undo are dropped.
+   * Elements taken out of the scene (a File removed, or replaced). The rest keep what was hidden by hand.
+   * What was hidden on these, their Parts and Areas is kept by key, now and in the steps to undo, for when that File, or a
+   * Version of it that has them, is back; so is their File in the steps. When only they were isolated, Isolate is off until then.
    */
   remove(gone) {
-    for (const e of gone) if (this._focus?.has(e)) this._focus = null;
-    const wasIsolated = this._isolated?.size > 0;
+    const out = new Set(gone), files = new Set(gone.map((e) => e.model));
+    const left = (x) => typeof x !== 'string' && out.has(x.of ?? x);
+    this._changeSets((set) => new Set([...set].map((x) => (left(x) ? x.key : x))));
+    for (const u of this._undo) u.files = u.files.map(([f, off]) => [files.has(f) || files.has(f.rec) ? f.key : f, off]);
     for (const e of gone) {
+      if (this._focus?.has(e)) this._focus = null;
       this._looks.delete(e);
       this._highlighted.delete(e);
-      this._hidden.delete(e);
-      this._off.delete(e);
-      this._isolated?.delete(e);
     }
-    if (wasIsolated && !this._isolated.size) this._isolated = null;
-    this._dropSteps();
   }
 
   /**
@@ -423,7 +436,7 @@ export class Look {
   }
 
   /**
-   * Areas taken away: forgotten here and in the steps to undo, which stay (remove drops them).
+   * Areas taken away: forgotten here and in the steps to undo.
    * When only they were isolated, Isolate ends.
    */
   forget(gone) {
@@ -439,18 +452,25 @@ export class Look {
   }
 
   /**
+   * Elements that come into the scene Hidden, as by Hide (a Drawing's Layers that are off): the steps to undo there
+   * are, all made before, have them hidden too.
+   */
+  startHidden(list) {
+    for (const set of [this._hidden, ...this._undo.map((u) => u.hidden)]) for (const e of list) set.add(e);
+  }
+
+  /**
    * Elements come into the scene with what was hidden by hand on them (a File put back, or
    * replaced by a newer version): { hidden, off, isolated } as Elements. Isolated ones join
-   * Isolate, or start it when it is off; none: Isolate stays as it is. Like remove, no step to
-   * undo: the steps to undo are dropped.
+   * Isolate, or start it when it is off; none: Isolate stays as it is. No step to undo.
    */
   admit({ hidden = [], off = [], isolated = [] }) {
+    this._backAgain();
     for (const e of hidden) this._hidden.add(e);
     for (const e of off) this._off.add(e);
     if (isolated.length) {
       this._isolated ??= new Set();
       for (const e of isolated) this._isolated.add(e);
     }
-    this._dropSteps();
   }
 }

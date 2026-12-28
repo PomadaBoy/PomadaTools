@@ -23,7 +23,7 @@ A Drawing's layer: the Category of the Elements on it. A Layer switched off or f
 _Avoid_: level (a storey), category (for a Drawing)
 
 **Version**:
-A later export of the same model as a File. Replace puts it into the File's entry, and its Elements are matched to the old ones by Element key: kept, new, or no longer there.
+A later export of the same model as a File. Replace puts it into the File's entry, and its Elements are matched to the old ones by Element key: kept, new, or no longer there. The Versions before are kept until the page closes, and go back one at a time.
 _Avoid_: revision, update
 
 **Taken out**:

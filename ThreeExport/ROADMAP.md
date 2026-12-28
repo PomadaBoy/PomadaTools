@@ -89,7 +89,7 @@ Decided to come after IFC, in this order unless something more urgent turns up:
   - The entry keeps its manual move and rotation, its eye and everything shown now; it takes
     the new file's name. Measurements stay where they were.
   - A note afterwards: elements kept, new, no longer there.
-  - Undo: the old version is held until the page closes, one step back per file, through
+  - Undo: the old version is held until the page closes (since December 28, 2026 every one, not only the last), one step back at a time, through
     an Undo link in the note and "Back to the previous version" on the file's row. It works
     like replacing back: what was done since carries over by key. Save file writes only the
     current version.

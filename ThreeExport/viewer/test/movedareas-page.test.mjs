@@ -188,31 +188,34 @@ test('a piece cut with a line, taken off, the slab 2.5 m further along, clicked 
   await s.close();
 });
 
-test('a drawing left with Esc before two newer versions, open again with Ctrl+Z: its lines are where the slab is now, the shape there keeps its 4 m²; the first shape on a face too', async () => {
+test('a drawing left with Esc before two newer versions, open again with Ctrl+Z once both are taken back: its lines are on the slab, the shape there keeps its 4 m²; the first shape on a face too', async () => {
   const s = await begun('Left'), { page } = s, open_ = () => page.isVisible('#z-form [data-za="finish"]');
   const left = async (...shape) => { await draw(s, ...shape, false); for (let k = 0; k < 4 && await open_(); k++) await page.keyboard.press('Escape'); assert.equal(await open_(), false); };
-  const back = async () => { await undo(s); await page.waitForFunction(() => /^Back to/.test(document.querySelector('#fl-note').textContent)); };
+  const back = async (name) => { await undo(s); await page.waitForFunction((n) => document.querySelector('#fl-note').textContent.startsWith(`Back to “${n}”`), name); await s.settled(); };
   await left([2, 2], [1, 1], '2x2');   // the first one on the face
   await replace(s, version('Left', 20, 'Left 2'), 20);
   await replace(s, version('Left', 40, 'Left 3'), 40);
-  await back();
+  await back('Left 2');   // (a version a step)
+  await back('Left');
   await undo(s);
-  s.x0 = 20;
+  s.x0 = 0;
   assert.equal(await page.textContent('#z-sketch-n'), '1 shape: 4.00 m². It becomes an area.');
   await done(s);
   assert.deepEqual(await areas(page), { A1: [4, null] });
-  await see(s);
+  await replace(s, version('Left', 20, 'Left 2'), 20);
   await left([6, 6], [6, 6], '1x1');   // one more, beside it
   await replace(s, version('Left', 22.5, 'Left 4', 2.4), 22.5);   // thicker too
   await replace(s, version('Left', 30, 'Left 5'), 30);
-  await back();
+  await back('Left 4');
+  await back('Left 2');
   await undo(s);
+  s.x0 = 20;
   assert.equal(await page.textContent('#z-sketch-n'), '1 shape: 1.00 m². It becomes an area.');
   await done(s);
   assert.deepEqual(await areas(page), { A1: [4, null], A2: [1, null] });
-  s.x0 = 22.5;
+  await replace(s, version('Left', 22.5, 'Left 4', 2.4), 22.5);
   s.top = 2.4;
-  await see(s);
+  assert.deepEqual(await areas(page), { A1: [4, null], A2: [1, null] });
   await marking(s);
   await at(s, 8, 3);
   assert.match(await note(page), /^Marked A3, Formwork: 95\.00 m²/);
