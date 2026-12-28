@@ -403,12 +403,12 @@ test('a pit on the border of two zones: divided by the line, and the card, the l
   // a part hidden before it stays hidden, and each zone is the one its values are kept by
   const ids = (await w.zones()).map((z) => [z.id, z.name]);
   await w.hide([5, 0, -5]);
-  assert.equal((await w.looks())['Slab Pour A'], 'hidden');
+  assert.equal((await w.looks())[`Slab ${b}`], 'hidden');
   await w.card();
   await w.page.locator('#zones button', { hasText: 'Edit sketch' }).first().click();
   await w.page.click('#z-form [data-za="finish"]');
   const looks = await w.looks();
-  assert.deepEqual([looks['Slab Pour A'], looks[`Slab ${b}`], looks['Bottom Pour A'], looks[`Bottom ${b}`]], ['hidden', 'shown', 'shown', 'shown']);
+  assert.deepEqual([looks[`Slab ${b}`], looks['Slab Pour A'], looks['Bottom Pour A'], looks[`Bottom ${b}`]], ['hidden', 'shown', 'shown', 'shown']);
   assert.deepEqual((await w.zones()).map((z) => [z.id, z.name]), ids);
   assert.deepEqual([...w.errors(), ...v.errors()], []);
   await w.page.close();
