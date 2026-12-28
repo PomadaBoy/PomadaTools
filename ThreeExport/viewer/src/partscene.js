@@ -219,8 +219,8 @@ export class Parts {
     };
     const local = zones.map((z) => ({
       cells: z.cells.map((cell) => cell.map(({ n, d }) => ({ n, d: d - at(n) }))),
-      walls: z.walls?.map(({ n, d, w, ta, tb, edge }) => ({
-        n, d: d - at(n), ...(w ? { w, ta: ta - at(w), tb: tb - at(w) } : {}), ...(edge && z.on === e.key ? { edge } : {}),
+      walls: z.walls?.map(({ n, d, w, ta, tb, edge, arc }) => ({
+        n, d: d - at(n), ...(arc && { arc }), ...(w ? { w, ta: ta - at(w), tb: tb - at(w) } : {}), ...(edge && z.on === e.key ? { edge } : {}),
       })) ?? null,
       gap: z.on === e.key && z.walls?.some((wall) => wall.edge) ? gapOf(z) : null,
     }));

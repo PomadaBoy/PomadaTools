@@ -699,6 +699,41 @@ export function chainsOf(segs, tol = 1e-6) {
   return out;
 }
 
+/**
+ * Whether points a, b, c, d ([x, y] or [x, y, z], metres) follow each other on one arc drawn as pieces
+ * (dwg/geom.js arcSegments): pieces as long as each other, each turned as much from the one before,
+ * and so little that it is within 1 mm of its curve (2, moved out by an offset). Points really drawn one by one are none.
+ */
+export function onArc(a, b, c, d) {
+  const way = (p, q) => [q[0] - p[0], q[1] - p[1], (q[2] ?? 0) - (p[2] ?? 0)], ways = [way(a, b), way(b, c), way(c, d)], l = ways.map((v) => Math.hypot(...v));
+  const least = Math.min(...l), most = Math.max(...l);
+  if (!(least > 0) || most - least > 0.05 * most + 1e-4) return false;
+  const turn = (v, w) => [v[1] * w[2] - v[2] * w[1], v[2] * w[0] - v[0] * w[2], v[0] * w[1] - v[1] * w[0]];
+  const x = turn(ways[0], ways[1]), y = turn(ways[1], ways[2]), t = [Math.hypot(...x) / (l[0] * l[1]), Math.hypot(...y) / (l[1] * l[2])], noise = 1e-4 / least;   // (as stored: float32, to 0.01 mm)
+  return Math.min(...t) > 3 * noise && Math.max(...t) < 0.105 && (most * Math.max(...t)) / 8 < 0.002 && Math.abs(t[0] - t[1]) <= 0.05 * t[0] + noise
+    && x[0] * y[0] + x[1] * y[1] + x[2] * y[2] > 0 && ways[0][0] * ways[1][0] + ways[0][1] * ways[1][1] + ways[0][2] * ways[1][2] > 0;
+}
+
+/** Which points of a line are along an arc in it (onArc), not its ends or a corner: [true/false for each]. */
+export function alongArc(points, closed = false) {
+  const n = points.length, at = (i) => (closed ? points[(i + n) % n] : points[i]);
+  const on = (i) => at(i) && at(i + 1) && at(i + 2) && at(i + 3) && onArc(at(i), at(i + 1), at(i + 2), at(i + 3));
+  return points.map((_, i) => n > 3 && !!(on(i - 1) || on(i - 2)));
+}
+
+/**
+ * The ends or corners of a drawing's line nearest to its segment k, one each way: past the points along
+ * an arc (onArc), which are none. id(i): which vertex the i-th end is (two a segment, n segments), at(id): where it is.
+ */
+export function cornersBy(id, at, n, k) {
+  const joined = (m) => m > 0 && m < n && id(2 * m - 1) === id(2 * m), from = (m) => at(id(2 * m)), to = (m) => at(id(2 * m - 1));   // segment m starts at point m, m - 1 ends there
+  const along = (m) => joined(m) && ((joined(m + 1) && onArc(from(m - 1), from(m), to(m + 1), to(m + 2))) || (joined(m - 1) && onArc(from(m - 2), from(m - 1), from(m), to(m + 1))));
+  let a = k, b = k + 1;
+  while (along(a)) a--;
+  while (along(b)) b++;
+  return [from(a), to(b)];
+}
+
 // ---------- slivers: pieces too thin to be meant ----------
 /**
  * A piece narrower than this (m) on average (twice its area over its perimeter), and long for it
@@ -1299,12 +1334,13 @@ export function faceEdges(outline, lines) {
  * A piece's walls (split.js cutByWalls): one for each edge of its outline and holes, square to
  * the plane, facing out of the piece, kept to the edge's length along it. edges: faceEdges of the
  * outline, or null; a wall on the face's own edge is marked edge: true (it bounds the piece, it
- * divides nothing: split.js divide does not cut there).
+ * divides nothing: split.js divide does not cut there), one that is a piece of an arc arc: true.
  */
 export function prismWalls(plane, outline, holes = [], edges = null) {
   const { u, v } = plane;
   const out = [];
   for (const [r, ring] of [outline, ...holes].entries()) {
+    const curved = alongArc(ring, true);
     for (let k = 0; k < ring.length; k++) {
       const a = ring[k], b = ring[(k + 1) % ring.length];
       const dx = b[0] - a[0], dy = b[1] - a[1];
@@ -1314,6 +1350,7 @@ export function prismWalls(plane, outline, holes = [], edges = null) {
       const A = to3(plane, a), B = to3(plane, b);
       const wall = { n, d: dot(n, A), w, ta: dot(w, A), tb: dot(w, B) };
       if (r === 0 && edges?.[k]) wall.edge = true;
+      if (curved[k] || curved[(k + 1) % ring.length]) wall.arc = true;
       out.push(wall);
     }
   }

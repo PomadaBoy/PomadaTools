@@ -720,6 +720,25 @@ export function crosses(s, wall, eps = ON_PLANE, sliver = 0) {
   return false;
 }
 
+/**
+ * Whether a side of the Element itself, none cut before, runs along the wall within by of it, where the
+ * wall is: a curve drawn along a curved side, which has other chords. (Between the walls of one arc
+ * only what was cut is that near.)
+ */
+function besideOwn({ p, t, cut }, { n, d, w, ta, tb }, by) {
+  const dot = (v, i) => v[0] * p[3 * i] + v[1] * p[3 * i + 1] + v[2] * p[3 * i + 2];
+  for (let k = 0, f = 0; k < t.length; k += 3, f++) {
+    if (cut[f]) continue;
+    const ids = [t[k], t[k + 1], t[k + 2]], fn = faceNormal(p, ...ids), across = fn[0] * n[0] + fn[1] * n[1] + fn[2] * n[2];
+    if (!(Math.abs(across) > 0.98)) continue;   // (within about 11°)
+    const at = ids.map((i) => dot(w, i)), from = Math.max(ta, Math.min(...at)), to = Math.min(tb, Math.max(...at));
+    if (!(to > from)) continue;
+    const slope = -(fn[0] * w[0] + fn[1] * w[1] + fn[2] * w[2]) / across, off = (x) => dot(n, ids[0]) - d + slope * (x - at[0]), a = off(from), b = off(to);
+    if (a * b <= 0 || Math.min(Math.abs(a), Math.abs(b)) <= by) return true;
+  }
+  return false;
+}
+
 /** Whether a box ({ min, max }) could be crossed by the wall: false when it lies wholly to one side of it or past its ends. */
 function nearBox(box, wall, eps) {
   const ext = (v, d) => {
@@ -745,7 +764,8 @@ function boxOf(s) {
  * The solid cut where the walls cross it, until none does: its pieces, each wholly on one side
  * of every wall where the wall is. A wall that crosses a piece cuts it along its whole plane.
  * divide cuts with eps = CRACK and sliver = SLIVER: a cut through a wedge thinner than a
- * crack could not close it again.
+ * crack could not close it again. A wall of an arc (arc: true) cuts a wedge under sliver too, or
+ * the walls after it, a hair off its plane, would all be passed over: but not along the Element's own side.
  */
 export function cutByWalls(s, walls, eps = ON_PLANE, sliver = 0) {
   const out = [], todo = [[s, walls]];
@@ -753,7 +773,7 @@ export function cutByWalls(s, walls, eps = ON_PLANE, sliver = 0) {
     const [x, list] = todo.pop();
     const box = boxOf(x);
     const left = list.filter((wall) => nearBox(box, wall, eps));
-    const k = left.findIndex((wall) => crosses(x, wall, eps, sliver));
+    const k = left.findIndex((wall) => crosses(x, wall, eps, sliver) || (wall.arc && crosses(x, wall, eps) && !besideOwn(x, wall, sliver)));
     if (k < 0) { out.push(x); continue; }
     // the walls before it do not cross this piece, so they cross neither half of it
     const rest = left.slice(k + 1);
@@ -769,14 +789,14 @@ export function uniqueWalls(walls) {
   const seen = new Map();
   const r9 = (x) => Math.round(x * 1e9);
   for (const wall of walls) {
-    let { n, d, w = null, ta = -Infinity, tb = Infinity } = wall;
+    let { n, d, w = null, ta = -Infinity, tb = Infinity, arc } = wall;
     const k = Math.abs(n[0]) > 1e-12 ? 0 : Math.abs(n[1]) > 1e-12 ? 1 : 2;
     if (n[k] < 0) {
       n = n.map((x) => -x); d = -d;
       if (w) { w = w.map((x) => -x); [ta, tb] = [-tb, -ta]; }
     }
     const key = [...n, d, ...(w ?? []), ta, tb].map((x) => (Number.isFinite(x) ? r9(x) : x)).join(',');
-    if (!seen.has(key)) seen.set(key, w ? { n, d, w, ta, tb } : { n, d });
+    if (!seen.has(key)) seen.set(key, w ? { n, d, w, ta, tb, ...(arc && { arc }) } : { n, d });
   }
   const length = (x) => (x.w ? x.tb - x.ta : Infinity);
   return [...seen.values()].sort((a, b) => length(b) - length(a));

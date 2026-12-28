@@ -354,6 +354,106 @@ test('zones from a drawing: + Sketch, Pick line lays a drawing\'s line on the pl
   await page.close();
 });
 
+test('an arc of 300 m in a drawing: Pick line takes all of it with one click, its zones and an offset are right, drawing and measuring go to its ends, not to the points along it', async () => {
+  // a field of 90 × 40 m on FIELD, an arc of 300 m through it (100 m long) and one beside it on ARCS
+  const doc = new acad.CadDocument();
+  doc.header.insUnits = 6;
+  const layer = (name) => { const l = new acad.Layer(name); doc.layers.add(l); return l; }, field = layer('FIELD'), arcs = layer('ARCS');
+  const outline = new acad.LwPolyline([[-45, 0], [45, 0], [45, 40], [-45, 40]].map(([x, y]) => new acad.XY(x, y)));
+  outline.isClosed = true;
+  outline.layer = field;
+  doc.entities.add(outline);
+  for (const y of [20, 46]) { const e = new acad.Arc(); e.center = new acad.XYZ(0, y - 300, 0); e.radius = 300; e.startAngle = Math.PI / 2 - 1 / 6; e.endAngle = Math.PI / 2 + 1 / 6; e.layer = arcs; doc.entities.add(e); }
+  const file = path.join(out, 'arcs.dxf');
+  fs.writeFileSync(file, dxfBytes(doc));
+  const { page, errors } = await openPage(), sketch = () => page.evaluate(() => window.viewer.sketch()), at = (q) => page.evaluate((x) => window.viewer.sketchAt(x), q);
+  const { rec, els } = await addDrawing(page, file, 2);
+  await page.click(`#fl-list li[data-key="${(await page.evaluate(() => window.viewer.models()))[0].key}"] [data-a="eye"]`);   // the drawing alone
+  await page.click('#tb-files');
+  assert.ok(rec);
+  const box = els.find((e) => e.category === 'FIELD').box, level = box[0][1];
+  await page.evaluate(([a, b]) => window.viewer.fitBox(a, b), [[box[0][0] - 8, level, box[0][2] - 8], [box[1][0] + 8, level, box[1][2] + 8]]);
+  await page.click('#tb-zones');
+  await page.click('#z-sketch');
+  const px = (p) => page.evaluate((x) => window.viewer.project(x), p), free = await px([box[0][0] + 20, level, box[1][2] - 5]);
+  await page.mouse.click(...free);
+  assert.equal((await sketch()).free, true);
+  const pick = async (p) => { await page.mouse.move(p[0] + 1, p[1]); await page.mouse.move(p[0], p[1]); await page.waitForTimeout(50); };
+  await page.click('#z-form [data-tool="dwg"]');
+  const side = await px([box[0][0], level, box[1][2] - 5]);
+  await pick(side);
+  await page.mouse.click(...side);
+  assert.deepEqual((await sketch()).lines.map((l) => l.points.length), [4]);
+
+  // the arc: one line, all of its pieces; the field in two, each as worked out
+  const middle = await px([(box[0][0] + box[1][0]) / 2, level, box[1][2] - 20]);
+  await pick(middle);
+  let k = await sketch();
+  assert.equal(k.picked.chains.length, 1);
+  assert.ok(k.picked.chains[0][0] > 60, `${k.picked.chains[0][0]} points`);
+  await page.mouse.click(...middle);
+  k = await sketch();
+  assert.equal(k.lines.length, 2);
+  const under = 2 * ((45 * Math.sqrt(300 ** 2 - 45 ** 2) + 300 ** 2 * Math.asin(45 / 300)) / 2 - 280 * 45);
+  near([...k.pieces].sort((a, b) => a - b), [under, 3600 - under].sort((a, b) => a - b), 0.1, 'm² of the two pieces');
+  // Ctrl+Z, then every line on its layer: both arcs, one line each
+  await page.keyboard.press('Control+z');
+  await page.check('#z-sk-layer');
+  await pick(middle);
+  k = await sketch();
+  assert.deepEqual([k.picked.chains.length, k.tip], [2, '2 lines on ARCS']);
+  await page.uncheck('#z-sk-layer');
+  await pick(middle);
+  await page.mouse.click(...middle);
+  const arc = (await sketch()).lines[1].points, dist = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1]);
+
+  // a line drawn to it: at its end when near it, though another of its points is nearer; along it where the way meets it
+  await page.click('#z-form [data-tool="line"]');
+  for (const [end, near1, near2] of [[arc[0], arc[1], arc[2]], [arc.at(-1), arc.at(-2), arc.at(-3)]]) {
+    const [a, b, c] = [await at(end), await at(near1), await at(near2)], p = dist(a, b) > 7 ? [a[0] + 0.6 * (b[0] - a[0]), a[1] + 0.6 * (b[1] - a[1])] : dist(a, c) < 9 ? c : b;
+    await pick(p);
+    k = await sketch();
+    assert.ok(k.aim.snapped && dist(k.aim.q, end) < 1e-9, `at the arc's end: ${k.aim.q}, not ${end}`);
+  }
+  const mid = arc.length >> 1;
+  for (const f of [0.3, 0.5, 0.7]) {
+    const q = [0, 1].map((i) => arc[mid][i] + f * (arc[mid + 1][i] - arc[mid][i]));
+    await pick(await at(q));
+    k = await sketch();
+    assert.ok(k.aim.snapped && dist(k.aim.q, q) < 0.2 && !arc.some((p) => dist(p, k.aim.q) < 1e-6), `on the arc, at none of its points: ${k.aim.q} for ${q}`);
+  }
+
+  // an offset of 2 m: 2 m beside it all along
+  await page.click('#z-form [data-tool="edge"]');
+  await page.fill('#z-sk-len', '2');
+  await pick(middle);
+  await page.mouse.click(...middle);
+  k = await sketch();
+  assert.equal(k.lines.length, 3);
+  const off = k.lines[2].points;
+  assert.equal(off.length, arc.length);
+  near(off.map((p, i) => dist(p, arc[i])), off.map(() => 2), 0.002, 'the offset');
+  await page.keyboard.press('Control+z');
+  await page.click('#z-form [data-za="finish"]');
+  assert.match(await page.textContent('#z-note'), /^Added Zones 1 to 2 from Sketch 1\./);
+
+  // Measure, a distance from near one end of the arc to near the other: from end to end, 600 sin(1/6) m
+  await page.click('#tb-zones');
+  await page.click('#tb-measure');
+  await page.click('#m-mode [data-mode="distance"]');
+  const y = (x) => box[1][2] - (Math.sqrt(300 ** 2 - x ** 2) - 280), middleX = (box[0][0] + box[1][0]) / 2, end = 300 * Math.sin(1 / 6);
+  for (const side of [-1, 1]) {
+    const p = await px([middleX + side * (end - 1), level, y(end - 1)]);
+    await pick(p);
+    await page.mouse.click(...p);
+    await page.waitForTimeout(450);
+  }
+  const [m] = await page.evaluate(() => window.viewer.measures());
+  near([m.d], [2 * end], 1e-4, 'from end to end');
+  assert.deepEqual(errors.filter((e) => !/ERR_FAILED|net::/.test(e)), []);
+  await page.close();
+});
+
 test('zones from a drawing on a slab: every line on a layer of joints, short open lines in pieces, joined; one short of an edge carried on, one past it, one off the slab left out; slivers joined', async () => {
   const { page, errors } = await openPage();
   // where a drawing at the survey origin (6 600 000 E, 4 700 000 N) lands: points at it, 1 m east, 1 m north

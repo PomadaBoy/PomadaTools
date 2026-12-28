@@ -11,7 +11,8 @@ import { solidOf, volume, isClosed, bitsOf, facingOut } from '../src/split.js';
 import { zoneLength, faceArea } from '../src/zonesize.js';
 import { splitStations, axisPlan } from '../src/stations.js';
 import { Zones } from '../src/zones.js';
-import { prism, rect } from './rooms-sample.mjs';
+import { arcPoints } from '../src/dwg/geom.js';
+import { box, prism, rect } from './rooms-sample.mjs';
 
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
 /** The same shape with its triangles and normals looking the other way. */
@@ -57,6 +58,38 @@ async function cut(zones, e, others = []) {
 const slab = (outline, holes = []) => prism(outline, holes, -1, 0);
 /** The m² of the pieces drawn, by Zone. */
 const drawn = (zones) => Object.fromEntries(zones.map((z) => [z.id, +z.area.toFixed(4)]));
+
+// ---------- arcs ----------
+/** An arc of a drawing, as it is drawn: [[x, y], ...]. */
+const drawnArc = (cx, cy, r, start, sweep) => { const p = arcPoints(cx, cy, r, start, sweep, 0.001); return Array.from({ length: p.length / 2 }, (_, i) => [p[2 * i], p[2 * i + 1]]); };
+
+test('two Zones divided by an arc of 20, 300 or 1000 m: a slab, a wall and a beam across it, each m³ as worked out', async () => {
+  for (const [r, long, wide] of [[20, 24, 30], [300, 100, 40], [1000, 300, 60]]) {
+    // the arc goes through the middle of the slab at x = 0 and sinks to both sides; from 0 up to it, between two x: the integral of h - r + √(r² - x²)
+    const h = wide / 2, half = long / 2, a = Math.asin((half + 2) / r);
+    const under = (x0, x1) => { const F = (x) => (x * Math.sqrt(r * r - x * x) + r * r * Math.asin(x / r)) / 2 + (h - r) * x; return F(x1) - F(x0); };
+    const boxes = [[-half, half, 0.3], [half / 3, half / 3 + 0.3, 3], [-half / 2, -half / 2 + 0.5, 0.8]];   // x from, to, and how deep
+    const [slab, ...others] = boxes.map(([x0, x1, deep], i) => element(`e${i}`, box(x0, 0, -deep, x1, wide, 0)));
+    const zs = sketchOn(slab, [{ pts: drawnArc(0, h - r, r, Math.PI / 2 + a, -2 * a) }], { at: [0.1, 1], only: null });
+    assert.equal(zs.length, 2);
+    const parts = new Parts();
+    await parts.update(zs, [slab, ...others]);
+    [slab, ...others].forEach((e, i) => {
+      const [x0, x1, deep] = boxes[i], low = under(x0, x1) * deep, all = (x1 - x0) * wide * deep, got = e.parts.map((p) => p.d.volume_m3).sort((p, q) => p - q);
+      assert.equal(got.length, 2);
+      [low, all - low].sort((p, q) => p - q).forEach((want, k) => assert.ok(Math.abs(got[k] - want) <= 1e-4 * want, `radius ${r}, ${['slab', 'wall', 'beam'][i]}: ${got[k]} m³, not ${want}`));
+      near(got[0] + got[1], all, 1e-3 * deep);   // (the mesh is in floats)
+    });
+  }
+});
+
+test('a circle drawn along a round slab a centimetre inside its edge shaves nothing off it', async () => {
+  const round = (r, n) => Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)]);
+  const e = element('a', slab(round(5.01, 48))), on = element('b', slab(rect(-9, -9, 9, 9)));
+  const zs = sketchOn(on, [{ pts: drawnArc(0, 0, 5, 0, 2 * Math.PI).slice(0, -1), closed: true }], { only: null });
+  const got = await cut(zs, e);
+  assert.deepEqual(got, [{ [zs.find((z) => z.area < 100).id]: 'whole' }]);
+});
 
 // ---------- separate bits ----------
 const U = [[0, 0], [20, 0], [20, 12], [15, 12], [15, 4], [5, 4], [5, 12], [0, 12]];

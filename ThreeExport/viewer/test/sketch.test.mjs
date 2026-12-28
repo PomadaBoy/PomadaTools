@@ -10,8 +10,10 @@ import {
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceOverlap,
   faceEdges, pieceLength, planeFace, chainsOf, reachesFace, isSliver, joinSlivers,
+  alongArc, cornersBy,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
+import { arcPoints } from '../src/dwg/geom.js';
 
 const near = (a, b, tol = 1e-9) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
 const nearPt = (a, b, tol = 1e-9) => assert.ok(a.every((x, i) => Math.abs(x - b[i]) <= tol), `${a} is not ${b}`);
@@ -836,4 +838,35 @@ test('a face whose triangles meet along a part of an edge only is one; one that 
   near(faceOf(s, [1, 2.5, 0], [0, 0, 1]).area, 6);
   near(faceOf(s, [6.5, 0.5, 0], [0, 0, 1]).area, 1);
   near(faceOf(s, [3, 1.8, 0], [0, 0, 1]).area, 0.5);
+});
+
+/** An arc as a drawing's is drawn (1 mm), as it is kept in the .glb: to 0.01 mm, in float32. */
+const arc = (cx, cy, r, start, sweep) => { const p = [...new Float32Array(arcPoints(cx, cy, r, start, sweep, 0.001).map((v) => Math.round(v * 1e5) / 1e5))]; return Array.from({ length: p.length / 2 }, (_, i) => [p[2 * i], p[2 * i + 1]]); };
+
+test('the points along an arc are told from its ends and from points really drawn', () => {
+  for (const [r, sweep] of [[0.3, 2], [0.8, -3], [5, 1], [20, 1], [300, 1 / 3], [1000, -0.3], [3000, 0.1]]) {
+    const on = alongArc(arc(0, 0, r, 1, sweep));
+    assert.deepEqual([on[0], on.at(-1), on.slice(1, -1).every(Boolean)], [false, false, true], `radius ${r}`);
+  }
+  assert.ok(alongArc(arc(0, 0, 20, 0, 2 * Math.PI).slice(0, -1), true).every(Boolean), 'a circle has no ends');
+  // a straight, an arc, a straight: where they meet are points to go to
+  const mixed = [[-30, -20], [0, -20], ...arc(0, 0, 20, -Math.PI / 2, Math.PI / 2).slice(1), [20, 30]], on = alongArc(mixed);
+  assert.deepEqual(mixed.filter((_, i) => !on[i]).map((q) => q.map(Math.round)), [[-30, -20], [0, -20], [20, 0], [20, 30]]);
+  const none = (points, closed, say) => assert.ok(!alongArc(points, closed).some(Boolean), say);
+  none(Array.from({ length: 20 }, (_, i) => [300 * Math.cos(i / 60), 300 * Math.sin(i / 60)]), false, 'a point every 5 m of a curve, 1 cm beside it between them');
+  none(Array.from({ length: 20 }, (_, i) => [i, 0]), false, 'a point every metre of a straight line');
+  none(Array.from({ length: 20 }, (_, i) => [i, i % 2 ? 0.01 : 0]), false, 'a zigzag');
+  none(Array.from({ length: 16 }, (_, i) => [0.3 * Math.cos((i * Math.PI) / 8), 0.3 * Math.sin((i * Math.PI) / 8)]), true, 'a column with 16 sides');
+  none([[0, 0], [4, 0], [4, 3], [0, 3]], true, 'a rectangle');
+});
+
+test("a drawing's line: the ends of the arc on either side of a segment of it, the corners of any other", () => {
+  const mixed = [[-30, -20], [0, -20], ...arc(0, 0, 20, -Math.PI / 2, Math.PI / 2).slice(1), [20, 30]], apart = [[50, 0], [60, 0]], pts = [...mixed, ...apart];
+  // two vertices a segment, those of the next one shared; then a line on its own
+  const ids = [...mixed.slice(1).flatMap((_, i) => [i, i + 1]), mixed.length, mixed.length + 1], n = ids.length / 2;
+  const by = (k) => cornersBy((i) => ids[i], (i) => pts[i], n, k).map((q) => q.map(Math.round));
+  assert.deepEqual(by(0), [[-30, -20], [0, -20]]);
+  for (const k of [1, 2, 10, n - 3]) assert.deepEqual(by(k), [[0, -20], [20, 0]], `segment ${k}`);
+  assert.deepEqual(by(n - 2), [[20, 0], [20, 30]]);
+  assert.deepEqual(by(n - 1), [[50, 0], [60, 0]]);
 });

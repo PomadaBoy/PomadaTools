@@ -42,7 +42,7 @@ import {
   faceOf, planeFace, sketchPlane, inFace, chainsOf, reachesFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint,
-  isSliver, joinSlivers, SLIVER_WIDTH,
+  isSliver, joinSlivers, SLIVER_WIDTH, alongArc, cornersBy,
 } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { hasDwgEngine, dwgToGlb, isDrawing } from './dwg/engine.js';
@@ -1066,10 +1066,11 @@ function surfaceAt(ev) {
     point = vertexOf(hit);   // a drawing's point: on it
     snapped = true;
   } else if (hit.mesh.isLine) {
-    // a drawing's line: to the nearer end of the segment, within 12 pixels
+    // a drawing's line: to the nearer end of the segment, within 12 pixels; on an arc to the arc's
     const g = hit.mesh.geometry, pos = g.attributes.position;
-    const ends = [hit.index, hit.index + 1].map((i) => (g.index ? g.index.getX(i) : i))
-      .map((i) => new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(hit.mesh.matrixWorld));
+    const id = (i) => (g.index ? g.index.getX(i) : i), at = (i) => new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(hit.mesh.matrixWorld);
+    const ends = hit.mesh.isLineSegments ? cornersBy(id, (i) => at(i).toArray(), (g.index ?? pos).count / 2, hit.index / 2).map((p) => new THREE.Vector3(...p))
+      : [hit.index, hit.index + 1].map((i) => at(id(i)));
     const W = viewport.clientWidth, H = viewport.clientHeight;
     const screen = ends.map((c) => {
       if (!cuts.isKept(c)) return null;
@@ -6702,6 +6703,9 @@ function sketchPairs(points, closed = false) {
   return out;
 }
 
+/** The points of a sketch's line to go to: not those along an arc, its pieces' (sketch.js alongArc). */
+const cornersOf = (l) => { const curved = alongArc(l.points, l.closed); return l.points.filter((_, i) => !curved[i]); };
+
 /** Where a point of the sketch ([x, y] on its plane) is on the canvas, px. */
 function sketchScreen(q) {
   const f = zoneForm, r = renderer.domElement.getBoundingClientRect();
@@ -6759,7 +6763,7 @@ function modifyAt(ev) {
   const at = [ev.clientX - r.left, ev.clientY - r.top];
   const px = (q) => { const [x, y] = sketchScreen(q); return Math.hypot(x - at[0], y - at[1]); };
   let best = null, bestD = SKETCH_POINT;
-  f.lines.forEach((l, li) => l.points.forEach((q, i) => { const d = px(q); if (d <= bestD) { bestD = d; best = { point: { line: li, i } }; } }));
+  f.lines.forEach((l, li) => cornersOf(l).forEach((q) => { const i = l.points.indexOf(q), d = px(q); if (d <= bestD) { bestD = d; best = { point: { line: li, i } }; } }));
   if (best) return best;
   const q = planeHit(ev);
   if (!q) return null;
@@ -7050,7 +7054,7 @@ function sketchPoint(ev, skip = -1) {
   const at = [ev.clientX - r.left, ev.clientY - r.top];
   const px = (q) => { const [x, y] = sketchScreen(q); return Math.hypot(x - at[0], y - at[1]); };
   let best = null, bestD = SKETCH_POINT;
-  for (const q of [...f.at, ...f.lines.flatMap((l, li) => (li === skip ? [] : l.points))]) { const d = px(q); if (d <= bestD) { bestD = d; best = q; } }
+  for (const q of [...f.at, ...f.lines.flatMap((l, li) => (li === skip ? [] : cornersOf(l)))]) { const d = px(q); if (d <= bestD) { bestD = d; best = q; } }
   if (best) return { q: best, snapped: true, close: f.tool === 'line' && f.at.length >= 3 && best === f.at[0], on: null };
   if (f.goal.corners) for (const e of f.face.edges) { const q = [e[0], e[1]], d = px(q); if (d <= bestD) { bestD = d; best = q; } }
   if (best) return { q: best, snapped: true, on: null };
