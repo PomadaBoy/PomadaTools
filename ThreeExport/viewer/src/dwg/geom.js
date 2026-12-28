@@ -164,8 +164,9 @@ export function arc3d(centre, normal, radius, start, sweep, sag) {
 /**
  * What an item collects: its geometry by colour. Each part: rgb (0..255), fg (the drawing's
  * "foreground" colour 7, which has no fixed colour: black on white paper, white on a dark
- * screen), tri (flat xyz, three points a triangle), seg (flat xyz, two points a line segment)
- * and pts (flat xyz, one point each).
+ * screen), tri (flat xyz, three points a triangle), seg (flat xyz, two points a line segment),
+ * pts (flat xyz, one point each) and, with a spline in it, curves: the runs of segments that draw
+ * a curve between two ends or corners (flat: the first segment, how many).
  */
 export class Parts {
   constructor() { this.byColour = new Map(); }
@@ -177,10 +178,14 @@ export class Parts {
     return p;
   }
 
-  /** A polyline through flat world points (xyz), as segments; closed adds the last one back. */
-  polyline(colour, flat, closed = false) {
+  /** A polyline through flat world points (xyz), as segments; closed adds the last one back. corners: the points only draw a curve, but for its ends and these ones (which points they are). */
+  polyline(colour, flat, closed = false, corners = null) {
     if (flat.length < 6) return 0;
-    const s = this.part(colour.rgb, colour.fg).seg;
+    const p = this.part(colour.rgb, colour.fg), s = p.seg;
+    if (corners) {
+      const from = [0, ...corners], to = [...corners, flat.length / 3 - 1];
+      from.forEach((k, i) => (p.curves ??= []).push(s.length / 6 + k, to[i] - k));
+    }
     let length = 0;
     const n = flat.length / 3;
     for (let i = 0; i < n - 1 + (closed ? 1 : 0); i++) {

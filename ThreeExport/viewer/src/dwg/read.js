@@ -8,7 +8,7 @@ import { customItems } from './civil.js';
 import { readAcis } from './acis.js';
 import { meshAcis, volume6 } from './acismesh.js';
 import { keepPropertySets, propertySets } from './propsets.js';
-import { curvePoint, curveRange } from './nurbs.js';
+import { curvePoints, curveRange, curveThrough } from './nurbs.js';
 
 /** $INSUNITS to metres; 0 (unitless) is not here: the page decides (metres unless chosen). */
 export const UNIT_METRES = {
@@ -269,7 +269,7 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
   }
   if (env.coarse) {
     const n = env.coarse;
-    notes.push(`${n} arc${n > 1 ? 's are' : ' is'} too large, or too many, to be drawn to 1 mm: ${n > 1 ? 'they lie' : 'it lies'} farther beside ${n > 1 ? 'their curves' : 'its curve'}.`);
+    notes.push(`${n} curve${n > 1 ? 's are' : ' is'} too large, or too many, to be drawn to 1 mm: ${n > 1 ? 'they lie' : 'it lies'} farther beside ${n > 1 ? 'their curves' : 'its curve'}.`);
   }
   if (env.standIns) {
     const n = env.standIns;
@@ -286,14 +286,14 @@ export function walkDrawing(doc, { unitlessMetres = 1 } = {}) {
 /** Model space's context: no transform, no insert's layer or colour. */
 export const MODEL = Object.freeze({ m: IDENTITY, layer: null, colour: null, depth: 0, inBlock: false });
 
-/** How many segments a drawing's arcs may have in all beyond 64 a full circle: past that (a damaged drawing) they get no more than those. */
+/** How many segments a drawing's arcs may have in all beyond 64 a full circle, its splines beyond those of splinePoints: past that (a damaged drawing) they get no more than those. */
 const ARCS_MOST = 2e6;
 
 /**
  * What the walk and civil.js share: the layers (in the drawing's order, and by name), what was
  * skipped and noted, the colour index's colours, and how layers and colours resolve, and how far
  * a solid's triangles may stray from its faces (sag, 1 mm in the drawing's units), and how far an arc's
- * segments from it (sagOf: the same, while there are not too many; coarse: how many stray farther).
+ * segments from it (sagOf: the same, while there are not too many; coarse: how many stray farther) and a spline's (alongCurve).
  */
 export function drawingEnv(doc, { unitlessMetres = 1 } = {}) {
   const layers = layerTable(doc);
@@ -313,6 +313,13 @@ export function drawingEnv(doc, { unitlessMetres = 1 } = {}) {
       if (more > left) return Infinity;
       left -= more;
       return sag;
+    },
+    /** A spline's points and length (nurbs.js curvePoints), n of them or more. */
+    alongCurve(bs, n) {
+      const r = curvePoints(bs, n, sag, Math.max(ARC_MOST, SPLINE_MOST * bs.n), left);
+      if (r.coarse) this.coarse++;
+      left -= r.more;
+      return r;
     },
     skip: (kind, n = 1) => { skipped[kind] = (skipped[kind] ?? 0) + n; },
     aci: (i) => (Color?.getIndexRGB ? Color.getIndexRGB(i).slice(0, 3) : [255, 255, 255]),
@@ -353,29 +360,45 @@ function tryDraw(e, ctx, item, env) {
   try { return draw(e, ctx, item, env); } catch { return false; }
 }
 
-/** The points a spline is drawn through; the last is the first again when it is closed. */
-function splinePoints(e) {
+/** The most segments a spline gets, for each of its control points; ARC_MOST for one of few. */
+const SPLINE_MOST = 64;
+
+/** A spline's curve in the world, through m: by its control points, else through its fit points (nurbs.js); null when it has neither, whole. */
+function splineCurve(e, m) {
   const c = e.controlPoints ?? [], fit = e.fitPoints ?? [], knots = e.knots ?? [], degree = e.degree;
-  const n = Math.min(512, Math.max(16, c.length * 8, fit.length * 4));
-  let points = [];
   if (degree > 0 && c.length > degree && knots.length === c.length + degree + 1) {
-    const w = e.weights?.length === c.length ? e.weights : null;
-    const bs = { degree, knots, n: c.length, ctrl: c.flatMap((p, i) => [p.x, p.y, p.z ?? 0, w ? w[i] : 1]) };
-    const [a, b] = curveRange(bs);
-    if (b > a) for (let i = 0; i < n; i++) { const p = curvePoint(bs, a + ((b - a) * i) / (n - 1)); points.push({ x: p[0], y: p[1], z: p[2] }); }
-  } else {
+    const w = e.weights?.length === c.length ? e.weights : null, at = transformFlat(m, pts(c));
+    return { degree, knots, n: c.length, ctrl: c.flatMap((_, i) => [at[3 * i], at[3 * i + 1], at[3 * i + 2], w ? w[i] : 1]) };
+  }
+  if (c.length || fit.length < 2) return null;
+  const way = (v) => (v ? turned(m, [v.x ?? 0, v.y ?? 0, v.z ?? 0]) : null);
+  // (KnotParametrization: 1 the root of the chord, 2 all alike, else the chord)
+  const step = e.knotParametrization === 1 ? Math.sqrt : e.knotParametrization === 2 ? () => 1 : undefined;
+  return curveThrough(transformFlat(m, pts(fit)), { step, start: way(e.startTangent), end: way(e.endTangent), closed: e.isClosed || e.isPeriodic });
+}
+
+/**
+ * The points a spline is drawn through (flat xyz, in the world through m), which of them are corners (null: they are points of its own, no curve), and its length: 8 for each control point, 16 to
+ * 512, and as many more as keep it within 1 mm of its curve (env.alongCurve); the last is the first again when it is closed.
+ */
+function splinePoints(e, m, env) {
+  const c = e.controlPoints ?? [], fit = e.fitPoints ?? [], n = Math.min(512, Math.max(16, c.length * 8, fit.length * 4));
+  const bs = splineCurve(e, m), [a, b] = bs ? curveRange(bs) : [0, 0];
+  let flat = [], length = null, corners = null;
+  if (b > a) ({ flat, length, corners } = env.alongCurve(bs, n));
+  else if (!bs) {
     const r = e.tryPolygonalVertexes?.(n);
-    if (r?.success) points = r.points;
+    if (r?.success) flat = transformFlat(m, pts(r.points));
   }
-  if (!points.length) points = [...(fit.length ? fit : c)];
-  if ((e.isClosed || e.isPeriodic) && points.length > 2) {
-    const a = points[0], b = points[points.length - 1];
+  if (!flat.length) flat = transformFlat(m, pts(fit.length ? fit : c));
+  if ((e.isClosed || e.isPeriodic) && flat.length > 6) {
+    const from = (i) => Math.hypot(flat[i] - flat[0], flat[i + 1] - flat[1], flat[i + 2] - flat[2]), last = flat.length - 3;
     let size = 0;
-    for (const p of points) size = Math.max(size, Math.hypot(p.x - a.x, p.y - a.y, (p.z ?? 0) - (a.z ?? 0)));
-    if (Math.hypot(b.x - a.x, b.y - a.y, (b.z ?? 0) - (a.z ?? 0)) <= 1e-9 * size) points.pop();
-    points.push(a);
+    for (let i = 3; i < flat.length; i += 3) size = Math.max(size, from(i));
+    if (from(last) <= 1e-9 * size) flat.length = last; else if (length != null) length += from(last);
+    flat.push(flat[0], flat[1], flat[2]);
   }
-  return points;
+  return { flat, corners, length };
 }
 
 /**
@@ -421,9 +444,10 @@ function draw(e, ctx, item, env) {
       return true;
     }
     case 'SPLINE': {
-      const points = splinePoints(e);
-      if (!points.length) return false;
-      line(pts(points));
+      const { flat, corners, length } = splinePoints(e, m, env);
+      if (!flat.length) return false;
+      const drawn = parts.polyline(colour, flat, false, corners);
+      item.length += length ?? drawn;
       return true;
     }
     case 'LWPOLYLINE': return drawFlatPolyline(e, e.vertices ?? [], e.elevation ?? 0, m, item, colour, env);

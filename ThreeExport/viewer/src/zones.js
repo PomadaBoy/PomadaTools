@@ -10,7 +10,7 @@
 //   sketch    { plane: { origin, u, v }, outline, holes, area, sketch, lines?, on? }: a piece
 //             that lines drawn on a face made, or a shape drawn (sketch.js), cut straight
 //             through, square to the plane; sketch: the name of the drawing it came from
-//             ("Sketch 1"); lines: that drawing's lines ([{ points: [[x, y], ...], closed }] on
+//             ("Sketch 1"); lines: that drawing's lines ([{ points: [[x, y], ...], closed, along? }] on
 //             the plane) and on: the Element drawn on (null: drawn in the open, on no face),
 //             kept for Edit Sketch (none in files saved before); joined: true when its slivers
 //             were joined to the pieces beside them (sketch.js joinSlivers), for Edit Sketch too
@@ -23,7 +23,7 @@
 // Zones each Element needs, and what a Part carries. Pure: testable in Node.
 import { SHAVE } from './split.js';
 import { fileOfKey } from './keys.js';
-import { prismCells, prismWalls, faceEdges, arcStretches, pieceArea, pieceOverlap } from './sketch.js';
+import { prismCells, prismWalls, faceEdges, arcStretches, cleanAlong, pieceArea, pieceOverlap } from './sketch.js';
 import { bandOutline } from './stations.js';
 import { numberOf } from './colour.js';
 import { toSI, keptNumber, unitName, sumPlaces, isFraction } from './units.js';
@@ -227,7 +227,7 @@ function cleanZone(z) {
     // the drawing's lines and the Element drawn on (null: none, drawn in the open), for Edit Sketch
     const lines = Array.isArray(z.lines)
       ? z.lines.filter((l) => Array.isArray(l?.points) && l.points.length >= 2 && l.points.every(point2))
-        .map((l) => ({ points: l.points.map((q) => [q[0], q[1]]), closed: !!l.closed && l.points.length >= 3 }))
+        .map((l) => ({ points: l.points.map((q) => [q[0], q[1]]), closed: !!l.closed && l.points.length >= 3, ...cleanAlong(l.along, l.points.length) }))
       : [];
     if (lines.length) Object.assign(out, { lines, on: typeof z.on === 'string' && z.on ? z.on : null }, z.joined === true ? { joined: true } : {});
   }

@@ -275,13 +275,15 @@ the drawing engine (acad-ts 3.10, MIT, a TypeScript port of ACadSharp; about 0.4
 in every page and reads model space into the same kind of model. Each entity is an element: its
 **layer** is the category, its kind (Line, Polyline, 3D face, Block …) the type, its handle the
 ID; a block insert is one element named by its block, with its attributes. Lines, arcs, circles,
-ellipses, splines, 2D polylines at their elevation and 3D polylines are drawn as lines (arcs, circles, ellipses, a polyline's bulges and Civil 3D's arcs to within 1 mm of the curve,
-whatever their radius, their Length the curve's own; one of a radius beyond all measure, or
-hundreds of thousands of large ones in one drawing, get coarser and Files says so; a spline is not held to this), points as
+ellipses, splines, 2D polylines at their elevation and 3D polylines are drawn as lines (arcs, circles, ellipses, a polyline's bulges, Civil 3D's arcs and splines to within 1 mm of the curve,
+whatever their radius or size, their Length the curve's own; one of a radius beyond all measure, or
+hundreds of thousands of large ones in one drawing, get coarser and Files says so; a spline kept only by its fit points is
+the smooth curve through them, worked out as CAD programs do), points as
 points, polyface and polygon meshes, 3D faces and meshes as faces, in their colours (ByLayer and
 ByBlock worked out; AutoCAD's colour 7 dark on the light theme and light on the dark one). Lines
 and points are clicked a few pixels off too, hidden, ghosted and coloured like any element, and
-Measure snaps to their ends. Elements on layers switched off or frozen start hidden (**Show all**
+Measure snaps to their ends (an arc's or a spline's, not the points along it). **A drawing in a file saved before the repair of December 28, 2026** keeps
+its splines as they were (one of 300 m radius up to 11 cm beside its curve), until the drawing is added again; zones cut along one too: draw them again. Elements on layers switched off or frozen start hidden (**Show all**
 shows them). The **Tree** goes file, layer, element. Civil 3D objects come as the shapes Civil 3D
 saved with them (proxy graphics), one element per object and per layer its parts are on (a
 surface's triangles, its border), however many shapes one has (a corridor can have tens of
@@ -597,7 +599,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   a corner or a crossing); a hole on the border: the line through it, two stopping at it, one along its
   side, lines that cross in it, each stopping at it, three zones meeting at it, a notch past the outer edge in none, by hand in m³ for floors, walls,
   beams, columns, recesses, shafts and three storeys; Edit sketch of zones drawn before that;
-  zones along an arc of 20, 300 and 1000 m, each m³ of a slab, a wall and a beam to 0.01 %; a thin curved
+  zones along an arc of 20, 300 and 1000 m and along splines up to 1000 m long, each m³ of a slab, a wall and a beam to 0.01 %; a thin curved
   wall an arc runs along and slowly over; a deck cut by 20 joints and 10 arcs of 1000 m in time.
 - `viewer/test/faces.test.mjs`: the whole face at a point (`src/faces.js`): a wall's side with its
   windows left out and a door counted as an opening, a round column and a curved wall as one face,
@@ -950,8 +952,10 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   last digit, a block of them inserted scaled (to 1 mm as inserted) and mirrored (facing out), a
   region, a solid with a face left out and a block with a solid that cannot be read without one, nor a Surface;
   arcs, circles, bulges, ellipses and Civil 3D arcs within 1 mm of their curve in every unit and in a scaled
-  block, never fewer pieces than 64 to a circle, a limit for damaged radii, their Length to 1 mm; an arc of 300 m
-  taken whole by one click of Pick line; why a solid has no Surface in the details, Files, Filter, Colour by, Quantities
+  block, never fewer pieces than 64 to a circle, a limit for damaged radii, their Length to 1 mm; splines the same (bent both ways, uneven, with a corner,
+  an arc with weights, by fit points, 1000 control points, damaged), small ones with the points they had, and which points
+  only draw them said in the .glb; an arc of 300 m and a spline of 100 m
+  taken whole by one click of Pick line, with an offset, and drawing and Measure going to their ends; why a solid has no Surface in the details, Files, Filter, Colour by, Quantities
   and a Zone's totals, saved, and replaced by one that is whole; lofted
   faces drawn with the solid's volume, or said to have none, in the details, Files, Filter and a zone's parts.
 - `viewer/test/propsets.test.mjs`: property sets (`src/dwg/propsets.js`), on records written the
@@ -1008,8 +1012,8 @@ in plan (`[x, z]`) and `from`, `to` (metres along it, `null` for an open end), o
 piece: `plane` (`origin`, and `u`, `v` unit and square, the face's normal `u × v`), `outline`
 (`[[x, y], ...]` on that plane, anticlockwise), `holes` (shapes drawn inside it, clockwise),
 `area` (m², as drawn, past the face too), `sketch` (its drawing's name, `"Sketch 1"`), and for Edit Sketch
-`lines` (that drawing's lines, `[{ points: [[x, y], ...], closed }]` on the plane, the same in
-each of its pieces) and `on` (the Element key drawn on; `null`: drawn in the open, on none; neither
+`lines` (that drawing's lines, `[{ points: [[x, y], ...], closed, along? }]` on the plane, the same in
+each of its pieces; `along`: which points, by their place, only draw a spline of a drawing) and `on` (the Element key drawn on; `null`: drawn in the open, on none; neither
 in files saved before, whose sketches cannot be edited; a hole of the face on the border of pieces is
 part of their outlines, not in files saved before that), and `joined: true` when its slivers were joined to the pieces beside
 them (Join slivers, so Edit sketch joins them again); it cuts as an endless
@@ -1184,7 +1188,8 @@ block, or "Civil 3D" and the like), `block`, `params` (`Drawing.Block`, `Drawing
 `Drawing.Elevation`, `Attributes.<TAG>`, `<property set>.<property>`), `paramNumbers`, `hidden` (true on a layer switched
 off or frozen), and `volume_m3` with `volumeSource: "computed"` for an element of closed 3D
 solids, or `noVolume`, why it has none (a face that could not be read), and `noSurface`, why it has no Surface (a face left out). Lines are glTF primitives of mode `LINES` (1), points of mode `POINTS` (0), with no
-normals; a material for AutoCAD's colour 7 has `extras.foreground`. A drawing's .glb is written
+normals; lines with a spline in them have the points that only draw it last, and `extras.curve` on their primitive, how many ends and
+corners come before those; a material for AutoCAD's colour 7 has `extras.foreground`. A drawing's .glb is written
 compactly: all positions in one buffer view (stride 12) and all indices in another, an element's
 node moved by `translation`, and bounds as the shortest float32 decimals. **The drawing engine**
 follows the IFC engine in every page: an HTML comment with its licence (MIT), then

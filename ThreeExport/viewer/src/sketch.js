@@ -645,7 +645,8 @@ export function planeFace(plane) {
  * Stretches ([[a, b], ...], points [x, y]) joined end to end into lines, as a drawing's line
  * (a polyline, an arc in chords, a circle) is drawn: [{ points, closed }]. Ends within tol are
  * one point (the first of them); a line stops where three or more stretches meet; a stretch
- * drawn twice counts once; one with no length is none.
+ * drawn twice counts once; one with no length is none. [a, b, true, true]: a, b only draw a curve
+ * of the drawing there; the line then says which of its points do: along, their indexes.
  */
 export function chainsOf(segs, tol = 1e-6) {
   const pts = [], grid = new Map();
@@ -660,9 +661,11 @@ export function chainsOf(segs, tol = 1e-6) {
     grid.get(key).push(k);
     return k;
   };
-  const edges = [], seen = new Set(), adj = new Map();
-  for (const [a, b] of segs) {
+  const edges = [], seen = new Set(), adj = new Map(), own = new Set();
+  for (const [a, b, drawsA, drawsB] of segs) {
     const i = id(a), j = id(b);
+    if (!drawsA) own.add(i);
+    if (!drawsB) own.add(j);
     if (i === j) continue;
     const k = i < j ? `${i},${j}` : `${j},${i}`;
     if (seen.has(k)) continue;
@@ -672,6 +675,7 @@ export function chainsOf(segs, tol = 1e-6) {
     for (const v of [i, j]) { if (!adj.has(v)) adj.set(v, []); adj.get(v).push(e); }
   }
   const used = edges.map(() => false), out = [];
+  const add = (ids, closed) => out.push({ points: ids.map((i) => pts[i]), closed, ...alongIn(ids.flatMap((i, k) => (own.has(i) || (!closed && (k === 0 || k === ids.length - 1)) ? [] : [k]))) });
   const walk = (start, e0) => {
     const ids = [start];
     let v = start, e = e0;
@@ -688,13 +692,13 @@ export function chainsOf(segs, tol = 1e-6) {
   // open lines from their ends (and where three or more meet), then the rings left
   for (const [v, list] of adj) {
     if (list.length === 2) continue;
-    for (const e of list) if (!used[e]) out.push({ points: walk(v, e).map((i) => pts[i]), closed: false });
+    for (const e of list) if (!used[e]) add(walk(v, e), false);
   }
   for (let e = 0; e < edges.length; e++) {
     if (used[e]) continue;
     const ids = walk(edges[e][0], e);
     ids.pop();   // back where it started
-    out.push({ points: ids.map((i) => pts[i]), closed: ids.length >= 3 });
+    add(ids, ids.length >= 3);
   }
   return out;
 }
@@ -714,25 +718,36 @@ export function onArc(a, b, c, d) {
     && x[0] * y[0] + x[1] * y[1] + x[2] * y[2] > 0 && ways[0][0] * ways[1][0] + ways[0][1] * ways[1][1] + ways[0][2] * ways[1][2] > 0;
 }
 
-/** Which points of a line are along an arc in it (onArc), not its ends or a corner: [true/false for each]. */
-export function alongArc(points, closed = false) {
+/** { along: list }, a line's points along a curve of its drawing; {} for none. */
+const alongIn = (list) => (list.length ? { along: list } : {});
+/** The points along a curve that line l has, as { along }, when its i-th point is the to(i)-th now, or gone or a corner (null). */
+const alongMoved = (l, to) => alongIn((l.along ?? []).map(to).filter((i) => i != null));
+/** A line of a sketch as one of its own: { points, closed } and along, when it has some. */
+export const copyLine = (l) => ({ points: l.points.map((q) => [...q]), closed: !!l.closed, ...alongIn([...(l.along ?? [])]) });
+/** The points along a curve read from a file, for a line of n points. */
+export const cleanAlong = (list, n) => alongIn((Array.isArray(list) ? list : []).filter((i) => Number.isInteger(i) && i >= 0 && i < n));
+
+/** Which points of a line are along an arc in it (onArc), or a curve its drawing says (along), not its ends or a corner: [true/false for each]. */
+export function alongArc(points, closed = false, along = []) {
   const n = points.length, at = (i) => (closed ? points[(i + n) % n] : points[i]);
   const on = (i) => at(i) && at(i + 1) && at(i + 2) && at(i + 3) && onArc(at(i), at(i + 1), at(i + 2), at(i + 3));
-  return points.map((_, i) => n > 3 && !!(on(i - 1) || on(i - 2)));
+  const out = points.map((_, i) => n > 3 && !!(on(i - 1) || on(i - 2)));
+  for (const i of along) if (closed || (i > 0 && i < n - 1)) out[i] = true;
+  return out;
 }
 
-/** The stretches of lines ({ points, closed }) that are pieces of an arc: [[a, b], ...]. */
+/** The stretches of lines ({ points, closed, along? }) that are pieces of an arc or a curve: [[a, b], ...]. */
 export function arcStretches(lines) {
-  return lines.flatMap((l) => { const on = alongArc(l.points, l.closed); return segmentsOf(l).filter((_, k) => on[k] || on[(k + 1) % on.length]); });
+  return lines.flatMap((l) => { const on = alongArc(l.points, l.closed, l.along); return segmentsOf(l).filter((_, k) => on[k] || on[(k + 1) % on.length]); });
 }
 
 /**
  * The ends or corners of a drawing's line nearest to its segment k, one each way: past the points along
- * an arc (onArc), which are none. id(i): which vertex the i-th end is (two a segment, n segments), at(id): where it is.
+ * an arc (onArc) or a curve (draws(id)), which are none. id(i): which vertex the i-th end is (two a segment, n segments), at(id): where it is.
  */
-export function cornersBy(id, at, n, k) {
+export function cornersBy(id, at, n, k, draws = () => false) {
   const joined = (m) => m > 0 && m < n && id(2 * m - 1) === id(2 * m), from = (m) => at(id(2 * m)), to = (m) => at(id(2 * m - 1));   // segment m starts at point m, m - 1 ends there
-  const along = (m) => joined(m) && ((joined(m + 1) && onArc(from(m - 1), from(m), to(m + 1), to(m + 2))) || (joined(m - 1) && onArc(from(m - 2), from(m - 1), from(m), to(m + 1))));
+  const along = (m) => joined(m) && (draws(id(2 * m)) || (joined(m + 1) && onArc(from(m - 1), from(m), to(m + 1), to(m + 2))) || (joined(m - 1) && onArc(from(m - 2), from(m - 1), from(m), to(m + 1))));
   let a = k, b = k + 1;
   while (along(a)) a--;
   while (along(b)) b++;
@@ -1161,7 +1176,7 @@ export function moveStretch(line, k, d) {
   const next = closed || j < n - 1 ? (j + 1) % n : -1;
   pts[i] = prev >= 0 && prev !== j ? slide(a, line.points[prev], a) : moved(a);
   pts[j] = next >= 0 && next !== i ? slide(b, b, line.points[next]) : moved(b);
-  return { points: pts, closed };
+  return { points: pts, closed, ...alongMoved(line, (p) => (p === i || p === j ? null : p)) };
 }
 
 /**
@@ -1172,9 +1187,10 @@ export function deleteStretch(line, k) {
   const q = line.points;
   if (line.closed) {
     const pts = [...q.slice(k + 1), ...q.slice(0, k + 1)].map((p) => [...p]);
-    return pts.length >= 2 ? [{ points: pts, closed: false }] : [];
+    return pts.length >= 2 ? [{ points: pts, closed: false, ...alongMoved(line, (i) => (i - k - 1 + q.length) % q.length) }] : [];
   }
-  return [q.slice(0, k + 1), q.slice(k + 1)].filter((pts) => pts.length >= 2).map((pts) => ({ points: pts.map((p) => [...p]), closed: false }));
+  return [[0, k + 1], [k + 1, q.length]].filter(([a, b]) => b - a >= 2)
+    .map(([a, b]) => ({ points: q.slice(a, b).map((p) => [...p]), closed: false, ...alongMoved(line, (i) => (i >= a && i < b ? i - a : null)) }));
 }
 
 /**

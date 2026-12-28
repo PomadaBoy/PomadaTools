@@ -66,6 +66,142 @@ export function curvePoint(bs, t, out = [0, 0, 0]) {
   return out;
 }
 
+/**
+ * The parameters inside a curve where it has a corner: a knot as many times there as its degree, the
+ * control point there with the next ones not in line on either side. (An arc's quarters are such knots too, with none.)
+ */
+export function curveCorners({ degree: p, knots, ctrl, n }) {
+  const out = [];
+  for (let i = p + 1; i < n; i++) {
+    let k = i;
+    while (k + 1 < n && knots[k + 1] === knots[i]) k++;
+    if (k - i + 1 >= p) {
+      const at = (j) => [0, 1, 2].map((m) => ctrl[4 * (i - 1 + j) + m] - ctrl[4 * (i - 1) + m]), a = at(-1), b = at(1);
+      const l = Math.hypot(...a) * Math.hypot(...b);
+      if (l > 0 && dot(a, b) > -(1 - 1e-8) * l) out.push(knots[i]);
+    }
+    i = k;
+  }
+  return out;
+}
+
+/**
+ * The points (flat xyz) to draw a curve through: at n of its parameters evenly apart, at its corners, and between
+ * two of those as many more, evenly, as keep every piece within sag of the curve. { flat, corners: which of them are corners, length: the curve's own
+ * (by the pieces, and their halves where they are not much finer than sag), more: how many pieces beyond the usual,
+ * coarse: true when that takes more than most pieces, or more than left beyond the usual: then it has most of them, or no more than usual }.
+ */
+export function curvePoints(bs, n, sag, most, left = Infinity) {
+  const [a, b] = curveRange(bs), steps = [], corners = curveCorners(bs);
+  for (let i = 0; i < n; i++) steps.push(a + ((b - a) * i) / (n - 1));
+  for (const t of corners) { const i = steps.findIndex((x) => Math.abs(x - t) <= 1e-9 * (b - a)); if (i < 0) steps.push(t); else steps[i] = t; }
+  if (corners.length) steps.sort((x, y) => x - y);
+  const p = [0, 0, 0], q = [0, 0, 0], m = [0, 0, 0], usual = steps.length - 1, base = new Float64Array(3 * steps.length);
+  for (let i = 0; i <= usual; i++) { curvePoint(bs, steps[i], p); base[3 * i] = p[0]; base[3 * i + 1] = p[1]; base[3 * i + 2] = p[2]; }
+  /** How far the curve goes off the straight at a usual point, about: that point from the middle of its neighbours, squared. */
+  const bend = (i) => (i < 1 || i >= usual ? 0 : far(base[3 * i - 3] - 2 * base[3 * i] + base[3 * i + 3], base[3 * i - 2] - 2 * base[3 * i + 1] + base[3 * i + 4], base[3 * i - 1] - 2 * base[3 * i + 2] + base[3 * i + 5]));
+  // with several points to each stretch between two knots, pieces that stray under half of sag by that need no look between them
+  const fine = n > 2 * bs.n ? (4 * sag) ** 2 : -1;
+  let length = 0;
+  /** The usual stretch s in k even pieces: how far the curve lies beside them at most (looked at in three places of each), and its length. */
+  const strays = (s, k) => {
+    const t0 = steps[s], h = (steps[s + 1] - t0) / k;
+    let worst = 0;
+    length = 0;
+    for (let c = 0; c < 3; c++) p[c] = base[3 * s + c];
+    for (let i = 0; i < k; i++) {
+      const u0 = t0 + h * i;
+      if (i < k - 1) curvePoint(bs, u0 + h, q); else for (let c = 0; c < 3; c++) q[c] = base[3 * s + 3 + c];
+      worst = Math.max(worst, fromSegment(curvePoint(bs, u0 + h / 4, m), p, q), fromSegment(curvePoint(bs, u0 + (3 * h) / 4, m), p, q), fromSegment(curvePoint(bs, u0 + h / 2, m), p, q));
+      const whole = Math.sqrt(far(q[0] - p[0], q[1] - p[1], q[2] - p[2])), halves = Math.sqrt(far(m[0] - p[0], m[1] - p[1], m[2] - p[2])) + Math.sqrt(far(q[0] - m[0], q[1] - m[1], q[2] - m[2]));
+      length += (4 * halves - whole) / 3;
+      p[0] = q[0]; p[1] = q[1]; p[2] = q[2];
+    }
+    return Math.sqrt(worst);
+  };
+  const pieces = new Uint32Array(usual).fill(1);
+  let total = 0, all = 0, coarse = false;
+  for (let i = 0; i < usual && !coarse; i++) {
+    if (Math.max(bend(i), bend(i + 1)) < fine) {
+      all += Math.sqrt(far(base[3 * i + 3] - base[3 * i], base[3 * i + 4] - base[3 * i + 1], base[3 * i + 5] - base[3 * i + 2]));
+      total++;
+      continue;
+    }
+    let k = 1, off = strays(i, 1);
+    while (off > sag && !coarse) {   // (a piece half as long strays a quarter as far)
+      k = Math.max(k + 1, Math.min(most, Math.ceil(k * Math.sqrt(off / sag))));
+      if (total + k > most || total + k - i - 1 > left) coarse = true; else off = strays(i, k);
+    }
+    pieces[i] = k;
+    total += k;
+    all += length;
+  }
+  if (coarse) {
+    pieces.fill(most - usual > left ? 1 : Math.max(1, Math.floor(most / usual)));
+    all = 0;
+    for (let i = 0; i < usual; i++) { strays(i, pieces[i]); all += length; }
+  }
+  const flat = [], sharp = [];
+  for (let i = 0; i < usual; i++) {
+    if (corners.length && corners.includes(steps[i])) sharp.push(flat.length / 3);
+    flat.push(base[3 * i], base[3 * i + 1], base[3 * i + 2]);
+    for (let j = 1; j < pieces[i]; j++) { curvePoint(bs, steps[i] + ((steps[i + 1] - steps[i]) * j) / pieces[i], p); flat.push(p[0], p[1], p[2]); }
+  }
+  flat.push(base[3 * usual], base[3 * usual + 1], base[3 * usual + 2]);
+  return { flat, corners: sharp, length: all, coarse, more: flat.length / 3 - 1 - usual };
+}
+
+const far = (x, y, z) => x * x + y * y + z * z;
+
+/** How far q is from the straight line between a and b, squared. */
+function fromSegment(q, a, b) {
+  const x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2], u = q[0] - a[0], v = q[1] - a[1], w = q[2] - a[2];
+  const l = x * x + y * y + z * z, f = l > 0 ? Math.max(0, Math.min(1, (u * x + v * y + w * z) / l)) : 0;
+  return (u - f * x) ** 2 + (v - f * y) ** 2 + (w - f * z) ** 2;
+}
+
+/**
+ * The smooth curve through points (flat xyz), as CAD programs draw a spline kept by its fit points: cubic pieces that go
+ * on alike in direction and bend, each as long in the parameter as step(its chord); from the directions start and end
+ * ([x, y, z], or null: it ends without a bend); closed: round, its first point after its last. As a B-spline; null: fewer than two points.
+ */
+export function curveThrough(points, { step = (d) => d, start = null, end = null, closed = false } = {}) {
+  let P = [];
+  for (let i = 0; i + 2 < points.length; i += 3) {
+    const q = points.slice(i, i + 3), l = P.at(-1);
+    if (!l || Math.hypot(q[0] - l[0], q[1] - l[1], q[2] - l[2]) > 0) P.push(q);
+  }
+  if (closed && P.length > 2 && P[0].every((x, i) => x === P.at(-1)[i])) P.pop();
+  if (P.length < 2) return null;
+  // round: some of it again before and after, so far that its ends no longer matter
+  const N = P.length, over = closed && N > 2 ? 30 : 0;
+  if (over) P = Array.from({ length: N + 1 + 2 * over }, (_, i) => P[(((i - over) % N) + N) % N]);
+  const n = P.length, h = Array.from({ length: n - 1 }, (_, i) => step(Math.hypot(...[0, 1, 2].map((c) => P[i + 1][c] - P[i][c]))));
+  // the direction at each point: a[i] D[i-1] + b[i] D[i] + c[i] D[i+1] = r[i]
+  const a = [], b = [], c = [], r = [], ways = (i) => [0, 1, 2].map((k) => (P[i + 1][k] - P[i][k]) / h[i]);
+  const unit = (v) => { const l = v && Math.hypot(...v); return l > 0 ? v.map((x) => x / l) : null; };
+  for (let i = 0; i < n; i++) {
+    const given = !over && (i === 0 ? unit(start) : i === n - 1 ? unit(end) : null);
+    if (given) { a.push(0); b.push(1); c.push(0); r.push(given); }
+    else if (i === 0) { a.push(0); b.push(2); c.push(1); r.push(ways(0).map((x) => 3 * x)); }
+    else if (i === n - 1) { a.push(1); b.push(2); c.push(0); r.push(ways(n - 2).map((x) => 3 * x)); }
+    else { const w0 = ways(i - 1), w1 = ways(i); a.push(h[i]); b.push(2 * (h[i - 1] + h[i])); c.push(h[i - 1]); r.push(w0.map((x, k) => 3 * (h[i] * x + h[i - 1] * w1[k]))); }
+  }
+  for (let i = 1; i < n; i++) { const f = a[i] / b[i - 1]; b[i] -= f * c[i - 1]; r[i] = r[i].map((x, k) => x - f * r[i - 1][k]); }
+  for (let i = n - 1; i >= 0; i--) r[i] = r[i].map((x, k) => (x - (i < n - 1 ? c[i] * r[i + 1][k] : 0)) / b[i]);
+  const ctrl = [], knots = [];
+  let t = 0;
+  for (let i = over; i < n - over; i++) {
+    const put = (f) => ctrl.push(...P[i].map((x, k) => x + (f * r[i][k]) / 3), 1);
+    if (i > over) { put(-h[i - 1]); t += h[i - 1]; }
+    knots.push(t, t, t);
+    if (i === over || i === n - over - 1) knots.push(t);
+    put(0);
+    if (i < n - over - 1) put(h[i]);
+  }
+  return { degree: 3, knots, n: ctrl.length / 4, ctrl };
+}
+
 /** The surface's parameter ranges: [u0, u1, v0, v1]. */
 export const surfaceRange = (sf) => [sf.knotsU[sf.du], sf.knotsU[sf.nu], sf.knotsV[sf.dv], sf.knotsV[sf.nv]];
 

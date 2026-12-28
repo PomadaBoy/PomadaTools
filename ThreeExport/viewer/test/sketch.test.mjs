@@ -10,7 +10,7 @@ import {
   faceAxes, inAxes, fromAxes, gridSnap, gridLines, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint, pieceOverlap,
   faceEdges, pieceLength, planeFace, chainsOf, reachesFace, isSliver, joinSlivers,
-  alongArc, cornersBy,
+  alongArc, arcStretches, cornersBy,
 } from '../src/sketch.js';
 import { solidOf, divide, volume, isClosed, SLIVER } from '../src/split.js';
 import { arcPoints } from '../src/dwg/geom.js';
@@ -858,6 +858,30 @@ test('the points along an arc are told from its ends and from points really draw
   none(Array.from({ length: 20 }, (_, i) => [i, i % 2 ? 0.01 : 0]), false, 'a zigzag');
   none(Array.from({ length: 16 }, (_, i) => [0.3 * Math.cos((i * Math.PI) / 8), 0.3 * Math.sin((i * Math.PI) / 8)]), true, 'a column with 16 sides');
   none([[0, 0], [4, 0], [4, 3], [0, 3]], true, 'a rectangle');
+});
+
+test("the points along a drawing's spline are kept with its line: told by the drawing, whatever their shape, also after a stretch is moved or deleted", () => {
+  // uneven points with straight stretches in between, as a spline that bends both ways has: nothing in their shape says it
+  const q = [[0, 0], [1, 0], [2.5, 0.01], [3, 0.02], [4, 0.02], [6, 0], [7, -0.1]], segs = q.slice(1).map((p, i) => [q[i], p, i > 0, i < q.length - 2]);
+  assert.ok(!alongArc(q).some(Boolean));
+  const [l] = chainsOf(segs);
+  assert.deepEqual(l, { points: q, closed: false, along: [1, 2, 3, 4, 5] });
+  assert.deepEqual(alongArc(l.points, l.closed, l.along), [false, true, true, true, true, true, false]);
+  // another line that ends on one of them, or goes on from its end: that one is a point to go to
+  assert.deepEqual(chainsOf([...segs, [q[6], [9, 9]]])[0].along, [1, 2, 3, 4, 5]);
+  assert.deepEqual(chainsOf([...segs, [q[3], [3, 5]]]).map((x) => x.along ?? []), [[1, 2], [1, 2], []]);
+  assert.equal(chainsOf([[[0, 0], [1, 0]], [[1, 0], [1, 1]]])[0].along, undefined);
+  // moved: the two points of that stretch are corners now; deleted: two lines, each with its own
+  assert.deepEqual(moveStretch(l, 2, 1).along, [1, 4, 5]);
+  assert.deepEqual(deleteStretch(l, 2).map((x) => alongArc(x.points, x.closed, x.along)), [[false, true, false], [false, true, true, false]]);
+  const ring = { points: [[0, 0], [4, 0], [4, 4], [0, 4]], closed: true, along: [1, 2, 3] };
+  assert.deepEqual(deleteStretch(ring, 0), [{ points: [[4, 0], [4, 4], [0, 4], [0, 0]], closed: false, along: [0, 1, 2] }]);
+  assert.deepEqual(arcStretches([l]).length, 6);
+  // the ends either way of a stretch of it, in the drawing itself
+  const at = (i) => q[(i + 1) >> 1], id = (i) => (i + 1) >> 1;
+  assert.deepEqual(cornersBy(id, (i) => q[i], 6, 3, (i) => i > 0 && i < 6), [q[0], q[6]]);
+  assert.deepEqual(cornersBy(id, (i) => q[i], 6, 3), [q[3], q[4]]);
+  assert.equal(at(1), q[1]);
 });
 
 test("a drawing's line: the ends of the arc on either side of a segment of it, the corners of any other", () => {

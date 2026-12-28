@@ -823,7 +823,7 @@ export class AreaItems {
     const whole = a.base, c = a._c, there = this.together(a), { plane } = whole.flat;
     // (of shapes that are not cut by Elements, those of the same drawing that are too)
     if (a.shape && a.lined && !a.by) there.push(...this.marks.filter((x) => x.by && x.lined && x.items.length && x.type === a.type && x.on === a.on && x.face.id === a.face.id && x.cutKey === a.cutKey));
-    const lines = (a.lined || a.shape ? a.cutLines : []).map((l) => ({ points: l.points.map((q) => to2(plane, q)), closed: l.closed }));
+    const lines = (a.lined || a.shape ? a.cutLines : []).map((l) => ({ ...l, points: l.points.map((q) => to2(plane, q)) }));
     // (by where each is: one marked later has the same lines, but its face is another object)
     const spots = there.map((y) => (y.lined ? to2(plane, to3(y.face.flat.plane, y.face.at)) : null));
     // (one in several pieces: those as one; of one cut by Elements, on another face then, those its points are in)
@@ -1055,7 +1055,7 @@ export class AreaItems {
   }
 
   /** The lines of an Area (cut: its own, or others in its place) in the frame of the solid of its Element (of), whose middle is c. */
-  _inSolid(a, of, c, cut) { return cut.map((l) => ({ closed: l.closed, points: l.points.map((q) => arr(this._from.toScene(of.model, q, a.n).p.sub(c))) })); }
+  _inSolid(a, of, c, cut) { return cut.map((l) => ({ ...l, points: l.points.map((q) => arr(this._from.toScene(of.model, q, a.n).p.sub(c))) })); }
 
   /** The same on the face they cut of its mark m, [{ points: [[x, y], ...], closed }] (its own: the mark has them in that frame). */
   _linesOn(a, m, cut) { return (cut === m.cut && m.cutLines ? m.cutLines : this._inSolid(a, m.of, m._c, cut)).map((l) => ({ ...l, points: l.points.map((q) => to2(m.base.flat.plane, q)) })); }

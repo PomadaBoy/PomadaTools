@@ -42,7 +42,7 @@ import {
   faceOf, planeFace, sketchPlane, inFace, chainsOf, reachesFace, sketchPieces, to2, to3, normalOf, triangles, ringArea,
   faceAxes, gridLines, gridSnap, angleIn, snapDirection, nearestOn, lineHit, rayOut, rectangle,
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint,
-  isSliver, joinSlivers, SLIVER_WIDTH, alongArc, cornersBy,
+  isSliver, joinSlivers, SLIVER_WIDTH, alongArc, cornersBy, copyLine,
 } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { hasDwgEngine, dwgToGlb, isDrawing } from './dwg/engine.js';
@@ -1070,6 +1070,9 @@ function elementAt(ev) {
   return hit && { obj: hit.obj, point: hit.point, normal: hit.normal };
 }
 
+/** Which points of a drawing's line only draw a curve in it (a spline), being no ends or corners: draws(id) (dwg/convert.js lineGeometry). */
+const drawsCurve = (geometry) => { const from = geometry.userData.curve ?? Infinity; return (id) => id >= from; };
+
 /** For measuring: the surface point under the pointer, or a corner of that face within 12 px. */
 function surfaceAt(ev) {
   rayFrom(ev);
@@ -1093,10 +1096,10 @@ function surfaceAt(ev) {
     point = vertexOf(hit);   // a drawing's point: on it
     snapped = true;
   } else if (hit.mesh.isLine) {
-    // a drawing's line: to the nearer end of the segment, within 12 pixels; on an arc to the arc's
+    // a drawing's line: to the nearer end of the segment, within 12 pixels; on an arc or a spline to its ends
     const g = hit.mesh.geometry, pos = g.attributes.position;
     const id = (i) => (g.index ? g.index.getX(i) : i), at = (i) => new THREE.Vector3().fromBufferAttribute(pos, i).applyMatrix4(hit.mesh.matrixWorld);
-    const ends = hit.mesh.isLineSegments ? cornersBy(id, (i) => at(i).toArray(), (g.index ?? pos).count / 2, hit.index / 2).map((p) => new THREE.Vector3(...p))
+    const ends = hit.mesh.isLineSegments ? cornersBy(id, (i) => at(i).toArray(), (g.index ?? pos).count / 2, hit.index / 2, drawsCurve(g)).map((p) => new THREE.Vector3(...p))
       : [hit.index, hit.index + 1].map((i) => at(id(i)));
     const W = viewport.clientWidth, H = viewport.clientHeight;
     const screen = ends.map((c) => {
@@ -6734,8 +6737,8 @@ function sketchPairs(points, closed = false) {
   return out;
 }
 
-/** The points of a sketch's line to go to: not those along an arc, its pieces' (sketch.js alongArc). */
-const cornersOf = (l) => { const curved = alongArc(l.points, l.closed); return l.points.filter((_, i) => !curved[i]); };
+/** The points of a sketch's line to go to: not those along an arc or a spline, its pieces' (sketch.js alongArc). */
+const cornersOf = (l) => { const curved = alongArc(l.points, l.closed, l.along); return l.points.filter((_, i) => !curved[i]); };
 
 /** Where a point of the sketch ([x, y] on its plane) is on the canvas, px. */
 function sketchScreen(q) {
@@ -6781,7 +6784,7 @@ function edgeAt(ev) {
     if (d <= bestD) { bestD = d; on = sg; }
   }
   if (!on) return { q, on: null };
-  const chain = on.kind === 'edge' ? edgeChain(f.face, on.i) : { points: f.lines[on.line].points, closed: f.lines[on.line].closed };
+  const chain = on.kind === 'edge' ? edgeChain(f.face, on.i) : f.lines[on.line];
   // an edge's offset goes into the face; a line's, to the pointer's side of it
   const side = on.kind === 'edge' || (on.b[0] - on.a[0]) * (q[1] - on.a[1]) - (on.b[1] - on.a[1]) * (q[0] - on.a[0]) >= 0 ? 1 : -1;
   return { q, on, chain, side };
@@ -6913,7 +6916,7 @@ viewport.addEventListener('pointermove', (ev) => {
     if (!p) return;
     const pts = d.line.points.map((x) => [...x]);
     pts[d.m.point.i] = [...p.q];
-    f.lines[d.li] = { points: pts, closed: d.line.closed };
+    f.lines[d.li] = { ...d.line, points: pts };
   }
   sketchChanged(false);
 });
@@ -6939,9 +6942,12 @@ const offsetTyped = () => U.readLength(zoneForm?.offsetText ?? '');
 function pickLine(f, pick, d = offsetTyped()) {
   if (!pick?.on || !d) return null;
   const pts = offsetLine(pick.chain.points, pick.side * d, pick.chain.closed);
-  if (pick.chain.closed) return { points: pts, closed: true };
-  const kept = f.face.free ? pts : trimToFace(f.face, pts);
-  return kept ? { points: kept, closed: false } : null;
+  const { along } = pick.chain;
+  if (pick.chain.closed || f.face.free) return { points: pts, closed: pick.chain.closed, ...(along && { along }) };
+  const kept = trimToFace(f.face, pts);
+  if (!kept) return null;
+  const cut = along ? pts.indexOf(kept.find((q) => pts.includes(q))) - kept.findIndex((q) => pts.includes(q)) : 0;   // how many points were left off at its start
+  return { points: kept, closed: false, ...(along && { along: along.map((i) => i - cut).filter((i) => i >= 0 && i < kept.length) }) };
 }
 
 /** A drawing's line ends this near (m) are one: well under anything drawn, well over the noise of its coordinates as stored (float32). */
@@ -6972,7 +6978,7 @@ function layerChains(f, e) {
   return out;
 }
 
-/** An Element's lines (a drawing's) laid on the sketch's plane, straight along its normal, as stretches: [[a, b], ...]; kept for the sketch. */
+/** An Element's lines (a drawing's) laid on the sketch's plane, straight along its normal, as stretches (sketch.js chainsOf): [[a, b, whether each only draws a curve], ...]; kept for the sketch. */
 function drawingSegs(f, e) {
   f.segs ??= new Map();
   let segs = f.segs.get(e);
@@ -6984,7 +6990,8 @@ function drawingSegs(f, e) {
     const pos = o.geometry.getAttribute('position'), idx = o.geometry.index;
     const n = idx ? idx.count : pos.count, at = (k) => (idx ? idx.getX(k) : k);
     const P = (k) => to2(pl, frames.built(e, v.fromBufferAttribute(pos, at(k)).applyMatrix4(o.matrixWorld)).toArray());
-    if (o.isLineSegments) for (let k = 0; k + 1 < n; k += 2) segs.push([P(k), P(k + 1)]);
+    const draws = drawsCurve(o.geometry);
+    if (o.isLineSegments) for (let k = 0; k + 1 < n; k += 2) segs.push([P(k), P(k + 1), draws(at(k)), draws(at(k + 1))]);
     else {
       for (let k = 0; k + 1 < n; k++) segs.push([P(k), P(k + 1)]);
       if (o.isLineLoop && n > 2) segs.push([P(n - 1), P(0)]);
@@ -7033,7 +7040,7 @@ function pickDrawingLine(pick) {
     return;
   }
   if (!pick.chains.length) { zoneNote(`No line on ${pick.layer} comes onto the face.`, null, true); return; }
-  f.lines.push(...pick.chains.map((c) => ({ points: c.points.map((q) => [...q]), closed: c.closed })));
+  f.lines.push(...pick.chains.map(copyLine));
   sketchChanged();
   drawSketchAim(pick);
   if (f.layerAll) zoneNote(`Added ${layerCount(pick.chains)} from ${pick.layer}.`);
@@ -7617,8 +7624,7 @@ function finishZones(f) {
   const pl = f.face.plane;
   const plane = { origin: [...pl.origin], u: [...pl.u], v: [...pl.v] };
   // the drawing's lines (the one being drawn too) and the Element drawn on, kept for Edit Sketch
-  const lines = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])]
-    .map((l) => ({ points: l.points.map((q) => [...q]), closed: !!l.closed }));
+  const lines = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])].map(copyLine);
   const spec = (x) => ({ kind: 'sketch', plane, outline: x.outline, holes: x.holes, area: x.area, lines, on: f.e?.key ?? null, ...(f.joined ? { joined: true } : {}) });
   if (f.edit) {
     clickModes.end(sketchMode);
@@ -7659,7 +7665,7 @@ function editSketchOf(name) {
   } else face = planeFace({ origin: [...pl.origin], u: [...pl.u], v: [...pl.v] });   // drawn in the open
   clickModes.end(sketchMode);
   zoneForm = {
-    ...newSketch(), edit: name, e, face, axes: faceAxes(face), lines: z0.lines.map((l) => ({ points: l.points.map((q) => [...q]), closed: l.closed })),
+    ...newSketch(), edit: name, e, face, axes: faceAxes(face), lines: z0.lines.map(copyLine),
     joined: !!z0.joined, tool: 'modify',
   };
   clickModes.start(sketchMode);
@@ -9331,7 +9337,7 @@ window.viewer = {
   /** The sketch being drawn: the Element, its plane, the lines, the pieces' areas, the ends carried on; null when none. */
   sketch: () => (zoneForm?.kind === 'sketch' ? {
     on: clickModes.is(sketchMode), element: zoneForm.e?.key ?? null, plane: zoneForm.face?.plane ?? null, edit: zoneForm.edit ?? null,
-    lines: zoneForm.lines.map((l) => ({ points: l.points, closed: l.closed })), at: zoneForm.at,
+    lines: zoneForm.lines.map((l) => ({ ...l })), at: zoneForm.at,
     tool: zoneForm.tool, axes: zoneForm.axes, step: zoneForm.step, snapGrid: zoneForm.snapGrid,
     aim: zoneForm.aim ? { q: zoneForm.aim.q, snapped: zoneForm.aim.snapped, mark: zoneForm.aim.guide?.mark ?? null, kind: zoneForm.aim.guide?.kind ?? null } : null,
     pick: zoneForm.tool === 'edge' && zoneForm.aim?.on ? {

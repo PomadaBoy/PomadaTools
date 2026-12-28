@@ -278,6 +278,9 @@ test('a sketch drawn again (Edit Sketch): a piece mostly where a Zone was keeps 
   const one = (x) => new Zones({ zones: [{ ...rect(0, 4), ...x }] }).list[0];
   assert.deepEqual([one({ on: null }).lines.length, one({ on: null }).on], [1, null]);
   assert.deepEqual([one({ on: 7 }).lines.length, one({ on: 7 }).on], [1, null]);
+  const curved = (along) => one({ lines: [{ points: [[0, 0], [1, 0], [2, 1]], closed: false, along }] }).lines;
+  assert.deepEqual(curved([1]), [{ points: [[0, 0], [1, 0], [2, 1]], closed: false, along: [1] }], 'the points along a spline');
+  for (const wrong of [undefined, 'x', [], [7, -1, 0.5, null, '1']]) assert.deepEqual(curved(wrong), [{ points: [[0, 0], [1, 0], [2, 1]], closed: false }]);
   assert.equal(one({ lines: [{ points: [[0, 0]] }, { points: 'x' }] }).on, undefined);
   assert.equal(one({ lines: [{ points: [[0, 0]] }, { points: 'x' }] }).lines, undefined);
   assert.deepEqual(one({ lines: [{ points: [[0, 0], [1, 'y']] }, { points: [[0, 0], [1, 1]], closed: true }] }).lines, [{ points: [[0, 0], [1, 1]], closed: false }], 'a damaged line left out, two points not closed');

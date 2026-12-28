@@ -24,6 +24,7 @@
 // (colour.js cleanTransparency), off: true when its Areas are not shown, min: only
 // when openings smaller than that (m²) are not deducted from its Areas }.
 // Pure: testable in Node.
+import { cleanAlong } from './sketch.js';
 import { fileOfKey } from './keys.js';
 import { partKey, NO_ZONE } from './zones.js';
 import { area as areaText, len as lenText, keptNumber } from './units.js';
@@ -54,7 +55,7 @@ const colour = (c) => (typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c) ? c.to
 /** Lines a face is cut by, cleaned; null when there are none. */
 function cleanCut(cut) {
   const out = (Array.isArray(cut) ? cut : [])
-    .map((l) => ({ points: (Array.isArray(l?.points) ? l.points : []).map(point), closed: !!l?.closed }))
+    .map((l) => ({ points: (Array.isArray(l?.points) ? l.points : []).map(point), closed: !!l?.closed, ...cleanAlong(l?.along, l?.points?.length) }))
     .filter((l) => l.points.length >= 2 && l.points.every(Boolean));
   return out.length ? out : null;
 }

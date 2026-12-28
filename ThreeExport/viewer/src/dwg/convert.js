@@ -140,7 +140,7 @@ export function drawingScene(walk, { name, format = 'dwg', unitless = 'm', damag
     const add = (p, face, g) => { if (g.positions.length) parts.push({ geometry: geometries.push(g) - 1, material: material(p, face), matrix: at(o) }); };
     for (const p of it.parts) {
       add(p, true, meshGeometry(p.tri, centre, o));
-      add(p, false, lineGeometry(p.seg, centre, o));
+      add(p, false, lineGeometry(p.seg, centre, o, p.curves));
       add(p, false, pointGeometry(p.pts, centre, o));
     }
     if (!parts.length) { count('Without length or area'); continue; }
@@ -268,10 +268,19 @@ export function meshGeometry(tri, c, o) {
   return { positions: Float32Array.from(pos), normals: Float32Array.from(nor), indices: Uint32Array.from(idx) };
 }
 
-/** Line segments (flat world xyz, two points each) as indexed line segments, ends shared. */
-export function lineGeometry(seg, c, o) {
-  const pos = [], idx = [];
+/**
+ * Line segments (flat world xyz, two points each) as indexed line segments, ends shared. curves (geom.js Parts): then
+ * the points that only draw a curve come last, and curve says how many come before them.
+ */
+export function lineGeometry(seg, c, o, curves = null) {
+  const pos = [], idx = [], own = [];
   const seen = new Map();
+  let run = 0;
+  /** Whether the e-th end (two a segment) is between two pieces of a curve. */
+  const between = (e) => {
+    while (run < curves.length && e > 2 * (curves[run] + curves[run + 1]) - 2) run += 2;
+    return run < curves.length && e > 2 * curves[run];
+  };
   for (let i = 0; i + 5 < seg.length; i += 6) {
     const ends = [gl(seg, i, c), gl(seg, i + 3, c)];
     if (ends[0][0] === ends[1][0] && ends[0][1] === ends[1][1] && ends[0][2] === ends[1][2]) continue;
@@ -280,10 +289,20 @@ export function lineGeometry(seg, c, o) {
       const k = keyOf(x, y, z);
       let j = seen.get(k);
       if (j === undefined) { j = pos.length / 3; pos.push(x, y, z); seen.set(k, j); }
+      if (curves && !between(i / 3 + (p === ends[1] ? 1 : 0))) own[j] = true;
       idx.push(j);
     }
   }
-  return { positions: Float32Array.from(pos), indices: Uint32Array.from(idx), mode: LINES };
+  const g = { positions: Float32Array.from(pos), indices: Uint32Array.from(idx), mode: LINES }, n = pos.length / 3;
+  if (!curves) return g;
+  const to = new Uint32Array(n);
+  let at = 0;
+  for (let j = 0; j < n; j++) if (own[j]) to[j] = at++;
+  g.curve = at;
+  for (let j = 0; j < n; j++) if (!own[j]) to[j] = at++;
+  for (let j = 0; j < n; j++) for (let k = 0; k < 3; k++) g.positions[3 * to[j] + k] = pos[3 * j + k];
+  for (let i = 0; i < idx.length; i++) g.indices[i] = to[idx[i]];
+  return g;
 }
 
 export function pointGeometry(pts, c, o) {

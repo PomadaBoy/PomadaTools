@@ -15,6 +15,7 @@ import { boxSat, cylinderSat, toSab, vaultSat, loftVolume } from './acis-sample.
 import { setRecord, defRecord, drawing as withSets, PROPS, VALUES } from './propsets-sample.mjs';
 import { volume6 } from '../src/dwg/acismesh.js';
 import { ARC_MOST } from '../src/dwg/geom.js';
+import { curvePoint } from '../src/dwg/nurbs.js';
 
 const { XYZ } = acad;
 const BOTH = [['dxf', dxfBytes], ['dwg', dwgBytes]];
@@ -326,7 +327,149 @@ test('damaged radii: no more than ARC_MOST pieces each, and as before once a dra
   assert.equal(n.at(-1), 64);
   assert.ok(n.reduce((a, b) => a + b, 0) < 2.2e6);
   assert.ok(w.items.every((it, i) => Math.abs(it.length - 2 * Math.PI * (1e6 + i)) < 0.001), 'the Length is right all the same');
-  assert.ok(w.notes.some((t) => /^1200 arcs are too large, or too many, to be drawn to 1 mm/.test(t)), String(w.notes));
+  assert.ok(w.notes.some((t) => /^1200 curves are too large, or too many, to be drawn to 1 mm/.test(t)), String(w.notes));
+});
+
+/** A spline: its control points ([x, y] or [x, y, z]), knots and weights (none: all 1). */
+const splineOf = (points, knots, { degree = 3, weights = points.map(() => 1), ...set } = {}) => Object.assign(new acad.Spline(), { degree, controlPoints: points.map(([x, y, z = 0]) => new XYZ(x, y, z)), weights, knots, ...set });
+const ONCE = [0, 0, 0, 0, 1, 1, 1, 1], ROUND = (4 / 3) * Math.tan(Math.PI / 8);
+/** One cubic piece that goes round a quarter of a circle, and the same curve by its formula. */
+const quarter = (r) => [[r, 0], [r, ROUND * r], [ROUND * r, r], [0, r]];
+const cubicAt = (c, t) => [0, 1].map((k) => (1 - t) ** 3 * c[0][k] + 3 * t * (1 - t) ** 2 * c[1][k] + 3 * t * t * (1 - t) * c[2][k] + t ** 3 * c[3][k]);
+/** The curve at(t), t from 0 to 1: its length, and how far an item's pieces, drawn along it, lie beside it at most. */
+function alongCurve(it, at, n = 20000) {
+  const s = flat(it, 'seg');
+  let length = 0, worst = 0, k = 0, last = null;
+  const off = (q, i) => { const [ax, ay, bx, by] = [s[i], s[i + 1], s[i + 3], s[i + 4]], l = (bx - ax) ** 2 + (by - ay) ** 2, f = l ? Math.max(0, Math.min(1, ((q[0] - ax) * (bx - ax) + (q[1] - ay) * (by - ay)) / l)) : 0; return Math.hypot(ax + f * (bx - ax) - q[0], ay + f * (by - ay) - q[1]); };
+  for (let i = 0; i <= n; i++) {
+    const q = at(i / n);
+    if (last) length += Math.hypot(q[0] - last[0], q[1] - last[1]);
+    last = q;
+    while (k + 6 < s.length && off(q, k + 6) <= off(q, k)) k += 6;
+    worst = Math.max(worst, off(q, k));
+  }
+  return { length, worst };
+}
+
+test('splines lie within 1 mm of their curve whatever their size, in m, cm, mm and feet, and their Length is right to 1 mm', () => {
+  for (const [units, metre] of [[6, 1], [5, 100], [4, 1000], [2, 1 / 0.3048]]) {
+    for (const r of [20, 100, 300, 1000]) {
+      const doc = drawing(units), c = quarter(r * metre);
+      doc.entities.add(splineOf(c, ONCE));
+      const [it] = walked(doc, dxfBytes).items, { worst, length } = alongCurve(it, (t) => cubicAt(c, t)), say = `about a quarter of a circle of ${r} m in unit ${units}`;
+      assert.ok(worst <= 0.001 * metre * 1.0001, `${say}: ${worst / metre} m beside`);
+      assert.ok(Math.abs(it.length - length) < 0.001 * metre, `${say}: ${it.length / metre} m long, not ${length / metre}`);
+      assert.ok(piecesOf(it) >= 31, `${say}: not fewer pieces than before`);
+    }
+  }
+});
+
+test('a spline that bends both ways, one with a sharp bend in a long straight, and one with a corner in it keep to 1 mm', () => {
+  for (const [say, c] of [['an S', [[0, 0], [400, 0], [-100, 300], [300, 300]]], ['a sharp bend', [[0, 0], [500, 0], [500, 0], [500, 500]]], ['an uneven one', [[0, 0], [1, 0], [900, 5], [1000, 400]]]]) {
+    const doc = drawing();
+    doc.entities.add(splineOf(c, ONCE));
+    const [it] = walked(doc, dxfBytes).items, { worst, length } = alongCurve(it, (t) => cubicAt(c, t), 200000);
+    assert.ok(worst <= 0.0010001, `${say}: ${worst} m beside`);
+    assert.ok(Math.abs(it.length - length) < 0.001, `${say}: ${it.length} m long, not ${length}`);
+    assert.ok(piecesOf(it) < 3000, `${say}: ${piecesOf(it)} pieces`);
+  }
+  // two quarters that meet in a corner: a point of it is there
+  const doc = drawing(), one = quarter(50), two = one.slice(1).map(([x, y]) => [x - 50, y + 50]).reverse();
+  const c = [...one, ...two.slice(1), [-90, 60]].slice(0, 7);
+  doc.entities.add(splineOf(c, [0, 0, 0, 0, 1, 1, 1, 2.7, 2.7, 2.7, 2.7]));
+  const s = flat(walked(doc, dxfBytes).items[0], 'seg');
+  assert.ok(s.some((x, i) => i % 3 === 0 && Math.hypot(x - c[3][0], s[i + 1] - c[3][1]) < 1e-9), 'the corner itself');
+});
+
+test('a spline in a scaled block keeps to 1 mm as inserted, also when stretched one way, and is not made finer than that', () => {
+  for (const scale of [1000, 1, 0.01]) {
+    const doc = drawing(), ins = insertOf(doc, 'BEND', [splineOf(quarter(300 / scale), ONCE)]);
+    ins.xScale = ins.yScale = ins.zScale = scale;
+    const [it] = walked(doc, dxfBytes).items, { worst, length } = alongCurve(it, (t) => cubicAt(quarter(300), t));
+    assert.ok(worst > 0.0005 && worst <= 0.0010001, `scale ${scale}: ${worst} m beside`);
+    assert.ok(Math.abs(it.length - length) < 0.001);
+  }
+  const doc = drawing(), ins = insertOf(doc, 'LONG', [splineOf(quarter(1), ONCE)]);
+  ins.xScale = 500; ins.yScale = 100;
+  const [it] = walked(doc, dxfBytes).items, { worst } = alongCurve(it, (t) => cubicAt(quarter(1).map(([x, y]) => [500 * x, 100 * y]), t));
+  assert.ok(worst > 0.0005 && worst <= 0.0010001, `stretched: ${worst} m beside`);
+});
+
+test('an arc written as an exact spline (with weights) lies on its circle, to 1 mm', () => {
+  for (const r of [5, 20, 300, 1000]) {
+    const h = Math.SQRT1_2, doc = drawing();
+    doc.entities.add(splineOf([[r, 0], [r, r], [0, r], [-r, r], [-r, 0]], [0, 0, 0, 1, 1, 2, 2, 2], { degree: 2, weights: [1, h, 1, h, 1] }));
+    for (const bytesOf of [dxfBytes, dwgBytes]) {
+      const [it] = walked(doc, bytesOf).items, off = besideOf(it, (x, y) => Math.abs(Math.hypot(x, y) - r));
+      assert.ok(off <= 0.0010001, `radius ${r}: ${off} m beside`);
+      assert.ok(Math.abs(it.length - Math.PI * r) < 0.001, `radius ${r}: ${it.length} m long`);
+    }
+  }
+});
+
+test('a spline kept only by the points it goes through is the smooth curve through them, not straight lines', () => {
+  // points every 30° of a circle of 40 m: the curve through them is the circle, to a few mm; straight lines are 1.4 m beside it
+  const on = (i) => [40 * Math.cos((i * Math.PI) / 6), 40 * Math.sin((i * Math.PI) / 6), 0], fits = (n, set) => Object.assign(new acad.Spline(), { degree: 3, fitPoints: Array.from({ length: n }, (_, i) => new XYZ(...on(i))), ...set });
+  const tangents = { startTangent: new XYZ(0, 1, 0), endTangent: new XYZ(0, -1, 0) };
+  const doc = drawing();
+  doc.entities.add(fits(7, tangents));
+  const [it] = walked(doc, dxfBytes).items, off = besideOf(it, (x, y) => Math.abs(Math.hypot(x, y) - 40));
+  assert.ok(off < 0.05, `${off} m beside the circle`);
+  assert.ok(Math.abs(it.length - 40 * Math.PI) < 0.05);
+  const s = flat(it, 'seg'), ends = Array.from({ length: s.length / 3 }, (_, i) => [s[3 * i], s[3 * i + 1]]);
+  for (let i = 0; i < 7; i++) assert.ok(Math.min(...ends.map((q) => Math.hypot(q[0] - on(i)[0], q[1] - on(i)[1]))) < 0.5);
+  assert.ok(Math.hypot(ends[0][0] - 40, ends[0][1]) < 1e-9 && Math.hypot(ends.at(-1)[0] + 40, ends.at(-1)[1]) < 1e-9, 'from the first to the last');
+  // two points: a straight line
+  const two = drawing();
+  two.entities.add(fits(2, {}));
+  assert.ok(Math.abs(walked(two, dxfBytes).items[0].length - 80 * Math.sin(Math.PI / 12)) < 1e-6);
+});
+
+test('small splines keep the points they had, one at every even step along them', () => {
+  const doc = drawing(), all = [0.05, 0.5, 2].map((r) => quarter(r));
+  for (const c of all) doc.entities.add(splineOf(c, ONCE));
+  walked(doc, dxfBytes).items.forEach((it, i) => {
+    const s = flat(it, 'seg');
+    assert.equal(s.length / 6, 31);
+    for (let k = 0; k < 31; k++) { const q = cubicAt(all[i], k / 31); assert.ok(Math.hypot(s[6 * k] - q[0], s[6 * k + 1] - q[1]) < 1e-9); }
+  });
+});
+
+test('a spline says in the .glb which of its points only draw it: all but its ends and corners, and those another line ends at', async () => {
+  const doc = drawing(), one = quarter(50), tail = [[-40, 80], [-70, 80], [-90, 60]];
+  doc.entities.add(splineOf(one, ONCE));
+  // two pieces that meet in a corner at (0, 50)
+  doc.entities.add(splineOf([...one, ...tail], [0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2]));
+  // in a block with a line from its end and a polyline: only the spline's points
+  insertOf(doc, 'MIXED', [splineOf(one, ONCE), line([0, 50, 0], [0, 90, 0]), new acad.Polyline3D([[60, 0, 0], [61, 0, 0], [62, 0, 0], [63, 0, 0]].map((q) => new XYZ(...q)))]);
+  doc.entities.add(line([0, 0, 0], [5, 0, 0]));
+  const { glb } = convertDrawing(acad, dxfBytes(doc), { name: 'x' });
+  assert.equal((await validator.validateBytes(glb, { maxIssues: 20 })).issues.numErrors, 0);
+  const gltf = await new GLTFLoader().parseAsync(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), ''), root = gltf.scene.children[0], o = root.userData.revitOffsetMetres;
+  /** The points of an Element's line that are ends or corners, in the drawing; all of them when it says nothing. */
+  const ends = (kind) => root.children[0].children.filter((c) => c.userData.type === kind).map((e) => { const g = e.geometry, p = g.getAttribute('position'), n = g.userData.curve ?? p.count; assert.ok(n <= p.count); return Array.from({ length: n }, (_, i) => [p.getX(i) + e.position.x + o[0], -(p.getZ(i) + e.position.z) + o[1]].map((x) => Math.round(x * 100) / 100 + 0).join()).sort(); });
+  assert.deepEqual(ends('Spline'), [['50,0', '0,50'].sort(), ['50,0', '0,50', '-90,60'].sort()]);
+  assert.deepEqual(ends('Block'), [['50,0', '0,50', '0,90', '60,0', '61,0', '62,0', '63,0'].sort()]);
+  assert.equal(root.children[0].children.find((c) => c.userData.type === 'Line').geometry.userData.curve, undefined);
+});
+
+test('damaged splines: no more than ARC_MOST pieces each, or 64 for each of many control points, and as before once a drawing has very many; Files says how many', () => {
+  const doc = drawing(), n = 700;
+  for (let i = 0; i < n; i++) doc.entities.add(splineOf(quarter(4e7 + i), ONCE));
+  doc.entities.add(splineOf([[0, 0], [NaN, 5], [10, 10], [20, 0]], ONCE));
+  const t = performance.now(), w = walked(doc, dxfBytes), pieces = w.items.filter((it) => it.length > 1e6).map(piecesOf);
+  assert.ok(performance.now() - t < 20000);
+  assert.ok(pieces[0] > 0.9 * ARC_MOST && pieces[0] <= ARC_MOST, `${pieces[0]} pieces`);
+  assert.equal(pieces.at(-1), 31);
+  assert.ok(pieces.reduce((a, b) => a + b, 0) < 2.2e6);
+  assert.ok(w.notes.some((x) => new RegExp(`^${n} curves are too large, or too many, to be drawn to 1 mm`).test(x)), String(w.notes));
+  // a long one of 1000 control points, 10 km of bends, is not damaged: more than ARC_MOST, and all of it to 1 mm
+  const long = drawing(), many = Array.from({ length: 1000 }, (_, i) => [i * 10, i % 2 ? 10 : 0]), knots = [0, 0, 0, ...Array.from({ length: 998 }, (_, i) => i), 997, 997, 997];
+  long.entities.add(splineOf(many, knots));
+  const w2 = walked(long, dxfBytes), [it] = w2.items, bs = { degree: 3, knots, n: 1000, ctrl: many.flatMap(([x, y]) => [x, y, 0, 1]) };
+  assert.ok(piecesOf(it) > ARC_MOST && piecesOf(it) <= 64000, `${piecesOf(it)} pieces`);
+  assert.ok(alongCurve(it, (t) => curvePoint(bs, 997 * t), 200000).worst <= 0.0010001);
+  assert.deepEqual(w2.notes, []);
 });
 
 test('a block on a layer switched off or frozen starts Hidden, whatever is in it', () => {

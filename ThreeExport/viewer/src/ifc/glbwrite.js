@@ -44,7 +44,8 @@ export function f32(v) {
  *   name, rootExtras,
  *   elements:   [{ name, category, extras, parts: [{ geometry, material, matrix (16, column-major) | null }] }]
  *   geometries: [{ positions: Float32Array, normals: Float32Array, indices: Uint32Array, mode? }]
- *               (mode LINES: indices in pairs, no normals; POINTS: no indices, no normals)
+ *               (mode LINES: indices in pairs, no normals; POINTS: no indices, no normals. curve, of a drawing's lines with a
+ *               spline in them: from which point on they only draw it, being no ends or corners; the primitive's extras)
  *   materials:  [{ name, rgb: [r, g, b] (0..255), alpha, extras? }]
  *   generator?: the glTF asset's generator
  * }
@@ -124,6 +125,7 @@ export function writeGlb(scene) {
     if (a.normal !== undefined) primitive.attributes.NORMAL = a.normal;
     if (a.indices !== undefined) primitive.indices = a.indices;
     if (mode !== TRIANGLES) primitive.mode = mode;
+    if (scene.geometries[gi].curve !== undefined) primitive.extras = { curve: scene.geometries[gi].curve };
     m = meshes.push({ primitives: [primitive] }) - 1;
     meshOf.set(key, m);
     return m;

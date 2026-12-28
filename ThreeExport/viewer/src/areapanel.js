@@ -14,7 +14,7 @@ import { cutFace, hadBefore, inPiece, matchPieces, matchShapes, SEEN } from './f
 import { ICONS } from './icons.js';
 import { valueText } from './ownparams.js';
 import { sides } from './regions.js';
-import { allOf, faceAxes, nearestOn, normalOf, to2, to3 } from './sketch.js';
+import { allOf, copyLine, faceAxes, nearestOn, normalOf, to2, to3 } from './sketch.js';
 import * as U from './units.js';
 import { asOne } from './zonecut.js';
 import { NO_ZONE, ownAdds, ownShares } from './zones.js';
@@ -627,7 +627,7 @@ export function areaPanel(v, saved) {
     // to a thousandth of a millimetre: enough, and short in the file
     const own = (q) => frames.toOwn(rec, new THREE.Vector3(...to3(pl, q)), n).p.map((x) => Math.round(x * 1e6) / 1e6);
     const drawn = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])];
-    const cut = shape || f.result.pieces.length > 1 ? drawn.map((l) => ({ points: l.points.map(own), closed: !!l.closed })) : null;
+    const cut = shape || f.result.pieces.length > 1 ? drawn.map((l) => ({ ...copyLine(l), points: l.points.map(own) })) : null;
     const made = madeOf(f);
     if (spec) {   // the first shapes on that face
       areas.show(type.id, true);

@@ -12,6 +12,7 @@ import { zoneLength, faceArea } from '../src/zonesize.js';
 import { splitStations, axisPlan } from '../src/stations.js';
 import { Zones } from '../src/zones.js';
 import { arcPoints } from '../src/dwg/geom.js';
+import { curvePoints } from '../src/dwg/nurbs.js';
 import { box, prism, rect } from './rooms-sample.mjs';
 
 const near = (a, b, tol = 1e-4) => assert.ok(Math.abs(a - b) <= tol, `${a} is not ${b}`);
@@ -42,7 +43,7 @@ function element(key, ...shapes) {
 function sketchOn(e, lines, { at = [0.5, 0.5], only = [e.key] } = {}) {
   const s = solidOf(e.meshes.map((m) => ({ positions: m.geometry.getAttribute('position').array, normals: m.geometry.getAttribute('normal').array, index: m.geometry.index.array })));
   const face = faceOf(s, [...at, 0], [0, 0, 1]);
-  const drawn = lines.map(({ pts, closed = false }) => ({ points: pts.map(([x, y]) => to2(face.plane, [x, y, 0])), closed }));
+  const drawn = lines.map(({ pts, closed = false, along }) => ({ points: pts.map(([x, y]) => to2(face.plane, [x, y, 0])), closed, ...(along ? { along } : {}) }));
   return sketchPieces(face, drawn).pieces.map((x, i) => ({
     id: `z${i + 1}`, name: `Zone ${i + 1}`, kind: 'sketch', plane: face.plane, outline: x.outline, holes: x.holes, area: x.area, lines: drawn, on: e.key, only,
   }));
@@ -80,6 +81,30 @@ test('two Zones divided by an arc of 20, 300 or 1000 m: a slab, a wall and a bea
       [low, all - low].sort((p, q) => p - q).forEach((want, k) => assert.ok(Math.abs(got[k] - want) <= 1e-4 * want, `radius ${r}, ${['slab', 'wall', 'beam'][i]}: ${got[k]} m³, not ${want}`));
       near(got[0] + got[1], all, 1e-3 * deep);   // (the mesh is in floats)
     });
+  }
+});
+
+test('two Zones divided by a large spline that bends both ways: a slab, a wall and a beam across it, each m³ within 0.01 %, also as a file keeps them', async () => {
+  for (const [long, wide, sway] of [[24, 30, 6], [100, 40, 12], [300, 60, 25], [1000, 60, 25]]) {
+    // y = f(x), a cubic: as a spline of one piece its control points stand evenly along x; under it the integral of f, exactly
+    const half = long / 2, X = half + 2, c = [wide / 2 + sway / 2, wide / 2 - 3 * sway, wide / 2 + 3 * sway, wide / 2 - sway / 2];
+    const F = (t) => 2 * X * [0, 1, 2, 3].reduce((s, i) => s + c[i] * (i === 0 ? (1 - (1 - t) ** 4) / 4 : i === 1 ? (3 * t * t) / 2 - 2 * t ** 3 + (3 * t ** 4) / 4 : i === 2 ? t ** 3 - (3 * t ** 4) / 4 : t ** 4 / 4), 0), under = (x0, x1) => F((x1 + X) / (2 * X)) - F((x0 + X) / (2 * X));
+    const { flat } = curvePoints({ degree: 3, knots: [0, 0, 0, 0, 1, 1, 1, 1], n: 4, ctrl: c.flatMap((y, i) => [-X + (i * 2 * X) / 3, y, 0, 1]) }, 32, 0.001, 4096);
+    const pts = Array.from({ length: flat.length / 3 }, (_, i) => [flat[3 * i], flat[3 * i + 1]]), along = pts.map((_, i) => i).slice(1, -1);
+    const boxes = [[-half, half, 0.3], [half / 3, half / 3 + 0.3, 3], [-half / 2, -half / 2 + 0.5, 0.8], [-half / 50, half / 50, 0.5]];   // x from, to, and how deep
+    const [on, ...others] = boxes.map(([x0, x1, deep], i) => element(`e${i}`, box(x0, 0, -deep, x1, wide, 0)));
+    const zs = sketchOn(on, [{ pts, along }], { at: [0.1, 1], only: null });
+    assert.equal(zs.length, 2);
+    const kept = new Zones(JSON.parse(JSON.stringify({ zones: zs })));
+    for (const list of [zs, kept.list]) {
+      const parts = new Parts();
+      await parts.update(list, [on, ...others]);
+      [on, ...others].forEach((e, i) => {
+        const [x0, x1, deep] = boxes[i], low = under(x0, x1) * deep, all = (x1 - x0) * wide * deep, got = e.parts.map((p) => p.d.volume_m3).sort((p, q) => p - q);
+        assert.equal(got.length, 2);
+        [low, all - low].sort((p, q) => p - q).forEach((want, k) => assert.ok(Math.abs(got[k] - want) <= 1e-4 * want, `${long} m, element ${i}: ${got[k]} m³, not ${want}`));
+      });
+    }
   }
 });
 
