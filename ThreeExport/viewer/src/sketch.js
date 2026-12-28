@@ -1355,7 +1355,7 @@ export function faceEdges(outline, lines) {
  * A piece's walls (split.js cutByWalls): one for each edge of its outline and holes, square to
  * the plane, facing out of the piece, kept to the edge's length along it. edges: faceEdges of the
  * outline, or null; a wall on the face's own edge is marked edge: true (it bounds the piece, it
- * divides nothing: split.js divide does not cut there), one on a piece of an arc arc: true (arcs: arcStretches
+ * divides nothing: split.js divide does not cut there), one on a piece of an arc or a spline arc: true (arcs: arcStretches
  * of the drawing's lines).
  */
 export function prismWalls(plane, outline, holes = [], edges = null, arcs = []) {

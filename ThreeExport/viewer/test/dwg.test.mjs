@@ -381,6 +381,32 @@ test('a spline that bends both ways, one with a sharp bend in a long straight, a
   assert.ok(s.some((x, i) => i % 3 === 0 && Math.hypot(x - c[3][0], s[i + 1] - c[3][1]) < 1e-9), 'the corner itself');
 });
 
+test('a short bump in a long straight spline is not missed, wherever it is', () => {
+  // control points every 100 m, those of the bump close together; knots by the way between them
+  for (const r of [0.05, 0.1, 0.2]) for (let k = 0; k < 20; k++) {
+    const c = 500 + k * 0.37, P = [], u = [0];
+    for (let x = 0; x <= c - 50; x += 100) P.push([x, 0]);
+    P.push([c - 3 * r, 0], [c - 2 * r, 0], [c - 1.5 * r, 0], ...Array.from({ length: 7 }, (_, i) => [c - r * Math.cos((i * Math.PI) / 6), r * Math.sin((i * Math.PI) / 6)]), [c + 1.5 * r, 0], [c + 2 * r, 0], [c + 3 * r, 0]);
+    for (let x = Math.ceil((c + 50) / 100) * 100; x <= 1000; x += 100) P.push([x, 0]);
+    for (let i = 1; i < P.length; i++) u.push(u[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]));
+    const knots = [0, 0, 0, 0, ...Array.from({ length: P.length - 4 }, (_, j) => (u[j + 1] + u[j + 2] + u[j + 3]) / 3), ...Array(4).fill(u.at(-1))];
+    const doc = drawing(), bs = { degree: 3, knots, n: P.length, ctrl: P.flatMap(([x, y]) => [x, y, 0, 1]) };
+    doc.entities.add(splineOf(P, knots));
+    // looked at closely round the bump, where all of it is
+    const [it] = walked(doc, dxfBytes).items, from = (c - 100) / u.at(-1), to = (c + 100) / u.at(-1);
+    const s = flat(it, 'seg'), near = [];
+    for (let i = 0; i < s.length; i += 6) if (s[i + 3] > c - 5 && s[i] < c + 5) near.push(s.slice(i, i + 6));
+    let worst = 0;
+    for (let i = 0; i <= 20000; i++) {
+      const q = curvePoint(bs, u.at(-1) * (from + ((to - from) * i) / 20000), []);
+      if (Math.abs(q[0] - c) > 4) continue;
+      worst = Math.max(worst, Math.min(...near.map(([ax, ay, , bx, by]) => { const l = (bx - ax) ** 2 + (by - ay) ** 2, f = l ? Math.max(0, Math.min(1, ((q[0] - ax) * (bx - ax) + (q[1] - ay) * (by - ay)) / l)) : 0; return Math.hypot(ax + f * (bx - ax) - q[0], ay + f * (by - ay) - q[1]); })));
+    }
+    assert.ok(worst <= 0.0010001, `a bump of ${r} m at ${c}: ${worst} m beside`);
+    assert.ok(it.length > 1000 + 0.5 * r, `its way round is in the Length: ${it.length}`);
+  }
+});
+
 test('a spline in a scaled block keeps to 1 mm as inserted, also when stretched one way, and is not made finer than that', () => {
   for (const scale of [1000, 1, 0.01]) {
     const doc = drawing(), ins = insertOf(doc, 'BEND', [splineOf(quarter(300 / scale), ONCE)]);
@@ -419,6 +445,14 @@ test('a spline kept only by the points it goes through is the smooth curve throu
   const s = flat(it, 'seg'), ends = Array.from({ length: s.length / 3 }, (_, i) => [s[3 * i], s[3 * i + 1]]);
   for (let i = 0; i < 7; i++) assert.ok(Math.min(...ends.map((q) => Math.hypot(q[0] - on(i)[0], q[1] - on(i)[1]))) < 0.5);
   assert.ok(Math.hypot(ends[0][0] - 40, ends[0][1]) < 1e-9 && Math.hypot(ends.at(-1)[0] + 40, ends.at(-1)[1]) < 1e-9, 'from the first to the last');
+  // the points as far apart as each other: the same curve whatever its knots go by (1: the root of the chord, 2: all alike), in m and mm
+  for (const knotParametrization of [1, 2]) for (const [unit, f] of [[6, 1], [4, 1000]]) {
+    const other = drawing(unit), sp = fits(7, { ...tangents, knotParametrization });
+    for (const q of sp.fitPoints) { q.x *= f; q.y *= f; }
+    other.entities.add(sp);
+    const [again] = walked(other, dwgBytes).items, beside = besideOf(again, (x, y) => Math.abs(Math.hypot(x, y) / f - 40));
+    assert.ok(Math.abs(beside - off) < 0.002, `knots ${knotParametrization}, unit ${unit}: ${beside} m beside the circle`);
+  }
   // two points: a straight line
   const two = drawing();
   two.entities.add(fits(2, {}));

@@ -878,10 +878,9 @@ test("the points along a drawing's spline are kept with its line: told by the dr
   assert.deepEqual(deleteStretch(ring, 0), [{ points: [[4, 0], [4, 4], [0, 4], [0, 0]], closed: false, along: [0, 1, 2] }]);
   assert.deepEqual(arcStretches([l]).length, 6);
   // the ends either way of a stretch of it, in the drawing itself
-  const at = (i) => q[(i + 1) >> 1], id = (i) => (i + 1) >> 1;
+  const id = (i) => (i + 1) >> 1;
   assert.deepEqual(cornersBy(id, (i) => q[i], 6, 3, (i) => i > 0 && i < 6), [q[0], q[6]]);
   assert.deepEqual(cornersBy(id, (i) => q[i], 6, 3), [q[3], q[4]]);
-  assert.equal(at(1), q[1]);
 });
 
 test("a drawing's line: the ends of the arc on either side of a segment of it, the corners of any other", () => {

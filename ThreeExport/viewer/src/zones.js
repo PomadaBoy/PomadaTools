@@ -67,7 +67,7 @@ export function zoneCells(z) {
 }
 
 const arcs = new WeakMap();
-/** The stretches of a drawing's lines along an arc (sketch.js arcStretches), kept: all its Zones have the same lines. */
+/** The stretches of a drawing's lines along an arc or a spline (sketch.js arcStretches), kept: all its Zones have the same lines. */
 const arcsOf = (lines) => { if (!arcs.has(lines)) arcs.set(lines, arcStretches(lines)); return arcs.get(lines); };
 
 /**

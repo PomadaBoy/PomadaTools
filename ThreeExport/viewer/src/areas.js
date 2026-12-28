@@ -10,7 +10,7 @@
 //     there, c: the middle of the Element's box; all in the File's own coordinates (metres,
 //     Z up: frames.js), so moving the File takes its Areas along; a newer Version with the Element
 //     somewhere else: they go along with it (areascene.js _follow); cut: only when the face was cut
-//     by lines, those lines ([{ points: [[x, y, z], ...], closed }], File's coordinates too): the
+//     by lines, those lines ([{ points: [[x, y, z], ...], closed, along? }], File's coordinates too): the
 //     Area is the piece of the face that p is in (facecut.js); also: only when an opening that came with
 //     a newer Version cut that piece in two or more: a point in each of the others, which are the Area's too; p moves to another point of the Area
 //     when the model changed and the one clicked is covered or cut out (settle); shape: true when those lines are
