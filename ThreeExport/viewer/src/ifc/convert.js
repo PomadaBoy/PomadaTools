@@ -28,6 +28,12 @@ const OWN_VOLUMES = ['netvolume', 'grossvolume', 'volume'];
  * than the circle's (with web-ifc's own 11 they were 5 % less). An arc gets as many, however short.
  */
 const PIECES = 64;
+/**
+ * But the time web-ifc takes to cut a slab with dozens of round openings grows far faster than their pieces do: an element with
+ * more openings than MANY is cut in a pass of its own, its openings joined into one first (JOIN: from how many solids on) and
+ * its circles in COARSE pieces, unless it is round itself. A hole is 0.6 % smaller there, which is nothing in the m³ of the slab.
+ */
+const MANY = 12, COARSE = 32, JOIN = 2;
 /** A smaller volume (m³) is none: rounding. */
 const NO_VOLUME = 1e-9;
 
@@ -40,57 +46,95 @@ export const det3 = (m) => m[0] * (m[5] * m[10] - m[9] * m[6]) - m[4] * (m[1] * 
  */
 export function convertIfc(api, W, { read, name = 'IFC model', onProgress = () => {} }) {
   onProgress('Reading the file…');
-  const id = api.OpenModelFromCallback(read, { COORDINATE_TO_ORIGIN: true, CIRCLE_SEGMENTS: PIECES + 1 });
-  if (id < 0) throw new Error('web-ifc could not open this file');
+  const open = (settings) => {
+    const id = api.OpenModelFromCallback(read, { COORDINATE_TO_ORIGIN: true, ...settings });
+    if (id < 0) throw new Error('web-ifc could not open this file');
+    return id;
+  };
+  let id = open({ CIRCLE_SEGMENTS: PIECES + 1 });
   try {
-    return convertOpen(api, W, id, name, onProgress);
+    const { elements, links } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null };
+    onProgress('Reading the geometry…');
+    for (const rid of links) api.DeleteLine(id, rid);   // (only as it is in memory)
+    readShapes(api, id, shapes, onProgress, elements);
+    if (elements.size) {
+      api.CloseModel(id);   // never two at once: each holds the file
+      id = null;
+      id = open({ CIRCLE_SEGMENTS: COARSE + 1, BOOLEAN_UNION_THRESHOLD: JOIN });
+      onProgress(`Cutting ${elements.size} elements with very many openings…`);
+      readShapes(api, id, shapes, onProgress, elements, [...elements]);
+    }
+    return convertOpen(api, W, id, name, shapes, onProgress);
   } finally {
-    api.CloseModel(id);
+    if (id !== null) api.CloseModel(id);
   }
 }
 
-function convertOpen(api, W, id, name, onProgress) {
-  const line = (eid) => {
+const ref = (r) => (r && typeof r === 'object' && r.type === 5 && typeof r.value === 'number' ? r.value : null);
+const refs = (list) => (Array.isArray(list) ? list.map(ref).filter((x) => x != null) : ref(list) != null ? [ref(list)] : []);
+/** A line of the file by its number, null when it can't be read; and the numbers of all lines of a type. */
+const reader = (api, id) => ({
+  line: (eid) => {
     if (eid == null) return null;
     try { return api.GetLine(id, eid); } catch { return null; }
-  };
-  const idsOf = (type) => {
+  },
+  idsOf: (type) => {
     if (type == null) return [];
     let v;
     try { v = api.GetLineIDsWithType(id, type); } catch { return []; }
     const out = new Array(v.size());
     for (let i = 0; i < out.length; i++) out[i] = v.get(i);
     return out;
-  };
-  const ref = (r) => (r && typeof r === 'object' && r.type === 5 && typeof r.value === 'number' ? r.value : null);
-  const refs = (list) => (Array.isArray(list) ? list.map(ref).filter((x) => x != null) : ref(list) != null ? [ref(list)] : []);
-  const text = (v) => {
-    const x = v && typeof v === 'object' ? v.value : v;
-    return x == null || x === '' ? null : String(x);
-  };
-  const classOf = (l) => (l ? api.GetNameFromTypeCode(l.type) : null);
-  const header = (h) => {
-    try { return api.GetHeaderLine(id, h)?.arguments ?? []; } catch { return []; }
-  };
+  },
+});
 
-  // ---- the file: schema, who made it, units ----
-  const schema = api.GetModelSchema(id);
-  const descriptions = (header(W.FILE_DESCRIPTION)[0] ?? []).map(text).filter(Boolean);
-  const fileName = header(W.FILE_NAME);
-  const application = text(fileName[5]) ?? text(fileName[4]);
-  const project = line(idsOf(W.IFCPROJECT)[0]);
-  const assignment = line(ref(project?.UnitsInContext));
-  const factors = unitFactors(refs(assignment?.Units).map(line), line);
+/** Shapes that go all the way round, whose own m³ need their pieces; and the attributes that lead from an element to them. */
+const ROUND = /^Ifc(Circle|CircleProfileDef|CircleHollowProfileDef|Ellipse|EllipseProfileDef|SweptDiskSolid|RevolvedAreaSolid|RightCircularCylinder|RightCircularCone|Sphere)$/;
+const INTO = ['Representation', 'Representations', 'Items', 'MappingSource', 'MappedRepresentation', 'SweptArea', 'OuterCurve', 'FirstOperand', 'TreeRootExpression'];
 
-  // ---- geometry: one part per placed geometry; a geometry used again is kept once ----
-  onProgress('Reading the geometry…');
-  const elements = new Map();            // expressID -> { id, parts }
-  const geometries = [], geoIndex = new Map(), solids = [];
-  let count = 0, placed = 0;
-  api.StreamAllMeshes(id, (mesh) => {
+/**
+ * The elements with very many openings that are not round themselves, with what they are made of (web-ifc cuts the layers
+ * of a wall by the wall's openings); links: what says that those openings are theirs (IfcRelVoidsElement).
+ */
+function manyOpenings(api, W, id) {
+  const { line, idsOf } = reader(api, id), of = new Map(), parts = new Map(), elements = new Set(), links = [];
+  for (const rid of idsOf(W.IFCRELVOIDSELEMENT)) {
+    const eid = ref(line(rid)?.RelatingBuildingElement);
+    if (eid != null) of.set(eid, [...(of.get(eid) ?? []), rid]);
+  }
+  const many = [...of].filter(([, list]) => list.length > MANY);
+  if (!many.length) return { elements, links };
+  for (const rid of idsOf(W.IFCRELAGGREGATES)) {
+    const rel = line(rid), whole = ref(rel?.RelatingObject);
+    if (whole != null) parts.set(whole, [...(parts.get(whole) ?? []), ...refs(rel.RelatedObjects)]);
+  }
+  const round = (eid, depth = 0) => {
+    const l = depth < 20 ? line(eid) : null;
+    return !!l && (ROUND.test(api.GetNameFromTypeCode(l.type)) || INTO.some((k) => refs(l[k]).some((x) => round(x, depth + 1))));
+  };
+  for (const [eid, list] of many) {
+    const all = new Set([eid]);
+    for (const x of all) for (const y of parts.get(x) ?? []) all.add(y);
+    if ([...all].some((x) => round(x))) continue;
+    for (const x of all) elements.add(x);
+    links.push(...list);
+  }
+  return { elements, links };
+}
+
+/**
+ * The shapes of the elements into `shapes`: elements (expressID -> { id, parts }), geometries (one part per placed geometry; one
+ * used again is kept once) and coord, how web-ifc moved the model near the origin. later: these get their place in the order
+ * only. ids: these alone, in a second pass; web-ifc moves the model by the first shape it reads, so they are moved to match.
+ */
+function readShapes(api, id, shapes, onProgress, later, ids = null) {
+  const { elements, geometries } = shapes, geoIndex = new Map(), placed = [];
+  let count = 0;
+  const take = (mesh) => {
     const pgs = mesh.geometries;
     let e = elements.get(mesh.expressID);
     if (!e) { e = { id: mesh.expressID, parts: [] }; elements.set(mesh.expressID, e); }
+    if (!ids && later.has(mesh.expressID)) return;
     for (let i = 0; i < pgs.size(); i++) {
       const pg = pgs.get(i);
       let gi = geoIndex.get(pg.geometryExpressID);
@@ -109,16 +153,45 @@ function convertOpen(api, W, id, name, onProgress) {
         gi = geometries.push({ positions, normals, indices }) - 1;
         geoIndex.set(pg.geometryExpressID, gi);
       }
-      const c = pg.color;
-      e.parts.push({
+      const c = pg.color, part = {
         geometry: gi, rgb: [c.x, c.y, c.z].map((x) => Math.round(clamp01(x) * 255)), alpha: clamp01(c.w),
         matrix: Array.from(pg.flatTransformation),
-      });
-      placed++;
+      };
+      e.parts.push(part);
+      placed.push(part);
     }
     if (++count % 2000 === 0) onProgress(`Reading the geometry: ${count} elements…`);
-  });
-  for (const [eid, e] of elements) if (!e.parts.length) elements.delete(eid);
+  };
+  if (ids) api.StreamMeshes(id, ids, take); else api.StreamAllMeshes(id, take);
+  const coord = Array.from(api.GetCoordinationMatrix(id));
+  if (shapes.coord) for (const { matrix } of placed) for (const k of [12, 13, 14]) matrix[k] += shapes.coord[k] - coord[k];
+  shapes.coord ??= coord;
+}
+
+function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgress) {
+  const { line, idsOf } = reader(api, id);
+  const text = (v) => {
+    const x = v && typeof v === 'object' ? v.value : v;
+    return x == null || x === '' ? null : String(x);
+  };
+  const classOf = (l) => (l ? api.GetNameFromTypeCode(l.type) : null);
+  const header = (h) => {
+    try { return api.GetHeaderLine(id, h)?.arguments ?? []; } catch { return []; }
+  };
+
+  // ---- the file: schema, who made it, units ----
+  const schema = api.GetModelSchema(id);
+  const descriptions = (header(W.FILE_DESCRIPTION)[0] ?? []).map(text).filter(Boolean);
+  const fileName = header(W.FILE_NAME);
+  const application = text(fileName[5]) ?? text(fileName[4]);
+  const project = line(idsOf(W.IFCPROJECT)[0]);
+  const assignment = line(ref(project?.UnitsInContext));
+  const factors = unitFactors(refs(assignment?.Units).map(line), line);
+
+  // ---- geometry ----
+  const solids = [];
+  let placed = 0;
+  for (const [eid, e] of elements) if (e.parts.length) placed += e.parts.length; else elements.delete(eid);
   /** The volume (m³) of an element's solids (solid.js): each part's as placed, mirrored or not; 0 when it has none, as a terrain or another open surface. */
   const volumeOf = (parts) => {
     let v = 0;
@@ -344,7 +417,6 @@ function convertOpen(api, W, id, name, onProgress) {
   const axes = readAlignments({ line, idsOf, ref, refs, text, classOf, readSet, setsOf, factors, W });
 
   // ---- where it is: web-ifc moved it near the origin (COORDINATE_TO_ORIGIN); this puts it back ----
-  const coord = Array.from(api.GetCoordinationMatrix(id));
   // a file with alignments and nothing else: no mesh told web-ifc where to move it, so we do
   if (!out.length && axes.length && coord.slice(12, 15).every((v) => v === 0)) {
     const [x, y, z] = axes[0].world.slice(0, 3);

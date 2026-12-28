@@ -14,7 +14,7 @@ import * as WebIFC from 'web-ifc';
 import { convertIfc, det3, surveyOf } from '../src/ifc/convert.js';
 import { readValue, unitFactor, unitFactors, numberOf } from '../src/ifc/units.js';
 import { writeGlb, toLinear } from '../src/ifc/glbwrite.js';
-import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES, sampleRoundIfc, ROUND } from './ifc-sample.mjs';
+import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES, sampleRoundIfc, ROUND, OPENINGS } from './ifc-sample.mjs';
 import { plane, solidOf, splitByPlane, volume as volumeOf } from '../src/split.js';
 import { outsideArea } from '../src/outside.js';
 import { wholeFace } from '../src/faces.js';
@@ -233,6 +233,29 @@ for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'mm'], ['IFC2X3', 'ft']
     }
   });
 }
+
+test('IFC convert: elements with very many openings are cut in a pass of their own, in fewer pieces: their m³ and m², where they stand and their order stay right; a round tower keeps its pieces', () => {
+  for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'ft']]) {
+    const { glb, stats } = convertText(sampleRoundIfc({ schema, unit, openings: true })), nodes = elementsOf(gltfOf(glb)), solids = solidsOf(glb);
+    const els = Object.fromEntries(nodes.map((n) => [n.extras.name, n]));
+    for (const [name, { volume, surface }] of Object.entries({ ...ROUND, ...OPENINGS })) {
+      within(els[name].extras.volume_m3, volume, 0.002, `${name}, volume`);
+      if (surface) within(outsideArea(solids[name]), surface, 0.002, `${name}, surface`);
+    }
+    const triangles = (name) => solids[name].t.length / 3;
+    assert.ok(triangles('Deck with 40 round holes') < 40 * 4 * 40, `${triangles('Deck with 40 round holes')} triangles: 32 pieces a hole, not 64`);
+    assert.equal(stats.computedVolumes, nodes.length, 'none left without its shape');
+    // each stands 6 m from the one before, in the file's order
+    const along = Object.keys({ ...ROUND, ...OPENINGS }).map((name) => { const n = els[name], c = n.matrix ? n : gltfOf(glb).nodes[n.children[0]]; return c.matrix[12]; });
+    for (const name of ['Deck with 40 round holes', 'Layer of a wall with 14 openings']) {
+      const i = Object.keys({ ...ROUND, ...OPENINGS }).indexOf(name);
+      assert.ok(near(along[i] - along[0], 6 * i, 1e-3), `${name}: ${along[i] - along[0]} m from the first, not ${6 * i}`);
+    }
+    // the same order as when the file has no such elements
+    const order = elementsOf(gltfOf(convertText(sampleRoundIfc({ schema, unit })).glb)).map((n) => n.extras.name);
+    assert.deepEqual(nodes.map((n) => n.extras.name).filter((n) => order.includes(n)), order);
+  }
+});
 
 test('IFC tree: a site with a terrain holds its building; an element holds an assembly without a shape', () => {
   const gl = gltfOf(convertText(sampleShapesIfc()).glb), els = elementsOf(gl);
