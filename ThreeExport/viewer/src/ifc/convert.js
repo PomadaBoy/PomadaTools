@@ -25,9 +25,10 @@ const hex = (rgb) => rgb.map((c) => c.toString(16).padStart(2, '0')).join('');
 const OWN_VOLUMES = ['netvolume', 'grossvolume', 'volume'];
 /**
  * A circle is drawn with this many straight pieces, its corners on it: the m³ of a round column and the m² of its ends are
- * 0.16 % less than the circle's (with web-ifc's own 11 they were 5 % less), those of its side 0.04 %. An arc gets as many, however short.
+ * 0.18 % less than the circle's (with web-ifc's own 11 they were 5 % less), those of its side 0.05 %. An arc gets as many, however
+ * short. Not 58 or 64: web-ifc then takes ten times as long to cut round openings across a round column (0.13 s for each column).
  */
-const PIECES = 64;
+const PIECES = 60;
 /**
  * But the time web-ifc takes to cut a slab with dozens of round openings grows far faster than their pieces do: an element with
  * more openings than MANY, round ones among them, is cut in a pass of its own, its openings joined into one first (JOIN: from
@@ -93,8 +94,8 @@ const reader = (api, id) => ({
 });
 
 /** Round shapes; the attributes that lead from an element to one that goes all the way round, and those that lead to an arc as well. */
-const ROUND = /^Ifc(Circle|CircleProfileDef|CircleHollowProfileDef|Ellipse|EllipseProfileDef|SweptDiskSolid|RevolvedAreaSolid|RightCircularCylinder|RightCircularCone|Sphere)$/;
-const INTO = ['Representation', 'Representations', 'Items', 'MappingSource', 'MappedRepresentation', 'SweptArea', 'OuterCurve', 'FirstOperand', 'TreeRootExpression'];
+const ROUND = /^Ifc(Circle|CircleProfileDef|CircleHollowProfileDef|Ellipse|EllipseProfileDef|SweptDiskSolid|SweptDiskSolidPolygonal|RevolvedAreaSolid|RightCircularCylinder|RightCircularCone|Sphere)$/;
+const INTO = ['Representation', 'Representations', 'Items', 'MappingSource', 'MappedRepresentation', 'SweptArea', 'ParentProfile', 'OuterCurve', 'FirstOperand', 'TreeRootExpression'];
 const INTO_ARCS = [...INTO, 'Segments', 'ParentCurve', 'BasisCurve'];
 
 /**
@@ -117,8 +118,10 @@ function manyOpenings(api, W, id) {
   const round = (eid, into, depth = 0) => {
     const l = depth < 20 ? line(eid) : null;
     if (!l) return false;
+    const segments = Array.isArray(l.Segments) ? l.Segments : [];
+    if (segments.length === 1) into = INTO_ARCS;   // an outline of one arc goes all the way round
     // (an IfcIndexedPolyCurve's Segments are lists of points, an arc's of three)
-    return ROUND.test(api.GetNameFromTypeCode(l.type)) || (into === INTO_ARCS && Array.isArray(l.Segments) && l.Segments.some((x) => x?.value?.length === 3))
+    return ROUND.test(api.GetNameFromTypeCode(l.type)) || (into === INTO_ARCS && segments.some((x) => x?.value?.length === 3))
       || into.some((k) => refs(l[k]).some((x) => round(x, into, depth + 1)));
   };
   for (const [eid, list] of many) {

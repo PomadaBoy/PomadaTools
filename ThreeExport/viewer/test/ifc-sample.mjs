@@ -420,6 +420,7 @@ export const ROUND = {
 /** With openings: true, elements with very many of them. */
 export const OPENINGS = {
   'Deck with 40 round holes': { volume: (20 * 10 - 40 * PI * 0.04) * 0.3, surface: 2 * (200 - 40 * PI * 0.04) + 60 * 0.3 + 40 * PI * 0.4 * 0.3 },
+  'Round slab with 14 round holes': { volume: PI * (36 - 14 * 0.04) * 0.3, surface: 2 * PI * (36 - 14 * 0.04) + 2 * PI * 6 * 0.3 + 14 * PI * 0.4 * 0.3 },   // its outline one arc all the way round
   'Tower with 14 round windows': { volume: PI * (25 - 4.6 ** 2) * 20 - 14 * roundWindow(5, 4.6, 0.5) },
   'Wall with 14 windows': { volume: (90 - 14) * 0.2, surface: 2 * (90 - 14) + 2 * 33 * 0.2 + 14 * 4 * 0.2 },
   'Layer of a wall with 14 round openings': { volume: (90 - 14 * PI * 0.25) * 0.2, surface: 2 * (90 - 14 * PI * 0.25) + 2 * 33 * 0.2 + 14 * PI * 0.2 },
@@ -508,6 +509,9 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
   if (openings) {
     const deck = element('Deck with 40 round holes', shape('SweptSolid', up(rect(0, 0, 20, 10), 0.3)), 'IFCSLAB');
     for (let i = 0; i < 40; i++) opening(deck, add(`IFCEXTRUDEDAREASOLID(${circle(0.2)},${at3((i % 10) * 2 - 9, Math.floor(i / 10) * 2 - 3, -0.2)},${Z},${u(1)})`));
+    const outline = add(`IFCCOMPOSITECURVE((${add(`IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,${arc(6, -PI, PI)[0]})`)}),.F.)`);
+    const disc = element('Round slab with 14 round holes', shape('SweptSolid', up(add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${outline})`), 0.3)), 'IFCSLAB');
+    for (let i = 0; i < 14; i++) opening(disc, add(`IFCEXTRUDEDAREASOLID(${circle(0.2)},${at3((i % 7) - 3, i < 7 ? 1 : -1, -0.2)},${Z},${u(1)})`));
     const tower = element('Tower with 14 round windows', shape('SweptSolid', up(add(`IFCCIRCLEHOLLOWPROFILEDEF(.AREA.,$,${middle},${u(5)},${u(0.4)})`), 20)), 'IFCWALL');
     for (let i = 0; i < 14; i++) {
       const a = (i * 2 * PI) / 7 + 0.1, z = i < 7 ? 3 : 12;

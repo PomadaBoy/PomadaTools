@@ -243,7 +243,7 @@ test('IFC convert: elements with very many openings, round ones among them, are 
       if (surface) within(outsideArea(solids[name]), surface, `${name}, surface`);
     }
     const triangles = (name) => solids[name].t.length / 3;
-    assert.ok(triangles('Deck with 40 round holes') < 40 * 4 * 40, `${triangles('Deck with 40 round holes')} triangles: 32 pieces a hole, not 64`);
+    assert.ok(triangles('Deck with 40 round holes') < 40 * 4 * 40, `${triangles('Deck with 40 round holes')} triangles: 32 pieces a hole, not 60`);
     assert.equal(stats.computedVolumes, nodes.length, 'none left without its shape');
     assert.equal(stats.cutApart, 3, 'the deck, the wall of the layer and the layer: not the round tower, nor the wall with windows only');
     // each stands 6 m from the one before, in the file's order

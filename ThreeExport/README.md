@@ -238,15 +238,16 @@ surface has none, and counts as an element without. Geometry the IFC uses again 
 stored once. Colours come from the IFC's surface styles.
 
 **Round shapes in an IFC** (columns, piles, pipes, bars, round openings, curved walls) are drawn in
-straight pieces, 64 for a circle, with their corners on it, and everything is worked out from that one
+straight pieces, 60 for a circle, with their corners on it, and everything is worked out from that one
 shape: the computed volume, the Surface, an Area on the side or round a hole, the Parts, and the mass from
 the volume. So they fit together, and are within 0.2% of the exact ones (a round column 0.5 m in
-radius and 4 m high: 3.137 m³, exactly 3.142); the holes of elements with very many openings, below, are the exception. An element whose IFC gives a volume keeps that one.
-An arc gets 64 pieces too, however short it is (the rounded corner of a steel section). That makes a file with very many
+radius and 4 m high: 3.136 m³, exactly 3.142); a sphere or a thin ring is up to 0.5% short, and the holes of elements with very many openings are, see below. An element whose IFC gives a volume keeps that one.
+An arc gets 60 pieces too, however short it is (the rounded corner of a steel section). That makes a file with very many
 of them heavier to open: 10,000 made-up bars, each with a shape of its own, take 3 s and 2 GB of memory on a PC instead of
 1.5 s and 1 GB, 30,000 of them 8 s and 4.7 GB instead of 4 s and 1.8 GB. An element with more than 12 openings, round ones among them,
-is cut in a second reading of the file, with 32 pieces for a circle, unless it is round itself: with 64 a slab with
-dozens of round holes would take minutes. Its holes are 0.6% too small, its volume is right to some hundredths of a percent.
+is cut in a second reading of the file, with 32 pieces for a circle, unless it is round itself: with 60 a slab with
+dozens of round holes can take minutes. Its holes are 0.6% too small; its volume is that much too large only as far as it is
+holes (a slab with holes in a tenth of it: 0.07%). A hollow round wall with round openings across it takes the engine some 0.3 s each.
 **Pages saved before December 28, 2026** have round IFC shapes in 11 pieces: 5% too little volume where the file gives none,
 too little surface, and an Area on the side of a round column is one strip of it only. Opening them in a newer viewer
 does not change their numbers, and a saved page has the IFC engine of its day in it: add the IFC again in the newest PB Viewer.
