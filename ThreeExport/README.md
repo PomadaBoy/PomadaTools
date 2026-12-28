@@ -552,7 +552,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   in the CSV, kept in the browser and in a saved file.
 - `viewer/test/zonetotals-page.test.mjs` (Playwright): what a zone holds in its row, its details and
   Quantities by zone, against numbers worked out by hand; kN, lb and ft³ too, m³ beside m3 in a
-  column; a density typed, the element's own surface and mass, Save file; a Revit slab with layers, its materials and their volumes; a set of bars
+  column; a density typed, what is typed there and not taken yet when a file is added, the element's own surface and mass, Save file; a Revit slab with layers, its materials and their volumes; a set of bars
   drawn thicker than its volume, cut by a zone; a number typed on a
   zone or on an area split at the zones, once in every total; the surfaces worked out while the page
   is idle, and at once when a zone comes before that.

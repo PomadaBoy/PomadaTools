@@ -143,6 +143,56 @@ test('a zone says all that is in it: volume, area, surface, mass, and of how man
   await again.close();
 });
 
+test('what is typed in a density stays there when the list is drawn again: a number not finished, with the cursor in it, and a text refused, in red with its message', async () => {
+  const { page, close, errors } = await open();
+  await page.click('#settings-toggle');
+  await page.click('#densities summary');
+  await page.waitForSelector('#dens-list li');
+  const density = (m) => page.locator(`#dens-list li[data-m="${m}"] input`);
+  const list = () => page.$$eval('#dens-list li', (l) => l.map((x) => [x.dataset.m, x.querySelector('input').value, x.querySelector('input').getAttribute('aria-invalid') === 'true']));
+  const typing = () => page.evaluate(() => { const f = document.activeElement; return [f.closest('#dens-list li')?.dataset.m, f.selectionStart]; });
+  const kept = () => page.evaluate(() => JSON.parse(localStorage.getItem('rte-densities')));
+  // a file with materials of its own: the list is drawn again, with rows above and below the one typed in
+  let files = 1;
+  const add = async (...materials) => {
+    const elements = materials.map((m, i) => ({ id: i + 1, name: m, category: 'Floors', solids: [[box(20 * files, 0, 3 * i, 20 * files + 1, 1, 3 * i + 1), m]], more: { volume_m3: 1 } }));
+    await page.setInputFiles('#fl-input', [{ name: `More ${files}.glb`, mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements, name: `More ${files}` })) }]);
+    await page.waitForFunction((n) => window.viewer.models().length === n, ++files);
+    await page.waitForSelector(`#dens-list li[data-m="${materials[0]}"]`);
+  };
+
+  await density('Beton').pressSequentially('24');
+  await page.keyboard.press('ArrowLeft');
+  await add('AA', 'Beton B', 'Stone');   // (AA is no known material: it goes to the top)
+  assert.deepEqual(await list(), [['AA', '', false], ['HI', '', false], ['Beton', '24', false], ['Beton B', '', false], ['Čelik S355', '', false], ['Concrete', '', false], ['Stone', '', false]]);
+  assert.deepEqual(await typing(), ['Beton', 1], 'the cursor is where it was');
+  await page.keyboard.press('End');
+  await page.keyboard.type('00');
+  await page.keyboard.press('Tab');
+  assert.equal((await list())[2][1], '2400');
+  assert.deepEqual((await typing())[0], 'Beton B', 'Tab goes on to the next');
+  assert.equal((await kept()).Beton, 2400, 'and it was taken');
+
+  await density('HI').fill('heavy');
+  await density('HI').press('Tab');
+  const said = 'HI: Type a density in kg/m³, as 2500.';
+  assert.equal(await page.textContent('#dens-note'), said);
+  await add('AB');
+  assert.deepEqual((await list()).slice(0, 3), [['AA', '', false], ['AB', '', false], ['HI', 'heavy', true]]);
+  assert.equal(await page.textContent('#dens-note'), said);
+  // a number not finished there, then: the same
+  await density('HI').fill('12');
+  await add('AC');
+  assert.deepEqual((await list())[3].slice(0, 2), ['HI', '12']);
+  await page.keyboard.type('00');
+  await page.keyboard.press('Enter');
+  assert.deepEqual((await list()).find(([m]) => m === 'HI'), ['HI', '1200', false]);
+  assert.equal(await page.textContent('#dens-note'), '');
+  assert.deepEqual(await kept(), { Beton: 2400, HI: 1200 });
+  assert.deepEqual(errors(), []);
+  await close();
+});
+
 test('a set of bars has the volume its file gives, not that of its shape (drawn with the ribs): the same in the details, Mass, a zone and Quantities, and its parts add up to it', async () => {
   // 100 bars of 20 mm, 10 m high, drawn 23 mm thick (here as one square bar of the same section)
   const list = 100 * 10 * Math.PI * 0.02 ** 2 / 4, side = Math.sqrt(100 * Math.PI * 0.023 ** 2 / 4), kg = list * 7850;

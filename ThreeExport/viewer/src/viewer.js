@@ -689,16 +689,37 @@ function materialsNow() {
   for (const e of elements) if (e.d.volume_m3 > 0) for (const m of materialsOf(e.d)) out.set(m, (out.get(m) ?? 0) + 1);
   return out;
 }
-/** The materials with their densities, those without one first. */
+/** A material's row, its density still to be written in it. */
+function densityRow(name) {
+  const li = document.createElement('li');
+  li.dataset.m = name;
+  li.innerHTML = `<span class="dn">${esc(name)} <small></small></span>` +
+    `<input class="field" inputmode="decimal" autocomplete="off" data-orig="" placeholder="${guessDensity(name) ?? 'none'}" aria-label="Density of ${esc(name)}"><span class="unit">kg/m³</span>`;
+  return li;
+}
+/** The materials with their densities, those without one first. A material keeps its row, and that what is typed in it and not taken: a number not finished, a text refused. */
 function renderDensities() {
   if (!$('#densities').open) return;
   const list = [...materialsNow()].sort(([a], [b]) => (densityOf(a) != null) - (densityOf(b) != null) || a.localeCompare(b));
   $('#dens-count').textContent = list.length ? plural(list.length, 'material') : 'no model yet';
-  $('#dens-list').innerHTML = list.map(([name, n]) => {
-    const set = isSet(name) ? U.exact(densityOf(name)) : '';
-    return `<li data-m="${esc(name)}"${densityOf(name) == null ? ' class="none"' : ''}><span class="dn">${esc(name)} <small>${plural(n, 'element')}</small></span>` +
-      `<input class="field" inputmode="decimal" autocomplete="off" value="${set}" data-orig="${set}" placeholder="${guessDensity(name) ?? 'none'}" aria-label="Density of ${esc(name)}"><span class="unit">kg/m³</span></li>`;
-  }).join('');
+  const host = $('#dens-list'), had = new Map([...host.children].map((li) => [li.dataset.m, li]));
+  const rows = list.map(([name, n]) => {
+    const li = had.get(name) ?? densityRow(name), field = li.querySelector('input'), set = isSet(name) ? U.exact(densityOf(name)) : '';
+    li.classList.toggle('none', densityOf(name) == null);
+    li.querySelector('small').textContent = plural(n, 'element');
+    if (field.value === field.dataset.orig) field.value = set;
+    field.dataset.orig = set;
+    return li;
+  });
+  // the row with the cursor is not moved, the others go round it: a field that is moved loses the cursor, and the browser no longer says that it was changed
+  const at = rows.findIndex((li) => li.contains(document.activeElement));
+  if (at < 0) host.replaceChildren(...rows);
+  else {
+    for (const li of [...host.children]) if (li !== rows[at]) li.remove();
+    rows[at].before(...rows.slice(0, at));
+    rows[at].after(...rows.slice(at + 1));
+  }
+  if (!host.querySelector('[aria-invalid="true"]')) noteIn($('#dens-note'), '');   // (its material may be gone)
 }
 function showSettings(open) {
   $('#settings').hidden = !open;
