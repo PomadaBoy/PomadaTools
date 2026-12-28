@@ -7,10 +7,10 @@ import * as THREE from 'three';
 import { Areas, areaKey, pieceKey } from '../src/areas.js';
 import { AreaItems } from '../src/areascene.js';
 import { Frames } from '../src/frames.js';
-import { Parts } from '../src/partscene.js';
+import { Parts, asBuiltSolid } from '../src/partscene.js';
 import { Zones, zoneCells } from '../src/zones.js';
 import { gapsIn, ringShares, splitFlat } from '../src/zonecut.js';
-import { sketchPlane, to2, to3, triangles } from '../src/sketch.js';
+import { faceOf, sketchPieces, sketchPlane, to2, to3, triangles } from '../src/sketch.js';
 import * as card from './areas-card.mjs';
 import { ROOMS, box, prism } from './rooms-sample.mjs';
 
@@ -394,4 +394,23 @@ test('openings in the Zones: a slope is no level plane, one just past a Zone is 
   // all of the face in two Zones, the opening past both of them
   const two = parted(w, [part('z1', [rect(0, 0, 10, 1), rect(3, 1, 10, 4), rect(0, 3, 3, 4)]), part('z2', [rect(0, 1, 1, 3)])], [zone('z1', [[0, 1, 0], -9]), zone('z2', [[1, 0, 0], -9])]);
   assert.deepEqual(two, [['z1', 34, 4], ['z2', 2, 0]]);
+});
+
+test('zones drawn with a line over a window: the window divided by it, each piece of the face its own m² and openings', async () => {
+  const o = await scene([]), e = o.of(wall), { s, c } = asBuiltSolid(e), face = faceOf(s, [0.5 - c.x, 0.5 - c.y, 0 - c.z], [0, 0, 1]);
+  face.plane.origin = face.plane.origin.map((x, i) => x + c.getComponent(i));
+  const at = (x, y) => to2(face.plane, [x, y, 0]);
+  // up at x = 9, through the middle of the window from 8 to 10; and drawn from both sides to it
+  for (const lines of [[[at(9, -1), at(9, 4)]], [[at(9, 0), at(9, 1)], [at(9, 3), at(9, 2.5)]]]) {
+    const drawn = lines.map((points) => ({ points, closed: false })), { pieces } = sketchPieces(face, drawn);
+    assert.deepEqual(pieces.map((x) => round(x.area)), [7.5, 24.3]);
+    await o.cut(pieces.map((x) => ({ kind: 'sketch', plane: face.plane, outline: x.outline, holes: x.holes, area: x.area, lines: drawn, on: e.key, sketch: 'Sketch 1' })));
+    o.store.splitBy(true);
+    o.click(o.part(wall, 'z1'), V(11, 0.5, 0));
+    assert.deepEqual(o.now().map((x) => x.slice(1)), [['Zone 1', 7.5, 1.5, 0], ['Zone 2', 24.3, 2.7, 0]]);
+    // together the face and its windows, nothing twice
+    assert.equal(o.items.all.reduce((t, a) => t + a.m.net + a.m.openings, 0).toFixed(6), '36.000000');
+    o.store.remove(o.store.list.map((a) => a.id));
+    o.update();
+  }
 });

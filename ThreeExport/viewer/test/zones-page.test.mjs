@@ -3,10 +3,11 @@
 // made, and what the labels measure. Opens dist/pb-viewer in headless Chromium.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { launch } from './browser.mjs';
-import { box, plan, rect, roomsGlb } from './rooms-sample.mjs';
+import { downloaded, launch } from './browser.mjs';
+import { box, plan, prism, rect, roomsGlb } from './rooms-sample.mjs';
 
 const app = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'pb-viewer', 'index.html');
 
@@ -24,15 +25,16 @@ const YARD = [
 ];
 const key = (name) => `m1/rooms-${name}`;
 
-async function open(elements = YARD) {
+async function open(elements = YARD, saved = null) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, reducedMotion: 'reduce' });
   const errors = [];
   page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
   page.setDefaultTimeout(4000);
   await page.route(/^https?:/, (route) => route.abort());
-  await page.goto(pathToFileURL(app).href);
-  await page.setInputFiles('#start-input', { name: 'Yard.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements, name: 'Yard' })) });
+  await page.addInitScript(() => { window.showSaveFilePicker = undefined; });   // Save file downloads
+  await page.goto(pathToFileURL(saved ?? app).href);
+  if (!saved) await page.setInputFiles('#start-input', { name: 'Yard.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements, name: 'Yard' })) });
   await page.waitForFunction(() => window.viewer?.elements().length > 0, null, { timeout: 30000 });
   await page.waitForSelector('#status', { state: 'hidden' });
   const v = {
@@ -312,5 +314,93 @@ test('a category unticked in the Files tree hides the parts of its elements too;
   await page.locator(`#f-list button[data-k^="${key('Deck')}"]`).first().click();
   assert.equal(Object.keys(await floors()).length, 1);
   assert.deepEqual(v.errors(), []);
+  await page.close();
+});
+
+// a slab 30 x 20 x 1 m with a pit 4 x 4 m through its middle, its bottom, a floor below and a wall across, each with its own m³
+const lay = (g) => { const turn = (a) => a.map((_, i) => (i % 3 === 0 ? a[i] : i % 3 === 1 ? a[i + 1] : -a[i - 1])); return { positions: turn(g.positions), normals: turn(g.normals), indices: g.indices }; };   // (x, y, z) -> (x, z, -y)
+const flat = (outline, holes, y0, y1) => lay(prism(outline, holes, y0, y1));
+const pitted = (x1 = 30) => [
+  { name: 'Slab', category: 'Floors', id: 11, solid: flat(rect(0, 0, x1, 20), [rect(13, 8, 17, 12)], -1, 0), more: { volume_m3: x1 * 20 - 16 } },
+  { name: 'Bottom', category: 'Floors', id: 12, solid: flat(rect(13, 8, 17, 12), [], -3, -2), more: { volume_m3: 16 } },
+  { name: 'Below', category: 'Floors', id: 13, solid: flat(rect(0, 0, 30, 20), [], -6, -5), more: { volume_m3: 600 } },
+  { name: 'Wall', category: 'Walls', id: 14, solid: flat(rect(0, 9.85, 30, 10.15), [], -4.5, -3.5), more: { volume_m3: 9 } },
+];
+/** What each zone has in all: the card's row, its label, Quantities by zone, and its parts and whole elements one by one; every one of them the same. */
+async function totals(v, volumes) {
+  const { page } = v;
+  await page.evaluate(() => window.viewer.recut());
+  await v.card();
+  await page.selectOption('#z-labels-what', 'volume');
+  await page.locator('#zones button', { hasText: 'Quantities by zone' }).click();
+  await page.waitForFunction(() => window.viewer.qto().rows.length > 0);
+  const zones = await v.zones(), q = await page.evaluate(() => window.viewer.qto()), at = q.head.indexOf('Volume (m³)');
+  await page.click('#q-close');
+  await v.card();
+  const rows = await page.$$eval('#z-list li .z-tot', (l) => l.map((x) => x.textContent)), labels = await page.evaluate(() => window.viewer.zoneLabels());
+  const parts = await page.evaluate(() => window.viewer.parts()), wholes = await page.evaluate(() => window.viewer.zoneOf());
+  const each = {}, note = (zone, key, m3) => { (each[key.replace('m1/rooms-', '')] ??= {})[zones.find((z) => z.id === zone)?.name ?? 'none'] = +m3.toFixed(3); };
+  for (const p of parts) note(p.zone, p.of, p.volume);
+  for (const e of wholes) if (!e.cut) note(e.zone, e.key, volumes[e.key.replace('m1/rooms-', '')]);
+  for (const [i, z] of zones.entries()) {
+    const sum = Object.values(each).reduce((t, x) => t + (x[z.name] ?? 0), 0), read = (s) => Number(s.match(/([\d.]+) m³/)[1]);
+    for (const [what, m3] of [['row', read(rows[i])], ['label', read(labels.find((l) => l.id === z.id).text)], ['Quantities', q.rows.find((r) => r.cells[0] === z.name).cells[at]]]) assert.ok(Math.abs(m3 - sum) < 2e-3, `${z.name}: ${what} ${m3}, its elements ${sum}`);
+  }
+  for (const [k, m3] of Object.entries(volumes)) assert.ok(Math.abs(Object.values(each[k]).reduce((a, b) => a + b, 0) - m3) < 2e-3, `${k}: ${JSON.stringify(each[k])}`);
+  return each;
+}
+
+test('a pit on the border of two zones: divided by the line, and the card, the label and Quantities say so; zones saved before that until Edit sketch and Finish; Replace, Undo, Save file', async () => {
+  const VOL = { Slab: 584, Bottom: 16, Below: 600, Wall: 9 }, v = await open(pitted()), { page } = v;
+  // two lines that stop at the pit, on both sides of it
+  const line = async (a, b) => { for (const [x, y] of [a, b]) await page.mouse.click(...await page.evaluate((q) => window.viewer.sketchAt(q), [x - origin[0], y + origin[2]])); await page.keyboard.press('Enter'); };
+  await v.card();
+  await page.click('#z-sketch');
+  await v.click([5, 0, -5]);
+  const { origin } = (await page.evaluate(() => window.viewer.sketch())).plane;
+  await line([15, 0], [15, 8]);
+  await line([15, 12], [15, 20]);
+  assert.deepEqual((await page.evaluate(() => window.viewer.sketch())).pieces.map((a) => +a.toFixed(3)), [292, 292]);
+  await page.click('#z-form [data-cut="all"]');
+  await page.click('#z-form [data-za="finish"]');
+  const halves = { Slab: 292, Bottom: 8, Below: 300, Wall: 4.5 }, now = await totals(v, VOL), [a, b] = (await v.zones()).map((z) => z.name);
+  assert.deepEqual(now, Object.fromEntries(Object.entries(halves).map(([k, m3]) => [k, { [a]: m3, [b]: m3 }])));
+  // a longer slab in a newer version: what it was drawn on goes along to its new end; Undo
+  await page.locator(`#z-list .z-name[aria-label="Name of ${a}"]`).fill('Pour A');
+  await page.keyboard.press('Enter');
+  await page.click('#tb-files');
+  await Promise.all([page.waitForEvent('filechooser').then((c) => c.setFiles({ name: 'Yard v2.glb', mimeType: 'model/gltf-binary', buffer: Buffer.from(roomsGlb({ elements: pitted(31), name: 'Yard v2' })) })), page.locator('#fl-list li[data-key="m1"] [data-a="replace"]').click()]);
+  await page.waitForFunction(() => /v2/.test(window.viewer.models()[0].name));
+  const longer = await totals(v, { ...VOL, Slab: 604 });
+  assert.deepEqual([longer.Bottom, longer.Below, Object.values(longer.Slab).sort()], [{ 'Pour A': 8, [b]: 8 }, { 'Pour A': 300, [b]: 300 }, [292, 312]]);
+  await v.undo();
+  await page.waitForFunction(() => !/v2/.test(window.viewer.models()[0].name));
+  const again = await totals(v, VOL);
+  assert.deepEqual(again.Bottom, { 'Pour A': 8, [b]: 8 });
+  // saved and opened again: the same; the file as it was before: the pit cut out of both zones, until Finish
+  const [d] = await Promise.all([page.waitForEvent('download'), page.click('#tb-save')]);
+  const html = String(await downloaded(d)), dir = path.join(path.dirname(app), '..', '..', '..', 'tests', 'out', 'zonepit');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'saved.html'), older = path.join(dir, 'older.html');
+  fs.writeFileSync(file, html);
+  const s = await open(null, file);
+  assert.deepEqual(await totals(s, VOL), again);
+  assert.deepEqual(s.errors(), []);
+  await s.page.close();
+  const tag = /(<script id="pb-zones" type="application\/json">)([^]*?)(<\/script>)/, data = JSON.parse(html.match(tag)[2]);
+  for (const z of data.zones) {
+    const x = (q) => q[0] + z.plane.origin[0], left = Math.min(...z.outline.map(x)) < 1, o = ([X, Y]) => [X - z.plane.origin[0], Y + z.plane.origin[2]];
+    z.outline = (left ? [[0, 0], [15, 0], [15, 8], [13, 8], [13, 12], [15, 12], [15, 20], [0, 20]] : [[15, 0], [30, 0], [30, 20], [15, 20], [15, 12], [17, 12], [17, 8], [15, 8]]).map(o);
+  }
+  fs.writeFileSync(older, html.replace(tag, (_, x, y, z) => x + JSON.stringify(data).replace(/</g, '\\u003c') + z));
+  const w = await open(null, older), was = await totals(w, VOL);
+  assert.deepEqual([was.Bottom, was.Below], [{ none: 16 }, { 'Pour A': 292, [b]: 292, none: 16 }], 'as it was saved');
+  await w.page.locator('#zones button', { hasText: 'Edit sketch' }).first().click();
+  await w.page.click('#z-form [data-za="finish"]');
+  assert.deepEqual(await totals(w, VOL), again, 'divided now, each zone with its name');
+  await w.undo();
+  assert.deepEqual((await totals(w, VOL)).Bottom, { none: 16 });
+  assert.deepEqual([...w.errors(), ...v.errors()], []);
+  await w.page.close();
   await page.close();
 });
