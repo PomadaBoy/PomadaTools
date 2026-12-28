@@ -719,7 +719,12 @@ function renderDensities() {
     rows[at].before(...rows.slice(0, at));
     rows[at].after(...rows.slice(at + 1));
   }
-  if (!host.querySelector('[aria-invalid="true"]')) noteIn($('#dens-note'), '');   // (its material may be gone)
+  sayRefused();   // (its material may be gone)
+}
+/** Under the densities: why this field is refused, or else another that is still in red; nothing when none is. */
+function sayRefused(field = null) {
+  const said = (field ?? $('#dens-list [aria-invalid="true"]'))?.dataset.refused ?? '';
+  noteIn($('#dens-note'), said, null, !!said);
 }
 function showSettings(open) {
   $('#settings').hidden = !open;
@@ -736,8 +741,9 @@ function showDensities() {
 /** A density typed: every mass is worked out again. One that is refused stays in its field, in red, and is said. */
 function takeDensity(field) {
   const name = field.closest('li').dataset.m, text = field.value.trim(), value = text ? U.readDensity(text) : null, wrong = !!text && !isDensity(value);
-  noteIn($('#dens-note'), wrong ? `${name}: ${U.refused('density', text, value > 0 ? `A density is ${MOST_DENSE} kg/m³ at most.` : 'Type a density in kg/m³, as 2500.')}` : '', null, wrong);
+  if (wrong) field.dataset.refused = `${name}: ${U.refused('density', text, value > 0 ? `A density is ${MOST_DENSE} kg/m³ at most.` : 'Type a density in kg/m³, as 2500.')}`;
   markUnread(field, wrong);
+  sayRefused(wrong ? field : null);
   if (wrong || field.value === field.dataset.orig) return;
   if (!setDensity(name, value)) field.value = field.dataset.orig;   // the same number again
   else {

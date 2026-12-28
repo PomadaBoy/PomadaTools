@@ -180,15 +180,22 @@ test('what is typed in a density stays there when the list is drawn again: a num
   await add('AB');
   assert.deepEqual((await list()).slice(0, 3), [['AA', '', false], ['AB', '', false], ['HI', 'heavy', true]]);
   assert.equal(await page.textContent('#dens-note'), said);
+  // another refused as well, and then put right: the first is still in red, and it says so again
+  await density('AA').fill('light');
+  await density('AA').press('Tab');
+  assert.equal(await page.textContent('#dens-note'), 'AA: Type a density in kg/m³, as 2500.');
+  await density('AA').fill('700');
+  await density('AA').press('Tab');
+  assert.deepEqual([await page.textContent('#dens-note'), (await list()).find(([m]) => m === 'HI')], [said, ['HI', 'heavy', true]]);
   // a number not finished there, then: the same
   await density('HI').fill('12');
   await add('AC');
-  assert.deepEqual((await list())[3].slice(0, 2), ['HI', '12']);
+  assert.deepEqual((await list()).find(([m]) => m === 'HI').slice(0, 2), ['HI', '12']);
   await page.keyboard.type('00');
   await page.keyboard.press('Enter');
   assert.deepEqual((await list()).find(([m]) => m === 'HI'), ['HI', '1200', false]);
   assert.equal(await page.textContent('#dens-note'), '');
-  assert.deepEqual(await kept(), { Beton: 2400, HI: 1200 });
+  assert.deepEqual(await kept(), { Beton: 2400, AA: 700, HI: 1200 });
   assert.deepEqual(errors(), []);
   await close();
 });
