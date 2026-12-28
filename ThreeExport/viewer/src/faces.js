@@ -11,7 +11,7 @@ import { CRACK } from './split.js';
 const DEG = Math.PI / 180;
 /** Two triangles' normals this near at the edge they share (radians): one curve, drawn smooth. */
 const SMOOTH_EDGE = 2 * DEG;
-/** A strip of a curve turns less than this from the one before (IFC circles have 12 strips: 30° each). */
+/** A strip of a curve turns less than this from the one before (an IFC circle has 64: 6°; in a page saved before 2026-12-28 it has 11, 33° each, and each strip is a face of its own). */
 const STRIP_TURN = 31 * DEG;
 /** Strips are about as wide as each other: at most this many times. */
 const STRIP_WIDTHS = 3;

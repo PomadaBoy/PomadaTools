@@ -237,6 +237,20 @@ an end face left out or with faces wound the wrong way still has its volume; a t
 surface has none, and counts as an element without. Geometry the IFC uses again (a mapped item) is
 stored once. Colours come from the IFC's surface styles.
 
+**Round shapes in an IFC** (columns, piles, pipes, bars, round openings, curved walls) are drawn in
+straight pieces, 64 for a circle, with their corners on it, and everything is worked out from that one
+shape: the computed volume, the Surface, an Area on the side or round a hole, the Parts, and the mass from
+the volume. So they fit together, and are at most 0.2% less than the exact ones (a round column 0.5 m in
+radius and 4 m high: 3.137 m³, exactly 3.142). An element whose IFC gives a volume keeps that one.
+An arc gets 64 pieces too, however short it is (the rounded corner of a steel section). That makes a file with very many
+of them heavier to open: 10,000 made-up bars, each with a shape of its own, take 3 s and 2 GB of memory on a PC instead of
+1.5 s and 1 GB, 30,000 of them 8 s and 4.7 GB instead of 4 s and 1.8 GB. An element with more than 12 openings, round ones among them,
+is cut in a second reading of the file, with 32 pieces for a circle, unless it is round itself: with 64 a slab with
+dozens of round holes would take minutes. Its holes are 0.6% too small, its volume is right to some hundredths of a percent.
+**Pages saved before December 28, 2026** have round IFC shapes in 11 pieces: 5% too little volume where the file gives none,
+too little surface, and an Area on the side of a round column is one strip of it only. Opening them in a newer viewer
+does not change their numbers: add the IFC again, or take it in with **Replace with a newer version**.
+
 **Alignments (IFC 4.3).** An `IfcAlignment` is drawn as its axis over the model, with a tick and
 the station (`3+800`) every 5 to 5,000 m, chosen by its length so it gets some ten to forty marks;
 the start shows the alignment's name and both ends their exact stations. Labels that would
@@ -867,9 +881,13 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   conversion turned 30°, property and quantity sets, a type, materials, two beams sharing one
   geometry, IFC and computed volumes) and on one of awkward shapes (a mirrored door leaf, a loose
   sheet, a wall without an end face, a site with a terrain, an opening's volume, quantities and
-  properties with units of their own, pressures and U-values); in the page: adding the IFC from `file://` with every
+  properties with units of their own, pressures and U-values) and one of round ones (columns, pipes, bars, piles
+  cut by an opening, holes in slabs, curved walls, an ellipse, used again and scaled; in mm, feet and metres, IFC2x3, IFC4 and 4.3), whose
+  volumes, surfaces and faces are compared with those worked out by hand; elements with very many openings; in the page: adding the IFC from `file://` with every
   network request blocked, where it lands, the inspect panel, the phone's question, and Save
   file keeping it. `PB_IFC_DIR=<folder>` also converts the IFC files in a folder (read only).
+- `viewer/test/round-page.test.mjs` (Playwright): a round column of an IFC that gives no volumes, in the page: its volume,
+  surface and mass, an Area on its side and on its top, its Parts in two zones, the totals of the zones and of Quantities, all by hand.
 - `viewer/test/solid.test.mjs`: what an IFC shape's volume is (`src/ifc/solid.js`): solids wound
   out, in or mixed, with end faces missing, with a corner on a neighbour's edge, in millimetres;
   sheets and terrains, which have none.
