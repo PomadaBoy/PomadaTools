@@ -244,7 +244,7 @@ the volume. So they fit together, and are within 0.2% of the exact ones (a round
 radius and 4 m high: 3.136 m³, exactly 3.142); a sphere or a thin ring is up to 0.5% short, and the holes of elements with very many openings are, see below. An element whose IFC gives a volume keeps that one.
 An arc gets 60 pieces too, however short it is (the rounded corner of a steel section). That makes a file with very many
 of them heavier to open: 10,000 made-up bars, each with a shape of its own, take 3 s and 2 GB of memory on a PC instead of
-1.5 s and 1 GB, 30,000 of them 8 s and 4.7 GB instead of 4 s and 1.8 GB. An element with more than 12 openings, round ones among them,
+1.5 s and 1 GB, 30,000 of them 7 s and 4.5 GB instead of 4 s and 1.8 GB. An element with more than 12 openings, round ones among them,
 is cut in a second reading of the file, with 32 pieces for a circle, unless it is round itself: with 60 a slab with
 dozens of round holes can take minutes. Its holes are 0.6% too small; its volume is that much too large only as far as it is
 holes (a slab with holes in a tenth of it: 0.07%). A hollow round wall with round openings across it takes the engine some 0.3 s each.
