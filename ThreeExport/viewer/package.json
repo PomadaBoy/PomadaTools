@@ -6,6 +6,7 @@
   "scripts": {
     "build": "node build.mjs",
     "test": "node test/run.mjs",
+    "test:areas": "node test/areas-long.mjs",
     "test:glb": "node test/run.mjs test/glb.test.mjs",
     "test:viewer": "node test/run.mjs test/viewer.test.mjs"
   },
