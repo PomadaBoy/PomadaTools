@@ -1,7 +1,7 @@
 // For tests of Areas in Node: the card itself (src/areapanel.js) with a stand-in for the page, on made-up solids: faces
 // clicked, the buttons in the details, lines and shapes drawn, Zones, a number in kg on them, newer versions of the file.
-// fullface.test.mjs, areaover.test.mjs, shapesstay.test.mjs and movedareas.test.mjs, on a slab's top of 10 x 10 m with walls
-// across it.
+// fullface.test.mjs, areaover.test.mjs, shapesstay.test.mjs, movedareas.test.mjs and slot.test.mjs, on a slab's top of 10 x 10 m with walls
+// across it; roundslot.test.mjs, on a round column and a curved wall (round-sample.mjs).
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Frames } from '../src/frames.js';
@@ -41,7 +41,7 @@ export const moved = (solids, dx, dy = 0, dz = 0) => solids.map((x) => ({ ...x, 
 export const zone = (x0, x1, z0 = -1, z1 = 11) => ({ kind: 'box', min: [x0, -1, z0], max: [x1, 5, z1], angle: 0 });
 export const HALF = [zone(-1, 11, -1, 5)];   // z1: z up to 5; the rest in none
 
-/** The card on these solids, cut by these Zones, with Paint in kg (saved: { areas: Save file's, paint: { key: kg } } of one opened again): click(x, z, how), draw([x, z], shapes, how), lines(id, list), said: what the drawing's form said before Finish, full(...ids) and by(...ids): the buttons in the details, whole(...ids) and split(...ids): Split at zones there off and on, undo(), noteUndo(): the button in the note, divide(specs): other Zones, replace(solids, zones): a newer version of the file (and other Zones), or with those before the version before again, place(move, rotate): the file moved (m) and turned (degrees) by hand (clicks and drawings stay in its own coordinates), saved(): what Save file keeps, for scene(), cutting(run): what is done while the Elements are being cut, set({ key: kg }), now(), kg(), lost(). */
+/** The card on these solids, cut by these Zones, with Paint in kg (saved: { areas: Save file's, paint: { key: kg } } of one opened again): click(x, z, how), clickAt([x, y, z], [the way it faces], how), draw([x, z], shapes, how), lines(id, list), said: what the drawing's form said before Finish, full(...ids) and by(...ids): the buttons in the details, whole(...ids) and split(...ids): Split at zones there off and on, undo(), noteUndo(): the button in the note, divide(specs): other Zones, replace(solids, zones): a newer version of the file (and other Zones), or with those before the version before again, place(move, rotate): the file moved (m) and turned (degrees) by hand (clicks and drawings stay in its own coordinates), saved(): what Save file keeps, for scene(), cutting(run): what is done while the Elements are being cut, set({ key: kg }), now(), kg(), lost(). */
 export async function scene(solids, zoneSpecs = [], saved = null) {
   const frames = new Frames({});
   let rec, els = [], byKey = new Map(), version = 0;
@@ -92,7 +92,7 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
     const def = own.def(name), mine = own.get(a.key, name), whole = a.split && mine == null ? own.get(`${a.of.key}#${a.id}`, name) : null;
     return whole == null ? mine : ownShare(name, valueText(def, whole), whole, a.m.net / a.mark.items.reduce((n, x) => n + x.m.net, 0))?.value ?? whole;
   };
-  let at = 0;
+  let clicks = 0;
   /** A point of an Element's top, in the file's own coordinates, where that is in the scene; and the way it faces there. */
   const top = (x, z, e = els.find((y) => y.d.type === 'slab')) => V(x, e.top, z).applyMatrix4(rec.root.matrix), upward = () => UP.clone().transformDirection(rec.root.matrix);
   /** Points of the slab's top, [[x, z], ...], on the plane drawn on. */
@@ -104,15 +104,24 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
     const e = els.find((y) => y.d.type === on), p = top(x, z, e), part = e.parts?.find(({ box0: b }) => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z);
     hit = { e: part ?? e, at: p, normal: upward() };
   };
+  /** A click at a point of an Element (on), the way that faces (n); [x, y, z] each, in the file's own coordinates; the Part there, when it is cut. */
+  const clickAt = (p, n, { by = null, split = false, on = 'slab' } = {}) => {
+    areas.cutBy(by); areas.splitBy(split);
+    const e = els.find((y) => y.d.type === on), at = V(...p).applyMatrix4(rec.root.matrix), part = e.parts?.find((x) => x.box0.clone().expandByScalar(1e-6).containsPoint(at));
+    hit = { e: part ?? e, at, normal: V(...n).transformDirection(rec.root.matrix) };
+    card.mode.click({ clientX: (clicks += 50), clientY: 0, pointerType: 'touch' });
+    return notes.at(-1);
+  };
   const press = (act) => (...ids) => { selected = items.all.filter((a) => ids.includes(a.id)); panel.on.click({ target: { closest: () => ({ dataset: { areaAct: act } }) } }); return notes.at(-1); };
   const o = {
     areas, items, own,
     click(x, z, { by = null, split = false, on = 'slab' } = {}) {
       areas.cutBy(by); areas.splitBy(split);
       hitAt(x, z, on);
-      card.mode.click({ clientX: (at += 50), clientY: 0, pointerType: 'touch' });
+      card.mode.click({ clientX: (clicks += 50), clientY: 0, pointerType: 'touch' });
       return notes.at(-1);
     },
+    clickAt,
     /** Shapes drawn, each a ring of [x, z] (rect), begun with a click at [x, z]; where that is covered, on the full face. */
     draw([x, z], shapes, { by = 'elements', split = false } = {}) {
       areas.cutBy(by); areas.splitBy(split);

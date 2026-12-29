@@ -12,7 +12,7 @@
 //     somewhere else: they go along with it (areascene.js _follow); cut: only when the face was cut
 //     by lines, those lines ([{ points: [[x, y, z], ...], closed, along? }], File's coordinates too): the
 //     Area is the piece of the face that p is in (facecut.js); also: only when it is in several pieces: an opening that came with
-//     a newer Version cut it in two or more, or the part of the face it is (up to Elements, or on a Part), or a shape drawn across what cuts the face left it so: a point in each of the others, which are the Area's too; p moves to another point of the Area
+//     a newer Version cut it in two or more, or the part of the face it is (up to Elements, or on a Part), or a shape drawn across what cuts the face left it so, or a slot that came with one went right through its curved side: a point in each of the others, which are the Area's too; p moves to another point of the Area
 //     when the model changed and the one clicked is covered or cut out (settle); shape: true when those lines are
 //     shapes drawn on the face, of which only what is inside one was marked; by: 'elements' only when what
 //     stands against the face cuts it (covered.js): the Area is then the part of it p is in,
