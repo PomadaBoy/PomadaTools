@@ -1086,3 +1086,21 @@ test('equals finds what the viewer shows: a very small volume, and a number writ
   }
   assert.equal(testRule(P('−5', -5), rule('-5', 'eq', 'P')), true, 'with the number beside it, as before');
 });
+
+test('sidesOut: what comes out of a face along its outline, step by step, up to where the outline turns back', async () => {
+  const { sectionOf, outlineFrom, sidesOut } = await import('../src/geom.js'), { prism } = await import('./rooms-sample.mjs');
+  const N = new Vector3(0, -1, 0), X = new Vector3(1, 0, 0);
+  /** The sides seen from under a section at x, on its underside at y: [where, how deep] each. */
+  const seen = (outline, x, y, way = 1) => {
+    const { positions: p, indices } = prism(outline, [], 0, 4);
+    const line = outlineFrom(sectionOf({ at: (i) => new Vector3().fromArray(p, 3 * indices[i]), count: indices.length }, N, new Vector3(x, y, 1.7), X.clone().multiplyScalar(way)), 1);
+    return line && sidesOut(line).map((s) => [x + way * s.x, s.down].map((v) => Math.round(v * 1000) / 1000));
+  };
+  const deck = [[2.5, -2], [9.5, -2], [9.5, -0.4], [12, -0.4], [12, 0], [0, 0], [0, -0.4], [2.5, -0.4]];
+  assert.deepEqual([seen(deck, 1, -0.4), seen(deck, 1, -0.4, -1), seen(deck, 11, -0.4, -1), seen(deck, 6, -2)], [[[2.5, 1.6]], [], [[9.5, 1.6]], []]);
+  // two steps are two sides; a rib, then a web that leans back under the face; a coffer clicked on its rib
+  assert.deepEqual(seen([[0, -0.6], [1, -0.6], [1, -1], [1.5, -1], [1.5, -1.4], [5, -1.4], [5, 0], [0, 0]], 0.5, -0.6), [[1, 0.4], [1.5, 0.4]]);
+  assert.deepEqual(seen([[0, -0.3], [1, -0.3], [1, -0.45], [1.4, -0.45], [1.4, -0.3], [2.5, -0.3], [2.1, -2], [5, -2], [5, 0], [0, 0]], 0.5, -0.3), [[1, 0.15], [2.5, 1.7]]);
+  assert.deepEqual(seen([[0, -0.4], [0.2, -0.4], [0.2, -0.1], [1, -0.1], [1, -0.4], [1.2, -0.4], [1.2, 0], [0, 0]], 0.1, -0.4), []);
+  assert.equal(seen(deck, 1, -0.5), null, 'nothing just there');
+});

@@ -17,7 +17,7 @@ import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex,
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts, sideValues, normaliseAngle } from './cuts.js';
 import { Measure } from './measure.js';
-import { snapNormal, nearestWithin, faceUnder, faceEdgeDirection, alongFace, isOnFace, bestTurn, preciseBox } from './geom.js';
+import { snapNormal, nearestWithin, faceUnder, faceEdgeDirection, alongFace, isOnFace, sectionOf, outlineFrom, sidesOut, bestTurn, preciseBox } from './geom.js';
 import * as U from './units.js';
 import { Frames, REVIT_AXES, hasSurvey, sceneFrame, sameFrame, keptTogether, normDeg, alignTwoPoints, drawnBox } from './frames.js';
 import { buildQto, isName, cellText, toCsv, toSheet, compileFormula, describeColumn, moveField, qtoSpec, countColumn, AGGREGATES, VARIES } from './qto.js';
@@ -4247,14 +4247,15 @@ function laserOver(e, n, face, top, went, follow, { hit, far, inset, dir }) {
     const inset = (deep - low.distance) / 2, hit = hitOf(e, out.addScaledVector(up, deep - inset), dir);
     return hit && { hit, inset };
   };
-  for (let k = 0, last = false; hit && k < 100; k++) {
+  for (let k = 0, last = false, web = false; hit && k < 100; k++) {
     let x = far + 0.001;
     if (far >= reach || isEnd(hit, faceAt(far))) {
-      const side = outward(hit), end = faceAt(reach), steep = side.dot(dir) >= 0.5;
+      const side = outward(hit), end = faceAt(reach), out = side.dot(dir), steep = out >= 0.5;
       if (last || steep) {
-        // where the face ends, out of a web under a kerb: on through what goes on over it
-        const more = (steep || !isEnd(hit, end)) && overWeb(hit, end, steep);
+        // where the face ends, out of a web under a kerb (upright, or leaning up to 45°: the underside of stairs isn't one): on through what goes on over it
+        const more = (web || out >= 0.7) && (steep || !isEnd(hit, end)) && overWeb(hit, end, steep);
         if (!more) break;
+        web = true;
         far += 0.001 + more.hit.distance;
         ({ hit, inset } = more);
         continue;
@@ -4275,36 +4276,21 @@ function laserOver(e, n, face, top, went, follow, { hit, far, inset, dir }) {
 }
 
 /**
- * Where an underside ends at what hangs from it, along dir from the clicked point, sooner than `most`: a web, seen from under the overhang
- * beside it. { d: how far along the face, to: the point there }, or null. A web hangs down by more than the element is thick beside it, and the element goes on behind it;
- * at the element's edge it is one when it is wider or deeper than LASER_EDGE (a wall). Ribs, small steps, a fascia or an edge beam are gone past, as a kerb on a top is.
+ * Where an underside ends at what hangs from it, along dir from the clicked point P, sooner than `most`: a web, seen from under the overhang
+ * beside it. { d: how far along the face, to: the point there }, or null. outline: the element's, that way (outlineFrom).
+ * A web hangs down by more than the element is thick beside it, and the element goes on behind it; at the element's edge it is one when it is
+ * wider or deeper than LASER_EDGE (a wall). Ribs, steps, a drop panel, a fascia or an edge beam are gone past, as a kerb on a top is.
  */
-function laserStop(e, face, dir, most) {
-  if (!face || face.round) return null;
-  let d = 0;
-  for (let k = 0; k < 100; k++) {
-    const { pieces, length } = alongFace(face, dir);
-    if (!pieces.length && !k) return null;   // clicked on its edge
-    const last = pieces.at(-1), way = last?.dir ?? dir, end = last ? last.from.clone().addScaledVector(way, last.d) : face.p.clone(), m = face.n.clone().addScaledVector(way, -face.n.dot(way)).normalize(), up = m.clone().negate();
-    d += length;
-    if (d >= most) return null;
-    // how thick it is just before that end, and what stands across the way as deep as that under the face; a web, when it hangs down from right there
-    const before = end.clone().addScaledVector(way, -LASER_LIFT), thick = hitOf(e, before.clone().addScaledVector(up, 0.002), up)?.distance + 0.002;
-    const web = thick && hitOf(e, before.clone().addScaledVector(m, thick), way);
-    if (!web || web.distance > most - d + 3 * thick) return null;
-    if (web.distance <= 3 * thick && hitOf(e, before.clone().addScaledVector(m, 0.02), way)?.distance <= 0.1 && Math.abs(web.face.normal.clone().transformDirection(web.object.matrixWorld).dot(way)) >= 0.35) {
-      const wide = hitOf(e, web.point.clone().addScaledVector(way, 0.001), way)?.distance ?? Infinity;
-      const deep = thick + (hitOf(e, web.point.clone().addScaledVector(way, Math.min(wide / 2, 0.1)), m)?.distance ?? Infinity);
-      if (wide > LASER_EDGE || deep > LASER_EDGE || hitOf(e, web.point.clone().addScaledVector(way, wide + 0.1), up)) return { d, to: end };
-    }
-    // on past a rib, a groove or a small step: the underside there, about level with here
-    let next = null;
-    for (const past of [0.02, 0.05, 0.1, 0.2]) {
-      const p = end.clone().addScaledVector(way, past);
-      if (!next && hitOf(e, p.clone().addScaledVector(m, 0.03), up)?.distance <= 0.06 && (next = face.on(p, 0.03))) d += past;
-    }
-    if (!next) return null;
-    face = next;
+function laserStop(e, P, n, dir, outline, most) {
+  const up = n.clone().negate(), at = (x, y) => P.clone().addScaledVector(dir, x).addScaledVector(n, y);
+  for (const side of sidesOut(outline)) {
+    if (side.d >= most) return null;
+    const thick = hitOf(e, at(side.x - LASER_LIFT, side.y - 0.002), up)?.distance + 0.002;
+    if (!(side.down > thick + 0.003)) continue;   // (just as deep: not deeper)
+    // how wide it is as deep as that, how deep in all, and whether the element goes on behind it
+    const x = side.at(thick) + 0.001, y = side.from + thick, wide = hitOf(e, at(x, y), dir)?.distance ?? Infinity;
+    const deep = thick + (hitOf(e, at(x + Math.min(wide / 2, 0.1), y), n)?.distance ?? Infinity);
+    if (wide > LASER_EDGE || deep > LASER_EDGE || hitOf(e, at(x + wide + 0.1, y), up)) return { d: side.d, to: at(side.x, side.y) };
   }
   return null;
 }
@@ -4314,8 +4300,9 @@ function laserAsBuilt({ e, mesh, P, n }) {
   const up = REVIT_AXES.Z;
   const flat = Math.abs(n.dot(up)) > 0.7;          // floors, decks, footings, roofs
   let a, face = null;
+  const corners = flat ? meshCorners(e.meshes.includes(mesh) ? e.meshes : [mesh]) : null;
   if (flat) {
-    face = faceUnder(meshCorners(e.meshes.includes(mesh) ? e.meshes : [mesh]), n, P);
+    face = faceUnder(corners, n, P);
     a = faceEdgeDirection(face)
       ?? REVIT_AXES.X.clone().addScaledVector(n, -n.dot(REVIT_AXES.X)).normalize();
   } else {
@@ -4360,10 +4347,10 @@ function laserAsBuilt({ e, mesh, P, n }) {
   };
   const along = [];
   for (const [dir, colour] of [[a, LASER.a], [b, LASER.b]]) {
-    const among = face ? onWay(dir) : elements;
+    const among = face ? onWay(dir) : elements, section = face && !face.round && n.dot(up) < 0 ? sectionOf(corners, n, P, dir) : null;
     const half = (sign, follow) => {
       const way = dir.clone().multiplyScalar(sign), x = laserWay(e, P, n, way, face, thickness, (...line) => straight(...line, among), follow);
-      const stop = flat && n.dot(up) < 0 ? laserStop(e, face, way, x?.d ?? Infinity) : null;
+      const outline = section && outlineFrom(section, sign), stop = outline && laserStop(e, P, n, way, outline, x?.d ?? Infinity);
       return stop ? { ...stop, cut: false, bent: !!x?.bent } : x;
     };
     let [plus, minus] = [half(1), half(-1)];

@@ -331,6 +331,10 @@ test('the laser on an underside ends at the web that hangs from it: an overhang 
   // a fascia 0.15 x 0.2 m at its edge, a rib 0.1 x 0.1 m
   const fascia = prism([[2.5, -2], [9.5, -2], [9.5, -0.4], [11.2, -0.4], [11.2, -0.5], [11.3, -0.5], [11.3, -0.4], [11.85, -0.4], [11.85, -0.6], [12, -0.6], [12, 0], [0, 0], [0, -0.4], [2.5, -0.4]], [], 0, 24);
   const slab = (x0, x1, y) => prism([[x0, y], [x1, y], [x1, -0.25], [12, -0.25], [12, 0], [0, 0], [0, -0.25], [x0, -0.25]], [], 0, 24);
+  const both = (side, w) => prism([...side, ...side.map(([x, y]) => [w - x, y]).toReversed(), [w, 0], [0, 0]], [], 0, 24);
+  const footing = both([[0, -0.6], [1, -0.6], [1, -1], [1.5, -1], [1.5, -1.4]], 8), panel = both([[0, -0.3], [3, -0.3], [3, -0.5], [3.75, -0.5], [3.75, -3]], 8), rib = both([[0, -0.3], [1.3, -0.3], [1.3, -0.45], [1.7, -0.45], [1.7, -0.3], [2.5, -0.3], [2.5, -2.5]], 12);
+  // 2.5 % across, so 2.5 m level are 2.501 m along it; its ends upright, met half way down square to it: 5 mm less where it falls to the end, more where it rises
+  const fall = prism([[0, -0.4], [2.5, -0.3375], [2.5, -2.5], [9.5, -2.5], [9.5, -0.1625], [12, -0.1], [12, 0.3], [0, 0]], [], 0, 24);
   const frame = (y, w) => prism([[0, y], [w, y], [w, -0.25], [12 - w, -0.25], [12 - w, y], [12, y], [12, 0], [0, 0]], [], 0, 24);
   const post = { id: 2, name: 'Post', category: 'Structural Columns', solid: box(10.2, -3, 11, 10.5, -0.4, 13) };
   for (const [what, solid, clicks, ...others] of [
@@ -341,6 +345,8 @@ test('the laser on an underside ends at the web that hangs from it: an overhang 
     ['a fascia and a rib', fascia, [[11, -0.4, '2.500'], [11.5, -0.4, '2.500'], [1, -0.4, '2.500']]],
     ['a beam under a slab', slab(5.7, 6.3, -0.8), [[2, -0.25, '5.700']]], ['a drop panel, less deep than the slab', slab(4.8, 7.2, -0.45), [[2, -0.25, '12.000']]],
     ['edge beams', frame(-0.8, 0.3), [[2, -0.25, '12.000']]], ['walls', frame(-3, 0.3), [[2, -0.25, '11.400']]],
+    ['a footing in shallow steps', footing, [[0.5, -0.6, '8.000'], [1.2, -1, '8.000']]], ['a drop panel round a column', panel, [[1, -0.3, '3.750']]], ['a wide shallow rib before the web', rib, [[0.4, -0.3, '2.500']]],
+    ['crossfall', fall, [[1, -0.375, '2.49[5-9]'], [11, -0.125, '2.50[4-8]']]], ['ribs as deep as the slab is thick', slab(4, 4.3, -0.5), [[2, -0.25, '12.000'], [7, -0.25, '12.000']]],
     ['another element sooner than the web', level, [[11, -0.4, '1.500']], post],
   ]) {
     const { page, errors } = await open(glb([{ id: 1, name: 'Deck', category: 'Roads', solid }, ...others], 'Deck'));

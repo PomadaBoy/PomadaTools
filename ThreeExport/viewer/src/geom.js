@@ -512,6 +512,93 @@ export function alongFace(face, dir) {
   return { pieces, length };
 }
 
+/**
+ * A mesh (as faceUnder's) cut by the plane through p along n and dir: its pieces [ax, ay, bx, by, ...], x along dir from p and y out along n.
+ * (A tenth of a millimetre beside p, as the edges of triangles often lie just in that plane.)
+ */
+export function sectionOf({ at, count }, n, p, dir) {
+  const across = new Vector3().crossVectors(n, dir), out = [], X = [0, 0, 0], Y = [0, 0, 0], Z = [0, 0, 0];
+  for (let i = 0; i + 2 < count; i += 3) {
+    for (let k = 0; k < 3; k++) {
+      const c = at(i + k), dx = c.x - p.x, dy = c.y - p.y, dz = c.z - p.z;
+      X[k] = dx * dir.x + dy * dir.y + dz * dir.z; Y[k] = dx * n.x + dy * n.y + dz * n.z; Z[k] = dx * across.x + dy * across.y + dz * across.z - 1.3e-4;
+    }
+    if ((Z[0] > 0 && Z[1] > 0 && Z[2] > 0) || (Z[0] <= 0 && Z[1] <= 0 && Z[2] <= 0)) continue;
+    const ends = [];
+    for (let k = 0; k < 3; k++) {
+      const j = (k + 1) % 3;
+      if (Z[k] > 0 === Z[j] > 0) continue;
+      const t = Z[k] / (Z[k] - Z[j]);
+      ends.push(X[k] + t * (X[j] - X[k]), Y[k] + t * (Y[j] - Y[k]));
+    }
+    if (Math.hypot(ends[2] - ends[0], ends[3] - ends[1]) > 1e-6) out.push(...ends);
+  }
+  return out;
+}
+
+/**
+ * The outline of a section (sectionOf) from the clicked point on, the way x grows (way 1) or falls (-1): its
+ * corners [x, y] one after the other, x growing that way, as far as pieces join; null when none is at the point.
+ */
+export function outlineFrom(section, way) {
+  const cell = (v) => Math.round(v / (2 * GAP)), ends = new Map(), used = new Uint8Array(section.length / 4);
+  let first = -1, least = GAP;
+  for (let i = 0; i < section.length; i += 4) {
+    const [ax, ay, bx, by] = [section[i], section[i + 1], section[i + 2], section[i + 3]];
+    for (const e of [i, i + 2]) { const k = `${cell(section[e])},${cell(section[e + 1])}`, l = ends.get(k); if (l) l.push(e); else ends.set(k, [e]); }
+    if (ax * bx > 0 || ax === bx) continue;
+    const y = Math.abs(ay + (ax / (ax - bx)) * (by - ay));
+    if (y < least) { least = y; first = i; }
+  }
+  if (first < 0) return null;
+  const out = [[0, 0]];
+  for (let e = way * (section[first + 2] - section[first]) > 0 ? first + 2 : first; ;) {
+    used[e >> 2] = 1;
+    const x = section[e], y = section[e + 1], cx = cell(x), cy = cell(y);
+    out.push([way * x, y]);
+    let next = -1, near = GAP;
+    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) for (const o of ends.get(`${i},${j}`) ?? []) {
+      const d = Math.hypot(section[o] - x, section[o + 1] - y);
+      if (!used[o >> 2] && d < near) { near = d; next = o; }
+    }
+    if (next < 0) return out;
+    e = next ^ 2;   // its other end
+  }
+}
+
+/** Steeper than this against the clicked face (as ROUNDED), a piece of an outline is a side, not the face going on. */
+const STEEP = Math.tan((20.5 * Math.PI) / 180);
+/** A piece of the face between two sides is a step when it is longer than this (metres). */
+const SHELF = 0.02;
+/**
+ * The sides that come out of a face along its outline (outlineFrom), one after the other: [{ x, y: where it starts, d: how far along the
+ * face that is, down: how far out it goes, over the face's level at its start and at the clicked point; at(deep): the x where it is so far out }].
+ * Steps one after another are sides of their own. Up to where the outline turns back: the element's edge.
+ */
+export function sidesOut(outline) {
+  const out = [];
+  let d = 0, side = null, flat = 0;
+  for (let i = 1; i < outline.length; i++) {
+    const [ax, ay] = outline[i - 1], [bx, by] = outline[i], dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
+    if (Math.abs(dy) <= STEEP * Math.abs(dx)) {
+      if (dx < 0 && l > GAP) break;
+      d += l; flat += l;
+      if (flat > SHELF) side = null;
+      continue;
+    }
+    if (!side || (dy < 0 && side.down <= 0)) side = { x: ax, y: ay, d, down: 0, from: Math.max(ay, 0), points: [[ax, ay]] };
+    flat = 0;
+    side.points.push([bx, by]);
+    if (by - side.from > side.down) side.down = by - side.from;
+    if (side.down > GAP && out.at(-1) !== side) out.push(side);
+  }
+  for (const s of out) s.at = (deep) => {
+    const y = s.from + deep, k = s.points.findIndex((p) => p[1] >= y), [ax, ay] = s.points[Math.max(0, k - 1)], [bx, by] = s.points[k];
+    return k < 1 ? bx : ax + ((y - ay) / (by - ay)) * (bx - ax);
+  };
+  return out;
+}
+
 /** Whether a point lies on a face (faceUnder's), or over or under it. */
 export function isOnFace({ p, u, v, tris }, point) {
   const d = point.clone().sub(p), x = d.dot(u), y = d.dot(v);
