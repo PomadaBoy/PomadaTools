@@ -219,3 +219,44 @@ test('a Part whose face goes on past the curve of its Element, a straight end cu
     near(net(o), strips * w + 0.15, `the curve and the end, from ${z}`);
   }
 });
+
+test('a newer version that draws the side in halves with no edge in common at all, on the whole column: the same m² and kg, opened again too', async () => {
+  for (const smooth of [true, false]) for (const [zones, h] of [[Z, 1], [[band(1.1, 3)], 1.9], [[], 4]]) {
+    const o = await scene([halved(COLUMN, { smooth })], zones), v = [halved([[0, 1, 4], [0, 1.2, 2.5, 4]], { smooth })];
+    onColumn(o, 2.1); setKg(o, { a1: 5 });
+    const was = state(o), is = (x, what) => { near(net(x), AROUND * h, what); near(x.kg(), 5, `${what}: kg`); assert.deepEqual(x.lost(), [], what); };
+    await o.replace(v); is(o, 'the newer version');
+    const again = await scene(v, zones, o.saved()); is(again, 'opened again');
+    assert.deepEqual(state(await scene(v, zones, again.saved())), state(again), 'and again');
+    for (const x of [o, again]) { await x.replace([halved(COLUMN, { smooth })]); assert.deepEqual(state(x), was, 'Undo of Replace'); }
+  }
+});
+
+test('a window from the start, one side of it marked; other windows, none, and back again: still that one side', async () => {
+  const zones = [band(1, 2)], w = wide(false), A = [10, 13, 0.5, 2.5];
+  for (const smooth of [true, false]) for (const [what, own, m2] of [['a small one over the point that was clicked', [3, 4, 1, 1.5], 9.5], ['one that divides the marked side', [2, 4, 0.5, 2.5], 8]]) {
+    const o = await scene(wall([A], smooth), zones);
+    onWall(o, 3, 1.2); setKg(o, { a1: 5 });
+    const first = state(o);
+    await o.replace(wall([A, own], smooth)); near(net(o), m2 * w, what);
+    const then = state(o);
+    await o.replace(wall([], smooth)); near(net(o), MANY * w, 'none');
+    await o.replace(wall([A, own], smooth)); assert.deepEqual(state(o), then, `${what}, again`);
+    await o.replace(wall([], smooth));
+    await o.replace(wall([A], smooth)); assert.deepEqual(state(o), first, `${what}: as at the start`);
+    onWall(o, 20, 1.2); near(net(o, 'a2'), 11 * w, 'a click on the other side marks that');
+  }
+});
+
+test('both sides of a window that came; one that takes the side the Area stands on; none; and that window again: both sides', async () => {
+  const zones = [band(1, 2)], w = wide(false), one = [[10, 13, 0.5, 2.5]];
+  for (const smooth of [true, false]) {
+    const o = await scene(wall([], smooth), zones);
+    onWall(o, 3, 1.2); setKg(o, { a1: 5 });
+    await o.replace(wall(one, smooth)); near(net(o), 21 * w, 'both sides');
+    const then = state(o);
+    await o.replace(wall([[0, 9, 0.5, 2.5]], smooth)); near(net(o), 15 * w, 'what the big window leaves');
+    await o.replace(wall([], smooth)); near(net(o), MANY * w, 'none');
+    await o.replace(wall(one, smooth)); assert.deepEqual(state(o), then, 'both sides again'); near(o.kg(), 5, 'kg');
+  }
+});

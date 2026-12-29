@@ -441,9 +441,9 @@ export function sidesOf(s, ids) {
     const curve = curvedAt(s, m, f) ? smoothCurve(s, m, f) : stripCurve(s, m, f, STRIPS), isCurve = curve?.length > 1;
     const got = (isCurve ? curve : grow(s, m, f, (a, b) => dot(m.normal[a], m.normal[b]) > Math.cos(0.1 * DEG))).filter((g) => mine.has(g) && !seen.has(g));
     for (const g of got) seen.add(g);
-    out.push({ ids: got, lot: lotAt.get(f), side: sideOf(lotAt.get(f)), curved: isCurve });
+    out.push({ ids: got, lot: lotAt.get(f), side: sideOf(lotAt.get(f)), isCurve });
   }
-  for (const x of out) { const its = out.filter((y) => y.side === x.side), ways = its.map((y) => m.normal[y.ids[0]]); x.curved = its.some((y) => y.curved) || ways.filter((n, i) => !ways.slice(0, i).some((o) => dot(n, o) > Math.cos(0.1 * DEG))).length >= STRIPS; }
+  for (const x of out) { const its = out.filter((y) => y.side === x.side), ways = its.map((y) => m.normal[y.ids[0]]); x.curved = its.some((y) => y.isCurve) || ways.filter((n, i) => !ways.slice(0, i).some((o) => dot(n, o) > Math.cos(0.1 * DEG))).length >= STRIPS; }
   return out;
 }
 
