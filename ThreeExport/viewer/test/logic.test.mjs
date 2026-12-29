@@ -1088,12 +1088,16 @@ test('equals finds what the viewer shows: a very small volume, and a number writ
 });
 
 test('sidesOut: what comes out of a face along its outline, step by step, up to where the outline turns back', async () => {
-  const { sectionOf, outlineFrom, sidesOut } = await import('../src/geom.js'), { prism } = await import('./rooms-sample.mjs');
+  const { sectionOf, outlineFrom, sidesOut, thickOver } = await import('../src/geom.js'), { prism } = await import('./rooms-sample.mjs');
   const N = new Vector3(0, -1, 0), X = new Vector3(1, 0, 0);
+  /** The outline of a section from under it at x, on its underside at y. */
+  const lineOf = (outline, x, y, way = 1) => {
+    const { positions: p, indices } = prism(outline, [], 0, 4);
+    return outlineFrom(sectionOf({ at: (i) => new Vector3().fromArray(p, 3 * indices[i]), count: indices.length }, N, new Vector3(x, y, 1.7), X.clone().multiplyScalar(way)), 1);
+  };
   /** The sides seen from under a section at x, on its underside at y: [where, how deep] each. */
   const seen = (outline, x, y, way = 1) => {
-    const { positions: p, indices } = prism(outline, [], 0, 4);
-    const line = outlineFrom(sectionOf({ at: (i) => new Vector3().fromArray(p, 3 * indices[i]), count: indices.length }, N, new Vector3(x, y, 1.7), X.clone().multiplyScalar(way)), 1);
+    const line = lineOf(outline, x, y, way);
     return line && sidesOut(line).map((s) => [x + way * s.x, s.down].map((v) => Math.round(v * 1000) / 1000));
   };
   const deck = [[2.5, -2], [9.5, -2], [9.5, -0.4], [12, -0.4], [12, 0], [0, 0], [0, -0.4], [2.5, -0.4]];
@@ -1103,4 +1107,15 @@ test('sidesOut: what comes out of a face along its outline, step by step, up to 
   assert.deepEqual(seen([[0, -0.3], [1, -0.3], [1, -0.45], [1.4, -0.45], [1.4, -0.3], [2.5, -0.3], [2.1, -2], [5, -2], [5, 0], [0, 0]], 0.5, -0.3), [[1, 0.15], [2.5, 1.7]]);
   assert.deepEqual(seen([[0, -0.4], [0.2, -0.4], [0.2, -0.1], [1, -0.1], [1, -0.4], [1.2, -0.4], [1.2, 0], [0, 0]], 0.1, -0.4), []);
   assert.equal(seen(deck, 1, -0.5), null, 'nothing just there');
+  // what hangs there: how wide where it is as deep as the slab is thick, how deep, and how much of the element is past it
+  const round = (v) => Math.round(v * 1000) / 1000, web = (outline, x, y, way) => {
+    const line = lineOf(outline, x, y, way), [side] = sidesOut(line), thick = thickOver(line, side.x - 0.01, side.y), { wide, deep, behind } = side.web(thick);
+    return [thick, wide, deep, behind].map(round);
+  };
+  assert.deepEqual([web(deck, 1, -0.4), web(deck, 11, -0.4, -1)], [[0.4, 7, 1.6, 2.5], [0.4, 7, 1.6, 2.5]]);
+  // an edge beam whose outer side leans out: nothing is past it
+  assert.deepEqual(web([[0, 0], [0, -0.3], [4, -0.3], [4, -0.8], [4.3, -0.8], [4.6, -0.3], [4.6, 0]], 2, -0.3), [0.3, 0.42, 0.5, 0]);
+  // a rib less deep than the slab is thick isn't a web; under a ceiling, inside an outline, nothing tells how thick it is
+  assert.deepEqual(web([[0, 0], [0, -0.3], [4, -0.3], [4, -0.4], [4.6, -0.4], [4.6, -0.3], [9, -0.3], [9, 0]], 2, -0.3), [0.3, 0, 0, 0]);
+  assert.equal(thickOver([[0, 0], [3, 0], [3, 2], [0, 2]], 1, 0), null);
 });

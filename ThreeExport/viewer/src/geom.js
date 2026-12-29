@@ -572,7 +572,7 @@ const STEEP = Math.tan((20.5 * Math.PI) / 180);
 const SHELF = 0.02;
 /**
  * The sides that come out of a face along its outline (outlineFrom), one after the other: [{ x, y: where it starts, d: how far along the
- * face that is, down: how far out it goes, over the face's level at its start and at the clicked point; at(deep): the x where it is so far out }].
+ * face that is, down: how far out it goes, over the face's level at its start and at the clicked point; web(thick): what hangs there (webOf) }].
  * Steps one after another are sides of their own. Up to where the outline turns back: the element's edge.
  */
 export function sidesOut(outline) {
@@ -586,17 +586,47 @@ export function sidesOut(outline) {
       if (flat > SHELF) side = null;
       continue;
     }
-    if (!side || (dy < 0 && side.down <= 0)) side = { x: ax, y: ay, d, down: 0, from: Math.max(ay, 0), points: [[ax, ay]] };
+    if (!side || (dy < 0 && side.down <= 0)) side = { x: ax, y: ay, d, down: 0, from: Math.max(ay, 0), start: i - 1 };
     flat = 0;
-    side.points.push([bx, by]);
     if (by - side.from > side.down) side.down = by - side.from;
     if (side.down > GAP && out.at(-1) !== side) out.push(side);
   }
-  for (const s of out) s.at = (deep) => {
-    const y = s.from + deep, k = s.points.findIndex((p) => p[1] >= y), [ax, ay] = s.points[Math.max(0, k - 1)], [bx, by] = s.points[k];
-    return k < 1 ? bx : ax + ((y - ay) / (by - ay)) * (bx - ax);
-  };
+  for (const s of out) s.web = (thick) => webOf(outline, s.start, s.from, thick);
   return out;
+}
+
+/**
+ * What comes out of a face at an outline's corner `start`, by more than `thick` over the level `from`: { wide: there, deep: in all, behind: how
+ * long the face, or another beside it, is past it }. By the outline alone: a duct in it, or an outer side that leans, is no end of it.
+ */
+function webOf(outline, start, from, thick) {
+  const y = from + thick, cross = (i) => { const [ax, ay] = outline[i - 1], [bx, by] = outline[i]; return ax + ((y - ay) / (by - ay)) * (bx - ax); };
+  let i = start + 1, deep = 0, behind = 0;
+  while (i < outline.length && outline[i][1] < y) i++;
+  if (i >= outline.length) return { wide: 0, deep, behind };
+  const near = cross(i);
+  for (; i < outline.length && outline[i][1] >= y; i++) deep = Math.max(deep, outline[i][1] - from);
+  if (i >= outline.length) return { wide: Infinity, deep, behind };
+  const wide = cross(i) - near;
+  for (i++; i < outline.length; i++) {
+    const dx = outline[i][0] - outline[i - 1][0], dy = outline[i][1] - outline[i - 1][1];
+    if (Math.abs(dy) > STEEP * Math.abs(dx)) continue;
+    if (dx < -GAP) break;   // back over it: that was the element's edge
+    behind += Math.max(0, dx);
+  }
+  return { wide, deep, behind };
+}
+
+/** How thick the element is over a point [x, y] of its underside, by its outline: hollows in it count; null when the outline doesn't come back over it. */
+export function thickOver(outline, x, y) {
+  let top = -Infinity;
+  for (let i = 1; i < outline.length; i++) {
+    const [ax, ay] = outline[i - 1], [bx, by] = outline[i];
+    if (ax > x === bx > x) continue;
+    const at = ay + ((x - ax) / (bx - ax)) * (by - ay);
+    if (at < y - GAP && at > top) top = at;
+  }
+  return top > -Infinity ? y - top : null;
 }
 
 /** Whether a point lies on a face (faceUnder's), or over or under it. */
