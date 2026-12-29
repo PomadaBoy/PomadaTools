@@ -269,9 +269,10 @@ export const evalOut = () => ({ p: [0, 0, 0], du: [0, 0, 0], dv: [0, 0, 0] });
 
 /**
  * The (u, v) of the surface point nearest q, by Newton's method from (u0, v0) (or from the nearest
- * of a grid of samples when they are not given). Returns [u, v, distance].
+ * of a grid of samples when they are not given). Returns [u, v, distance]. tips: [which of u and v (0, 1), its value] where the
+ * surface ends in a point: the search goes near it, never onto it, as from there it knows no way on.
  */
-export function nearestUV(sf, q, u0 = null, v0 = null) {
+export function nearestUV(sf, q, u0 = null, v0 = null, tips = []) {
   const [ua, ub, va, vb] = surfaceRange(sf);
   const e = (sf._e ??= evalOut());
   const dist2 = (u, v) => { surfaceEval(sf, u, v, e, false); return (e.p[0] - q[0]) ** 2 + (e.p[1] - q[1]) ** 2 + (e.p[2] - q[2]) ** 2; };
@@ -280,7 +281,9 @@ export function nearestUV(sf, q, u0 = null, v0 = null) {
     let best = Infinity;
     for (let i = 0; i <= nu; i++) {
       for (let j = 0; j <= nv; j++) {
-        const u = ua + ((ub - ua) * i) / nu, v = va + ((vb - va) * j) / nv, d = dist2(u, v);
+        const u = ua + ((ub - ua) * i) / nu, v = va + ((vb - va) * j) / nv;
+        if (tips.some(([k, x]) => (k ? v : u) === x)) continue;
+        const d = dist2(u, v);
         if (d < best) { best = d; u0 = u; v0 = v; }
       }
     }
@@ -294,7 +297,8 @@ export function nearestUV(sf, q, u0 = null, v0 = null) {
     const det = a * c - b * b;
     if (!(Math.abs(det) > 1e-300)) break;
     let su = -(c * gu - b * gv) / det, sv = -(a * gv - b * gu) / det;
-    const nu1 = Math.min(ub, Math.max(ua, u + su)), nv1 = Math.min(vb, Math.max(va, v + sv));
+    let nu1 = Math.min(ub, Math.max(ua, u + su)), nv1 = Math.min(vb, Math.max(va, v + sv));
+    for (const [k, x] of tips) if (k) { if (Math.abs(nv1 - x) < 0.1 * Math.abs(v - x)) nv1 = x + 0.1 * (v - x); } else if (Math.abs(nu1 - x) < 0.1 * Math.abs(u - x)) nu1 = x + 0.1 * (u - x);
     su = nu1 - u; sv = nv1 - v;
     u = nu1; v = nv1;
     if (Math.abs(su) <= 1e-12 * (ub - ua + 1) && Math.abs(sv) <= 1e-12 * (vb - va + 1)) break;

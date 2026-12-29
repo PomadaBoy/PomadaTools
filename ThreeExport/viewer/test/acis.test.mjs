@@ -6,7 +6,7 @@ import { readAcis, isBinaryAcis } from '../src/dwg/acis.js';
 import { meshAcis, volume6, edgePoints } from '../src/dwg/acismesh.js';
 import {
   boxSat, cylinderSat, coneSat, halfConeSat, hemisphereSat, holedBlockSat, halfTorusSat, splineTopSat, ballBlockSat, pitBlockSat, ballSat,
-  ringSat, hollowBlockSat, olderSat, toSab, vaultSat, pierSat, tipSat, loftVolume,
+  ringSat, hollowBlockSat, olderSat, toSab, vaultSat, pierSat, tipSat, spireSat, bulletSat, bulletVolume, loftVolume,
 } from './acis-sample.mjs';
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -118,6 +118,8 @@ test('3D solid: a face that cannot be meshed is counted, and the solid is not cl
   assert.ok(tri.length > 0, 'the two flat faces are still drawn');
 });
 
+// a face that is a B-spline itself: nothing says how near it is, nor that it goes round, ends in a point, or has its border along the face's edges
+const EXACT = { kind: 'exact_spl_sur', fit: 0 };
 // a face kept by how it was made (a loft, "skin"): AutoCAD keeps a B-spline near it as well, and how near
 const LOFTS = [['a vault', vaultSat, 0.5], ['a pier, its side one face all the way round', pierSat, 1]];
 const meshed = (sat) => [enc(sat), toSab(sat)].map((data) => meshAcis(readAcis(data), { sag: 0.001 }));
@@ -184,14 +186,40 @@ test('3D solid: a face whose edge lies a little more than 1 mm beside it, but sa
   for (const { closed, skipped } of meshed(vaultSat({ ...big, move: [0, 0.0011, 0], rough: { off: 0, fit: 0.0005 } }))) assert.deepEqual([closed, skipped], [false, left]);
 });
 
-test('3D solid: a loft that ends in a point, or so narrow that it is one, is left out: where its edges run there cannot be told', () => {
-  for (const arcs of [2, 4]) for (const turned of [false, true]) for (const fit of [0, 1e-6, 0.0003]) for (const tip of [0, 1e-5, 0.002]) for (const { closed, skipped } of meshed(tipSat({ arcs, turned, fit, tip }))) {
-    assert.deepEqual([closed, skipped], [false, { '3D solid face, spline of another kind': 1 }], `${arcs} arcs, fit ${fit}, tip ${tip}`);
+/** The area of a mesh (flat xyz), and by hand that of a cone's side from an ellipse with half axes a and b to a point l off its middle, or half of it. */
+const meshArea = (tri) => { let s = 0; for (let i = 0; i < tri.length; i += 9) { const [u, v] = [3, 6].map((k) => [0, 1, 2].map((j) => tri[i + k + j] - tri[i + j])); s += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]) / 2; } return s; };
+const coneSide = (a, b, l, share = 1) => { let s = 0; const N = 20000; for (let i = 0; i < N; i++) { const t = (2 * Math.PI * share * (i + 0.5)) / N; s += Math.hypot(l * b * Math.cos(t), l * a * Math.sin(t), a * b) / 2; } return (s * 2 * Math.PI * share) / N; };
+
+test('3D solid: a face that ends in a point, a loft\'s or a B-spline itself, has its volume, a third of its base times its length, its surface, and no gap', () => {
+  const shapes = [{}, { a: 1, b: 1, l: 3 }, { a: 0.4, b: 2, l: 9 }, { a: 3, b: 0.5, l: 2.5 }], hows = [{ fit: 0 }, { fit: 1e-6 }, { fit: 0.0003 }, { fit: 0.0003, tip: 1e-5 }, { kind: 'exact_spl_sur', fit: 0 }, { kind: 'exact_spl_sur', fit: 0, tip: 1e-5 }];
+  for (const shape of shapes) for (const how of hows) for (const turned of [false, true]) for (const arcs of [2, 4, 5]) for (const [make, share, more] of [[tipSat, 0.5, [{}]], [spireSat, 1, how.tip ? [] : [{}, { vertex: true }, { down: true }]]]) for (const x of more) {
+    if (share === 1 && arcs === 2) continue;   // (a half round is no cubic: 2% beside it)
+    const { a = 2, b = 1.5, l = 5 } = shape, volume = (share * Math.PI * a * b * l) / 3, surface = share * Math.PI * a * b + coneSide(a, b, l, share) + (share < 1 ? a * l : 0);
+    for (const { tri, closed, skipped, bulge6, sure } of meshed(make({ ...shape, ...how, ...x, turned, arcs }))) {
+      const say = JSON.stringify({ make: make.name, ...shape, ...how, ...x, turned, arcs });
+      assert.deepEqual([closed, sure, skipped, sidesPaired(tri)], [true, true, {}, 0], say);
+      const v = (volume6(tri) + bulge6) / 6;
+      assert.ok(Math.abs(v - volume) <= volume * 1e-3, `${say}: ${v} for ${volume}`);
+      assert.ok(Math.abs(meshArea(tri) - surface) <= surface * 2e-3, `${say}: ${meshArea(tri)} m² for ${surface}`);
+    }
   }
 });
 
-// a face that is a B-spline itself: nothing says how near it is, nor that it goes round, ends in a point, or has its border along the face's edges
-const EXACT = { kind: 'exact_spl_sur', fit: 0 };
+test('3D solid: a face that ends in a point with edges that curve into it has its volume', () => {
+  for (const shape of [{}, { g: 0.7, l: 9 }, { g: 1.5, w: 0.6, k: 3 }, { g: 0.5 }]) for (const exact of [false, true]) for (const turned of [false, true]) for (const { tri, closed, skipped, bulge6, sure } of meshed(bulletSat({ ...shape, exact, turned }))) {
+    const say = JSON.stringify({ ...shape, exact, turned }), volume = bulletVolume(shape), v = (volume6(tri) + bulge6) / 6;
+    assert.deepEqual([closed, sure, skipped, sidesPaired(tri)], [true, true, {}, 0], say);
+    assert.ok(Math.abs(v - volume) <= volume * 1e-3, `${say}: ${v} for ${volume}`);
+  }
+});
+
+test('3D solid: a loft that ends nearly in a point, but not where the solid does, is left out', () => {
+  for (const arcs of [2, 4]) for (const turned of [false, true]) for (const fit of [0, 1e-6]) for (const tip of [1e-5, 0.002]) for (const { closed, skipped } of meshed(tipSat({ arcs, turned, fit, tip }))) {
+    assert.deepEqual([closed, skipped], [false, { '3D solid face, spline of another kind': 1 }], `${arcs} arcs, fit ${fit}, tip ${tip}`);
+  }
+  // its point 5 mm, or 40 m, beside the solid's
+  for (const [make, how] of [[tipSat, {}], [spireSat, {}], [tipSat, EXACT], [spireSat, EXACT]]) for (const move of [[0.005, 0, 0.005], [0, 40, 0]]) for (const { closed, sure } of meshed(make({ ...how, move }))) assert.ok(!closed || !sure, `${make.name} ${move}`);
+});
 
 test('3D solid: an exact spline face that goes all the way round, or whose edges run along its border, has the right volume to 0.1%', () => {
   const piers = [{}, { arcs: 8 }, { arcs: 12 }, { to: [1, 1] }, { seam: 2 }, { turned: true, arcs: 8 }, { from: [2, 1], to: [2.4, 1], l: 6, twist: Math.PI / 4 }, { from: [0.3, 0.2], to: [0.25, 0.4], l: 12, arcs: 6 }];
@@ -218,10 +246,7 @@ test('3D solid: an exact spline face whose edges wave both ways between two of t
   }
 });
 
-test('3D solid: an exact spline face that ends in a point, or that is not where its edges are, has no volume: never guessed', () => {
-  for (const arcs of [2, 4]) for (const turned of [false, true]) for (const tip of [0, 1e-5]) for (const { closed, skipped } of meshed(tipSat({ arcs, turned, tip, ...EXACT }))) {
-    assert.deepEqual([closed, skipped], [false, { '3D solid face, not drawn': 1 }], `${arcs} arcs, tip ${tip}`);
-  }
+test('3D solid: an exact spline face that is not where its edges are has no volume: never guessed', () => {
   for (const [name, make] of LOFTS) for (const move of [[0, 0, 0.005], [0, 0.02, 0], [0, 0, 0.02], [0, 0.3, 0], [0, 40, 0]]) for (const { closed, sure, tri } of meshed(make({ ...EXACT, move }))) {
     assert.ok(!closed || !sure, `${name}, its surface ${move} m beside its edges`);
     assert.ok(tri.length > 0, 'the flat faces are still drawn');

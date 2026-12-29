@@ -143,7 +143,7 @@ const isTip = (edge) => !edge.curve && dist(edge.start, edge.end) === 0;
  * out: 1 when the surface's normal, as ACIS has it, is that of (u, v) (∂u × ∂v), -1 when it is
  * the other one (a cone or a ball turned inside out). whole: the ranges of u and v of a surface
  * closed in itself, [u0, u1, v0, v1]. fit: how near its face a B-spline is that may go all the way round,
- * end in a point (pointed), or have the face's edges a little beside its border; null: taken as it is. far: how far from it a point is no more one of it.
+ * end in a point (pointed: that point is then a pole of it, on a side of v; none: it can't be told which side), or have the face's edges a little beside its border; null: taken as it is. far: how far from it a point is no more one of it.
  */
 export function surfaceMap(s, fit = s.fit ?? null) {
   switch (s.kind) {
@@ -250,18 +250,25 @@ export function surfaceMap(s, fit = s.fit ?? null) {
       const meets = (one, other) => near && [0, 0.23, 0.5, 0.77, 1].every((t) => dist(one(t), other(t)) <= 1e-6 * size);
       const periodU = meets((t) => at(ua, va + t * (vb - va)), (t) => at(ub, va + t * (vb - va))) ? ub - ua : 0;
       const periodV = meets((t) => at(ua + t * (ub - ua), va), (t) => at(ua + t * (ub - ua), vb)) ? vb - va : 0;
-      // … or end in a point: one side of it is no longer than what is known of it, and where on that side a point lies can't be told
-      const pointed = near && [(t) => at(ua, va + t * (vb - va)), (t) => at(ub, va + t * (vb - va)), (t) => at(ua + t * (ub - ua), va), (t) => at(ua + t * (ub - ua), vb)]
-        .some((side) => [0.25, 0.5, 0.75, 1].every((t) => dist(side(0), side(t)) <= Math.max(1e-6 * size, 2 * fit)));
+      // … or end in a point: one side of it is no longer than what is known of it, and where on that side a point lies can't be told.
+      // That side is a pole then, as a cone's tip is
+      const small = Math.max(1e-6 * size, 2 * fit);
+      const [u0, u1, v0, v1] = [(t) => at(ua, va + t * (vb - va)), (t) => at(ub, va + t * (vb - va)), (t) => at(ua + t * (ub - ua), va), (t) => at(ua + t * (ub - ua), vb)]
+        .map((side) => near && [0.25, 0.5, 0.75, 1].every((t) => dist(side(0), side(t)) <= small) && side(0.5));
+      const pointed = !!(u0 || u1 || v0 || v1), isAcross = !!(u0 || u1), tips = isAcross && (v0 || v1) ? [] : [[ua, u0], [ub, u1], [va, v0], [vb, v1]].filter(([, p]) => p);
       const into = (x, a, period) => (period ? a + ((((x - a) % period) + period) % period) : x);
-      return {
-        flat: false, periodU, periodV, poles: [], out: s.reversed ? -1 : 1, near, pointed, far,
+      const ends = tips.map(([v]) => [isAcross ? 0 : 1, v]);
+      const map = {
+        flat: false, periodU, periodV, poles: tips.map(([v]) => v), out: s.reversed ? -1 : 1, near, pointed, far,
+        poleOn: (side) => tips.find(([v]) => v === (side > 0 ? (isAcross ? ub : vb) : (isAcross ? ua : va)))?.[0],
         uv: (p) => {
-          let r = last && nearestUV(sf, p, last[0], last[1]);
-          if (!r || !(r[2] <= far)) { const g = nearestUV(sf, p); if (!r || !(r[2] <= g[2])) r = g; }
+          const tip = tips.find(([, q]) => dist(p, q) <= small);
+          if (tip) return isAcross ? [tip[0], null] : [null, tip[0]];
+          let r = last && nearestUV(sf, p, last[0], last[1], ends);
+          if (!r || !(r[2] <= far)) { const g = nearestUV(sf, p, null, null, ends); if (!r || !(r[2] <= g[2])) r = g; }
           // where it meets itself the search stops: on from the other side
           if (r[2] > far) for (const from of [periodU && [ua, r[1]], periodU && [ub, r[1]], periodV && [r[0], va], periodV && [r[0], vb]]) {
-            const g = from && nearestUV(sf, p, from[0], from[1]);
+            const g = from && nearestUV(sf, p, from[0], from[1], ends);
             if (g && g[2] < r[2]) r = g;
           }
           last = r;
@@ -270,12 +277,16 @@ export function surfaceMap(s, fit = s.fit ?? null) {
           // that wobbles by a millionth would make triangles as thin
           let [u, v] = r;
           const on = at(u, v), edge = (x, y) => dist(at(x, y), on) <= fit;
-          if (!periodU) u = edge(ua, v) ? ua : edge(ub, v) ? ub : u;
-          if (!periodV) v = edge(u, va) ? va : edge(u, vb) ? vb : v;
+          // (near a tip both borders are that near: then the one its u is at)
+          const border = (x, a, b, is) => (is(a) && !(tips.length && b - x < x - a && is(b)) ? a : is(b) ? b : x);
+          if (!periodU) u = border(u, ua, ub, (x) => edge(x, v));
+          if (!periodV) v = border(v, va, vb, (x) => edge(u, x));
           return [u, v];
         },
         at: periodU || periodV ? (u, v) => at(into(u, ua, periodU), into(v, va, periodV)) : at,
       };
+      // a tip on a side of u: u and v change places, so it is one of v as a cone's is
+      return isAcross ? { ...map, periodU: periodV, periodV: periodU, out: -map.out, uv: (p) => { const [u, v] = map.uv(p); return [v, u]; }, at: (u, v) => map.at(v, u) } : map;
     }
     default: return null;
   }
@@ -350,6 +361,7 @@ function faceRings(map, loops, sag, facing) {
     let uv = loopUV(map, l.pts);
     let pts;
     if (uv.some((q) => q[0] == null)) {
+      if (map.near && uv.some((q, i) => q[0] == null && uv[(i + 1) % uv.length][0] == null)) return null;   // (an edge across the tip: it is none, or not only one)
       const f = fillPoles(uv, l.pts);
       if (!f) return null;
       uv = f.uv; pts = f.pts;
@@ -444,8 +456,9 @@ function seamSteps(map, from, to, sag) {
  * and a hollow have the same loop: only the way the face faces tells one from the other.
  */
 function cap(map, { ring, w }, sag, facing) {
-  const u0 = ring[0].uv[0], uEnd = u0 + TAU * w[0], v0 = ring[0].uv[1];
+  const u0 = ring[0].uv[0], uEnd = u0 + map.periodU * w[0], v0 = ring[0].uv[1];
   const pole = map.poleOn(w[0] * facing, v0);
+  if (pole == null) return null;
   const P = map.at(u0, pole);
   // the seam from the loop's start to the pole, sampled once for both of its copies
   const steps = seamSteps(map, [u0, v0], [u0, pole], sag);
@@ -1124,7 +1137,7 @@ function meshOn(map, loops, facing, sag, between = null) {
 function meshNear(map, loops, facing, sag, fit, between = null, loose = () => 0) {
   try {
     const rings = faceRings(map, loops, sag, map.out * facing);
-    if (!rings || map.pointed) return null;
+    if (!rings || (map.pointed && !map.poles.length)) return null;
     // its own edges, read by themselves, must lie on it, between their points too
     const off = offOf(map, rings);
     const near = off <= fit + sag || rings.every((ring) => ring.every((q) => dist(map.at(...q.uv), q.p) <= fit + sag + loose(q.p)));

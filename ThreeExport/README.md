@@ -328,11 +328,12 @@ drawing keeps by a reader of our own (`src/dwg/acis.js`, `acismesh.js`): flat fa
 and cones, spheres, tori, and spline faces, to within 1 mm. A spline face is kept as a B-spline,
 or by how it was made: a loft ("skin"), a sweep, a ruled, net or offset surface, a blend. Beside
 that, ACIS keeps a B-spline near the face and how near it is (0.3 mm, say). Whatever its kind, it
-is drawn from that one when it is certain that it belongs to the face: there is just one, whole, it
-does not end in a point, and the face's own edges lie on it, as near as the face and the edge (one where two surfaces cross is
+is drawn from that one when it is certain that it belongs to the face: there is just one, whole,
+and the face's own edges lie on it, as near as the face and the edge (one where two surfaces cross is
 approximated itself) say they are, and 1 mm. Else (ACIS may leave it out) the face is left out and counted as
 "3D solid face, spline of another kind". A face that is a B-spline itself ("exact") may go all the way round too, with no edge
-where it meets itself: a pier's side; one that ends in a point is left out and counted as "3D solid face, not drawn". The faces of a solid meet edge to edge, so a closed solid has a
+where it meets itself: a pier's side. A face of either kind may end in a point, as a cone does (a loft to a point), when the solid has a corner
+there; else it is left out and counted. The faces of a solid meet edge to edge, so a closed solid has a
 volume: the element's `volume_m3` (computed, as an IFC element's), for Filter, Quantities and
 Zone totals, worked out from the faces themselves rather than their triangles. A volume is never
 guessed: a solid with a face that could not be read, or so thin that the 0.3 mm of its lofted faces
@@ -1004,10 +1005,11 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   torus, blocks with a Bézier top):
   meshed closed, every triangle side meeting one other the other way round, the volume to 1 part
   in 10,000; a face that cannot be meshed counted; vaults and piers lofted from one ellipse to another,
-  one all the way round, by the B-spline kept near them, to 0.1%; one that ends in a point left out; other kinds kept the same way; that B-spline
+  one all the way round, by the B-spline kept near them, to 0.1%; one that ends in a point (a third of its base times its height), also with edges that
+  curve into the point, and left out where the solid has no corner there; other kinds kept the same way; that B-spline
   missing, there twice, cut short or beside the face: left out, never guessed; one a little over 1 mm beside an
   edge that says it is no more exact than that: read, and refused when the edge says otherwise; a thin solid drawn without a volume; the same
-  vaults and piers with a side that is a B-spline itself, to 0.1%, and one that ends in a point left out.
+  vaults and piers with a side that is a B-spline itself, to 0.1%, one that ends in a point too.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file, the same ID in the model and in a link placed
   twice), and the Tree tab (ticks, Undo, a file's tick,
@@ -1270,7 +1272,7 @@ also inside it, and earcut's, ISC), unpacked only when a drawing is added.
 - Drawings: text, hatches and dimensions are not read yet. Property sets were worked out from one
   drawing (Civil 3D, 2018 format): one with a yes/no value, or kept otherwise, is left out and
   named. Automatic properties, which Civil 3D works out when it shows them, are not in the file. A 3D solid's spline face that ACIS
-  keeps only by how it was made (a loft, a sweep), with no B-spline near it, or that ends in a point, is left out and
+  keeps only by how it was made (a loft, a sweep), with no B-spline near it, is left out and
   counted, and that solid has no volume and no Surface, and says so. Of these kinds only lofts have been seen in a real drawing. A geolocation given only in latitude and longitude does
   not place the drawing (Files says so). The shapes of a Civil 3D object are what Civil 3D saved
   with it: a surface with a contour style comes as contours. A drawing acad-ts cannot open can go through the ODA File Converter

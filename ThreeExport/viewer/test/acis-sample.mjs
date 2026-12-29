@@ -396,6 +396,38 @@ export function tipSat({ a = 2, b = 1.5, l = 5, arcs = 2, tip = 0, ...how } = {}
   });
 }
 
+/** What bulletSat holds: its base, 1.2 w k, times the length of a shape whose width goes as (1 - v)² + 2 g v (1 - v). */
+export const bulletVolume = ({ w = 2, k = 2, l = 5, g = 1.2 } = {}) => 1.2 * w * k * l * (1 / 5 + g / 5 + (2 * g * g) / 15);
+/** Half a bullet, flat below: a bow (a cubic, 2 w wide) that gets smaller in a curve (g: how full; 0.5: a cone) to a point l up. Its two side edges are curves that go into the point. */
+export function bulletSat({ w = 2, k = 2, l = 5, g = 1.2, exact = false, turned = false } = {}) {
+  const bow = (f, z) => [[w * f, 0, z], [w * f, k * f, z], [-w * f, k * f, z], [-w * f, 0, z]], rows = [bow(1, 0), bow(g, l / 2), bow(0, l)], T = [0, 0, l];
+  const bezier = (c) => ({ from: c[0], to: c.at(-1), t0: 0, t1: 1, curve: ['intcurve-curve', 'forward', '{', 'exact_int_cur', 'nubs', c.length - 1, 'open', `2 0 ${c.length - 1} 1 ${c.length - 1}`, ...c.map(v3), '0', '}', 'I I'] });
+  const side = (i) => bezier([rows[0][i], rows[1][i], T]), net = turned ? rows[0].flatMap((_, i) => rows.map((r) => r[i])) : rows.flat(), degrees = turned ? [2, 3] : [3, 2], ends = degrees.map((d) => `0 ${d} 1 ${d}`);
+  const its = exact ? ['exact_spl_sur', 'full', 'nubs', ...degrees, 'open open none none', 2, 2, ...ends, ...net.map(v3), '0'] : ['skin_spl_sur', 'nubs', ...degrees, '0 0 0 0', 2, 2, ...ends, ...net.map(v3), '1e-6', '0 0 0 0 0 0 forward'];
+  return satSolid({
+    edges: { bow: bezier(rows[0]), chord: line(rows[0][3], rows[0][0]), right: side(0), left: side(3) },
+    faces: [
+      { surface: plane([0, 0, 0], [0, 0, -1]), loops: [[['bow', true], ['chord', true]]] },
+      { surface: plane([0, 0, 0], [0, -1, 0]), loops: [[['chord', false], ['right', false], ['left', true]]] },
+      { surface: ['spline-surface', turned ? 'reversed' : 'forward', '{', ...its, '}', 'I I I I'], loops: [[['bow', false], ['left', false], ['right', true]]] },
+    ],
+  });
+}
+/** A whole cone lofted from an ellipse (half axes a and b) to a point l higher: its side is one face all the way round, with one loop; vertex: the point is there as an edge without a curve, as ACIS may keep it. down: the point below the ellipse. */
+export function spireSat({ a = 2, b = 1.5, l = 5, arcs = 4, vertex = false, down = false, ...how } = {}) {
+  const z = down ? -l : l, T = [0, 0, z], base = { c: [0, 0, 0], nrm: [0, 0, 1], m: [a, 0, 0], k: [0, b, 0] }, none = 1e-300;
+  const round = { from: [a, 0, 0], to: [a, 0, 0], t0: 0, t1: 2 * Math.PI, curve: ['ellipse-curve', '0 0 0', '0 0 1', v3([a, 0, 0]), n(b / a), 'I I'] };
+  const side = loftSurface([base, { ...base, c: T, m: [none, 0, 0], k: [0, none, 0] }], 2 * Math.PI, arcs, how);
+  if (down !== !!how.turned) side[1] = 'reversed';   // (its u × v points into the cone)
+  return satSolid({
+    edges: { round, ...(vertex && { tip: { from: T, to: T, t0: 0, t1: 0 } }) },
+    faces: [
+      { surface: plane([0, 0, 0], [0, 0, down ? 1 : -1]), loops: [[['round', !down]]] },
+      { surface: side, loops: [[['round', down]], ...(vertex ? [[['tip', false]]] : [])] },
+    ],
+  });
+}
+
 /** What lies between two ellipses with half axes from and to, l apart, the second turned by `twist`: the whole of it. */
 export const loftVolume = ({ from = [1, 1], to = [2, 1.5], l = 5, twist = 0 } = {}) => (Math.PI * l * (2 * from[0] * from[1] + (from[0] * to[1] + to[0] * from[1]) * Math.cos(twist) + 2 * to[0] * to[1])) / 6;
 
