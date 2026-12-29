@@ -213,3 +213,43 @@ test('the wall thicker in the same version as the slot; a column that is square 
     }
   }
 });
+
+test('in layers: a thin one round a wall, or a pipe with a thin wall, is no half of the face it lies in front of; taller, with a slot, the same file again, opened again', async () => {
+  const quarterWall = (heights, d, smooth) => element('curved', 'Walls', heights.flatMap(([y0, y1]) => [[4.7, 5], [5, 5 + d]].map(([r, R]) => round({ a: 0, b: Math.PI / 2, n: MANY, R, r, y0, y1, smooth }))));
+  const pipe = (heights, d, smooth) => element('column', 'Structural Columns', heights.map(([y0, y1]) => round({ a: 0, b: 2 * Math.PI, n: N, R: 0.5, r: 0.5 - d, x: 2, z: 3, y0, y1, smooth })));
+  for (const smooth of [true, false]) for (const d of [0.001, 0.005, 0.05]) for (const [what, make, click, len, on] of [
+    ['a wall', quarterWall, (o) => onWall(o, 3.4, 1, true), quarter(4.7), 'inside'], ['a pipe', pipe, (o) => onColumn(o, 1), P, 'outside'],
+    ['a layer', quarterWall, (o) => { const w = Math.PI / 2 / MANY, r = (5 + d) * Math.cos(w / 2); o.clickAt([r * Math.cos(3.5 * w), 1, r * Math.sin(3.5 * w)], [Math.cos(3.5 * w), 0, Math.sin(3.5 * w)], { on: 'curved', ...ALL }); }, quarter(5 + d), 'outside'],
+  ]) {
+    const o = await scene([make([[0, 3]], d, smooth)]), said = `${what}, ${d} m, ${smooth}, ${on}`;
+    click(o); near(net(o), len * 3, said);
+    const was = state(o);
+    for (const [heights, m] of [[[[0, 3.5]], 3.5], [[[0, 1.4], [1.6, 3]], 2.8], [[[0, 1.4], [1.6, 3]], 2.8]]) {
+      const v = [make(heights, d, smooth)];
+      await o.replace(v); near(net(o), len * m, `${said}: ${heights}`);
+      near(net(await scene(v, [], o.saved())), len * m, `${said}: ${heights}, opened again`);
+    }
+    await o.replace([make([[0, 3]], d, smooth)]); assert.deepEqual(state(o), was, `${said}: Undo`);
+  }
+});
+
+test('a half of a millimetre does not take the end of the column; one that is mostly where the side was is its half; other strips; a step without a slot is none', async () => {
+  for (const smooth of [true, false]) {
+    for (const [what, heights, m, more] of [['a thin half', [[0, 3], [3.999, 4]], 3.001, {}], ['58 % of it', [[0, 2], [2.2, 5.3]], 5.1, {}], ['less than half of it', [[0, 2], [2.2, 8]], 2, {}], ['wider strips', GAP, 3.8, { n: 16 }]]) {
+      const o = await scene([column([[0, 4]], { smooth })]), v = [column(heights, { smooth, ...more })];
+      onColumn(o, 1);
+      const was = state(o);
+      await o.replace(v); near(net(o), roundOf(0.5, more.n ?? N, more.n ?? N) * m, what);
+      near(net(await scene(v, [], o.saved())), net(o), `${what}, opened again`);
+      await o.replace([column([[0, 4]], { smooth })]); assert.deepEqual(state(o), was, what);
+    }
+    for (const n of [24, 96]) {   // on the Part in a Zone, drawn with other strips
+      const Z = [{ kind: 'heights', from: 1, to: 3 }], v = [column(GAP, { smooth, n })], o = await scene([column([[0, 4]], { smooth })], Z);
+      onColumn(o, 1.5);
+      await o.replace(v, Z); near(net(o), roundOf(0.5, n, n) * 1.8, `the Part, ${n} strips`); near(net(await scene(v, Z, o.saved())), net(o), 'opened again');
+    }
+    const o = await scene([column([[0, 4]], { smooth })]);
+    onColumn(o, 1);
+    await o.replace([element('column', 'Structural Columns', [[0.5, 0, 2], [0.512, 2, 4]].map(([R, y0, y1]) => round({ a: 0, b: 2 * Math.PI, n: N, R, x: 2, z: 3, y0, y1, smooth })))]); near(net(o), P * 2, 'a step');
+  }
+});

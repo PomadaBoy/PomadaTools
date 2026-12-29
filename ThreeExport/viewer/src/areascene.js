@@ -420,7 +420,8 @@ export class AreaItems {
 
   /** A Part's face just found, r: its openings are its Element's face's, as far as they are in its Zone. (By itself it would take a Zone in the middle of it for one, and half a window for none.) */
   _openPart(r, p, n) {
-    const { x, face } = r, host = this.faceAt(x.of, p, n), its = host && (host.face.halves || !host.face.flat === !face.flat) && this._zoned(host)?.find((z) => z.zone === (x.zone ?? ''));
+    const { x, s, c, face } = r, mid = face.flat ? null : this._middleOf(s, face.ids);   // (of a curved one a point on it: p may be beside a strip)
+    const host = this.faceAt(x.of, mid ? V3(mid.q).add(c) : p, mid ? V3(mid.n) : n), its = host && (host.face.halves || !host.face.flat === !face.flat) && this._zoned(host)?.find((z) => z.zone === (x.zone ?? ''));
     if (!its) return;
     if (!host.face.flat) { this._openCurved(r, host, its); return; }
     // from its Element's plane to this one's, and back; where: the middle of its biggest triangle
@@ -615,25 +616,38 @@ export class AreaItems {
 
   /**
    * _findHalves for an Area (a) on a curved face, or on a few flat strips left of one (t: where it is, were: what it was): the other faces that lie on what that was, mostly, or that it
-   * has a point in, and as far in front of it as its own, everywhere (a column that is thicker now, but not one that is square). Returns whether there are any.
+   * has a point in, and as far in front of it as its own, everywhere (a column that is thicker now, but not one that is square). Two halves lie beside each other: one that is in front of
+   * or behind another is a layer of its own, or a pipe's inside. Returns whether there are any.
    */
   _findCurved(a, e, were, t) {
     const { toScene, toOwn } = this._from, { s, c, face } = t.r, was = were?.curveAll ?? were?.curveOf ?? were?.curve, curve = was ? this._curveIn(t.r, was, e.model) : null;
     const points = (a.also ?? []).map((q) => arr(toScene(e.model, q, a.n).p.sub(c)));
     if (!curve && !points.length) return false;
-    const spot = this._middleOf(s, face.ids), own = face.halves?.[this._halfOf(a, t)] ?? (face.flat ? wholeFace(s, spot.q, spot.n, { few: true }) : null) ?? face, mine = curve && lyingOn(s, own.ids, curve), seen = new Set(own.ids), halves = [];
-    for (let f = 0; f < s.t.length / 3; f++) {
-      if (seen.has(f) || !(curve && lyingOn(s, [f], curve).area > 0) && !points.some((q) => onTriangle(s, f, q))) continue;
+    const spot = this._middleOf(s, face.ids), own = face.halves?.[this._halfOf(a, t)] ?? (face.flat ? wholeFace(s, spot.q, spot.n, { few: true }) : null) ?? face, seen = new Set(own.ids), found = [];
+    // (a point is on the triangles nearest to it: a thin half has its end within a millimetre, a pipe its inside)
+    const all = Array.from({ length: s.t.length / 3 }, (_, f) => f), hits = new Set(points.flatMap((q) => [1e-5, 1e-4, 1e-3].map((tol) => all.filter((f) => onTriangle(s, f, q, null, tol))).find((l) => l.length) ?? []));
+    for (const f of all) {
+      if (seen.has(f) || !(hits.has(f) || (curve && lyingOn(s, [f], curve).area > 0))) continue;
       const { q, n } = this._middleOf(s, [f]), other = wholeFace(s, q, n, { few: true });
       seen.add(f);
       if (!other || other.ids.some((k) => seen.has(k) && k !== f)) continue;
       for (const k of other.ids) seen.add(k);
-      const its = curve && lyingOn(s, other.ids, curve);
-      if (points.some((p) => other.ids.some((k) => onTriangle(s, k, p))) || (its && its.area > Math.max(LEAST, other.area / 2) && mine.isEven && its.isEven && Math.abs(its.off - mine.off) < 2 * curve.sag + FRONT)) halves.push(other);
+      found.push({ face: other, curve: curveOf(s, other.ids), has: other.ids.some((k) => hits.has(k)) });
     }
+    if (!found.length) return false;
+    const mine = curveOf(s, own.ids), at = curve && lyingOn(s, own.ids, curve), halves = [];
+    const isEven = (on, { sag }) => on.uneven < 2 * Math.max(curve.sag, sag) + FRONT;   // on another curve about the same middle
+    for (const x of found) {
+      const its = curve && lyingOn(s, x.face.ids, curve);
+      x.off = its && at.area ? Math.abs(its.off - at.off) : 0;
+      // (a point it had may lie on the end of a half now; drawn with other strips a curve is nearer to the round, or farther)
+      x.isIt = mine.way * x.curve.way >= 0 && (!its ? x.has : its.area > LEAST && (x.has || (its.area > x.face.area / 2 && isEven(at, mine) && isEven(its, x.curve) && x.off < Math.abs(mine.sag - x.curve.sag) + FRONT)));
+    }
+    const isBeside = (x, y) => lyingOn(s, x.face.ids, y.curve, 0).area < x.face.area / 2 && lyingOn(s, y.face.ids, x.curve, 0).area < y.face.area / 2;
+    for (const x of found.filter((y) => y.isIt).sort((y, z) => y.off - z.off || z.has - y.has)) if ([{ face: own, curve: mine }, ...halves].every((y) => isBeside(x, y))) halves.push(x);
     if (!halves.length) return false;
-    if (face.halves && halves.every((h) => face.ids.includes(h.id))) return true;   // (known, by another Area on it)
-    const N = [own, ...halves].map((h) => { const { q, n } = this._middleOf(s, h.ids); return toOwn(e.model, new THREE.Vector3(...q).add(c), V3(n)); });
+    if (face.halves && halves.every((h) => face.ids.includes(h.face.id))) return true;   // (known, by another Area on it)
+    const N = [own, ...halves.map((h) => h.face)].map((h) => { const { q, n } = this._middleOf(s, h.ids); return toOwn(e.model, new THREE.Vector3(...q).add(c), V3(n)); });
     this._setHalves(e, [...(this._halves.get(e.meshes) ?? []), Object.assign(N, { curved: true })]);
     return true;
   }

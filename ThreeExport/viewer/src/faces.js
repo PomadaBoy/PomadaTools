@@ -343,49 +343,59 @@ export function inHalves(s, halves, id) {
   return face;
 }
 
-/** Triangles of a curved face, to ask what lies on it (lyingOn). put(q): where a point of its solid is now. */
+/** Triangles of a curved face, to ask what lies on it (lyingOn): { tris, sag: how far they are from the curve at most, way: 1 where they bulge the way they face, -1 where they are hollow, 0 where they are flat }. put(q): where a point of its solid is now. */
 export function curveOf(s, ids, put = (q) => q) {
   const m = meshOf(s), mine = new Set(ids), edges = edgesOf(s, m);
-  let sag = 0;   // how far its flat triangles are from the curve at most
+  let sag = 0, bend = 0;
   const tris = ids.map((f) => {
     for (let k = 0; k < 3; k++) {
       const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)], width = (2 * m.area[f]) / (len(sub(m.P(b), m.P(a))) || Infinity);
-      for (const g of edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []) if (g !== f && mine.has(g)) sag = Math.max(sag, (width / 2) * Math.tan(Math.acos(Math.max(-1, Math.min(1, dot(m.normal[f], m.normal[g])))) / 4));
+      for (const g of edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []) if (g !== f && mine.has(g)) {
+        sag = Math.max(sag, (width / 2) * Math.tan(Math.acos(Math.max(-1, Math.min(1, dot(m.normal[f], m.normal[g])))) / 4));
+        const v = [0, 1, 2].map((i) => s.t[3 * g + i]).find((i) => i !== a && i !== b);
+        if (v != null) bend -= dot(sub(m.P(v), m.P(a)), m.normal[f]) * m.area[f];
+      }
     }
     const p = [0, 1, 2].map((k) => put(m.P(s.t[3 * f + k]))), c = cross(sub(p[1], p[0]), sub(p[2], p[0])), l = len(c);
     if (!(l > 0)) return null;
     const n = c.map((v) => v / l), sides = p.map((a, k) => { const w = cross(sub(p[(k + 1) % 3], a), n), wl = len(w) || 1; return { w: w.map((v) => v / wl), d: dot(w, a) / wl }; });
     return { n, d: dot(n, p[0]), sides, lo: [0, 1, 2].map((i) => Math.min(p[0][i], p[1][i], p[2][i]) - REACH), hi: [0, 1, 2].map((i) => Math.max(p[0][i], p[1][i], p[2][i]) + REACH) };
   }).filter(Boolean);
-  return { tris, sag };
+  return { tris, sag, way: Math.abs(bend) > 1e-12 ? Math.sign(bend) : 0 };
 }
 
-const SPLITS = 4, ASKED = 4000;   // a triangle is asked for in 16 points, of a face with many of them fewer; and how many points at most
+const EACH = 16, ASKED = 1000;   // a triangle is asked for in so many points, of a face with many of them fewer; and how many at most
+const STEP_G = 0.7548776662466927, STEP_H = 0.5698402909980532;   // steps that spread points evenly, no two rows of them alike (the R2 sequence)
 /**
  * How much of some triangles (ids) of a solid lies on a curved face (curveOf) or straight in front of or behind it within REACH, facing as it does: { area: m²,
- * by the points asked for, off: how far in front of it, as a rule, isEven: whether as far everywhere: on another curve about the same middle }.
+ * by the points asked for, off: how far in front of it, as a rule, uneven: how much farther in one place than in another }.
+ * slack: how far beside a triangle is on it still.
  */
-export function lyingOn(s, ids, { tris, sag }) {
-  const m = meshOf(s), n = Math.max(1, Math.min(SPLITS, Math.floor(Math.sqrt(ASKED / ids.length)))), every = Math.max(1, Math.ceil(ids.length / ASKED));
-  let area = 0, sum = 0, lo = Infinity, hi = -Infinity;
+export function lyingOn(s, ids, { tris, sag }, slack = 1e-3 + sag) {
+  const m = meshOf(s), n = Math.max(1, Math.min(EACH, Math.floor(ASKED / ids.length))), every = Math.max(1, Math.ceil(ids.length / ASKED));
+  let area = 0, sum = 0, lo = Infinity, hi = -Infinity, at = 0;
   for (let j = 0; j < ids.length; j += every) {
-    const f = ids[j], [a, b, c] = [0, 1, 2].map((k) => m.P(s.t[3 * f + k])), N = m.normal[f], size = (every * m.area[f]) / (n * n);
+    const f = ids[j], [a, b, c] = [0, 1, 2].map((k) => m.P(s.t[3 * f + k])), N = m.normal[f], size = (every * m.area[f]) / n;
     if (!(size > 0)) continue;
-    const near = tris.filter((t) => dot(t.n, N) > 0.8);
-    for (let u = 0; u < n; u++) for (let v = 0; v < n - u; v++) for (const third of v < n - u - 1 ? [1 / 3, 2 / 3] : [1 / 3]) {
-      const g = (u + third) / n, h = (v + third) / n, q = a.map((x, i) => x + g * (b[i] - x) + h * (c[i] - x));
-      let best = null;
+    const lo3 = [0, 1, 2].map((i) => Math.min(a[i], b[i], c[i])), hi3 = [0, 1, 2].map((i) => Math.max(a[i], b[i], c[i]));
+    const near = tris.filter((t) => t.n[0] * N[0] + t.n[1] * N[1] + t.n[2] * N[2] > 0.8 && hi3[0] >= t.lo[0] && lo3[0] <= t.hi[0] && hi3[1] >= t.lo[1] && lo3[1] <= t.hi[1] && hi3[2] >= t.lo[2] && lo3[2] <= t.hi[2]);
+    if (!near.length) { at += n; continue; }
+    for (let k = 0; k < n; k++) {
+      at++;
+      let g = (at * STEP_G) % 1, h = (at * STEP_H) % 1;
+      if (g + h > 1) { g = 1 - g; h = 1 - h; }
+      const x = a[0] + g * (b[0] - a[0]) + h * (c[0] - a[0]), y = a[1] + g * (b[1] - a[1]) + h * (c[1] - a[1]), z = a[2] + g * (b[2] - a[2]) + h * (c[2] - a[2]);
+      let best = null, least = REACH;
       for (const t of near) {
-        if (q.some((x, i) => x < t.lo[i] || x > t.hi[i])) continue;
-        const off = dot(t.n, q) - t.d, far = Math.abs(off);
-        if (far > REACH || (best != null && far >= Math.abs(best))) continue;
-        const slack = 1e-3 + sag + 0.3 * far;   // (in front of a round its triangles gape)
-        if (t.sides.every((e) => dot(e.w, q) - e.d <= slack)) best = off;
+        const off = t.n[0] * x + t.n[1] * y + t.n[2] * z - t.d, far = Math.abs(off);
+        if (far > least || (best != null && far === least)) continue;
+        const wide = slack + 0.3 * far;   // (in front of a round its triangles gape)
+        if (t.sides.every(({ w, d }) => w[0] * x + w[1] * y + w[2] * z - d <= wide)) { best = off; least = far; }
       }
       if (best != null) { area += size; sum += size * best; lo = Math.min(lo, best); hi = Math.max(hi, best); }
     }
   }
-  return { area, off: area ? sum / area : 0, isEven: hi - lo < 2 * sag + IN_LINE };
+  return { area, off: area ? sum / area : 0, uneven: area ? hi - lo : 0 };
 }
 
 /** The triangles of a face (ids) that hang together, lot by lot: [[f, ...], ...]. */
