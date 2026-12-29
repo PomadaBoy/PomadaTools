@@ -96,6 +96,82 @@ function turnFrom(a, b) {
   const [p, q] = [cornersOf(a), cornersOf(b)], rows = isLike(p, q) ? smallestTurn(p.points, q.points) : null;
   return rows && answer(rows, p, q);
 }
+const ENOUGH = 0.45, MOSTLY = 0.6, NEARLY = 0.75;   // how much of an Element's old corners one way has to bring onto corners it has now, to be how it was turned; and to be how it went where its ends say something else; and of one with as many points as far from each other (it may be mirrored)
+const PAIRS = 24, TRIED = 4e6, WAYS = 60, CORNERS = 3000;   // pairs of old corners that are looked for among those of now, and how much may be looked at for that; ways tried on all corners; Elements with more corners than that are not looked at so
+const CLEAR = 0.25, SOME = 0.1;   // how much better one way keeps the order of the points in the File than another (inOrder), to say that it is that one; and to be taken first
+/** How long the longest row in a list of numbers is that only goes up. */
+function risesIn(list) {
+  const ends = [];
+  for (const v of list) { let a = 0, b = ends.length; while (a < b) { const m = (a + b) >> 1; if (ends[m] <= v) a = m + 1; else b = m; } ends[a] = v; }
+  return ends.length;
+}
+/**
+ * How an Element went that stood as box a, has another shape now (b), and was turned or moved as well: the turn about the vertical, and the move with it, that bring the most of its old corners onto corners
+ * it has now. Of turns as good as each other the smallest, as the Areas are to stay where they look right; of a turn to either side the one that keeps the order of the points in the File, which a newer Version has as
+ * before for all that did not change; of moves as good (it is longer) the shortest: with the end that moved least.
+ * Returns { rows, from, to: turnOf's, share: how much of its corners that is, 0 to 1, isTurned, isUnsure: another turn does it as well, and the order of the points is for that one, or for none,
+ * agrees(move): whether any of its corners is on one of now when it just moved so }; null: nothing does it for enough of them.
+ */
+function wentAs(a, b) {
+  const [p, q] = [a, b].map((x) => { const c = cornersOf(x); return c.points.map((v) => v.map((w, i) => w + c.middle[i])); });
+  if (Math.max(p.length, q.length) > CORNERS || Math.max(a.many, b.many) > MOST || p.length < 3) return null;
+  const size = 4 * TURNED, near = new Map(), cell = (v) => v.map((w) => Math.floor(w / size)), levels = new Map(), level = (z) => Math.round(z / size);
+  q.forEach((v, i) => { const k = cell(v).join(), l = level(v[2]); near.set(k, [...(near.get(k) ?? []), i]); levels.set(l, [...(levels.get(l) ?? []), i]); });
+  /** The corner of now at a point: its number, or -1. */
+  const at = (v) => {
+    const [i, j, k] = cell(v);
+    let best = -1, off = 2 * TURNED;
+    for (const x of [-1, 0, 1]) for (const y of [-1, 0, 1]) for (const z of [-1, 0, 1]) for (const n of near.get(`${i + x},${j + y},${k + z}`) ?? []) { const d = Math.hypot(q[n][0] - v[0], q[n][1] - v[1], q[n][2] - v[2]); if (d < off) { off = d; best = n; } }
+    return best;
+  };
+  const wide = p.reduce((m, v) => Math.max(m, Math.hypot(v[0] - p[0][0], v[1] - p[0][1])), 0), busiest = Math.max(...[...levels.values()].map((l) => l.length)), pairs = [];
+  // (which pairs: thrown all over them, the same each time; of a few corners all)
+  if (p.length * (p.length - 1) <= 2 * PAIRS) p.forEach((v, i) => { for (let k = 0; k < i; k++) pairs.push([v, p[k]]); });
+  else for (let k = 0, g = 0, most = Math.max(4, Math.min(PAIRS, Math.floor(TRIED / (q.length * busiest)))); k < 4 * most && pairs.length < most; k++) { g = (g + 0.754877666) % 1; const v = p[Math.floor(g * p.length)]; g = (g + 0.569840291) % 1; const w = p[Math.floor(g * p.length)]; if (Math.hypot(v[0] - w[0], v[1] - w[1]) > 0.2 * wide) pairs.push([v, w]); }
+  const votes = new Map();
+  for (const [A, B] of pairs) {
+    const d = Math.hypot(B[0] - A[0], B[1] - A[1]), was = Math.atan2(B[1] - A[1], B[0] - A[0]);
+    if (d < 10 * TURNED) continue;
+    for (const x of q) for (const l of [-1, 0, 1]) for (const n of levels.get(level(x[2] + B[2] - A[2]) + l) ?? []) {
+      const y = q[n];
+      if (Math.abs(y[2] - x[2] - B[2] + A[2]) > TURNED || Math.abs(Math.hypot(y[0] - x[0], y[1] - x[1]) - d) > TURNED) continue;
+      const now = Math.atan2(y[1] - x[1], y[0] - x[0]) - was, t = Math.atan2(Math.sin(now), Math.cos(now)), c = Math.cos(t), s = Math.sin(t), move = [x[0] - c * A[0] + s * A[1], x[1] - s * A[0] - c * A[1], x[2] - A[2]], key = `${Math.round(t * 1000)},${move.map((v) => Math.round(v * 100))}`, vote = votes.get(key);
+      if (vote) vote.n++; else votes.set(key, { t, move, n: 1 });
+    }
+  }
+  const middle = (list) => AXES.map((i) => list.reduce((t, v) => t + v[i], 0) / list.length);
+  /** A way (rows, from, to) on all corners: what it brings where. */
+  const tried = (rows, from, to) => { const { point } = turning({ rows, from, to }), its = p.map((v) => at(point(v))), on = p.flatMap((v, i) => (its[i] < 0 ? [] : [[v, q[its[i]]]])); return { rows, from, to, its, on }; };
+  const ways = [...votes.values()].sort((x, y) => y.n - x.n).slice(0, WAYS).map(({ t, move }) => {
+    const c = Math.cos(t), s = Math.sin(t);
+    let way = tried([[c, -s, 0], [s, c, 0], [0, 0, 1]], [0, 0, 0], move);
+    for (let k = 0; k < 2 && way.on.length > 1; k++) {   // (as near as all of those it brings somewhere say)
+      const [from, to] = [0, 1].map((i) => middle(way.on.map((x) => x[i]))), of = (i, m) => way.on.map((x) => x[i].map((v, j) => v - m[j])), rows = turnAbout(of(0, from), of(1, to)), isNone = Math.abs(rows[1][0]) * wide < TURNED && rows[0][0] > 0;
+      way = tried(isNone ? XYZ : rows, from, to);
+    }
+    return { ...way, turn: Math.abs(Math.atan2(way.rows[1][0], way.rows[0][0])), way: Math.atan2(way.rows[1][0], way.rows[0][0]), far: way.on.reduce((n, [v, w]) => n + Math.hypot(...v.map((x, i) => w[i] - x)), 0) / Math.max(1, way.on.length) };
+  });
+  const most = ways.reduce((n, w) => Math.max(n, w.on.length), 0);
+  if (most < Math.max(3, ENOUGH * p.length)) return null;
+  // one for each turn, that with the shortest move
+  const isSame = (v, w) => Math.abs(Math.atan2(Math.sin(v.way - w.way), Math.cos(v.way - w.way))) * wide < 4 * TURNED, good = [];
+  for (const w of ways.filter((x) => x.on.length >= most - Math.floor(0.02 * p.length)).sort((x, y) => x.far - y.far)) if (!good.some((x) => isSame(x, w))) good.push(w);
+  const least = Math.min(...good.map((w) => w.turn)), first = good.filter((w) => (w.turn - least) * wide < 4 * TURNED);
+  let best = first[0], isUnsure = false;
+  if (good.length > 1) {
+    const order = inOrder(a, b, q, at), by = new Map(good.map((w) => [w, order(w)]));
+    first.sort((x, y) => by.get(y) - by.get(x));
+    best = first[0];
+    isUnsure = good.some((w) => w !== best && by.get(w) > by.get(best) + CLEAR) || (first.length > 1 && by.get(first[1]) > by.get(best) - SOME);
+  }
+  return { rows: best.rows, from: best.from, to: best.to, share: best.on.length / p.length, isTurned: best.rows !== XYZ, isUnsure, agrees: (move) => p.some((v) => at(v.map((w, i) => w + move[i])) >= 0) };
+}
+/** Says how much of the order of the points of box a is that of b's in the File, 0 to 2, when it went one way (wentAs): of points that follow each other (its sides are written one after the other), and of its corners as they come. q: b's corners, at: which of those is at a point. */
+function inOrder(a, b, q, at) {
+  const rows = (ids) => ids.slice(2).map((x, i) => (Math.min(ids[i], ids[i + 1], x) < 0 ? null : `${ids[i]},${ids[i + 1]},${x}`)), of = (x) => x.points.map((v) => v.map((w, i) => w + x.middle[i])), now = new Map(), all = of(a);
+  rows(of(b).map(at)).forEach((k, i) => { if (k) now.set(k, [i, ...(now.get(k) ?? [])]); });   // (the last one first: of those only one counts)
+  return (way) => { const { point } = turning(way); return risesIn(rows(all.map((v) => at(point(v)))).flatMap((k) => now.get(k) ?? [])) / Math.max(1, all.length - 2) + risesIn(way.its.filter((i) => i >= 0)) / Math.max(1, way.on.length); };
+}
 /** What a turn (turnOf's) does, as goingAlong; way(d): a direction then. */
 function turning({ rows, from, to }) {
   const way = (d) => putBy(rows, d).map((v) => rounded(v, 1e9) + 0), point = (q) => putBy(rows, q.map((v, i) => v - from[i])).map((v, i) => v + to[i]);
@@ -148,6 +224,21 @@ function endsOf({ parts, toOwn }, ways, c, points = null) {
   return { min, max, many, middle: sum.map((v) => v / many), spread: AXES.reduce((t, i) => t + squares[i] / many - (sum[i] / many) ** 2, 0) };
 }
 
+/** How one is turned (rows) that was turned so, and then so again (by). */
+const turnedOn = (by, rows) => AXES.map((i) => AXES.map((k) => dot(by[i], rows.map((r) => r[k]))));
+/** The faces of one that stood so (last), turned (turnOf's), put into v. Returns Map: the key of a face -> what that is then. */
+function turnFaces(last, turn, v) {
+  const { way, point } = turning(turn), keys = new Map();
+  for (const [face, from] of last.faces) if (face !== OWN) { const { face: key, ...its } = keyed(from.ways.map((w, k) => ({ w: way(w), min: from.min[k], max: from.max[k] }))); keys.set(face, key); v.faces.set(key, { ...its, c: point(from.c) }); }
+  return keys;
+}
+/** One that stood so (last) as it stands turned (turnOf's), no more: in no Version, but between two (Displacements.standing's: isBetween). */
+function turnedAs(last, turn) {
+  const { point } = turning(turn), was = last.boxes.at(-1), points = was.points.map((p) => putBy(turn.rows, p)), middle = point(was.middle), ends = (f) => AXES.map((i) => points.reduce((m, p) => f(m, p[i]), f === Math.min ? Infinity : -Infinity) + middle[i]), min = ends(Math.min), max = ends(Math.max);
+  const box = { min, max, many: was.many, middle, spread: was.spread, points, c: min.map((v, i) => (v + max[i]) / 2) };
+  return { box, boxes: [box], rows: turnedOn(turn.rows, last.rows), faces: new Map([[OWN, { ways: XYZ, c: box.c, ...along(box, box.c) }]]), past: [...last.past, last], to: null, isBetween: true };
+}
+
 /** How the Elements that were asked about stand and went. */
 export class Displacements {
   constructor() {
@@ -189,8 +280,8 @@ export class Displacements {
    *
    * In it: { box: its box, boxes: that, and those of other shapes it had since and stood as it does (an opening more), rows: how it is turned since the first (turnOf's), faces: Map: the directions of the faces
    * asked for (lying; OWN: the axes of the File) -> { ways, c, min, max }, goingAlong's from; past: those before it, to: null, or the
-   * one after it: { v: this again, goes: Map: a face -> { to, far }: goingAlong's, isUnsure: whether it was turned and nothing tells how; turn: null, or how it was turned (turnOf's), keys: Map: the
-   * key of a face -> what that is then; back: null, or, where it is as it was before a turn: those since, whose ways are gone back } }. So all on one face go along the same way, one Version after
+   * one after it: { v: this again, goes: Map: a face -> { to, far }: goingAlong's, isUnsure: whether it was turned and nothing tells how, isDoubtful: since's; turn: null, or how it was turned (turnOf's), keys: Map: the
+   * key of a face -> what that is then; back: null, or, where it is as it was before a turn: those since, whose ways are gone back }. One that was turned or moved and changed as well (wentAs) has two steps for that, with one between them that was in no Version (isBetween: turnedAs): turned, and then by its ends }. So all on one face go along the same way, one Version after
    * the other, also what is there again only later (Undo); and one that was there before has everything where it was.
    */
   standing(body) {
@@ -201,28 +292,50 @@ export class Displacements {
       if (same < 0) last.boxes.push(box); else last.boxes.push(...last.boxes.splice(same, 1).fill(box));
       return last;
     }
-    const made = last && turnSince(last, { boxes: [box] }), v = { box, boxes: [box], rows: !last ? XYZ : made ? AXES.map((i) => AXES.map((k) => dot(made.rows[i], last.rows.map((r) => r[k])))) : last.rows, faces: new Map([[OWN, { ways: XYZ, c: box.c, ...along(box, box.c) }]]), past: last ? [...last.past, last] : [], to: null };
-    if (last) {
-      const isAll = isMoved(last.box, box), by = box.c.map((x, i) => x - last.box.c[i]), goes = new Map(), keys = new Map();
-      const back = last.past.find((x) => isAlike(x, v)), since = back ? v.past.slice(v.past.indexOf(back), -1) : [], isBack = since.some((x) => x.to.turn || x.to.back), turn = isBack ? null : made || null;
-      // (turned, not longer: as many points as far from each other; where nothing tells how, its ends say nothing, and all goes as far as its middle)
-      const isUnsure = !isBack && !turn && !isAll && box.many === last.box.many && Math.abs(box.spread - last.box.spread) < 1e-4 * last.box.spread;
-      if (isBack) { for (const [face, from] of back.faces) v.faces.set(face, from); v.rows = back.rows; }
-      if (turn) {
-        const { way, point } = turning(turn);
-        for (const [face, from] of last.faces) if (face !== OWN) { const { face: key, ...its } = keyed(from.ways.map((w, k) => ({ w: way(w), min: from.min[k], max: from.max[k] }))); keys.set(face, key); v.faces.set(key, { ...its, c: point(from.c) }); }
-      }
-      if (!isBack && !turn) for (const [face, from] of last.faces) {
-        const more = from.ways.map((w) => dot(w, by)), to = face === OWN ? along(box, from.c) : isAll ? { min: from.min.map((x, k) => x + more[k]), max: from.max.map((x, k) => x + more[k]) } : endsOf(body, from.ways, from.c);
-        // (a face not known yet in one of the steps to be taken back: as far as the axes say)
-        const far = back ? since.reduce((sum, x) => { const own = x.to.goes.get(OWN).far, f = x.to.goes.get(face)?.far ?? from.ways.map((w) => dot(w, own)); return sum.map((n, k) => n - f[k]); }, [0, 0, 0]) : isUnsure ? more : farOf(from, to);
-        goes.set(face, { to, far });
-        if (face !== OWN && !isUnsure) v.faces.set(face, { ways: from.ways, c: box.c, min: to.min.map((x, k) => x - more[k]), max: to.max.map((x, k) => x - more[k]) });
-      }
-      last.to = { v, goes, isUnsure, turn, keys, back: isBack ? since : null };
-    }
+    const v = { box, boxes: [box], rows: last?.rows ?? XYZ, faces: new Map([[OWN, { ways: XYZ, c: box.c, ...along(box, box.c) }]]), past: last ? [...last.past, last] : [], to: null };
+    if (last) this._goes(last, v, body);
     this._versions.set(body.key, v);
     return v;
+  }
+
+  /** Says in last.to how a body went that stood so and now stands as v; what v has by that is put into it: how it is turned (rows), its faces. */
+  _goes(last, v, body) {
+    const { box } = v, made = turnSince(last, v), isAll = isMoved(last.box, box), by = box.c.map((x, i) => x - last.box.c[i]), goes = new Map();
+    if (made) v.rows = turnedOn(made.rows, last.rows);
+    const back = last.past.find((x) => !x.isBetween && isAlike(x, v)), since = back ? v.past.slice(v.past.indexOf(back), -1) : [], isBack = since.some((x) => x.to.turn || x.to.back);
+    if (isBack) {
+      for (const [face, from] of back.faces) v.faces.set(face, from);
+      v.rows = back.rows;
+      last.to = { v, goes, turn: null, keys: new Map(), back: since };
+      return;
+    }
+    if (made) { last.to = { v, goes, turn: made, keys: turnFaces(last, made, v), back: null }; return; }
+    // (another shape: turned or moved as well?)
+    const isAsBig = box.many === last.box.many && Math.abs(box.spread - last.box.spread) < 1e-4 * last.box.spread, found = made == null && !back ? wentAs(last.boxes.at(-1), box) : null, how = isAsBig && found?.share < NEARLY ? null : found;
+    if (how?.isTurned || (how && how.share >= MOSTLY && !how.agrees(farOf(last.box, box)))) {
+      const between = turnedAs(last, how);
+      last.to = { v: between, goes, turn: how, keys: turnFaces(last, how, between), back: null, isDoubtful: how.isUnsure };
+      Object.assign(v, { rows: between.rows, past: [...v.past, between] });
+      this._ends(between, v, body, {});
+      return;
+    }
+    // (turned, not longer: as many points as far from each other; where nothing tells how, its ends say nothing, and all goes as far as its middle)
+    const isUnsure = !how && !isAll && isAsBig;
+    this._ends(last, v, body, { back: back ? since : null, by, isAll, isUnsure });
+    last.to.isDoubtful = isUnsure || !!how?.isUnsure;
+  }
+
+  /** The same by its ends alone: each face goes as farOf says. isAll: all of it went the same way; back: where it is as it was: those since; isUnsure: _goes. */
+  _ends(last, v, body, { back = null, by = v.box.c.map((x, i) => x - last.box.c[i]), isAll = isMoved(last.box, v.box), isUnsure = false }) {
+    const { box } = v, goes = new Map();
+    for (const [face, from] of last.faces) {
+      const more = from.ways.map((w) => dot(w, by)), to = face === OWN ? along(box, from.c) : isAll ? { min: from.min.map((x, k) => x + more[k]), max: from.max.map((x, k) => x + more[k]) } : endsOf(body, from.ways, from.c);
+      // (a face not known yet in one of the steps to be taken back: as far as the axes say)
+      const far = back ? back.reduce((sum, x) => { const own = x.to.goes.get(OWN).far, f = x.to.goes.get(face)?.far ?? from.ways.map((w) => dot(w, own)); return sum.map((n, k) => n - f[k]); }, [0, 0, 0]) : isUnsure ? more : farOf(from, to);
+      goes.set(face, { to, far });
+      if (face !== OWN && !isUnsure) v.faces.set(face, { ways: from.ways, c: box.c, min: to.min.map((x, k) => x - more[k]), max: to.max.map((x, k) => x - more[k]) });
+    }
+    last.to = { v, goes, isUnsure, turn: null, keys: new Map(), back: null };
   }
 
   /** Which way a flat face of a body lies, for since: a key, the same for all of its faces that are square to each other. directions: a list of three square to each other, [x, y, z] each, the first the way it faces; the same list each time it is asked of that face. */
@@ -236,23 +349,25 @@ export class Displacements {
 
   /**
    * How what is on a face of a body went along since that stood as v (standing's; face: lying's, or undefined), one Version after the other. n: the way the face faces. Returns { point(q): where a point of
-   * the face is then, line(q): one of the lines on it, way(d): a direction, sure: false when it was turned once and nothing tells how, asFar(q): a point as far along the box as q was, null
+   * the face is then, line(q): one of the lines on it, way(d): a direction, sure: false when it was turned once and nothing tells how, isDoubtful: that, or it was changed as well and another turn does it too: to be looked at, asFar(q): a point as far along the box as q was, null
    * for one turned }.
    */
   since({ v, face }, body, n) {
     const now = this.standing(body), legs = [];
-    let sure = true, isTurned = false, on = n, key = face;
+    let sure = true, isDoubtful = false, isTurned = false, on = n, key = face;
     const turns = (turn, next) => { const leg = turning(turn); legs.push(leg); on = leg.way(on); key = next ?? key; isTurned = true; };
     /** Which of the faces known in x says how far this one goes (one not known then: as another that faces so). */
     const of = (x) => (x.to.goes.has(key) ? key : [...x.to.goes.keys()].find((k) => k !== OWN && x.faces.get(k).ways.some((w) => Math.abs(dot(w, on)) > 0.999)) ?? OWN);
     const forth = (x) => {
       sure &&= !x.to.isUnsure;
+      isDoubtful ||= !!x.to.isDoubtful;
       if (x.to.back) for (const y of [...x.to.back].reverse()) back(y);
       else if (x.to.turn) turns(x.to.turn, x.to.keys.get(key));
       else { const it = of(x), { to, far } = x.to.goes.get(it); legs.push(goingAlong(x.faces.get(it), to, on, far)); }
     };
     const back = (x) => {
       sure &&= !x.to.isUnsure;
+      isDoubtful ||= !!x.to.isDoubtful;
       if (x.to.back) x.to.back.forEach(forth);
       else if (x.to.turn) turns(turnedBack(x.to.turn), [...x.to.keys].find(([, k]) => k === key)?.[0]);
       else { const it = of(x), from = x.faces.get(it), { to, far } = x.to.goes.get(it); legs.push(goingAlong({ ...from, min: to.min, max: to.max }, from, on, far.map((f) => -f))); }
@@ -261,12 +376,12 @@ export class Displacements {
     const all = (what) => (q) => legs.reduce((p, l) => l[what](p), q);
     // (of one turned a point is just where the turn puts it)
     const asFar = (q) => (isTurned ? null : q.map((x, i) => now.box.min[i] + ((x - v.box.min[i]) * (now.box.max[i] - now.box.min[i])) / Math.max(v.box.max[i] - v.box.min[i], 1e-9)));
-    return { line: all('line'), point: all('point'), way: all('way'), sure, asFar };
+    return { line: all('line'), point: all('point'), way: all('way'), sure, isDoubtful, asFar };
   }
 
   /** The same for what was never seen while its body stood where it was, but for the middle of that (c). stays: it did not go along. */
   sinceAt(c, body, n, stays) {
     const to = stays ? c : this.standing(body).box.c;
-    return { ...goingAlong({ ways: XYZ, c: [0, 0, 0], min: c, max: c }, { min: to, max: to }, n), sure: true, asFar: () => null };
+    return { ...goingAlong({ ways: XYZ, c: [0, 0, 0], min: c, max: c }, { min: to, max: to }, n), sure: true, isDoubtful: false, asFar: () => null };
   }
 }
