@@ -1,10 +1,10 @@
 // Round shapes of an IFC that gives no volumes, in the page: the m³, the m² of the faces, an Area on the side of a round
 // column, its Parts, its mass and the totals of Zones and Quantities all come from the same shape, and agree with what is
-// worked out by hand from the radius. Opens dist/pb-viewer in headless Chromium. The shapes one by one: ifc.test.mjs.
+// worked out by hand from the radius; and those of a steel beam with fillets. Opens dist/pb-viewer in headless Chromium. The shapes one by one: ifc.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { pages } from './boxes-page.mjs';
-import { ROUND, sampleRoundIfc } from './ifc-sample.mjs';
+import { byHand, ROUND, SECTIONS, sampleRoundIfc } from './ifc-sample.mjs';
 
 const at = pages('round');
 before(at.up);
@@ -82,3 +82,38 @@ for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'ft']]) {
     await close();
   });
 }
+
+test('a steel beam: its volume, surface and mass, its parts in two zones and the totals, with its fillets', async () => {
+  const { page, close } = await at.open([{ name: 'Steel.ifc', mimeType: 'application/octet-stream', buffer: Buffer.from(sampleRoundIfc({ sections: true }), 'latin1') }]);
+  await page.waitForFunction(() => window.viewer.models().length === 1, null, { timeout: 30000 });
+  await page.waitForSelector('#status', { state: 'hidden' });
+  page.setDefaultTimeout(8000);
+  const [area, round] = byHand(SECTIONS['HEB 300'].corners), volume = 6 * area, surface = 6 * round + 2 * area, kg = 7850 * volume;   // (it stands, 6 m high)
+  const card = async (name) => { if (await page.isHidden(`#${name}`)) await page.click(`#tb-${name}`); };
+  await card('filter');
+  await page.fill('#f-search', 'HEB 300');
+  await page.waitForFunction(() => window.viewer.elements().filter((e) => e.shown).length === 1);
+  await page.locator('#f-list button', { hasText: 'HEB 300' }).first().click();
+  const d = await page.$$eval('#panel table.key tr', (l) => Object.fromEntries(l.map((x) => [x.querySelector('th').textContent, x.querySelector('.val')?.textContent])));
+  assert.match(d.Volume, /computed/);
+  within(number(d.Volume), volume, 'volume', 0.006);   // (written to a litre)
+  within(number(d.Surface), surface, 'surface');
+  within(number(d.Mass), kg, 'mass');
+  await card('zones');
+  for (const [from, to] of [[-1, 2], [2, 7]]) {
+    await page.click('#z-heights');
+    await page.fill('#z-from', String(from));
+    await page.fill('#z-to', String(to));
+    await page.click('#z-form [type="submit"]');
+    await page.evaluate(() => window.viewer.recut());
+  }
+  const parts = await page.evaluate(() => { const on = window.viewer.elements().find((e) => e.type === 'HEB 300').key; return window.viewer.parts().filter((p) => p.key.startsWith(on)).map((p) => p.volume); });
+  assert.equal(parts.length, 2, JSON.stringify(parts));
+  parts.forEach((v, i) => within(v, volume * [2, 4][i] / 6, `part ${i + 1}`));
+  await page.click('#z-qto');
+  const q = await page.evaluate(() => window.viewer.qto()), total = (name) => q.rows.at(-1).cells[q.head.indexOf(name)];
+  within(total('Volume (m³)'), volume, 'Quantities, volume');
+  within(total('Mass (kg)'), kg, 'Quantities, mass');
+  within(total('Surface (m²)'), surface, 'Quantities, surface');
+  await close();
+});
