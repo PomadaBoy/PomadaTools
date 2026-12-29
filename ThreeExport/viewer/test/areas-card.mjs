@@ -1,7 +1,7 @@
 // For tests of Areas in Node: the card itself (src/areapanel.js) with a stand-in for the page, on made-up solids: faces
 // clicked, the buttons in the details, lines and shapes drawn, Zones, a number in kg on them, newer versions of the file.
-// fullface.test.mjs, areaover.test.mjs, shapesstay.test.mjs, movedareas.test.mjs, slot.test.mjs and roundslot.test.mjs, on a slab's top of 10 x 10 m with walls
-// across it.
+// fullface.test.mjs, areaover.test.mjs, shapesstay.test.mjs, movedareas.test.mjs and slot.test.mjs, on a slab's top of 10 x 10 m with walls
+// across it; roundslot.test.mjs, on a round column and a curved wall (round-sample.mjs).
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Frames } from '../src/frames.js';

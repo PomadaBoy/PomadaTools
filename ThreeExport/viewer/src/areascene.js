@@ -571,7 +571,7 @@ export class AreaItems {
   }
 
   /**
-   * Which faces of an Element were one face of it until a slot in a newer Version went right through it: those in one plane that lie in the face an
+   * Which faces of an Element were one face of it until a slot in a newer Version went right through it (curved ones: _findCurved): those in one plane that lie in the face an
    * Area was on in the Version before (_were), or that it has a point in (also: of a file opened again). They are one still, in lots (_addHalves), so
    * its Areas go on in all of them. A slab that was two halves from the start stays two faces: no Area was ever on both.
    */
@@ -1170,10 +1170,7 @@ export class AreaItems {
     if (!face.flat) {
       const free = face.halves?.filter((h) => !others.some((o) => !o.face.halves || o.face.halves.includes(h)));
       if (!free?.length || free.length === face.halves.length) return free?.length ? face : null;
-      const kept = this._rests.get(face) ?? new Map(), key = free.map((h) => h.ids[0]).join();
-      if (!kept.has(key)) kept.set(key, inHalves(face.solid, free, face.id));
-      this._rests.set(face, kept);
-      return kept.get(key);
+      return this._halvesAsOne(face.solid, face, free.map((h) => face.halves.indexOf(h)));
     }
     const some = this._notApart(face, others), key = some.map((h) => this._id(h.face)).join();
     if (!some.length) return face;
