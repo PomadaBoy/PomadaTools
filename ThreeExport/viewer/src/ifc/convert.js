@@ -37,6 +37,8 @@ const PIECES = 60;
  * joined, web-ifc leaves cracks in some walls that it cuts well one opening at a time, and the m² of their faces change.
  */
 const MANY = 12, COARSE = 32, JOIN = 2;
+/** A quarter round of a steel section (a fillet, the edge of a flange), and of a rounded rectangle, which is as coarse as a round column. */
+const FILLET = 6, CORNER = PIECES / 4;
 /** A smaller volume (m³) is none: rounding. */
 const NO_VOLUME = 1e-9;
 
@@ -52,6 +54,7 @@ export function convertIfc(api, W, { read, name = 'IFC model', onProgress = () =
   const open = (settings) => {
     const id = api.OpenModelFromCallback(read, { COORDINATE_TO_ORIGIN: true, ...settings });
     if (id < 0) throw new Error('web-ifc could not open this file');
+    exactSections(api, W, id);
     return id;
   };
   let id = open({ CIRCLE_SEGMENTS: PIECES + 1 });
@@ -92,6 +95,108 @@ const reader = (api, id) => ({
     return out;
   },
 });
+
+/**
+ * The corners of a section, anticlockwise about its middle: [x, y, the radius there]. m: its sizes by the names the IFC has for them, 0 for one not given
+ * (slope(name): of an angle, how much it rises a metre). As the standard's figures and the steel tables have them, a sloped flange has its thickness
+ * halfway between its edge and the web's middle, that of a U at half its width, a sloped leg of an L or web of a T at half its length.
+ */
+const SECTIONS = {
+  IFCISHAPEPROFILEDEF: (m) => iSection(m.OverallDepth, m.WebThickness, [m.OverallWidth, m.FlangeThickness, m.FilletRadius, m.FlangeEdgeRadius, m.slope('FlangeSlope')]),
+  // (IFC2X3 has the bottom flange as an I's)
+  IFCASYMMETRICISHAPEPROFILEDEF: (m) => iSection(m.OverallDepth, m.WebThickness,
+    [m.BottomFlangeWidth || m.OverallWidth, m.BottomFlangeThickness || m.FlangeThickness, m.BottomFlangeFilletRadius || m.FilletRadius, m.BottomFlangeEdgeRadius, m.slope('BottomFlangeSlope')],
+    [m.TopFlangeWidth, m.TopFlangeThickness || m.BottomFlangeThickness || m.FlangeThickness, m.TopFlangeFilletRadius, m.TopFlangeEdgeRadius, m.slope('TopFlangeSlope')]),
+  IFCUSHAPEPROFILEDEF: (m) => {
+    const x = m.FlangeWidth / 2, y = m.Depth / 2, k = m.slope('FlangeSlope'), web = m.WebThickness - x, edge = y - m.FlangeThickness + k * x, root = y - m.FlangeThickness + k * web;
+    return [[-x, -y], [x, -y], [x, -edge, m.EdgeRadius], [web, -root, m.FilletRadius], [web, root, m.FilletRadius], [x, edge, m.EdgeRadius], [x, y], [-x, y]];
+  },
+  IFCLSHAPEPROFILEDEF: (m) => {
+    const x = (m.Width || m.Depth) / 2, y = m.Depth / 2, t = m.Thickness, k = m.slope('LegSlope');
+    const [xi, yi] = meeting([0, t - y], [1, -k], [t - x, 0], [-k, 1]);   // where the inner faces meet
+    return [[-x, -y], [x, -y], [x, t - y - k * x, m.EdgeRadius], [xi, yi, m.FilletRadius], [t - x - k * y, y, m.EdgeRadius], [-x, y]];
+  },
+  IFCTSHAPEPROFILEDEF: (m) => {
+    const x = m.FlangeWidth / 2, y = m.Depth / 2, s = m.WebThickness / 2, t = m.FlangeThickness, k = m.slope('FlangeSlope'), w = m.slope('WebSlope');
+    const [xi, yi] = meeting([x / 2, y - t], [1, k], [s, 0], [w, 1]), foot = s - w * y, edge = y - t + (k * x) / 2;
+    return [[foot, -y, m.WebEdgeRadius], [xi, yi, m.FilletRadius], [x, edge, m.FlangeEdgeRadius], [x, y], [-x, y], [-x, edge, m.FlangeEdgeRadius], [-xi, yi, m.FilletRadius], [-foot, -y, m.WebEdgeRadius]];
+  },
+  IFCCSHAPEPROFILEDEF: (m) => {
+    const x = m.Width / 2, y = m.Depth / 2, t = m.WallThickness, lip = y - m.Girth, r = m.InternalFilletRadius, R = r && r + t;
+    return [[-x, -y, R], [x, -y, R], [x, -lip], [x - t, -lip], [x - t, t - y, r], [t - x, t - y, r], [t - x, y - t, r], [x - t, y - t, r], [x - t, lip], [x, lip], [x, y, R], [-x, y, R]];
+  },
+  IFCZSHAPEPROFILEDEF: (m) => {
+    const s = m.WebThickness / 2, x = m.FlangeWidth - s, y = m.Depth / 2, f = y - m.FlangeThickness;
+    return [[-s, -y], [x, -y], [x, -f, m.EdgeRadius], [s, -f, m.FilletRadius], [s, y], [-x, y], [-x, f, m.EdgeRadius], [-s, f, m.FilletRadius]];
+  },
+  IFCROUNDEDRECTANGLEPROFILEDEF: (m) => { const x = m.XDim / 2, y = m.YDim / 2, r = m.RoundingRadius; return [[-x, -y, r], [x, -y, r], [x, y, r], [-x, y, r]]; },
+};
+/** Of an I: its height, its web, and its bottom and top flange, each [width, thickness, fillet, radius of its edges, slope]. */
+function iSection(depth, web, bottom, top = bottom) {
+  const s = web / 2, y = depth / 2, half = ([b, t, r, e, k], side) => [[b / 2, side * y], [b / 2, side * (y - t + (k * b) / 4), e], [s, side * (y - t - k * (b / 4 - s)), r]];
+  const right = [...half(bottom, -1), ...half(top, 1).reverse()];
+  return [...right, ...right.map(([x, v, r]) => [-x, v, r]).reverse()];
+}
+/** Where the line through p along d meets the one through q along e. */
+function meeting(p, d, q, e) {
+  const t = ((q[0] - p[0]) * e[1] - (q[1] - p[1]) * e[0]) / (d[0] * e[1] - d[1] * e[0]);
+  return [p[0] + t * d[0], p[1] + t * d[1]];
+}
+
+/**
+ * A section's outline from its corners, a round one in so many pieces a quarter round: its ends where the sides begin to turn, the points between a hair off the
+ * circle, so that the area is that of the arc. null for corners that make no section: a radius that does not fit, a flange with nothing left at its edge.
+ */
+export function outlineOf(corners, pieces) {
+  const n = corners.length, at = corners.map((b, i) => {
+    const a = corners[(i + n - 1) % n], c = corners[(i + 1) % n], u = unit([b[0] - a[0], b[1] - a[1]]), v = unit([c[0] - b[0], c[1] - b[1]]);
+    const turn = u && v ? Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]) : NaN;
+    return { b, u, v, turn, r: b[2] || 0, off: (b[2] || 0) * Math.tan(Math.abs(turn) / 2), side: Math.hypot(c[0] - b[0], c[1] - b[1]) };
+  });
+  // (each side as long as the two roundings at its ends need, and all of it once round, no more)
+  if (!at.every((x, i) => Number.isFinite(x.off) && x.r >= 0 && x.off + at[(i + 1) % n].off <= x.side * (1 + 1e-6)) || Math.abs(at.reduce((t, x) => t + x.turn, 0) - 2 * Math.PI) > 1e-6) return null;
+  const out = [], size = Math.max(...at.map((x) => x.side)), add = (q) => { const p = out.at(-1); if (!p || Math.hypot(p[0] - q[0], p[1] - q[1]) > 1e-6 * size) out.push(q); };
+  for (const { b, u, v, turn, r, off } of at) {
+    if (!(r > 0) || !(Math.abs(turn) > 1e-6)) { add([b[0], b[1]]); continue; }
+    const way = Math.sign(turn), k = Math.max(2, Math.ceil((pieces * Math.abs(turn)) / (Math.PI / 2) - 1e-9)), d = Math.abs(turn) / k, from = [b[0] - off * u[0], b[1] - off * u[1]], c = [from[0] - way * r * u[1], from[1] + way * r * u[0]];
+    // k triangles about the middle, the first and the last with a side r: together r² turn / 2
+    const need = (r * r * Math.abs(turn)) / Math.sin(d), R = k === 2 ? need / (2 * r) : (Math.sqrt(r * r + (k - 2) * need) - r) / (k - 2);
+    add(from);
+    for (let i = 1; i < k; i++) { const s = Math.sin(i * d) * R, t = Math.cos(i * d) * R; add([c[0] + way * t * u[1] + s * u[0], c[1] - way * t * u[0] + s * u[1]]); }
+    add([b[0] + off * v[0], b[1] + off * v[1]]);
+  }
+  if (Math.hypot(out[0][0] - out.at(-1)[0], out[0][1] - out.at(-1)[1]) <= 1e-6 * size) out.pop();
+  return out;
+}
+
+/**
+ * Steel sections and rounded rectangles as they are: web-ifc draws a fillet as a straight chamfer, which holds twice the steel, no slope, no round corner, and a Z
+ * too narrow. Each is replaced by its own outline (in memory only: the file stays as it is), so its openings, its cuts, its m³ and m² and what is drawn all have it.
+ * One with nothing round or sloped web-ifc has right, but a Z and an I with two flanges, which it does not know; those stay as they are.
+ */
+function exactSections(api, W, id) {
+  const { line, idsOf } = reader(api, id);
+  let angle = null;
+  const angleUnit = () => (angle ??= unitFactors(refs(line(ref(line(idsOf(W.IFCPROJECT)[0])?.UnitsInContext))?.Units).map(line), line).PLANEANGLEUNIT ?? 1);
+  for (const [type, corners] of Object.entries(SECTIONS)) for (const pid of idsOf(W[type])) {
+    const p = line(pid), size = (k) => { const v = numberOf(p[k]); return Number.isFinite(v) ? v : 0; };
+    if (!p || (p.ProfileType?.value ?? p.ProfileType) !== 'AREA') continue;
+    const m = new Proxy({}, { get: (_, k) => (k === 'slope' ? (name) => Math.tan(size(name) * (size(name) ? angleUnit() : 1)) : size(k)) }), its = corners(m);
+    const isFlat = !its.some((c) => c[2] > 0) && !Object.keys(p).some((k) => /Slope$/.test(k) && size(k));
+    if (isFlat && !/^IFC(Z|ASYMMETRICI)SHAPE/.test(type)) continue;
+    const points = outlineOf(its, type === 'IFCROUNDEDRECTANGLEPROFILEDEF' ? CORNER : FILLET);
+    if (!points) continue;
+    // its place: Position (IfcAxis2Placement2D)
+    const place = line(ref(p.Position)), o = (line(ref(place?.Location))?.Coordinates ?? []).map(numberOf), x = unit((line(ref(place?.RefDirection))?.DirectionRatios ?? []).map(numberOf).slice(0, 2)) ?? [1, 0];
+    const made = points.map(([a, b]) => api.CreateIfcEntity(id, W.IFCCARTESIANPOINT, [(o[0] || 0) + a * x[0] - b * x[1], (o[1] || 0) + a * x[1] + b * x[0]].map((v) => api.CreateIfcType(id, W.IFCLENGTHMEASURE, v))));
+    const outline = api.CreateIfcEntity(id, W.IFCPOLYLINE, [...made, made[0]]);
+    api.WriteLine(id, outline);
+    // (a line keeps its type for good; one taken out first may come back under its number as another, and all that refer to it have that)
+    const [area, name] = api.GetRawLineData(id, pid).arguments;
+    api.DeleteLine(id, pid);
+    api.WriteRawLineData(id, { ID: pid, type: W.IFCARBITRARYCLOSEDPROFILEDEF, arguments: [area, name, { type: 5, value: outline.expressID }] });
+  }
+}
 
 /** Round shapes; the attributes that lead from an element to one that goes all the way round, and those that lead to an arc as well. */
 const ROUND = /^Ifc(Circle|CircleProfileDef|CircleHollowProfileDef|Ellipse|EllipseProfileDef|SweptDiskSolid|SweptDiskSolidPolygonal|RevolvedAreaSolid|RightCircularCylinder|RightCircularCone|Sphere)$/;

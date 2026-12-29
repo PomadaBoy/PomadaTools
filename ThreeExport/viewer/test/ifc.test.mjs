@@ -14,7 +14,7 @@ import * as WebIFC from 'web-ifc';
 import { convertIfc, det3, surveyOf } from '../src/ifc/convert.js';
 import { readValue, unitFactor, unitFactors, numberOf } from '../src/ifc/units.js';
 import { writeGlb, toLinear } from '../src/ifc/glbwrite.js';
-import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES, sampleRoundIfc, ROUND, OPENINGS } from './ifc-sample.mjs';
+import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES, sampleRoundIfc, ROUND, OPENINGS, SECTIONS, byHand } from './ifc-sample.mjs';
 import { plane, solidOf, splitByPlane, volume as volumeOf } from '../src/split.js';
 import { outsideArea } from '../src/outside.js';
 import { wholeFace } from '../src/faces.js';
@@ -231,6 +231,42 @@ for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'mm'], ['IFC2X3', 'ft']
       assert.equal(pieces.length, 2);
       within(pieces[0] + pieces[1], els[name].volume_m3, `${name}, its pieces together`, 1e-6);
     }
+  });
+}
+
+test('IFC sections by hand: as the steel tables have them', () => {
+  for (const [name, { corners, table }] of Object.entries(SECTIONS)) if (table) within(byHand(corners)[0] * 1e4, table, `${name}, cm²`, 0.002);   // (the tables are rounded)
+});
+
+for (const [schema, unit] of [['IFC4', 'mm'], ['IFC4', 'ft'], ['IFC2X3', 'mm'], ['IFC2X3', 'ft'], ['IFC4X3_ADD2', 'mm']]) {
+  test(`IFC convert: steel sections and rounded rectangles have their m³ and m² to 0.2 %, with their fillets and slopes (${schema}, ${unit})`, () => {
+    const { glb } = convertText(sampleRoundIfc({ schema, unit, sections: true })), els = Object.fromEntries(elementsOf(gltfOf(glb)).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb), wrong = [];
+    const is = (got, want, what, share) => { try { within(got, want, what, share); } catch (e) { wrong.push(e.message); } };
+    for (const [name, { corners, hole, since }] of Object.entries(SECTIONS)) {
+      if (since && schema === 'IFC2X3') continue;
+      const [area, round] = byHand(corners), [less, inside] = hole ? byHand(hole) : [0, 0];
+      if (!els[name]) { wrong.push(`${name}: not there`); continue; }
+      is(els[name].volume_m3, 6 * (area - less), `${name}, volume`);
+      is(outsideArea(solids[name]), 6 * (round + inside) + 2 * (area - less), `${name}, surface`);
+    }
+    assert.deepEqual(wrong, []);
+    const [area, round] = byHand(SECTIONS['HEA 300'].corners), beam = 'Beam with a hole in its web';
+    within(els[beam].volume_m3, 6 * area - Math.PI * 0.05 ** 2 * 0.0085, beam);
+    within(outsideArea(solids[beam]), 6 * round + 2 * area - 2 * Math.PI * 0.05 ** 2 + 2 * Math.PI * 0.05 * 0.0085, `${beam}, surface`);
+    within(els['I with two flanges'].volume_m3, 6 * byHand([[-150, -200], [150, -200], [150, -180], [6, -180, 18], [6, 185, 12], [100, 185], [100, 200], [-100, 200], [-100, 185], [-6, 185, 12], [-6, -180, 18], [-150, -180]])[0], 'I with two flanges');
+    // the fillet is there, as a curve of its own, and the pieces a Zone cuts it into add up to it
+    const fillet = wholeFace(solids['HEA 300'], [0.004251 + 0.027 * (1 - Math.SQRT1_2), 0, 0.131 - 0.027 * (1 - Math.SQRT1_2)], [Math.SQRT1_2, 0, -Math.SQRT1_2], { reach: 0.005 });
+    assert.equal(fillet.curved, true, 'the fillet');
+    within(fillet.area, 6 * 0.027 * (Math.PI / 2), 'the fillet', 0.01);
+    for (const cut of [plane([1, 0, 0], [0.01, 0, 0]), plane([0, 1, 0], [0, 1, 0]), plane([1, 1, 0.3], [0, 0, 0])]) {
+      const pieces = Object.values(splitByPlane(solids['HEA 300'], cut)).filter((s) => s?.t?.length).map((s) => volumeOf(s));
+      assert.equal(pieces.length, 2);
+      within(pieces[0] + pieces[1], els['HEA 300'].volume_m3, 'its pieces together', 1e-6);
+    }
+    // where it stands: its middle on its axis, or beside it
+    const boxOf = (name) => { const { p } = solids[name], b = [0, 2].map((k) => { const v = p.filter((_, i) => i % 3 === k); return [Math.min(...v), Math.max(...v)]; }); return b.map(([a, c]) => Math.round((c - a) * 1e4) / 1e4); };
+    assert.deepEqual(boxOf('HEA 300'), [0.3, 0.29]);
+    assert.deepEqual(boxOf('HEA 300, turned and beside its axis').map((v) => Math.round(v * 1000)), [Math.round(300 * 0.6 + 290 * 0.8), Math.round(300 * 0.8 + 290 * 0.6)]);
   });
 }
 
