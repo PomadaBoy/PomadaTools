@@ -1643,7 +1643,7 @@ export class AreaItems {
         const more = pieces.length > 1 && !cut ? besides(a, t, pieces, i, whole.flat.plane) : [], base = cut ? this._baseOf(whole, pieces, i) : this._joined(pieces, [i, ...more].sort((x, y) => x - y));
         const its = pieces.flatMap((x, k) => (k === i || more.includes(k) || (cut && (base === whole || x.cell === pieces[i].cell)) ? [k] : []));
         // the same part as before: nothing to do again
-        const keep = t.old && t.old.base === base && t.old.cutKey === cutKey && t.old.by === by, to = keep ? { piece: t.old._piece } : cut ? lined(a, t, base, this._id(base)) : { piece: -1, face: base, lines: null, also: more.length ? alsoIn(a, t, pieces, more, whole.flat.plane) : null };
+        const keep = t.old && t.old.base === base && t.old.cutKey === cutKey && t.old.by === by, to = keep ? { piece: t.old._piece } : cut ? lined(a, t, base, this._id(base)) : { piece: -1, face: base, lines: null, also: more.length ? alsoIn(a, t, pieces, more, whole.flat.plane) : pieces[0] === whole ? a.also ?? null : null };   // (one that is all of its face now has them for when it is cut by Elements again)
         if (!to) continue;
         if (t.spot && pieces[0] === whole && to.piece < 0) { t.p = arr(t.spot.p.clone().sub(t.r.c)); settled.set(a.id, t); }   // (no piece of it: that has a point of its own, pick)
         const m = keep ? t.old : mark(a, t, cutKey, base, to), all = this._has(a, m), faces = all.shown.map((f) => f.face);

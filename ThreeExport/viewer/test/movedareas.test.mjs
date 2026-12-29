@@ -1020,6 +1020,20 @@ test('a shape an opening cut in two, not cut by elements any more, then Finish w
   assert.equal(o.items.all.some((a) => isOnFace(a.face, to2(a.face.flat.plane, [5 - a._c.x, 2 - a._c.y, 1 - a._c.z]))), false);
 });
 
+test('an Area with both sides of an opening from wall to wall, made the full face and cut by elements again: both sides still, also saved in between, and with the walls gone and back', async () => {
+  const S = [slabOf([0, 0, 10, 10], [[2.5, 4, 7.5, 6]]), wall(3), wall(7)], o = await scene([slab, wall(3), wall(7)]);
+  o.click(5, 1, BY); o.set({ 'slab#a1': 10 });
+  await o.replace(S);
+  const was = state(o);
+  near(o.now()[0][1], 30.4, 'both sides');
+  o.full('a1'); assert.deepEqual(o.now(), [['a1', 90, 10]]);
+  const again = await scene(S, [], o.saved());
+  for (const x of [o, again]) { x.by('a1'); alike(state(x), was); }
+  o.undo(); assert.deepEqual(o.now(), [['a1', 90, 10]]); o.undo(); alike(state(o), was);
+  await o.replace(S.slice(0, 1)); assert.deepEqual(o.now(), [['a1', 90, 10]]);
+  await o.replace(S); alike(state(o), was);
+});
+
 test('two openings wider than the Zone, between walls, one of them near the edge: the narrow strip there keeps its place in the Area', async () => {
   const o = await scene([slab, wall(2), wall(6.5)], [zone(1.5, 6, -1, 8.3)]);
   o.click(4, 3, { by: 'elements' }); near(o.now()[0][1], 3.8 * 8.3, 'before');

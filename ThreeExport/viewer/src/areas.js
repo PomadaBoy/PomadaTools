@@ -63,7 +63,7 @@ function cleanCut(cut) {
 function cleanArea(a) {
   const p = point(a?.p), n = point(a?.n);
   if (!p || !n || typeof a.on !== 'string' || !fileOfKey(a.on)) return null;
-  const cut = cleanCut(a.cut), also = (Array.isArray(a.also) && (cut || a.by === 'elements' || typeof a.part === 'string') ? a.also : []).map(point).filter(Boolean);
+  const cut = cleanCut(a.cut), also = (Array.isArray(a.also) ? a.also : []).map(point).filter(Boolean);
   return {
     id: number(a.id) && String(a.id)[0] === 'a' ? a.id : null, type: String(a.type ?? ''), on: a.on, part: typeof a.part === 'string' ? a.part : null,
     p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}), ...(cut && a.shape === true ? { shape: true } : {}), ...(also.length ? { also } : {}), ...(a.by === 'elements' ? { by: 'elements' } : {}),
