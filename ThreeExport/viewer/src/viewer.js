@@ -4853,7 +4853,8 @@ function openColourPicker(target) {
   const r = opener.getBoundingClientRect();
   const w = cpick.offsetWidth, h = cpick.offsetHeight, W = innerWidth, H = innerHeight;
   const left = Math.max(8, Math.min(r.left - 6, W - w - 8));
-  const top = r.bottom + 6 + h <= H - 8 ? r.bottom + 6 : Math.max(8, Math.min(r.top - 6 - h, H - h - 8));
+  const least = matchMedia(SIDEWAYS).matches ? $('#head').getBoundingClientRect().bottom + 6 : 8;   // a small phone held sideways: not under the top bar
+  const top = r.bottom + 6 + h <= H - 8 ? r.bottom + 6 : Math.max(least, Math.min(r.top - 6 - h, H - h - 8));
   cpick.style.transform = `translate(${Math.round(left)}px, ${Math.round(top)}px)`;
   cpScroll = target.scroller.scrollTop;
   $('#cp-grid').querySelector('[tabindex="0"]')?.focus({ preventScroll: true });

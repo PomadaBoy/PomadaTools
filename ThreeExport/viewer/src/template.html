@@ -1081,7 +1081,7 @@
       --low: calc(100dvh - var(--vp-t) - var(--gap) - env(safe-area-inset-bottom, 0px));      /* under the top bar */
       --dock-cur: calc(var(--beside) * .6);
     }
-    body.inspecting { --dock-cur: var(--half); }
+    body.sheet { --dock-cur: var(--half); }   /* the details are open, a Zone's Values too */
     #hint, #dock-grip, #pick, button.p-fold, body.props-off.inspecting #props-tab, .q-grip { display: none !important; }
     .pactions { display: flex; }
     #head { padding: 5px 8px; }
@@ -1103,8 +1103,12 @@
     .f-head { gap: 6px; padding-left: 10px; }
     .f-head, .seg, .own-head, #cut-list li { flex-wrap: wrap; }   /* what is too long for half the room goes on a second line, none of it cut off */
     .seg button { flex: 1 1 auto; }
+    .f-head > button:last-child { margin-left: auto; }
+    #qto { overflow-y: auto; }   /* its grouping and columns, when open, take the height they need, and all of it scrolls */
+    .q-bar { flex: none; }
+    #cpick { max-height: calc(var(--low) + var(--gap) - 14px); overflow-y: auto; }   /* (6 px under the top bar, 8 px from the edge) */
     #qto { left: var(--dock-x); height: min(240px, var(--low)) !important; min-height: 0; max-height: var(--low); }   /* (a height dragged on a larger screen is that one's) */
-    body.inspecting #qto { top: var(--vp-t); right: auto; bottom: auto; width: var(--half); height: var(--low) !important; }
+    body.sheet #qto { top: var(--vp-t); right: auto; bottom: auto; width: var(--half); height: var(--low) !important; }
   }
 </style>
 

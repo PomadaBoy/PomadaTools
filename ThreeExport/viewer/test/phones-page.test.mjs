@@ -453,6 +453,45 @@ for (const viewport of [{ width: 667, height: 375 }, { width: 640, height: 360 }
     await s.close();
   });
 }
+test('small phones sideways, a Zone\'s Values open and nothing selected: the Zones card, and Quantities, beside them and not over them', async () => {
+  for (const viewport of [{ width: 667, height: 375 }, { width: 640, height: 360 }, { width: 480, height: 320 }]) {
+    const s = await phone([boxes('Alone', HOUSE)], viewport), { page } = s;
+    await valuesOpen(s, false);
+    for (const card of ['zones', 'qto']) {
+      if (await page.isHidden(`#${card}`)) await page.tap(`#tb-${card}`);
+      await page.waitForTimeout(60);
+      assert.equal(await details(page), 'Zone');
+      const [c, d] = [await page.locator(`#${card}`).boundingBox(), await page.locator('#panel').boundingBox()];
+      assert.ok(c.x + c.width <= d.x, `${viewport.width}: ${card} ${JSON.stringify(c)}, details ${JSON.stringify(d)}`);
+      assert.deepEqual(await outOfReach(page, `#${card} header button, #panel .p-close`), [], `${viewport.width}: ${card}`);
+    }
+    await s.close();
+  }
+});
+test('small phones sideways: Quantities\' grouping and columns are whole when scrolled to; so is every colour picker\'s control', async () => {
+  for (const viewport of [{ width: 480, height: 320 }, { width: 568, height: 320 }, { width: 640, height: 280 }]) {
+    const s = await phone([boxes('Low bar', HOUSE)], viewport), { page } = s;
+    await lotsOn(page);
+    /** Each of these scrolled to and seen whole. */
+    const each = async (what) => {
+      for (const el of await page.locator(what).all()) {
+        if (!await el.isVisible()) continue;
+        await el.scrollIntoViewIfNeeded();
+        const hit = await el.evaluate((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight && [r.top + 3, r.bottom - 3].every((y) => { const o = document.elementFromPoint(r.left + r.width / 2, y); return e.contains(o) || o?.closest('label')?.contains(e); }); });
+        assert.ok(hit, `${JSON.stringify(viewport)}: ${await el.evaluate((e) => e.textContent.trim().slice(0, 30) || e.id || e.outerHTML.slice(0, 80))}`);
+      }
+    };
+    await page.tap('#tb-qto');
+    await page.tap('#q-setup');
+    await page.waitForTimeout(60);
+    await each('#q-bar :is(button, input, select)');
+    await page.tap('#tb-colour');
+    await page.locator('#c-legend button.sw').first().tap();
+    assert.equal(await page.isVisible('#cpick'), true);
+    await each('#cpick :is([role="tab"], input[type="range"], #cp-grid button:last-child)');
+    await s.close();
+  }
+});
 test('sideways, Properties folded away on a larger screen: a small phone has no place for its tab, and shows them', async () => {
   const s = await phone([boxes('Folded', HOUSE)], SIDEWAYS), { page } = s;
   await tapSlab(page);
