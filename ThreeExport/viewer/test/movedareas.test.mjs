@@ -456,6 +456,12 @@ test('turned after an opening came, and in place; a wall that turns with it, Cut
     alike(state(await scene([now], [], t.saved())), was, `tilted ${deg}, opened again`);
   }
   assert.deepEqual(idsAt(t, 0, [0, 0], [[1.1, 1.1], [3.1, 3.1]]), ['a1', 'a2']);
+  // turned twice and back, one Area marked at the place in between: the pieces have the same lines still
+  const b = await scene([slabAt(-33, [1, 2])]), p33 = turnedTo(-33, [1, 2]), p20 = turnedTo(20, [-6, 5]);
+  b.click(...p33([1, 1]), ALL); b.draw(p33([2, 2]), [rect(1, 1, 4, 4).map(p33)], ALL); b.draw(p33([5, 3.5]), [rect(3, 3, 6, 5).map(p33)], ALL); b.click(...p33([0.5, 0.5]), ALL);
+  await b.replace([slabAt(20, [-6, 5])]); b.click(...p20([0.5, 0.5]), ALL);
+  const both = state(b); await b.replace([slabAt(-33, [1, 2])]); alike(state(b), both, 'back at the first place');
+  assert.equal(new Set(b.areas.list.map((a) => JSON.stringify(a.cut))).size, 1, 'the same lines');
   // longer, then turned, with a piece taken off before both and there again with Undo: a shape drawn then cuts it as well
   const seen = [];
   for (const deg of [0, 75]) {
@@ -1001,6 +1007,17 @@ test('an opening from wall to wall, or as wide as the Zone: one Area with both s
     o.click(x, z, /elements/.test(what) ? BY : ALL); assert.deepEqual(o.now(), [], `${said}: taken off`); o.undo(); alike(state(o), then, `${said}: Undo`);
     await o.replace([slab, ...stands], zones); alike(state(o), was, `${said}: Undo of Replace`);
   }
+});
+
+test('a shape an opening cut in two, not cut by elements any more, then Finish with nothing changed: the Area beside it gets nothing that was not marked', async () => {
+  const shape = rect(3.2, 2.1, 7, 4.3), o = await scene([slab, wall(3), wall(7)]);
+  o.draw([5, 3], [shape], BY);
+  await o.replace([slabOf([0, 0, 10, 10], [[3.5, 1.8, 4.8, 4.7]]), wall(3), wall(7)]);
+  o.click(5, 8, BY); o.full('a1');
+  const was = state(o);
+  o.lines('a1', [shape]);
+  alike(state(o), was);
+  assert.equal(o.items.all.some((a) => isOnFace(a.face, to2(a.face.flat.plane, [5 - a._c.x, 2 - a._c.y, 1 - a._c.z]))), false);
 });
 
 test('two openings wider than the Zone, between walls, one of them near the edge: the narrow strip there keeps its place in the Area', async () => {

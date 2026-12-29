@@ -943,10 +943,16 @@ export class AreaItems {
   /** What of a flat face about c some marks do not have, as one face; null for nothing. */
   _free(face, c, marks) { return this._rest(face, c, marks.flatMap((m) => facesOf(m))); }
 
-  /** What of a flat face about c, in the plane of a mark's, is on the mark's side of what cuts that (its base), as one face: the face itself for all of it, null for nothing. */
+  /**
+   * What of a flat face about c, in the plane of a mark's, is on the mark's side of what cuts that (its base), as one face: the face itself for all of it, null for nothing.
+   * In several lots only those it has some of, where it has some of any: the others are not marked, and stay so.
+   */
   onSideOf(m, face, c) {
-    const rest = this._rest(face, c, [{ face: m.base, c: m._c }]);
-    return !rest ? face : rest === face ? null : this._rest(face, c, [{ face: rest, c }]);
+    const rest = this._rest(face, c, [{ face: m.base, c: m._c }]), all = !rest ? face : rest === face ? null : this._rest(face, c, [{ face: rest, c }]);
+    if (!all?.piece?.also || !m.face.piece) return all;
+    const to = between(m.face.flat.plane, m._c, all.flat.plane, c), its = lotsOfPiece(m.face.piece).map(([outline, ...holes]) => ({ outline: outline.map(to), holes: holes.map((h) => h.map(to)) }));
+    const lots = allOf(all.piece).map(({ outline, holes }) => ({ outline, holes })), off = lots.filter((x) => its.reduce((t, y) => t + pieceOverlap(x, y), 0) <= LEAST);
+    return !off.length || off.length === lots.length ? all : this._rest(all, c, off.map((x) => ({ face: { ...all, piece: { ...x, mesh: triangles(x.outline, x.holes) }, gaps: [], opens: [], openings: 0 }, c })));
   }
 
   /** The marks that have some of what these mark: they go before them. */
@@ -1175,7 +1181,13 @@ export class AreaItems {
       const stays = its.every(({ a, e }) => { const { p, n } = toScene(e.model, a.p, a.n); return !!this._find(e, p, n, REACH); });
       for (const { a, e, v } of its) went.set(a, { e, v, stood: null, goes: () => goingAlong({ ways: XYZ, c: [0, 0, 0], min: a.c, max: a.c }, stays ? { min: a.c, max: a.c } : { min: v.box.c, max: v.box.c }, a.n) });
     }
-    if (went.size) store.settle(new Map([...went].map(([a, x]) => [a.id, this._goneAlong(a, x, cuts)])));
+    if (!went.size) return;
+    const gone = new Map([...went].map(([a, x]) => [a, this._goneAlong(a, x, cuts)])), lines = new Map(), last = [];
+    // (the pieces of a face have the same lines still, where one was taken along another way than the others and they were rounded so: as those have them that have theirs back)
+    const isNew = (kept) => this._stood.get(kept.c)?.kept === kept, known = (on) => lines.get(on) ?? lines.set(on, []).get(on);
+    for (const [a, kept] of gone) if (kept.cut) { if (isNew(kept)) last.push([a, kept]); else known(a.on).push(kept.cut); }
+    for (const [a, kept] of last) { const its = known(a.on); if (its.includes(kept.cut)) continue; const same = its.find((cut) => isSameCut(cut, kept.cut)); if (same) kept.cut = same; else its.push(kept.cut); }
+    store.settle(new Map([...gone].map(([a, kept]) => [a.id, kept])));
   }
 
   /** What becomes of an Area's p, n, c, cut and also (areas.js) as its Element (e) stands now (v: _standing's): { p, n, c, cut, also }. stood: _stood's of it, or null; goes(): goneSince's. cuts: Map: the lines of each face as they are then, so its pieces still have the same. */
