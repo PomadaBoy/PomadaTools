@@ -6,7 +6,7 @@ import { readAcis, isBinaryAcis } from '../src/dwg/acis.js';
 import { meshAcis, volume6, edgePoints } from '../src/dwg/acismesh.js';
 import {
   boxSat, cylinderSat, coneSat, halfConeSat, hemisphereSat, holedBlockSat, halfTorusSat, splineTopSat, ballBlockSat, pitBlockSat, ballSat,
-  ringSat, hollowBlockSat, olderSat, toSab, vaultSat, pierSat, tipSat, spireSat, bulletSat, bulletVolume, loftVolume,
+  ringSat, hollowBlockSat, olderSat, toSab, vaultSat, pierSat, tipSat, spireSat, bulletSat, bulletVolume, sliceSat, sliceVolume, loftVolume,
 } from './acis-sample.mjs';
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -211,6 +211,21 @@ test('3D solid: a face that ends in a point with edges that curve into it has it
     assert.deepEqual([closed, sure, skipped, sidesPaired(tri)], [true, true, {}, 0], say);
     assert.ok(Math.abs(v - volume) <= volume * 1e-3, `${say}: ${v} for ${volume}`);
   }
+});
+
+test('3D solid: a slice across a bumpy loft, its edges of very many points, has its volume', () => {
+  for (const shape of [
+    { near: [2, 2.5, 2.5, 1], far: [1.5, 1, 1, 2] },                                     // 5 × 10 × 1.6875 = 84.375 m³
+    { near: [2.5, 1, 3, 2.5, 2], far: [2.5, 1, 2.5, 2.5, 3], points: 500, from: 0.7 },
+    { near: [1, 3, 2.5, 2, 2, 1.5], far: [1, 1.5, 1, 3, 1, 1], points: 120 },
+    { near: [3, 3, 1, 3, 3, 1.5, 3], far: [1, 1, 3, 2, 3, 1.5, 2], from: 0.3 },
+    { near: [2, 2, 2, 2], far: [2, 2, 2, 2] },
+  ]) for (const { tri, closed, skipped, bulge6, sure } of meshed(sliceSat(shape))) {
+    const say = JSON.stringify(shape), volume = sliceVolume(shape), v = (volume6(tri) + bulge6) / 6;
+    assert.deepEqual([closed, sure, skipped], [true, true, {}], say);
+    assert.ok(Math.abs(v - volume) <= volume * 1e-4, `${say}: ${v} for ${volume}`);
+  }
+  assert.ok(Math.abs(sliceVolume({ near: [2, 2.5, 2.5, 1], far: [1.5, 1, 1, 2] }) - 84.375) < 1e-9);
 });
 
 test('3D solid: a loft that ends nearly in a point, but not where the solid does, is left out', () => {

@@ -1006,7 +1006,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   meshed closed, every triangle side meeting one other the other way round, the volume to 1 part
   in 10,000; a face that cannot be meshed counted; vaults and piers lofted from one ellipse to another,
   one all the way round, by the B-spline kept near them, to 0.1%; one that ends in a point (a third of its base times its height), also with edges that
-  curve into the point, and left out where the solid has no corner there; other kinds kept the same way; that B-spline
+  curve into the point, and left out where the solid has no corner there; a slice across a bumpy loft whose edges have very many points; other kinds kept the same way; that B-spline
   missing, there twice, cut short or beside the face: left out, never guessed; one a little over 1 mm beside an
   edge that says it is no more exact than that: read, and refused when the edge says otherwise; a thin solid drawn without a volume; the same
   vaults and piers with a side that is a B-spline itself, to 0.1%, one that ends in a point too.

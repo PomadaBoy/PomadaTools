@@ -334,6 +334,26 @@ export function splineTopSat(a, b, z) {
   });
 }
 
+/** How much lies under the top of sliceSat's slice: straight from side to side, so its height halfway across, whose mean is that of its control heights. */
+export const sliceVolume = ({ near, far, from = 0.5, w = 5 }) => { const s = (from + w / 2) / 6; return (w * 10 * near.reduce((t, z, j) => t + z + s * (far[j] - z), 0)) / near.length; };
+/**
+ * A slice w wide out of a block of 6 × 10 m with a bumpy loft on top, cut across it at x = from: the loft goes straight from the
+ * heights `near` (control points of a Bézier curve along y, at x = 0) to `far` (at x = 6). Its two long edges go through so many points, as where a plane cuts a face.
+ */
+export function sliceSat({ near, far, from = 0.5, w = 5, points = 240, fit = 0.0003 }) {
+  const d = near.length - 1, height = (x, y) => { let q = near.map((z, j) => z + (x / 6) * (far[j] - z)); while (q.length > 1) q = q.slice(1).map((z, j) => q[j] + (y / 10) * (z - q[j])); return q[0]; };
+  const cut = (x) => { const pts = Array.from({ length: points }, (_, k) => { const y = (10 * k) / (points - 1); return [x, y, height(x, y)]; }), knots = pts.map((_, k) => `${n(k / (points - 1))} 1`).join(' '); return { from: pts[0], to: pts.at(-1), t0: 0, t1: 1, curve: ['intcurve-curve', 'forward', '{', 'int_int_cur', 'nubs', 1, 'open', points, knots, ...pts.map(v3), n(fit), '}', 'I I'] }; };
+  const [a, b] = [from, from + w], P = [[a, 0, 0], [b, 0, 0], [b, 10, 0], [a, 10, 0], [a, 0, height(a, 0)], [b, 0, height(b, 0)], [b, 10, height(b, 10)], [a, 10, height(a, 10)]];
+  const edges = { '4-7': cut(a), '5-6': cut(b) }, quad = (q) => q.map((x, k) => { const y = q[(k + 1) % 4], name = `${Math.min(x, y)}-${Math.max(x, y)}`; edges[name] ??= line(P[Math.min(x, y)], P[Math.max(x, y)]); return [name, x > y]; });
+  const net = near.flatMap((z, j) => [[0, (10 * j) / d, z], [6, (10 * j) / d, far[j]]]);
+  const top = ['spline-surface', 'forward', '{', 'skin_spl_sur', 'nubs', 1, d, '0 0 0 0', 2, 2, '0 1 1 1', `0 ${d} 1 ${d}`, ...net.map(v3), n(fit), '0 0 0 0 0 0 forward', '}', 'I I I I'];
+  return satSolid({ edges, faces: [
+    { surface: plane([0, 0, 0], [0, 0, -1]), loops: [quad([0, 3, 2, 1])] }, { surface: top, loops: [quad([4, 5, 6, 7])] },
+    { surface: plane([0, 0, 0], [0, -1, 0]), loops: [quad([0, 1, 5, 4])] }, { surface: plane([b, 0, 0], [1, 0, 0]), loops: [quad([1, 2, 6, 5])] },
+    { surface: plane([0, 10, 0], [0, 1, 0]), loops: [quad([2, 3, 7, 6])] }, { surface: plane([a, 0, 0], [-1, 0, 0]), loops: [quad([3, 0, 4, 7])] },
+  ] });
+}
+
 // ---------- lofts ----------
 /** Cubic Bézier arcs, end to end, near an ellipse from t0 to t1: their control points. Not on it: a quarter bulges out by 0.027% of the radius. */
 function nearArc({ c, m, k }, t0, t1, arcs) {

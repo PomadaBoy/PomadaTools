@@ -752,6 +752,7 @@ function flip(tris, topo, M, fixed, queue) {
   const { SH, key, edges, link, unlink } = topo;
   const { X, Y } = M;
   const orient = (a, b, c) => (X(b) - X(a)) * (Y(c) - Y(a)) - (Y(b) - Y(a)) * (X(c) - X(a));
+  const put = (t, x, y, z) => { tris[t] = x; tris[t + 1] = y; tris[t + 2] = z; };
   // d inside the circle through a, b, c (counter-clockwise)
   const inCircle = (a, b, c, d) => {
     const ax = X(a) - X(d), ay = Y(a) - Y(d), bx = X(b) - X(d), by = Y(b) - Y(d), cx = X(c) - X(d), cy = Y(c) - Y(d);
@@ -771,12 +772,11 @@ function flip(tris, topo, M, fixed, queue) {
     if (!(inCircle(p, q, c, d) > 0)) continue;
     // the quad must be convex: a and b on either side of c–d
     if (orient(c, d, a) * orient(c, d, b) >= 0) continue;
-    const w1 = Math.sign(orient(tris[t1], tris[t1 + 1], tris[t1 + 2]));
+    // two triangles on c–d, each with the winding the face has: told by the way t1 goes along a–b, not by its area, as along an
+    // edge of very many points one may be flat, or turned over by a hair
+    const ahead = [0, 1, 2].some((k) => tris[t1 + k] === a && tris[t1 + (k + 1) % 3] === b);
     unlink(t1); unlink(t2);
-    // two triangles on c–d, each with the winding the face had
-    const set = (t, x, y, z) => { if (Math.sign(orient(x, y, z)) === w1) { tris[t] = x; tris[t + 1] = y; tris[t + 2] = z; } else { tris[t] = x; tris[t + 1] = z; tris[t + 2] = y; } };
-    set(t1, c, d, a);
-    set(t2, d, c, b);
+    if (ahead) { put(t1, c, a, d); put(t2, d, b, c); } else { put(t1, c, d, a); put(t2, d, c, b); }
     link(t1); link(t2);
     flips++;
     queue.push(key(a, c), key(c, b), key(b, d), key(d, a));
