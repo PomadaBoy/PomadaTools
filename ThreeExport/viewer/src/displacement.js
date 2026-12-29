@@ -172,8 +172,9 @@ function wentAs(a, b) {
   const least = Math.min(...good.map((w) => w.turn)), first = good.filter((w) => (w.turn - least) * wide < 4 * TURNED);
   const order = inOrder(a, b), by = new Map(good.map((w) => [w, order(w)])), clearest = (list) => list.reduce((x, y) => (by.get(y) > by.get(x) ? y : x)), top = clearest(good), isStill = first[0].rows === XYZ;
   // (not turned, where that does it as well as any turn: a square that is longer has as many corners in common with itself turned)
-  const best = !isStill && by.get(top) > by.get(clearest(first)) + CLEAR ? top : clearest(first), others = good.filter((w) => w !== best), isRight = Math.abs(Math.sin(2 * best.by)) * wide < 4 * TURNED;
+  const best = !isStill && by.get(top) > by.get(clearest(first)) + CLEAR ? top : clearest(first), there = new Set(best.its), others = good.filter((w) => w !== best && ways.some((x) => isSame(x, w) && x.its.every((i) => i < 0 || there.has(i)))), isRight = Math.abs(Math.sin(2 * best.by)) * wide < 4 * TURNED;
   const isAt = (move) => p.some((v) => at(v[0] + move[0], v[1] + move[1], v[2] + move[2]) >= 0), stays = farOf(along(a, a.c), along(b, a.c)).every((x) => Math.abs(x) < SAME) && isAt([0, 0, 0]);
+  // (others: on the same corners, as a rectangle back to front. A round further along itself is on others: which of its ends is longer, that is, and it is the one that moved least)
   if (!isStill && isRight && best.many < MOSTLY * p.length && (stays || by.get(best) < KEPT)) return null;
   const isUnsure = others.length > 0 && by.get(best) - by.get(clearest(others)) < (isStill ? SOME : CLEAR);
   return { rows: best.rows, from: best.from, to: best.to, share: best.many / p.length, isTurned: best.rows !== XYZ, isUnsure, agrees: isAt };

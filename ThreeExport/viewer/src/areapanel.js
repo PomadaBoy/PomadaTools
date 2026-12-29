@@ -1015,7 +1015,7 @@ export function areaPanel(v, saved) {
     badge.title = [changed.length ? `${plural(changed.length, 'area')} changed with the model` : '', look.length ? `${plural(look.length, 'area')} to look at` : ''].filter(Boolean).join(', ');
     const names = (list, text) => `${list.slice(0, 4).map(text).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}`, isOne = look.length === 1;
     renderNews($('#a-changed'), changed, items.changed, () => `Changed with the model: ${names(changed, (a) => { const x = items.changed.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; })}.`);
-    renderNews($('#a-look'), look, items.toLook, () => `Look at ${names(look, areaName)}: the newer version has ${isOne ? 'its' : 'their'} element turned, and does not say for sure how. ${isOne ? 'It is' : 'They are'} counted, but may be at another place.`);
+    renderNews($('#a-look'), look, items.toLook, () => `Look at ${names(look, areaName)}: ${isOne ? 'its element' : 'their elements'} changed in the newer version, and may have been turned as well, or turned another way. ${isOne ? 'It is' : 'They are'} counted, but may be at the wrong place.`);
   }
   /** One of those notes: el, the Areas (marks) it is about, what OK empties, what it says. */
   function renderNews(el, list, its, text) {
