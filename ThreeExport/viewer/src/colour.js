@@ -7,7 +7,7 @@
 // Range:  numbers in up to BINS steps with about as many elements each, on a one-hue
 //   ramp, light (low) to dark (high). Equal-width steps would put nearly everything in
 //   the first step whenever one element is much bigger than the rest.
-import { parseNumber, twoWays, thousandsIn, byExact, NONE } from './filter.js';
+import { parseNumber, twoWays, thousandsIn, byExact, dateKey, NONE } from './filter.js';
 import { unitOf } from './text.js';
 import { unitScale, written, shown, columnIn, toSI, unitName, units as chosen } from './units.js';
 import { readDate, dayNumber, dayOfNumber } from './dates.js';
@@ -68,7 +68,7 @@ function likeNames(texts) {
 }
 /**
  * How big each of a parameter's values is, to put them in order of size; null when they stay in natural order: not all of them are numbers, their units
- * can't be compared, or they are names that look like numbers. list: [[text, its number (NaN: none), how many have it]]; areNumbers(): whether the File says they
+ * can't be compared, or they are months (12.2026) or names that look like numbers. list: [[text, its number (NaN: none), how many have it]]; areNumbers(): whether the File says they
  * are numbers (it has them beside the texts), asked for only when the texts leave it open.
  */
 export function sizesOf(list, areNumbers) {
@@ -76,7 +76,7 @@ export function sizesOf(list, areNumbers) {
   // (a 0 is as big in every unit, also without one)
   const its = list.filter(([text, n]) => n !== 0 || unitOf(text)), { scales, apart } = commonUnit(its.map(([text, , count]) => [text, count]));
   let k = 0;
-  if (apart || (list.every(([text]) => !unitOf(text)) && likeNames(list.map(([text]) => text)) && !areNumbers())) return null;
+  if (apart || ((list.every(([text]) => dateKey(text)) || (list.every(([text]) => !unitOf(text)) && likeNames(list.map(([text]) => text)))) && !areNumbers())) return null;
   return list.map((x) => (x === its[k] ? tidy(x[1] * scales[k++], 12) : 0));
 }
 

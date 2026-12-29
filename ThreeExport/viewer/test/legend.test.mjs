@@ -181,9 +181,9 @@ test('a File\'s own numbers go by size, in the legend and in Quantities: decimal
 
 test('names and codes, texts among numbers, units that can\'t be turned into each other, and dates keep their order', () => {
   for (const right of [
-    ['1.1', '1.2', '1.9', '1.10'], ['5.1.2', '5.1.10'], ['C25/30', 'C30/37'], ['1.3', '1.25', 'A'], ['3 kg', '4 m', '20 kg'], ['1.3', '1.25 m'], ['05.01.2026', '01.02.2026', '10.12.2027'], ['1 OG', '2 OG', '10 OG']]) {
+    ['1.1', '1.2', '1.9', '1.10'], ['5.1.2', '5.1.10'], ['C25/30', 'C30/37'], ['1.3', '1.25', 'A'], ['3 kg', '4 m', '20 kg'], ['1.3', '1.25 m'], ['05.01.2026', '01.02.2026', '10.12.2027'], ['12.2026', '01.2027'], ['1 OG', '2 OG', '10 OG']]) {
     const texts = [right.at(-1), ...right.slice(0, -1)];
-    if (/\d{4}$/.test(right[0])) assert.deepEqual(buildQto(texts.map((t, id) => ({ id, params: { P: t } })), { groupBy: ['P'], columns: [] }).rows.slice(0, -1).map((r) => r.keys[0]), right);
+    if (/\.20\d\d$/.test(right[0])) assert.deepEqual(buildQto(texts.map((t, id) => ({ id, params: { P: t } })), { groupBy: ['P'], columns: [] }).rows.slice(0, -1).map((r) => r.keys[0]), right);
     else assert.deepEqual(rowsBoth(texts), right);
   }
   for (const name of ['Mark', 'Type', 'Level']) assert.deepEqual(rowsBoth(['1.25', '1.3', '-1', '-2'], { name }), ['-1', '-2', '1.3', '1.25']);
