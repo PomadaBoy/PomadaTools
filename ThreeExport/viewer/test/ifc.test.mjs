@@ -308,6 +308,7 @@ test('IFC convert: elements of which only one of several bodies could not be mad
     const { glb, stats } = convertText(sampleRoundIfc({ schema, several: true })), gl = gltfOf(glb), els = Object.fromEntries(elementsOf(gl).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb), root = gl.nodes[gl.scenes[0].nodes[0]].extras;
     assert.deepEqual((root.bodiesMissing ?? []).map(({ category, name }) => [category, name]), [
       ['IfcBeam', 'Box and nothing, of faces'], ['IfcBeam', 'Box and nothing, of shells'], ['IfcBeam', 'Nothing in a joined body'], ['IfcBeam', 'Plate and nothing'], ['IfcBeam', 'Plate and nothing in a map of its own'], ['IfcBeam', 'Plate and nothing, mapped'], ['IfcBeam', 'Plate and nothing, with a hole'], ['IfcBeam', 'Plate joined with nothing']], schema);
+    assert.deepEqual(root.cutsMissing.map((e) => e.name), ['Plate less nothing']);
     assert.ok(root.bodiesMissing.every((e) => /^0PBR\d{18}$/.test(e.uniqueId)));
     assert.equal(stats.bodiesMissing, 8);
     assert.deepEqual(root.withoutShape.map((e) => e.name), ['Nothing joined with a plate']);
@@ -322,6 +323,51 @@ test('IFC convert: elements of which only one of several bodies could not be mad
   }
   assert.equal(convertText(sampleRoundIfc()).stats.bodiesMissing, 0);
   assert.equal(gltfOf(convertText(sampleRoundIfc({ openings: true })).glb).nodes[0].extras.bodiesMissing, undefined);
+});
+
+test('IFC convert: a clearance or a spare body beside the body of an element is not drawn or counted; a spare body is, when there is no other', () => {
+  const block = [1, 6], hole = 0.25, holed = [1 - hole, 6 - 2 * hole + 2], left = ['Block taken away', 'Nothing, and a clearance'];
+  const right = { 'Clearance only': [2.25, 10.5], 'No body in it, and a clearance': [2.25, 10.5], 'Slab of 14 round holes with a clearance': [(40 - hole - 14 * Math.PI * 0.04) * 0.3, null] };
+  for (const name of ['Block with a clearance and a hole', 'Opening of nothing, and a spare body', 'Opening with a spare body', 'Opening with a clearance']) right[name] = holed;
+  for (const name of ['Block', 'Block with a clearance', 'Block after its clearance', 'Block with a spare body', 'Block with both', 'Spare body only', 'Spare body and an axis', 'Spare body and a clearance', 'Block by another name',
+    'Block by another name, with a clearance', 'Block without a name', 'Nothing at all, and a spare body', 'Nothing, and a spare body', 'Nothing, and a spare body, 1 of 2', 'Nothing, and a spare body, 2 of 2',
+    'Three sides of a block, and a spare body', 'Flat, and a spare body', 'Block with a spare body of one side']) right[name] = block;
+  for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'ft'], ['IFC4X3_ADD2', 'm']]) {
+    const { glb, stats } = convertText(sampleRoundIfc({ schema, unit, spares: true })), gl = gltfOf(glb), els = Object.fromEntries(elementsOf(gl).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb), root = gl.nodes[gl.scenes[0].nodes[0]].extras;
+    assert.equal(stats.cutApart, 1);   // (the slab, in the pass of its own)
+    for (const [name, [m3, m2]] of Object.entries(right)) {
+      within(els[name]?.volume_m3, m3, `${schema}: ${name}`, 3e-4);
+      if (m2) within(outsideArea(solids[name]), m2, `${schema}: ${name}, surface`, 1e-3);
+    }
+    assert.deepEqual(root.withoutShape.map((e) => e.name), left, schema);   // (the body of the first can be made, and is wholly in the opening)
+    assert.equal(root.bodiesMissing, undefined);
+    assert.equal(root.cutsMissing, undefined);
+  }
+  // far from the origin the model is moved near it all the same, though some bodies are made by themselves first
+  const [near0, far] = [false, true].map((far) => { const gl = gltfOf(convertText(sampleRoundIfc({ spares: true, far })).glb); return { at: gl.nodes[gl.scenes[0].nodes[0]].extras.revitOffsetMetres, els: elementsOf(gl) }; });
+  far.els.forEach((n, i) => {
+    const [a, b] = [[n, far], [near0.els[i], near0]].map(([{ matrix: m }, { at }]) => [m[12] + at[0], at[1] - m[14], m[13] + at[2]]);
+    assert.ok(Math.hypot(n.matrix[12], n.matrix[13], n.matrix[14]) < 1000, `${n.extras.name}: near the origin`);
+    [5e5, 5e6, 0].forEach((v, k) => assert.ok(near(a[k] - b[k], v, 1e-3), `${n.extras.name}: where it stands`));
+  });
+});
+
+test('IFC convert: elements with an opening or a cut that could not be made are said; those with one beside them, or one that takes all away, are not', () => {
+  const UNCUT = { 'Clipped by a half space of nothing': 1, 'Less a hole and nothing': 0.875, 'Less nothing': 1, 'Less nothing and a hole': 0.875, 'Less nothing, joined': 1.5, 'Less nothing, mapped': 1, 'One opening, one of nothing': 0.875,
+    'Opening of a brep with nothing in it': 1, 'Opening of a hole and nothing': 0.875, 'Opening of a hole joined with nothing': 0.875, 'Opening of a shell with nothing in it': 1, 'Opening of nothing': 1, 'Opening of six face sets': null, 'Opening of six face sets with nothing in it': 1,
+    'Opening whose points are in a line': 1, 'Opening without depth': 1, 'Opening without width': 1, 'Slab of 14 round holes and one of nothing': (40 - 14 * Math.PI * 0.04) * 0.3, 'Layer of a wall with an opening of nothing': 1 };
+  const MADE = { 'Opening of a shell': 0.75, 'Opening of a brep': 0.75, 'Opening beside it': 1, 'Less a block beside it': 1, 'Clipped beside it': 1, 'Opening scaled up': 1 - 0.25 * 0.5, Clipped: 0.5, 'Clipped in one half': 0.75, 'Two openings, one twice': 0.75 };
+  for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'ft'], ['IFC4X3_ADD2', 'm']]) {
+    const { glb, stats } = convertText(sampleRoundIfc({ schema, unit, uncut: true })), gl = gltfOf(glb), els = Object.fromEntries(elementsOf(gl).map((n) => [n.extras.name, n.extras])), root = gl.nodes[gl.scenes[0].nodes[0]].extras;
+    assert.deepEqual(root.cutsMissing.map((e) => e.name), Object.keys(UNCUT), schema);
+    assert.ok(root.cutsMissing.every((e) => /^0PBR\d{18}$/.test(e.uniqueId) && /^Ifc(Beam|BuildingElementProxy)$/.test(e.category)));
+    assert.equal(stats.cutsMissing, Object.keys(UNCUT).length);
+    // too much is taken off these: they lack something
+    assert.deepEqual(root.bodiesMissing.map((e) => e.name), ['Less a hole that is less nothing', 'Opening that is a hole less nothing'], schema);
+    assert.deepEqual(root.withoutShape.map((e) => e.name), ['All of it taken away'], schema);
+    for (const [name, m3] of Object.entries({ ...UNCUT, ...MADE })) if (m3) within(els[name].volume_m3, m3, `${schema}: ${name}`, 3e-4);
+  }
+  assert.equal(convertText(sampleRoundIfc({ openings: true, sections: true })).stats.cutsMissing, 0);
 });
 
 test('IFC convert: elements that share one shape have each their own openings, in every order in the file; a shape without any is kept once', () => {
@@ -466,7 +512,7 @@ test('IFC in the page: an export opened from file:// with no network adds an IFC
   await page.close();
 });
 
-test('IFC in the page: Files says how many elements have no shape and how many miss a part of it, and which, also in a saved copy; a file without any says nothing', async () => {
+test('IFC in the page: Files says how many elements have no shape and how many miss a part of it or have an opening that could not be made, and which, also in a saved copy; a file without any says nothing', async () => {
   const dir = path.join(out, 'ifc-page'), lost = path.join(dir, 'lost.ifc'), whole = path.join(dir, 'whole.ifc');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(lost, sampleRoundIfc({ lost: true }));
@@ -474,20 +520,24 @@ test('IFC in the page: Files says how many elements have no shape and how many m
   fs.writeFileSync(whole, text, 'latin1');
   const parts = path.join(dir, 'parts.ifc'), partsText = sampleRoundIfc({ several: true });
   fs.writeFileSync(parts, partsText, 'latin1');
+  const spares = path.join(dir, 'spares.ifc'), sparesText = sampleRoundIfc({ spares: true });
+  fs.writeFileSync(spares, sparesText, 'latin1');
   const { page, errors } = await open();
   await page.click('#tb-files');
-  await page.setInputFiles('#fl-input', [lost, whole, parts]);
-  await page.waitForFunction(() => window.viewer.models().length === 4 && document.querySelectorAll('#fl-list li').length === 4, null, { timeout: 60000 });
+  await page.setInputFiles('#fl-input', [lost, whole, parts, spares]);
+  await page.waitForFunction(() => window.viewer.models().length === 5 && document.querySelectorAll('#fl-list li').length === 5, null, { timeout: 60000 });
   const said = (p) => p.evaluate(() => [...document.querySelectorAll('#fl-list .fl-lost')].map((d) => [d.closest('li').querySelector('.fl-name').textContent, d.open, d.querySelector('summary').textContent, ...[...d.querySelectorAll('.fl-lost-list > span')].map((s) => s.textContent)]));
   const right = [['lost', true, '3 elements left out: no shape could be made', 'IfcBeam 1: Beam with an axis only (only lines in the file)', 'IfcColumn 1: Column cut away', 'IfcSlab 1: Slab of nothing'],
     ['parts', true, '1 element left out: no shape could be made', 'IfcBeam 1: Nothing joined with a plate'],
-    ['parts', true, '8 elements miss a part of their shape: it could not be made', 'IfcBeam 8: Box and nothing, of faces · Box and nothing, of shells · Nothing in a joined body · Plate and nothing · Plate and nothing in a map of its own · Plate and nothing, mapped · Plate and nothing, with a hole · Plate joined with nothing']];
+    ['parts', true, '8 elements miss a part of their shape: it could not be made', 'IfcBeam 8: Box and nothing, of faces · Box and nothing, of shells · Nothing in a joined body · Plate and nothing · Plate and nothing in a map of its own · Plate and nothing, mapped · Plate and nothing, with a hole · Plate joined with nothing'],
+    ['parts', true, '1 element has an opening or a cut that could not be made', 'IfcBeam 1: Plate less nothing'],
+    ['spares', true, '2 elements left out: no shape could be made', 'IfcBeam 2: Block taken away · Nothing, and a clearance']];
   assert.deepEqual(await said(page), right);
   // each list is opened and closed on its own
   await page.click('#fl-list li[data-key="m4"] .fl-lost >> nth=1 >> summary');
   await page.click('#tb-files');
   await page.click('#tb-files');
-  assert.deepEqual((await said(page)).map((l) => l[1]), [true, true, false]);
+  assert.deepEqual((await said(page)).map((l) => l[1]), [true, true, false, true, true]);
   await page.click('#fl-list li[data-key="m4"] .fl-lost >> nth=1 >> summary');
   await page.locator('#files').screenshot({ path: path.join(dir, 'lost.png') });
   await page.click('#tb-views');
@@ -502,6 +552,9 @@ test('IFC in the page: Files says how many elements have no shape and how many m
   assert.ok(inPage.length > 45);
   assert.deepEqual(inPage, madeOf(convertText(text).glb));
   assert.deepEqual(madeOf(glbs[3]), madeOf(convertText(partsText).glb));
+  assert.deepEqual(madeOf(glbs[4]), madeOf(convertText(sparesText).glb));
+  const m3 = Object.fromEntries(madeOf(glbs[4]));
+  for (const name of ['Block', 'Block with a clearance', 'Block with a spare body', 'Spare body only', 'Nothing, and a spare body', 'Three sides of a block, and a spare body']) within(m3[name], 1, `${name}, in the page`);
   const again = await open(undefined, saved);
   await again.page.click('#tb-files');
   assert.deepEqual(await said(again.page), right);

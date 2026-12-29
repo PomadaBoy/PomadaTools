@@ -492,8 +492,9 @@ function roundWindow(R, r, a) {
 }
 /** The file with ROUND's shapes, 6 m apart; openings: OPENINGS' too; sections: SECTIONS' too, and a beam with a hole; shared: slabs of 30 x 4 x 0.3 m that have one shape, each with so many round openings of its own (0.2 m; [0, 3, 14]), in that order, 0.5 m over each other; whole: columns whose outline is one arc all the way round (WHOLE);
  * several: elements with several bodies, some of which can't be made, and some of which nothing is missing;
+ * far: 500 km east and 5000 km north of the origin; spares: blocks of 1 x 1 x 1 m with a clearance (1.5 x 1.5 x 1 m) or a spare body beside their body; uncut: such blocks with openings and cuts, some of which can't be made;
  * lost: a beam with nothing but its axis, a slab whose outline holds nothing, a column its opening takes all of, a note drawn with lines, a room, a site with its border as a line, and a roof with an axis that is made of one part; degrees: angles in degrees; bars: so many bars more, each with a shape of its own (for the times in the README). */
-export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false, sections = false, shared = [], whole = false, lost = false, several = false, degrees = false } = {}) {
+export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false, sections = false, shared = [], whole = false, lost = false, several = false, spares = false, uncut = false, far = false, degrees = false } = {}) {
   const old = schema === 'IFC2X3', per = { mm: 1000, m: 1, ft: 1 / 0.3048 }[unit];
   const L = [], add = (text) => `#${L.push(`#${L.length + 1}=${text};`)}`;
   const f = (v) => { const s = String(+(v).toPrecision(15)); return /e/.test(s) ? v.toFixed(12) : /\./.test(s) ? s : `${s}.`; };
@@ -513,7 +514,7 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
   const units = add(`IFCUNITASSIGNMENT(${list(length, add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'), add('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)'), angle())})`);
   const O = pt(0, 0, 0), Z = dir(0, 0, 1), X = dir(1, 0, 0), Y = dir(0, 1, 0), world = add(`IFCAXIS2PLACEMENT3D(${O},${Z},${X})`);
   const context = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${world},$)`);
-  const project = add(`IFCPROJECT(${g()},${own},'Round',$,$,$,$,(${context}),${units})`), ground = add(`IFCLOCALPLACEMENT($,${world})`);
+  const project = add(`IFCPROJECT(${g()},${own},'Round',$,$,$,$,(${context}),${units})`), ground = add(`IFCLOCALPLACEMENT($,${far ? add(`IFCAXIS2PLACEMENT3D(${pt(5e5, 5e6, 0)},${Z},${X})`) : world})`);
   const site = add(`IFCSITE(${g()},${own},'Site',$,$,${ground},${lost ? add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${context},'FootPrint','Curve2D',(${add(`IFCPOLYLINE((${add('IFCCARTESIANPOINT((0.,0.))')},${add('IFCCARTESIANPOINT((9.,0.))')}))`)}))`)}))`) : '$'},$,.ELEMENT.,$,$,$,$,$)`);
   const building = add(`IFCBUILDING(${g()},${own},'Building',$,$,${ground},$,$,.ELEMENT.,$,$,$)`);
   const storey = add(`IFCBUILDINGSTOREY(${g()},${own},'Level 1',$,$,${ground},$,$,.ELEMENT.,0.)`);
@@ -647,6 +648,94 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
       element(`Box and nothing, of ${name}`, shape('SurfaceModel', of([0]), of([1, 0])), 'IFCBEAM');
     }
     element('A plate twice', shape('SweptSolid', plate(), plate(0.5), plate(1)), 'IFCBEAM');
+  }
+  const block = (x = 0, h = 1) => up(rect(x, 0, 1, 1), h), nil = () => up(add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${line([0, 0], [0, 0])})`), 1);
+  if (spares) {
+    const named = (id, ...items) => add(`IFCSHAPEREPRESENTATION(${context},${id ? `'${id}'` : '$'},'SweptSolid',${list(...items)})`);
+    const its = { body: () => named('Body', block()), free: () => named('Clearance', up(rect(0, 0, 1.5, 1.5), 1)), spare: () => named('Body-FallBack', block()), none: () => named('Body', nil()), never: () => named('Body', add(`IFCBOOLEANRESULT(.INTERSECTION.,${nil()},${block()})`)), other: () => named('Facetation', block()), unnamed: () => named(null, block()),
+      axis: () => add(`IFCSHAPEREPRESENTATION(${context},'Axis','Curve3D',(${line([0, 0, 0], [0, 0, 1])}))`) };
+    // a box of 1 x 1 x h m from z = 0, all its sides or some
+    const brep = (h, sides) => { const p = [0, h].flatMap((z) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => pt(i / 2, j / 2, z))); return add(`IFCFACETEDBREP(${add(`IFCCLOSEDSHELL(${list(...sides.map((f) => add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP(${list(...[...f].map((i) => p[i]))})`)},.T.)`)}))`)))})`)})`); };
+    Object.assign(its, { open: () => named('Body', brep(1, ['0321', '4567', '0154'])), flat: () => named('Body', up(rect(0, 0, 1, 1), 0)), empty: () => named('Body'), sheet: () => named('Body-FallBack', brep(1, ['0321'])) });
+    const has = (name, ...reps) => element(name, reps.map((r) => its[r]()).join(','), 'IFCBEAM');
+    has('Block', 'body');
+    has('Block with a clearance', 'body', 'free');
+    has('Block after its clearance', 'free', 'body');
+    has('Block with a spare body', 'body', 'spare');
+    has('Block with both', 'axis', 'spare', 'free', 'body');
+    has('Spare body only', 'spare');
+    has('Spare body and an axis', 'axis', 'spare');
+    has('Spare body and a clearance', 'free', 'spare');
+    has('Block by another name', 'other');
+    has('Block by another name, with a clearance', 'other', 'free');
+    has('Block without a name', 'unnamed');
+    has('Clearance only', 'free');
+    has('Nothing, and a spare body', 'none', 'spare', 'free');
+    has('Nothing at all, and a spare body', 'never', 'spare');
+    has('Three sides of a block, and a spare body', 'open', 'spare');
+    has('Flat, and a spare body', 'spare', 'flat');
+    has('Block with a spare body of one side', 'sheet', 'body');
+    has('No body in it, and a clearance', 'empty', 'free');
+    has('Nothing, and a clearance', 'none', 'free');
+    // two elements with one shape between them
+    const [, first] = has('Nothing, and a spare body, 1 of 2', 'none', 'spare'), same = L.findLast((l) => /=IFCPRODUCTDEFINITIONSHAPE/.test(l)).split('=')[0];
+    all.push(add(`IFCBEAM(${g()},${own},'Nothing, and a spare body, 2 of 2',$,$,${add(`IFCLOCALPLACEMENT(${first},${at3(0, 3, 0)})`)},${same},$${old ? '' : ',$'})`));
+    opening(has('Block with a clearance and a hole', 'body', 'free'), up(rect(0, 0, 0.5, 0.5), 3, -1));
+    // (its spare body is wider than the opening, its body is not)
+    opening(element('Block taken away', `${its.body()},${named('Body-FallBack', up(rect(0, 0, 3, 1), 1))}`, 'IFCBEAM'), up(rect(0, 0, 2, 2), 3, -1));
+    // openings with more than one representation, as elements have
+    const holed = (e, ...reps) => add(`IFCRELVOIDSELEMENT(${g()},${own},$,$,${e[0]},${add(`IFCOPENINGELEMENT(${g()},${own},'Opening',$,$,${add(`IFCLOCALPLACEMENT(${e[1]},${world})`)},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,${list(...reps)})`)},$${old ? '' : ',.OPENING.'})`)})`);
+    const window = (x = 0) => up(rect(x, 0, 0.5, 0.5), 3, -1);
+    holed(has('Opening of nothing, and a spare body', 'body'), its.none(), named('Body-FallBack', window()));
+    holed(has('Opening with a spare body', 'body'), named('Body', window()), named('Body-FallBack', up(rect(0, 0, 0.6, 0.6), 3, -1)));
+    holed(has('Opening with a clearance', 'body'), named('Body', window()), its.free());
+    const many = element('Slab of 14 round holes with a clearance', `${named('Body', up(rect(0, 0, 20, 2), 0.3))},${named('Clearance', up(rect(0, 0, 21, 3), 1))}`, 'IFCSLAB');
+    for (let i = 0; i < 14; i++) opening(many, add(`IFCEXTRUDEDAREASOLID(${circle(0.2)},${at3(i - 7, 0, -0.2)},${Z},${u(2)})`));
+    holed(many, its.none(), named('Body-FallBack', window(9)));
+  }
+  if (uncut) {
+    const both = (a, op, b) => add(`IFCBOOLEANRESULT(.${op}.,${a},${b})`), less = (a, b) => both(a, 'DIFFERENCE', b), hole = (x = 0.25) => up(rect(x, 0, 0.25, 0.5), 3, -1), body = (item, kind = 'CSG') => shape(kind, item);
+    // a half space below z, whole or within an outline
+    const below = (z) => add(`IFCHALFSPACESOLID(${add(`IFCPLANE(${at3(0, 0, z)})`)},.T.)`), within = (z, ...points) => add(`IFCPOLYGONALBOUNDEDHALFSPACE(${add(`IFCPLANE(${at3(0, 0, z)})`)},.T.,${world},${line(...points)})`);
+    const flat = (...points) => up(add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${line(...points)})`), 3, -1);
+    const has = (name, item, ...holes) => { const e = element(name, body(item), 'IFCBEAM'); for (const h of holes) opening(e, h); return e; };
+    has('Opening of nothing', block(), nil());
+    has('One opening, one of nothing', block(), hole(), nil());
+    has('Opening of a hole and nothing', block(), `${hole()},${nil()}`);
+    has('Opening of a hole joined with nothing', block(), both(hole(), 'UNION', nil()));
+    has('Opening whose points are in a line', block(), flat([0, 0], [0.2, 0], [0.4, 0], [0, 0]));
+    has('Opening without depth', block(), up(rect(0, 0, 0.5, 0.5), 0, -1));
+    has('Opening without width', block(), up(rect(0, 0, 0, 0.5), 3, -1));
+    has('Less nothing', less(block(), nil()));
+    has('Less a hole and nothing', less(less(block(), hole()), nil()));
+    has('Less nothing and a hole', less(less(block(), nil()), hole()));
+    has('Less nothing, joined', both(less(block(), nil()), 'UNION', block(0.5)));
+    has('Clipped by a half space of nothing', add(`IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,${block()},${within(0.5, [0, 0], [0, 0], [0, 0], [0, 0])})`));
+    element('Less nothing, mapped', shape('MappedRepresentation', add(`IFCMAPPEDITEM(${add(`IFCREPRESENTATIONMAP(${world},${body(less(block(), nil()))})`)},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${O},1.,$)`)})`)), 'IFCBEAM');
+    const [layer, where] = element('Layer of a wall with an opening of nothing', body(block()), 'IFCBUILDINGELEMENTPROXY'), wall = add(`IFCWALL(${g()},${own},'Wall of one layer',$,$,${where},$,$${old ? '' : ',$'})`);
+    add(`IFCRELAGGREGATES(${g()},${own},$,$,${wall},(${layer}))`);
+    all[all.indexOf(layer)] = wall;
+    opening([wall, where], nil());
+    const many = has('Slab of 14 round holes and one of nothing', up(rect(0, 0, 20, 2), 0.3), nil());
+    for (let i = 0; i < 14; i++) opening(many, add(`IFCEXTRUDEDAREASOLID(${circle(0.2)},${at3(i - 7, 0, -0.2)},${Z},${u(2)})`));
+    // of faces: a box, or nothing, each as one body or as six
+    const faces = (x, size) => { const p = [-0.5, 1.5].flatMap((z) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => pt(x + (i * size) / 2, (j * size) / 2, size ? z : 0))); return ['0321', '4567', '0154', '1265', '2376', '3047'].map((f) => add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP(${list(...[...f].map((i) => p[i]))})`)},.T.)`)}))`)); };
+    const shell = (...a) => add(`IFCSHELLBASEDSURFACEMODEL((${add(`IFCCLOSEDSHELL(${list(...faces(...a))})`)}))`), sets = (...a) => add(`IFCFACEBASEDSURFACEMODEL(${list(...faces(...a).map((f) => add(`IFCCONNECTEDFACESET((${f}))`)))})`), brep = (...a) => add(`IFCFACETEDBREP(${add(`IFCCLOSEDSHELL(${list(...faces(...a))})`)})`);
+    for (const [name, of] of [['a shell', shell], ['six face sets', sets], ['a brep', brep]]) { has(`Opening of ${name}`, block(), of(0, 0.5)); has(`Opening of ${name} with nothing in it`, block(), of(0, 0)); }
+    // too much taken off, not too little
+    has('Opening that is a hole less nothing', block(), less(hole(), nil()));
+    has('Less a hole that is less nothing', less(block(), less(hole(), nil())));
+    // all of these could be made
+    has('Opening beside it', block(), up(rect(3, 0, 1, 1), 1));
+    has('Less a block beside it', less(block(), block(3)));
+    has('Clipped beside it', add(`IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,${block()},${below(-1)})`));
+    has('Clipped', add(`IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,${block()},${below(0.5)})`));
+    has('Clipped in one half', add(`IFCBOOLEANCLIPPINGRESULT(.DIFFERENCE.,${block()},${within(0.5, [0, -1], [1, -1], [1, 1], [0, 1], [0, -1])})`));
+    // a box of a millimetre, drawn 500 times as large
+    const tiny = add(`IFCREPRESENTATIONMAP(${world},${body(up(rect(0, 0, 0.001, 0.001), 0.001))})`), scaled = add(`IFCMAPPEDITEM(${tiny},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${O},500.,$)`)})`);
+    has('Opening scaled up', block(), scaled);
+    has('All of it taken away', block(), up(rect(0, 0, 2, 2), 3, -1));
+    has('Two openings, one twice', block(), hole(), hole(), hole(-0.25));
   }
   if (sections) {
     const mm = (v) => (v == null ? '$' : typeof v === 'string' ? turn(Math.atan(parseFloat(v) / 100)) : u(v / 1000));
