@@ -464,6 +464,8 @@ test('three decimals are for the volumes worked out: a File\'s own parameters ha
 });
 
 test('a number worked out that is below 0.000001 has no unit after it (it is "4e-7" as a text): Volume, Area, Surface and Mass add up, and a formula with them', () => {
+  // a group's row says what its column does: 1 × 3.15 × 0.35 is 1.1024999999999998
+  assert.deepEqual(buildQto([{ id: 1, volume_m3: 1 * 3.15 * 0.35 }], { groupBy: ['Volume (m³)'], columns: [] }).rows[0].keys, ['1.103']);
   const tiny = 0.0000004, given = (name, unit, n) => ({ params: { [name]: `0.00 ${unit}` }, paramNumbers: { [name]: n } });
   const all = { 'Volume (m³)': (n) => ({ volume_m3: n }), 'Area (m²)': (n) => given('Area', 'm²', n), 'Surface (m²)': (n) => ({ surface_m2: n }), 'Mass (kg)': (n) => given('Mass', 'kg', n) };
   for (const [name, d] of Object.entries(all)) {

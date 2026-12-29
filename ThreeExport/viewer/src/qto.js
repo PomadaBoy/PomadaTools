@@ -327,7 +327,7 @@ export function buildQto(ds, spec, opts = {}) {
   });
   const keyText = (d, k) => {
     const v = fieldValue(d, keyNames[k]), to = workedOut[k];
-    return to && typeof v === 'number' && Number.isFinite(v) ? written(v * to.scale, to.places, true) : valueKey(v);
+    return to && typeof v === 'number' && Number.isFinite(v) ? written(tidy(v * to.scale), to.places, true) : valueKey(v);   // (as its column rounds it)
   };
 
   // each element's values once

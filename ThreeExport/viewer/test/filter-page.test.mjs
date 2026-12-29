@@ -158,6 +158,22 @@ test('rules: a mark is not a number that starts like it; a date that can\'t be r
   await page.close();
 });
 
+test('equals finds the number as it is shown, and at once the ones of other decimals when Settings change', async () => {
+  // two walls of 8 m² outside, one of 2 × (1.002 × 3 + 1.002 × 0.25 + 3 × 0.25) = 8.013 m²
+  const { page, errors } = await open(glb([...A.slice(0, 2), { ...wall(5, 'Long', 4), solid: box(4, 0, 0, 5.002, 3, 0.25) }], 'Walls'));
+  assert.equal(await rule(page, 'Surface (m²)', 'eq', '8.01'), '1 of 3 elements');
+  assert.equal(await rule(page, 'Surface (m²)', 'eq', '8.01 m²'), '1 of 3 elements');
+  assert.equal(await rule(page, 'Surface (m²)', 'ne', '8.01'), '2 of 3 elements');
+  assert.equal(await rule(page, 'Surface (m²)', 'eq', '8'), '2 of 3 elements');
+  await page.click('#settings-toggle');
+  await page.selectOption('#set-units [data-kind="area"][data-what="decimals"]', '1');
+  assert.equal(await count(page), '3 of 3 elements');
+  await page.click('#set-reset');
+  assert.equal(await count(page), '2 of 3 elements');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
 test('Set value, a value not in the list yet: Add it sets it on what matches when it is clicked', async () => {
   const { page, errors } = await open(glb(A, 'Bridge'));
   await card(page, 'filter');

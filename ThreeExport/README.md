@@ -107,7 +107,10 @@ exact number beside it, so "1,234 kg" is 1234 where the file says so. The rules,
 totals, and the area and the mass a file gives take a space (a no-break or a thin one too) or an apostrophe between
 the thousands.
 *Equals* a number asks for that number, with a unit or without: `12` is "12.00 m²" but not the
-marks "12A", "12/3" or "012"; `-5` is "−5" with a long minus too, and `0.0000004` a volume as small as that. Dates compare with a day, a month or a year (`< 2027`); a rule says
+marks "12A", "12/3" or "012"; `-5` is "−5" with a long minus too, and `0.0000004` a volume as small as that. Of what the viewer works out (**Volume (m³)**,
+**Area (m²)**, **Surface (m²)**, **Mass (kg)**) it finds the exact number and the rounded one that is shown: a volume of 3.60042 m³ is `3.6` and `3.6 m³`,
+and with one decimal in Settings one of 47.215 m³ is `47.2`; in another unit only with that unit typed (`3600 dm³`). So a rule with *equals* in a saved view can find others where Settings have other decimals. `0` is none at all, not one too small to show.
+*Does not equal* leaves out the same ones; >, ≥, < and ≤ go by the exact number. Dates compare with a day, a month or a year (`< 2027`); a rule says
 when what it is given is no date.
 
 **Filter on value** adds the rule *parameter equals value*; a second value of the same
