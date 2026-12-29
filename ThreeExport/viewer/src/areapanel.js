@@ -258,10 +258,15 @@ export function areaPanel(v, saved) {
     note('');
   }
 
-  /** The sketch's tools in the Areas card, for what the next click picks. False when the card stays closed: the reader keeps what is drawn, or the box changed, in Zones. */
-  function begin(more) {
+  /** The card open. False when it stays closed: the reader keeps what is drawn, or the box changed, in Zones. */
+  function openCard() {
     if ($('#areas').hidden) v.card.open();
-    if ($('#areas').hidden) return false;
+    return !$('#areas').hidden;
+  }
+
+  /** The sketch's tools in the Areas card, for what the next click picks. False when the card stays closed. */
+  function begin(more) {
+    if (!openCard()) return false;
     v.sketch.begin({ goal, ...more });
     return true;
   }
@@ -321,14 +326,14 @@ export function areaPanel(v, saved) {
 
   /** How what is on the face a drawing left was on went along since (areascene.js goingAlong), a newer Version having its Element (e) somewhere else; kept: goal.keep's. */
   const goneSince = ({ stood }, e) => items.goneSince(stood, e, stood.n, toOwn);
-  /** A drawing left with Esc or Cancel, open again (kept: goal.keep's): on its Area, or on the face it was begun on. False when that is not there any more: a note says so. */
+  /** A drawing left with Esc or Cancel, open again (kept: goal.keep's): on its Area, or on the face it was begun on. False when that is not there any more (a note says so), or the card stays closed. */
   function drawAgain(kept) {
-    if ($('#areas').hidden) v.card.open();
+    if (!openCard()) return false;
     const gone = () => { note('What it was drawn on is not there any more.', null, true); return false; };
     if (kept.ids) {
       const a = items.marks.find((m) => kept.ids.includes(m.id));
       if (!a?.base.flat) return gone();
-      if (!begin({ area: {} })) return false;
+      begin({ area: {} });
       drawOnArea(a);
       return true;
     }
@@ -339,7 +344,7 @@ export function areaPanel(v, saved) {
     areas.use(kept.type);
     const t = items.target(found, areas.active, at, { by: spec.by ?? null, near: areas.near, toDraw: true }), there = t.mark ?? t.like;
     if (!there && !t.face) return gone();
-    if (!begin({ area: { draw: true } })) return false;
+    begin({ area: { draw: true } });
     if (there) drawOnArea(there); else drawOnFace({ found, at, normal }, t);
     return true;
   }

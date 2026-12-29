@@ -771,16 +771,22 @@ test('Esc in a list\'s values and in a date\'s format in Manage takes back what 
   assert.deepEqual([await inManage(), await selected(page)], [false, 1]);
   await esc(page);
   assert.equal(await selected(page), null);
-  // a date's format: one chosen is taken at once and stays
+  // a date's format: one chosen is taken at once, as the browser says so then; Esc leaves the field, Ctrl+Z takes it back
   await page.waitForTimeout(350);
   await s.clickAt([5, 2, 5]);
   if (!await format.isVisible()) await page.click('#panel [data-own-act="manage"]');
   const first = await format.inputValue();
   await format.focus();
-  // (shown, not yet taken: as a browser does that takes it when the field is left)
-  await format.evaluate((f) => { f.selectedIndex = f.selectedIndex ? 0 : 1; });
+  await page.keyboard.press('ArrowDown');
+  const chosen = await format.inputValue();
+  assert.notEqual(chosen, first);
   await esc(page);
-  assert.deepEqual([await format.inputValue(), await inManage(), await selected(page)], [first, false, 1]);
+  assert.deepEqual([await format.inputValue(), await inManage(), await selected(page)], [chosen, false, 1]);
+  await page.keyboard.press('Control+z');
+  assert.equal(await format.inputValue(), first);
+  await format.focus();
+  await esc(page);
+  assert.deepEqual([await format.inputValue(), await inManage(), await selected(page)], [first, false, 1], 'nothing chosen');
   await esc(page);
   assert.equal(await selected(page), null);
   await s.close();

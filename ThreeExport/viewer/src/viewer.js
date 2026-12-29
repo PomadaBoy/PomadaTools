@@ -3741,14 +3741,14 @@ function setPanel(button, section, open) {
   button.setAttribute('aria-expanded', String(open));
   if (was !== open) PANEL_HOOKS[section.id]?.(open);
 }
-/** Whether opening a card leaves a drawing, or Edit box, alone, or the reader lets it go: Measure and Areas take the clicks; one drawn on an Area is in that card, which another takes the place of (closed by hand: closeCard). */
-function drawingStays(section) {
+/** Whether a card may open: it leaves a drawing, or Edit box, alone, or the reader lets that go. Measure and Areas take the clicks; one drawn on an Area is in that card, which another takes the place of (closed by hand: closeCard). */
+function makesRoom(section) {
   if (!(clickModes.is(sketchMode) || clickModes.is(boxEditMode)) || !section.hidden) return true;
   const inAreas = zoneForm?.goal?.card === '#areas', docked = section !== qtoEl || isPhone();
   return !(section.id === 'measure' || section.id === 'areas' || (inAreas && docked)) || clickModes.makeRoom();
 }
 function togglePanel(button, section, open) {
-  if (open && !drawingStays(section)) return;
+  if (open && !makesRoom(section)) return;
   // one tool panel at a time in the dock (Quantities, along the bottom, apart); phones: one of any
   if (open) {
     const phone = matchMedia('(max-width: 640px)').matches;
@@ -7695,7 +7695,7 @@ function editSketchOf(name) {
 }
 
 /** Whether a drawing is another now than when it was opened: its lines, all of them deleted too, or one half drawn. (One point alone is no line yet.) */
-function sketchDrawn({ history: { states, at } }) {
+function linesChanged({ history: { states, at } }) {
   const now = JSON.parse(states[at]), lines = (st) => JSON.stringify([st.lines, st.joined]);
   return now.at.length > 1 || lines(now) !== lines(JSON.parse(states[0]));
 }
@@ -7703,13 +7703,14 @@ function sketchDrawn({ history: { states, at } }) {
 /**
  * A drawing about to be left with Esc or Cancel (left): the step for Ctrl+Z to open it again with its lines, or
  * null when nothing is drawn in it, or it is as it was opened. A line half drawn counts, also one that the Esc
- * before took away: when that is all there was, the step is to where it was still there. { left, history, cuts, tool, sketch: the one edited, else null and on: the key of the Element drawn on
- * (null in the open), plane: the drawing's in that one's File, area: what the Areas keep of theirs (goal.keep) }.
+ * before took away: when that is all there was, the step is to where it was still there.
+ * { left, history, cuts, tool, sketch: the one edited, else null and on: the key of the Element drawn on (null in
+ * the open), plane: the drawing's in that one's File, area: what the Areas keep of theirs (goal.keep) }.
  */
 function sketchLeftStep(f, left) {
   if (f?.kind !== 'sketch' || !f.face || !f.history) return null;
   const { states, at: k } = f.history;
-  let at = sketchDrawn(f) ? k : -1;
+  let at = linesChanged(f) ? k : -1;
   if (at < 0 && !JSON.parse(states[k]).at.length && k > 0 && JSON.parse(states[k - 1]).at.length > 1) at = k - 1;
   if (at < 0) return null;
   const step = { left, history: { states, at }, cuts: f.cuts, tool: f.tool, sketch: f.edit ?? null };
@@ -7742,7 +7743,7 @@ function reopenSketch(step) {
   if (edited && !zones.list.some((z) => z.sketch === edited)) return false;
   if (!area) togglePanel($('#tb-zones'), $('#zones'), true);
   const open = edited ? editSketchOf(edited) : area ? areaCard.drawAgain(area) : sketchAgain(step);
-  if (!open) return true;   // what it was drawn on is gone: said in its card
+  if (!open) return true;   // what it was drawn on is gone (said in its card), or what is on is kept
   document.activeElement?.blur();   // a field of Properties: the keys are the sketch's now
   const plane = area ? areaCard.planeNow(area, zoneForm.e, step.plane) : step.plane;
   Object.assign(zoneForm, { cuts: step.cuts, ...(edited ? { history: step.history } : { history: stepsOn(step.history, planeFrom(zoneForm.e?.model, plane), zoneForm.face.plane), tool: step.tool }) });
@@ -7873,10 +7874,10 @@ function finishBoxEdit() {
 
 const sketchMode = {
   name: 'sketch',
-  /** Another mode, or its card closed by hand, would lose the drawing: asked, when there is one (opened with lines, as Edit sketch and an Area's are: when it was changed). */
+  /** Another mode, or its card closed by hand, would lose the drawing: asked, when there is one (opened with lines, as Edit sketch and an Area's are: when they, or the choice under Cuts, were changed). */
   mayEnd() {
     const f = zoneForm;
-    if (f?.kind !== 'sketch' || !f.history || !(sketchDrawn(f) || cutsChanged(f))) return true;
+    if (f?.kind !== 'sketch' || !f.history || !(linesChanged(f) || cutsChanged(f))) return true;
     const had = JSON.parse(f.history.states[0]).lines.length > 0;
     return window.confirm(had ? 'Leave the drawing? What you changed in it is lost; Finish keeps it.' : 'Leave the drawing? Its lines are lost; Finish keeps them.');
   },
