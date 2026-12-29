@@ -914,7 +914,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   network request blocked, where it lands, the inspect panel, the phone's question, and Save
   file keeping it. `PB_IFC_DIR=<folder>` also converts the IFC files in a folder (read only).
 - `viewer/test/round-page.test.mjs` (Playwright): a round column of an IFC that gives no volumes, in the page: its volume,
-  surface and mass, an Area on its side and on its top, its Parts in two zones, the totals of the zones and of Quantities, all by hand.
+  surface and mass, an Area on its side and on its top, its Parts in two zones, the totals of the zones and of Quantities, all by hand; the volume, mass, Parts and Quantities of a steel beam too.
 - `viewer/test/solid.test.mjs`: what an IFC shape's volume is (`src/ifc/solid.js`): solids wound
   out, in or mixed, with end faces missing, with a corner on a neighbour's edge, in millimetres;
   sheets and terrains, which have none.
