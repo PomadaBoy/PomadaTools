@@ -676,6 +676,8 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   shape, one moved, made bigger, smaller or taken away, three and more, across others, inside another; every Area not changed
   stays, who takes m² gets their share of the kg, what was taken off stays off; openings, a wall, Zones, Areas on a Zone's
   Part with a shape between them, Save file; the text before Finish and the note; and at random, spot by spot.
+- `viewer/test/displacement.test.mjs`: how an element went in a newer version (`src/displacement.js`), in Node, from points alone: moved,
+  longer at an end, turned (its points in the same order, or another), turned and nothing tells how, a version that is back.
 - `viewer/test/movedareas.test.mjs`: Areas on an element that a newer version has somewhere else, in Node, with the same
   stand-in: what is done after it is done on a slab that always stood there too, and both have the same m², kg and notes:
   the rest of the face clicked, shapes, lines, Full face, Cut by elements, a piece put back, Zones, a wall; the numbers when it is
@@ -697,7 +699,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   bodies in layers, slots, windows, openings, bands, a slab moved, turned, longer, walls and Zones that move. Place by place as
   before, the m² by hand (round bodies and bands), or beside a twin that did not turn or was so from the start. Many more: `areas-long.mjs`, by `npm run test:areas`.
 - `viewer/test/arearules.test.mjs`: the rules about which halves and pieces are an Area's after a newer version, an example for
-  each. `node test/areas-rules.mjs` breaks the rules of `src/areascene.js` one by one in a copy and says whether a test notices.
+  each. `node test/areas-rules.mjs` breaks the rules of `src/areascene.js` and `src/displacement.js` one by one in a copy and says whether a test notices.
 - `viewer/test/areaby.test.mjs`: Areas cut by elements in Node: the choice and the distance saved,
   the parts clicked, the corner two walls share, lines on a part, a newer version, exploded and
   mirrored elements.

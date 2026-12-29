@@ -126,7 +126,7 @@ export function areaPanel(v, saved) {
   /** What an Area on x (an Element or a Part) keeps of the point it is found by, facing normal (Vector3s, as built): areas.js. */
   function specOf(x, at, normal) {
     const host = x.of ?? x;
-    return { on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, at, normal), c: items.ownBox(host, toOwn).c };
+    return { on: host.key, part: x.part ? x.zone ?? '' : null, ...frames.toOwn(x.model, at, normal), c: items.middleOf(host, toOwn) };
   }
 
   /** The face found by faceAt, or the part of it there, an Area of the type picked. t: AreaItems.target; instead: Areas (ids) it takes the place of. */
@@ -321,7 +321,7 @@ export function areaPanel(v, saved) {
     v.sketch.changed();
   }
 
-  /** How what is on the face a drawing left was on went along since (areascene.js goingAlong), a newer Version having its Element (e) somewhere else; kept: goal.keep's. */
+  /** How what is on the face a drawing left was on went along since (displacement.js since), a newer Version having its Element (e) somewhere else; kept: goal.keep's. */
   const goneSince = ({ stood }, e) => items.goneSince(stood, e, stood.n, toOwn);
   /** A drawing left with Esc or Cancel, open again (kept: goal.keep's): on its Area, or on the face it was begun on. False when that is not there any more (a note says so), or the card stays closed. */
   function drawAgain(kept) {

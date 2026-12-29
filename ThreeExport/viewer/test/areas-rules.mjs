@@ -1,4 +1,4 @@
-// The rules in src/areascene.js that say which halves and pieces are an Area's after a newer version (issue 86), each broken in a copy of the code to see
+// The rules in src/areascene.js that say which halves and pieces are an Area's after a newer version (issue 86), and those in src/displacement.js for how its element went, each broken in a copy of the code to see
 // that a test of Areas notices (not the random ones: each needs an example of its own). About 8 minutes:   node test/areas-rules.mjs [a part of a rule's name]
 // The copy is in tests/out/rules. When the code of a rule changes, its text here has to change too: it says so.
 import { spawnSync } from 'node:child_process';
@@ -43,23 +43,26 @@ const RULES = [
   ['a hair beside a triangle (56)', '>= -HAIR * Math.hypot(b[0] - a[0], b[1] - a[1]);', '>= 0;'],
 ];
 
-const viewer = path.join(import.meta.dirname, '..'), copy = path.join(viewer, '..', 'tests', 'out', 'rules'), own = path.join(copy, 'src', 'areascene.js');
+const viewer = path.join(import.meta.dirname, '..'), copy = path.join(viewer, '..', 'tests', 'out', 'rules');
 const name = process.argv[2] ?? '';
-const src = fs.readFileSync(path.join(viewer, 'src', 'areascene.js'), 'utf8').replaceAll('\r\n', '\n');
+/** The code the rules are in, by file. */
+const code = new Map(['areascene.js', 'displacement.js'].map((f) => [f, fs.readFileSync(path.join(viewer, 'src', f), 'utf8').replaceAll('\r\n', '\n')])), put = (f, text) => fs.writeFileSync(path.join(copy, 'src', f), text);
 const files = ['arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay'].map((f) => `test/${f}.test.mjs`);
 for (const dir of ['src', 'test']) { fs.rmSync(path.join(copy, dir), { recursive: true, force: true }); fs.cpSync(path.join(viewer, dir), path.join(copy, dir), { recursive: true }); }
 fs.copyFileSync(path.join(viewer, 'package.json'), path.join(copy, 'package.json'));
 if (!fs.existsSync(path.join(copy, 'node_modules'))) fs.symlinkSync(fs.realpathSync(path.join(viewer, 'node_modules')), path.join(copy, 'node_modules'), 'junction');
 
 const run = () => { const { stdout } = spawnSync(process.execPath, ['--test', '--test-concurrency=4', '--test-reporter=tap', ...files], { cwd: copy, encoding: 'utf8', maxBuffer: 1 << 28 }); return [...stdout.matchAll(/^ *not ok \d+ - (.*)$/gm)].map((m) => m[1]).filter((t) => !t.endsWith('.test.mjs')); };
-fs.writeFileSync(own, src);
+for (const [f, text] of code) put(f, text);
 const red = run();
 let isBad = red.length > 0;
 if (isBad) console.log(`The code as it is has ${red.length} red: ${red.slice(0, 3).join('; ')}`);
 else for (const [rule, text, without] of RULES.filter(([r]) => r.includes(name))) {
-  if (src.split(text).length !== 2) { isBad = true; console.log(`?  ${rule}: its text is ${src.split(text).length - 1} times in areascene.js`); continue; }
-  fs.writeFileSync(own, src.replace(text, () => without));
+  const times = [...code].flatMap(([f, src]) => Array(src.split(text).length - 1).fill(f)), [f] = times;
+  if (times.length !== 1) { isBad = true; console.log(`?  ${rule}: its text is ${times.length} times in ${[...code.keys()].join(' and ')}`); continue; }
+  put(f, code.get(f).replace(text, () => without));
   const noticed = run();
+  put(f, code.get(f));
   if (!noticed.length) isBad = true;
   console.log(noticed.length ? `✔  ${rule}: ${noticed.length} red, as "${noticed[0]}"` : `✖  ${rule}: no test notices`);
 }

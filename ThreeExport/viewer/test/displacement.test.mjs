@@ -1,0 +1,101 @@
+// How an Element went in a newer Version (src/displacement.js), in Node: from points alone, no scene and no three.js. All of it worked out by hand.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Displacements } from '../src/displacement.js';
+
+const NONE = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1], X = [1, 0, 0], Y = [0, 1, 0], UP = [0, 0, 1], round = (p, by = 1e4) => p.map((v) => Math.round(v * by) / by + 0);
+/** A body made of points ([x, y, z] each, in its File's own coordinates). of: the Element, another one or the same in each Version. */
+const body = (points, { key = 'slab', of = {}, matrix = NONE, toOwn = (x, y, z) => [x, y, z] } = {}) => { const parts = [{ pos: Float64Array.from(points.flat()), matrix }]; return { key, of, made: parts, parts: () => parts, toOwn }; };
+/** The corners of a box. */
+const box = ([x0, y0, z0], [x1, y1, z1]) => [x0, x1].flatMap((x) => [y0, y1].flatMap((y) => [z0, z1].map((z) => [x, y, z])));
+const turned = (points, deg, [cx, cy] = [0, 0]) => { const a = (deg * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); return points.map(([x, y, z]) => [cx + c * (x - cx) - s * (y - cy), cy + s * (x - cx) + c * (y - cy), z]); };
+/** What stood in the first Version on a face (n: the way it faces), and how that went, in each of the next ones. */
+function went(versions, n = UP, directions = [n, ...[X, Y, UP].filter((w) => w.join() !== n.map(Math.abs).join()).slice(0, 2)]) {
+  const d = new Displacements(), [first, ...next] = versions.map((p) => body(p)), v = d.standing(first), stood = { v, face: d.lying(first, directions) };
+  return next.map((b) => { d.standing(b); return { ...d.since(stood, b, n), v: d.standing(b), d, was: v }; });
+}
+
+test('how far what is on a face goes along: with both ends, with the one that went less, not where one stayed or they went apart; the face on an end with that end', () => {
+  const go = (min, max, n = UP, q = [2, 3, 2]) => { const [g] = went([box([0, 0, 0], [10, 10, 2]), box(min, max)], n); assert.equal(g.sure, true); assert.deepEqual(g.way(n), n); return [round(g.line(q)), round(g.point(q))]; };
+  assert.deepEqual(go([5, 0, 0], [15, 10, 2]), [[7, 3, 2], [7, 3, 2]]);
+  assert.deepEqual(go([5, 0, 0], [17, 10, 2]), [[7, 3, 2], [7, 3, 2]]);
+  assert.deepEqual(go([0, -1, 0], [12, 12, 2.5]), [[2, 3, 2], [2, 3, 2.5]]);
+  assert.deepEqual(go([-7, 0, 0], [5, 10, 2]), [[-3, 3, 2], [-3, 3, 2]]);
+  assert.deepEqual(go([0, 0, 0], [12, 10, 2], X, [10, 3, 1]), [[10, 3, 1], [12, 3, 1]]);
+});
+
+test('one at 45 degrees, wider to its own side: along its own directions, not along those of the File', () => {
+  const r = Math.SQRT1_2, along = [r, r, 0], side = [-r, r, 0], at = (points) => points.map(([a, b, z]) => [100 + a * along[0] + b * side[0], 50 + a * along[1] + b * side[1], z]);
+  // all of it 2 m to its side, and 2 m more there; 1.4142 = 2 / √2
+  const [g] = went([at(box([-1, -5, 0], [1, 5, 2])), at(box([-1, -3, 0], [1, 9, 2]))], UP, [UP, along, side]);
+  assert.deepEqual(round(g.line([100, 50, 2])), [98.5858, 51.4142, 2]);
+  assert.deepEqual(round(g.way(UP)), UP);
+});
+
+test('turned: its points, its lines and the way it faces turn with it; a square by 90 degrees too, by the order of its points', () => {
+  const slab = box([0, 0, 0], [10, 4, 1]), square = box([0, 0, 0], [10, 10, 1]);
+  const [a] = went([slab, turned(slab, 30)], X);
+  assert.deepEqual([round(a.point([10, 1, 0.5])), round(a.line([10, 1, 0.5])), round(a.way(X)), a.sure], [round(turned([[10, 1, 0.5]], 30)[0]), round(turned([[10, 1, 0.5]], 30)[0]), [0.866, 0.5, 0], true]);
+  const [b] = went([square, turned(square, 90, [5, 5])]);
+  assert.deepEqual([round(b.point([1, 2, 1])), round(b.way(X))], [[8, 1, 1], Y]);
+  // moved too, and in one step after the other
+  const [, c] = went([slab, turned(slab, 30), turned(slab, 90).map(([x, y, z]) => [x + 20, y, z + 3])], X);
+  assert.deepEqual([round(c.point([10, 1, 0.5])), round(c.way(X))], [[19, 10, 3.5], Y]);
+});
+
+test('its points in another order: a square that looks as it did stands as it did, a slab goes by the smallest turn that has its look', () => {
+  const square = box([0, 0, 0], [10, 10, 1]), slab = box([0, 0, 0], [10, 4, 1]), mixed = (points) => [3, 6, 0, 5, 1, 7, 4, 2].map((k) => points[k]);
+  const [a] = went([square, mixed(turned(square, 90, [5, 5]))]);
+  assert.equal(a.v, a.was);
+  assert.deepEqual(a.point([1, 2, 1]), [1, 2, 1]);
+  const [b] = went([slab, mixed(turned(slab, 30))], X);
+  assert.deepEqual([round(b.point([10, 1, 0.5])), b.sure], [round(turned([[10, 1, 0.5]], 30)[0]), true]);
+});
+
+test('turned and nothing tells how: it says that it is not sure, and all goes as far as its middle', () => {
+  // the same corners seen in a mirror, 20 m further: as many points as far from each other, but no turn does it
+  const shape = [[0, 0, 0], [10, 0, 0], [0, 4, 0], [0, 0, 1], [6, 1, 0.5]], mirrored = shape.map(([x, y, z]) => [20 + y, x, z]);
+  const [g] = went([shape, mirrored]);
+  assert.equal(g.sure, false);
+  assert.deepEqual(round(g.line([5, 2, 1])), [22, 5, 1]);   // the middle of its box: 5, 2 -> 22, 5
+  assert.deepEqual(g.way(UP), UP);
+});
+
+test('a Version that is back: it stands as it did, and all is where it was, to the last digit; after a turn too', () => {
+  const slab = box([0, 0, 0], [10, 4, 1]), moved = slab.map(([x, y, z]) => [x + 5, y, z]), longer = box([5, 0, 0], [17, 4, 1]), q = [2, 3, 1];
+  for (const list of [[slab, moved, slab], [slab, moved, longer, slab], [slab, turned(slab, 30), slab], [slab, moved, turned(moved, 30), turned(moved, 30).map(([x, y, z]) => [x, y + 7, z]), slab]]) {
+    const { d, v, was, point, line, way, sure } = went(list).at(-1);
+    assert.ok(d.isSame(v, was));
+    assert.deepEqual([round(point(q), 1e9), line(q), round(way(UP), 1e9), sure], [q, q, UP, true]);
+  }
+  const [there, back] = went([slab, moved, slab]);
+  assert.ok(!back.d.isSame(there.v, back.v));
+  // the very same answer while nothing changed, also when its shape was made anew, or has an opening more
+  const d = new Displacements(), of = {}, v = d.standing(body(slab, { of }));
+  assert.equal(d.standing(body(slab, { of })), v);
+  assert.equal(d.standing(body([...slab, [3, 3, 0], [3, 3, 1]], { of })), v);
+  assert.equal(d.last('slab'), v);
+  assert.equal(d.last('another'), undefined);
+  assert.deepEqual([d.size, [...d.keys()]], [1, ['slab']]);
+});
+
+test('as far along it as a point was: for one that is longer; none for one that was turned', () => {
+  const slab = box([0, 0, 0], [10, 4, 1]);
+  assert.deepEqual(went([slab, box([20, 0, 0], [40, 4, 2])])[0].asFar([5, 1, 1]), [30, 1, 2]);
+  assert.equal(went([slab, turned(slab, 30)])[0].asFar([5, 1, 1]), null);
+});
+
+test('only the middle known of where it was: as far as that went, or not at all; and whether it is there still', () => {
+  const d = new Displacements(), b = body(box([20, 0, 0], [30, 4, 1])), go = d.sinceAt([5, 2, 0.5], b, UP, false), stays = d.sinceAt([5, 2, 0.5], b, UP, true), v = d.standing(b);
+  assert.deepEqual([go.point([1, 1, 1]), go.line([1, 1, 1]), go.sure, go.asFar([1, 1, 1])], [[21, 1, 1], [21, 1, 1], true, null]);
+  assert.deepEqual(stays.point([1, 1, 1]), [1, 1, 1]);
+  assert.deepEqual([d.isAt(v, [25, 2, 0.5]), d.isAt(v, [25.00005, 2, 0.5]), d.isAt(v, [25.001, 2, 0.5])], [true, true, false]);
+  assert.deepEqual([d.middle(b), d.middleOf(v)], [[25, 2, 0.5], [25, 2, 0.5]]);
+});
+
+test('in the File\'s own coordinates: one stands as it did wherever its File is, and whatever its shape is kept in', () => {
+  const slab = box([0, 0, 0], [10, 4, 1]), d = new Displacements(), v = d.standing(body(slab));
+  // kept 100 m to the side and with y up, laid 100 m back by its matrix, and z up by toOwn
+  const other = body(slab.map(([x, y, z]) => [x + 100, z, -y]), { matrix: [...NONE.slice(0, 12), -100, 0, 0, 1], toOwn: (x, y, z) => [x, -z, y] });
+  assert.equal(d.standing(other), v);
+});

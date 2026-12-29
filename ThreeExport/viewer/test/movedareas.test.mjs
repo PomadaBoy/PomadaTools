@@ -6,7 +6,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isOnFace } from '../src/facecut.js';
-import { goingAlong } from '../src/areascene.js';
 import { to2, to3 } from '../src/sketch.js';
 import { HALF, V, moved, near, rect, scene, slab, slabOf, wall, zone } from './areas-card.mjs';
 import { box, plan, prism } from './rooms-sample.mjs';
@@ -231,18 +230,6 @@ test('a newer version in which nothing moved, or only the wall: the records stay
   await o.replace([slab, wall(6.8)]);
   assert.equal(o.areas.list, list);
   assert.deepEqual(sizes(o.now()), [['a1', 68], ['a2', 30]]);
-});
-
-test('how far what is on a face goes along: with both ends, with the one that went less, not where one stayed or they went apart; the face on an end with that end', () => {
-  const ways = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], from = { ways, c: [0, 0, 0], min: [0, 0, 0], max: [10, 10, 2] }, up = [0, 0, 1], go = (min, max, n = up, q = [2, 3, 2]) => { const g = goingAlong(from, { min, max }, n); return [g.line(q), g.point(q)]; };
-  assert.deepEqual(go([5, 0, 0], [15, 10, 2]), [[7, 3, 2], [7, 3, 2]]);
-  assert.deepEqual(go([5, 0, 0], [17, 10, 2]), [[7, 3, 2], [7, 3, 2]]);
-  assert.deepEqual(go([0, -1, 0], [12, 12, 2.5]), [[2, 3, 2], [2, 3, 2.5]]);
-  assert.deepEqual(go([-7, 0, 0], [5, 10, 2]), [[-3, 3, 2], [-3, 3, 2]]);
-  assert.deepEqual(go([0, 0, 0], [12, 10, 2], [1, 0, 0], [10, 3, 1]), [[10, 3, 1], [12, 3, 1]]);
-  // seen along other directions, from another point: a slab at 45 degrees, 2 m square to itself and longer
-  const r = Math.SQRT1_2, g = goingAlong({ ways: [up, [r, r, 0], [-r, r, 0]], c: [100, 50, 1], min: [-1, -5, -3], max: [1, 5, 3] }, { min: [-1, -5, -1], max: [1, 9, 5] }, up);
-  assert.deepEqual(g.line([100, 50, 2]).map((v) => Math.round(v * 1e4) / 1e4), [98.5858, 51.4142, 2]);
 });
 
 test('on the slab\'s end, on its side, on a round column: they go along with that face, as far as it went', async () => {
