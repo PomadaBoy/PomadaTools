@@ -71,7 +71,7 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
   const card = areaPanel({
     esc: String, noteIn: (_, text, button) => { if (text) notes.push(text); noted = button; }, look: { of: () => 'shown', refreshThese() {} }, selection: { get all() { return selected; }, set: () => false, get current() { return selected.at(-1) ?? null; } }, selectionChanged() {}, frames,
     clickModes: { is: () => false, start() {}, end: () => false }, zones, ownParams: own, overlay: { add() {}, remove() {} }, viewport: nothing(), panel, invalidate() {}, nameOf: (e) => e.d?.type, select() {}, swatchLabel: () => '',
-    itemAt: () => null, element: (k) => byKey.get(k), faceHit: () => hit, pressed: () => false, tip() {}, card: { open() {}, close() {} }, changed() {}, update,
+    itemAt: () => null, element: (k) => byKey.get(k), faceHit: () => hit, pressed: () => false, tip() {}, card: { open: () => true, close() {} }, changed() {}, update,
     step: (s) => steps.push(s), dropStep: (s) => { const i = steps.indexOf(s); return i < 0 ? [] : steps.splice(i).slice(1); }, picker: { type: () => null }, quantities: {}, whenPlaced: (run) => waiting.push(run),
     sketch: {
       form: () => form, begin(more) { form = { lines: [], at: [], ...more }; }, changed() { form.result = form.goal.cut(form, form.lines); }, render() {},

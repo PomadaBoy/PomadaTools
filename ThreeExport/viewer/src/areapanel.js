@@ -24,7 +24,7 @@ import { NO_ZONE, ownAdds, ownShares } from './zones.js';
  *   clickModes, zones (the store), ownParams, overlay, viewport, panel: the details panel's element,
  *   invalidate(), nameOf(item), select(obj or null), itemAt(ev): the item under the pointer, element(key), faceHit(ev):
  *   { e, at: the point as built, normal } of the face there, or null; pressed(): whether a button
- *   is down, tip(text, ev, colour): the label by the pointer, card: this one, { open(), close(): by
+ *   is down, tip(text, ev, colour): the label by the pointer, card: this one, { open(): whether it is open then, close(): by
  *   hand }, changed(): the Areas are not in the file yet, update({ now }): what is in the scene made
  *   again from the list (placed(): run when it is), whenPlaced(run): run once the Areas are in the scene next, step(step): into the Undo history, dropStep(step): out of it, the steps after it, swatchLabel(name,
  *   transparency), picker: the colour picker, { open(target), close(refocus), sync(typing), type(): the type it is open
@@ -259,10 +259,7 @@ export function areaPanel(v, saved) {
   }
 
   /** The card open. False when it stays closed: the reader keeps what is drawn, or the box changed, in Zones. */
-  function openCard() {
-    if ($('#areas').hidden) v.card.open();
-    return !$('#areas').hidden;
-  }
+  const openCard = () => !$('#areas').hidden || v.card.open();
 
   /** The sketch's tools in the Areas card, for what the next click picks. False when the card stays closed. */
   function begin(more) {

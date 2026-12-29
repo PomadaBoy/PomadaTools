@@ -5718,7 +5718,7 @@ const areaCard = areaPanel({
   },
   pressed: () => !!down,
   tip: showTip,
-  card: { open: () => togglePanel($('#tb-areas'), $('#areas'), true), close: () => closeCard($('#tb-areas'), $('#areas')) },
+  card: { open: () => { togglePanel($('#tb-areas'), $('#areas'), true); return !$('#areas').hidden; }, close: () => closeCard($('#tb-areas'), $('#areas')) },
   changed: () => { areasDirty = true; renderViews(); },
   update: updateAreas, whenPlaced: (run) => { whenPlaced.push(run); },
   step: (s) => { undoHistory.push(s); },
