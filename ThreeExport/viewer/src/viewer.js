@@ -7689,18 +7689,23 @@ function editSketchOf(name) {
   return true;
 }
 
+/** Whether a drawing is another now than when it was opened: its lines, all of them deleted too, or one half drawn. (One point alone is no line yet.) */
+function sketchDrawn({ history: { states, at } }) {
+  const now = JSON.parse(states[at]), lines = (st) => JSON.stringify([st.lines, st.joined]);
+  return now.at.length > 1 || lines(now) !== lines(JSON.parse(states[0]));
+}
+
 /**
  * A drawing about to be left with Esc or Cancel (left): the step for Ctrl+Z to open it again with its lines, or
  * null when nothing is drawn in it, or it is as it was opened. A line half drawn counts, also one that the Esc
- * before took away: when that is all there was, the step is to where it was still there. (One point alone is no
- * line yet.) { left, history, cuts, tool, sketch: the one edited, else null and on: the key of the Element drawn on
+ * before took away: when that is all there was, the step is to where it was still there. { left, history, cuts, tool, sketch: the one edited, else null and on: the key of the Element drawn on
  * (null in the open), plane: the drawing's in that one's File, area: what the Areas keep of theirs (goal.keep) }.
  */
 function sketchLeftStep(f, left) {
   if (f?.kind !== 'sketch' || !f.face || !f.history) return null;
-  const { states, at: k } = f.history, first = JSON.parse(states[0]), now = JSON.parse(states[k]), lines = (st) => JSON.stringify([st.lines, st.joined]);
-  let at = now.at.length > 1 || lines(now) !== lines(first) ? k : -1;
-  if (at < 0 && !now.at.length && k > 0 && JSON.parse(states[k - 1]).at.length > 1) at = k - 1;
+  const { states, at: k } = f.history;
+  let at = sketchDrawn(f) ? k : -1;
+  if (at < 0 && !JSON.parse(states[k]).at.length && k > 0 && JSON.parse(states[k - 1]).at.length > 1) at = k - 1;
   if (at < 0) return null;
   const step = { left, history: { states, at }, cuts: f.cuts, tool: f.tool, sketch: f.edit ?? null };
   if (f.edit) return step;
@@ -7865,10 +7870,9 @@ const sketchMode = {
   name: 'sketch',
   /** Another mode, or its card closed by hand, would lose the drawing: asked, when there is one (opened with lines, as Edit sketch and an Area's are: when it was changed). */
   mayEnd() {
-    const f = zoneForm, h = f?.history;
-    if (f?.kind !== 'sketch' || !(f.lines.length || f.at.length > 1)) return true;
-    const had = JSON.parse(h.states[0]).lines.length > 0;
-    if (had && h.states[h.at] === h.states[0] && !cutsChanged(f)) return true;
+    const f = zoneForm;
+    if (f?.kind !== 'sketch' || !f.history || !(sketchDrawn(f) || cutsChanged(f))) return true;
+    const had = JSON.parse(f.history.states[0]).lines.length > 0;
     return window.confirm(had ? 'Leave the drawing? What you changed in it is lost; Finish keeps it.' : 'Leave the drawing? Its lines are lost; Finish keeps them.');
   },
   start() {

@@ -671,6 +671,64 @@ test('another choice under Cuts is a change, in Edit box and in Edit sketch: ask
   await s.close();
 });
 
+test('all lines deleted is a change, of an Area\'s lines and in Edit sketch: asked about; taken back with Ctrl+Z it is none; one point alone neither', async () => {
+  const s = await open([boxes('LinesGone', WALLS)]), { page } = s, q = questions(page);
+  const areas = () => page.evaluate(() => window.viewer.areas().map((a) => Math.round(a.net)).sort((a, b) => a - b));
+  const deleteLine = async () => { await page.waitForTimeout(350); await s.clickAt([3, 2, 5]); await page.keyboard.press('Delete'); assert.equal((await drawing(page)).lines, 0); };
+  /** The line deleted, each way out: taken back, unasked; asked: kept, then left; what it cut is as it was. */
+  async function through(openIt, card, ways, result) {
+    const was = await result();
+    for (const way of ways) {
+      q.asked.length = 0;
+      await openIt();
+      await deleteLine();
+      await page.keyboard.press('Control+z');
+      assert.equal((await drawing(page)).lines, 1);
+      await page.click(way);
+      assert.deepEqual([q.asked, await drawing(page)], [[], null], `${way}, taken back`);
+      await openIt();
+      await page.click('#z-form [data-tool="line"]');
+      await s.clickAt([6, 2, 3]);
+      await page.click(way);
+      assert.deepEqual([q.asked, await drawing(page)], [[], null], `${way}, one point`);
+      await openIt();
+      await deleteLine();
+      q.yes = false;
+      await page.click(way);
+      assert.deepEqual([q.asked, await openCards(page, 'zones', 'measure', 'areas'), (await drawing(page))?.lines], [[CHANGED], [card], 0], `${way}, kept`);
+      q.yes = true;
+      await page.click(way);
+      await s.settled();
+      assert.deepEqual([q.asked, await drawing(page), await result()], [[CHANGED, CHANGED], null, was], `${way}, left`);
+    }
+  }
+  await s.card('areas');
+  await s.look([0, 0, 0], [10, 2, 10]);
+  await s.clickAt([5, 2, 5]);
+  await page.waitForFunction(() => window.viewer.areas().length === 1);
+  await page.click('#a-mark');   // Click faces off
+  const cutLines = async () => { await s.card('areas'); await page.click('#a-cut'); if (!await page.isVisible('#z-form [data-tool]')) { await page.waitForTimeout(350); await s.clickAt([5, 2, 5]); } };
+  await cutLines();
+  await line(s, 3);
+  await page.click('#z-form [data-za="finish"]');
+  await s.settled();
+  assert.deepEqual(await areas(), [30, 70]);
+  await through(cutLines, 'areas', [...CLOSE.areas, '#tb-measure', '#tb-zones'], areas);
+  // Finish instead: one Area again
+  await cutLines();
+  await deleteLine();
+  await page.click('#z-form [data-za="finish"]');
+  await s.settled();
+  assert.deepEqual(await areas(), [100]);
+  // the zones of a sketch
+  await sketch(s);
+  await line(s, 3);
+  await page.click('#z-form [data-za="finish"]');
+  await s.settled();
+  await through(async () => { await s.card('zones'); await page.click('#z-list li:first-child [data-za="edit"]'); await s.look([0, 0, 0], [10, 2, 10]); }, 'zones', [...CLOSE.zones, '#tb-measure', '#tb-areas'], () => zoneAreas(page));
+  await s.close();
+});
+
 test('× on the Areas card and its button on the rail ask before a drawing with lines in it is lost; without lines it ends at once', async () => {
   const s = await open([boxes('CloseAreas', WALLS)]), { page } = s, q = questions(page);
   const now = async () => [await page.isVisible('#areas'), await drawing(page)];
