@@ -28,9 +28,9 @@ async function open(...files) {
   await page.waitForSelector('#status', { state: 'hidden' });
   return { page, errors: () => errors.filter((e) => !/fonts\.googleapis|ERR_FAILED|net::/.test(e)) };
 }
-/** The view put about a point (viewer axes, y up), and that point clicked. */
+/** The view put about a point (viewer axes, y up), and that point clicked; about null: in the view as it is. */
 async function clickAt(page, p, about = 5) {
-  await page.evaluate(([q, r]) => window.viewer.fitBox([q[0] - r, q[1] - 1, q[2] - r], [q[0] + r, q[1] + 1, q[2] + r]), [p, about]);
+  if (about) await page.evaluate(([q, r]) => window.viewer.fitBox([q[0] - r, q[1] - 1, q[2] - r], [q[0] + r, q[1] + 1, q[2] + r]), [p, about]);
   await page.waitForTimeout(60);
   const [x, y] = await page.evaluate((q) => window.viewer.project(q), p);
   await page.mouse.move(x, y);
@@ -301,6 +301,57 @@ test('the laser meets an end that leans half way down still, at a chamfer or not
     const { page, errors } = await open(glb([{ id: 1, name: 'Deck', category: 'Roads', solid }], 'Deck'));
     await measuring(page, 'laser');
     for (const x of xs) assert.equal(await laser(page, [x, 0, 12], 8), is, `${what}, clicked at ${x}`);
+    assert.deepEqual(errors(), []);
+    await page.close();
+  }
+});
+
+test('the laser on a deck whose web comes out under its kerbs gives the deck\'s width, not the web\'s', async () => {
+  /** 24 x 12 m, 2 m deep, its web from o on, kerbs 0.5 m wide and 0.15 high. */
+  const kerbed = (o, crown = 0, foot = o) => prism([[foot, -2], [12 - foot, -2], [12 - o, -0.4], [12, -0.3], [12, 0.15], [11.5, 0.15], [11.5, 0], ...(crown ? [[6, crown]] : []), [0.5, 0], [0.5, 0.15], [0, 0.15], [0, -0.3], [o, -0.4]], [], 0, 24);
+  const slab = (side) => prism([[0, -0.4], [12, -0.4], ...side.map(([x, y]) => [12 - x, y]), [11.5, 0.15], [11.5, 0], [0.5, 0], [0.5, 0.15], ...side.toReversed()], [], 0, 24);
+  const CROWN = 0.1, crowned = (x) => CROWN * (1 - Math.abs(x - 6) / 5.5), flat = () => 0;
+  for (const [what, solid, y, xs, width] of [
+    ['the web 0.3 m from the edge', kerbed(0.3), flat, [6.1, 1, 11, 3], '12.000'], ['0.1 m', kerbed(0.1), flat, [6.1, 1], '12.000'], ['just where the kerb is', kerbed(0.5), flat, [6.1, 1], '12.000'], ['just inside it', kerbed(0.505), flat, [6.1, 1], '12.000'],
+    ['a web that leans', kerbed(0.2, 0, 0.45), flat, [6.1, 1], '12.000'], ['on a crown', kerbed(0.3, CROWN), crowned, [5, 1, 11], '12.00[0-4]'],
+    // as before: the kerb over nothing but the slab, and one that stands out over the slab's side, above its top
+    ['a slab with kerbs', slab([[0, 0.15]]), flat, [6.1, 1], '12.000'], ['kerbs that stand out', slab([[0, 0.05], [-0.1, 0.05], [-0.1, 0.15]]), flat, [6.1, 1], '12.000'],
+  ]) {
+    const { page, errors } = await open(glb([{ id: 1, name: 'Deck', category: 'Roads', solid }], 'Deck'));
+    await measuring(page, 'laser');
+    for (const x of xs) assert.match(await laser(page, [x, y(x), 12], 8), new RegExp(`^length 24\\.000 · width ${width.replace('.', '\\.')} · `), `${what}, clicked at ${x}`);
+    assert.deepEqual(errors(), []);
+    await page.close();
+  }
+});
+
+test('the laser on an underside ends at the web that hangs from it: an overhang is as wide as it is; what is small is gone past', async () => {
+  const level = prism([[2.5, -2], [9.5, -2], [9.5, -0.4], [12, -0.4], [12, 0], [0, 0], [0, -0.4], [2.5, -0.4]], [], 0, 24);
+  const webs = prism([[2.5, -2], [3.5, -2], [3.5, -0.3], [8.5, -0.3], [8.5, -2], [9.5, -2], [9.5, -0.3], [12, -0.3], [12, 0], [0, 0], [0, -0.3], [2.5, -0.3]], [], 0, 24);
+  // a fascia 0.15 x 0.2 m at its edge, a rib 0.1 x 0.1 m
+  const fascia = prism([[2.5, -2], [9.5, -2], [9.5, -0.4], [11.2, -0.4], [11.2, -0.5], [11.3, -0.5], [11.3, -0.4], [11.85, -0.4], [11.85, -0.6], [12, -0.6], [12, 0], [0, 0], [0, -0.4], [2.5, -0.4]], [], 0, 24);
+  const slab = (x0, x1, y) => prism([[x0, y], [x1, y], [x1, -0.25], [12, -0.25], [12, 0], [0, 0], [0, -0.25], [x0, -0.25]], [], 0, 24);
+  const frame = (y, w) => prism([[0, y], [w, y], [w, -0.25], [12 - w, -0.25], [12 - w, y], [12, y], [12, 0], [0, 0]], [], 0, 24);
+  const post = { id: 2, name: 'Post', category: 'Structural Columns', solid: box(10.2, -3, 11, 10.5, -0.4, 13) };
+  for (const [what, solid, clicks, ...others] of [
+    ['an overhang', level, [[11, -0.4, '2.500'], [1, -0.4, '2.500'], [9.7, -0.4, '2.500'], [6, -2, '7.000']]],
+    // 2.5 m along the slope of 0.1 on them: 2.502, and its end, met half way down square to it, 7 mm further
+    ['one that slopes', deck(2), [[11, -0.34, '2.5(09|10)'], [6, -2, '7.000']]],
+    ['two webs', webs, [[6, -0.3, '5.000'], [11, -0.3, '2.500'], [3, -2, '1.000']]],
+    ['a fascia and a rib', fascia, [[11, -0.4, '2.500'], [11.5, -0.4, '2.500'], [1, -0.4, '2.500']]],
+    ['a beam under a slab', slab(5.7, 6.3, -0.8), [[2, -0.25, '5.700']]], ['a drop panel, less deep than the slab', slab(4.8, 7.2, -0.45), [[2, -0.25, '12.000']]],
+    ['edge beams', frame(-0.8, 0.3), [[2, -0.25, '12.000']]], ['walls', frame(-3, 0.3), [[2, -0.25, '11.400']]],
+    ['another element sooner than the web', level, [[11, -0.4, '1.500']], post],
+  ]) {
+    const { page, errors } = await open(glb([{ id: 1, name: 'Deck', category: 'Roads', solid }, ...others], 'Deck'));
+    // turned to be seen from below, and left so
+    await page.mouse.move(640, 700);
+    await page.mouse.down();
+    await page.mouse.move(640, 300, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(400);
+    await measuring(page, 'laser');
+    for (const [x, y, width] of clicks) assert.match(await laser(page, [x, y, 12], null), new RegExp(`^length 24\\.000 · width ${width.replace('.', '\\.')} · `), `${what}, clicked at ${x}`);
     assert.deepEqual(errors(), []);
     await page.close();
   }

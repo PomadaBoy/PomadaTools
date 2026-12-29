@@ -119,10 +119,10 @@ const SMALL = 0.2;
  *   mesh    { at(i) -> Vector3: the i-th triangle corner in world space, 3 per triangle; count: how
  *           many; index, vertices: which vertex each corner is and how many there are, when known }
  *   n, p    the clicked spot's unit normal, out of the face, and the point
- * Returns { n, p, u, v, tris, flat, outline, on }, or null when no triangle is there: tris, 9
+ * Returns { n, p, u, v, tris, round, flat, outline, on }, or null when no triangle is there: tris, 9
  * numbers for each (its corners as x, y in the clicked plane along u, v from p, and h off it); flat:
  * all in the clicked plane; outline: its edges that no other of its triangles has, [[a, b], ...]
- * with a, b [x, y, h] and the face on the left; on(at, high): the mesh's face at another point
+ * with a, b [x, y, h] and the face on the left; round: it is of a really round one; on(at, high): the mesh's face at another point
  * (past a joint), the one nearest to it and less than `high` metres above or under it, as this one
  * but without an outline and with its p there, or null: the mesh is read once for all of them.
  */
@@ -195,13 +195,13 @@ export function faceUnder(mesh, n, p, planeTol = 1e-3) {
   const plane = (f) => N[3 * f + 2] >= 0.9995 && [0, 1, 2].every((k) => Math.abs(q[3 * id[3 * f + k] + 2]) <= planeTol);
   /** The face from triangle `from` on, seen from the point [x, y, h] on it; null for another than the one clicked that is really round. */
   const faceFrom = (from, [x0, y0, h0] = [0, 0, 0], clicked = true) => {
-    let face = (facing(from), grow(from, joined)), all = 0, past = 0;
+    let face = (facing(from), grow(from, joined)), all = 0, past = 0, round = false;
     for (const f of face.ids) { all += big[f]; if (N[3 * f + 2] < ROUNDED) past += big[f]; }
-    if (past > REALLY_ROUND * all) { if (!clicked) return null; face = grow(from, (f, g) => plane(g)); }
+    if (past > REALLY_ROUND * all) { if (!clicked) return null; round = true; face = grow(from, (f, g) => plane(g)); }
     else if (past) face = grow(from, (f, g) => joined(f, g) && (N[3 * g + 2] >= ROUNDED || thin[g] <= OFF));
     const tris = new Float64Array(9 * face.ids.length), off = [x0, y0, h0];
     face.ids.forEach((f, m) => { for (let k = 0; k < 9; k++) tris[9 * m + k] = q[3 * id[3 * f + (k / 3 | 0)] + (k % 3)] - off[k % 3]; });
-    return { n, p: clicked ? p : p.clone().addScaledVector(u, x0).addScaledVector(v, y0).addScaledVector(n, h0), u, v, tris, flat: clicked && face.ids.every(plane), ...(clicked ? { outline: outlineOf(face) } : {}), on };
+    return { n, p: clicked ? p : p.clone().addScaledVector(u, x0).addScaledVector(v, y0).addScaledVector(n, h0), u, v, tris, round, flat: clicked && face.ids.every(plane), ...(clicked ? { outline: outlineOf(face) } : {}), on };
   };
   const on = (at, high) => {
     const d = at.clone().sub(p), x = d.dot(u), y = d.dot(v), h = d.dot(n);
@@ -295,35 +295,38 @@ function alongside(t, facing, steep, id, q, to, shared) {
  * whichever way they lie.
  */
 function touching(edges, q, fn) {
-  const near = 1.01 * GAP, told = new Set(), end = (k) => (k % 2 ? edges[k >> 1].b : edges[k >> 1].a), all = edges.map((_, k) => k);
+  const near = 1.01 * GAP, n = edges.length, X = new Float64Array(2 * n), Y = new Float64Array(2 * n);   // the ends: edge k's are 2 k and 2 k + 1
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
-  for (const { a, b } of edges) for (const i of [a, b]) { x0 = Math.min(x0, q[i]); x1 = Math.max(x1, q[i]); y0 = Math.min(y0, q[i + 1]); y1 = Math.max(y1, q[i + 1]); }
-  const tell = (k, m) => {
-    const key = Math.min(k, m) * edges.length + Math.max(k, m);
-    if (told.has(key)) return;
-    told.add(key);
-    fn(edges[k], edges[m]);
-  };
+  for (let i = 0; i < 2 * n; i++) {
+    const at = i & 1 ? edges[i >> 1].b : edges[i >> 1].a, x = X[i] = q[at], y = Y[i] = q[at + 1];
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
   /** Whether edge k comes into the square about x, y, half as wide as h. */
   const into = (k, x, y, h) => {
-    const { a, b } = edges[k], ax = q[a] - x, ay = q[a + 1] - y, bx = q[b] - x, by = q[b + 1] - y;
+    const ax = X[2 * k] - x, ay = Y[2 * k] - y, bx = X[2 * k + 1] - x, by = Y[2 * k + 1] - y;
     if ((ax > h && bx > h) || (ax < -h && bx < -h) || (ay > h && by > h) || (ay < -h && by < -h)) return false;
     return Math.abs(ax * by - ay * bx) <= h * (Math.abs(bx - ax) + Math.abs(by - ay)) * (1 + 1e-9);
   };
+  const by = (i, k) => into(k, X[i], Y[i], near);
   const square = (ends, those, x, y, h) => {
-    if (ends.length * those.length <= 200 || h < near) {
-      for (const p of ends) for (const k of those) if (k !== p >> 1 && into(k, q[end(p)], q[end(p) + 1], near)) tell(p >> 1, k);
+    if (ends.length * those.length <= 400 || h < near) {
+      for (const i of ends) for (const k of those) {
+        const o = i >> 1;
+        // told by the first of their four ends that is by the other
+        if (k !== o && by(i, k) && !(i & 1 && by(i - 1, k)) && !(k < o && (by(2 * k, o) || by(2 * k + 1, o)))) fn(edges[o], edges[k]);
+      }
       return;
     }
-    const parts = [[], [], [], []], half = h / 2;
-    for (const p of ends) parts[(q[end(p)] >= x ? 1 : 0) + (q[end(p) + 1] >= y ? 2 : 0)].push(p);
-    parts.forEach((part, i) => {
-      if (!part.length) return;
-      const cx = x + (i & 1 ? half : -half), cy = y + (i & 2 ? half : -half);
-      square(part, those.filter((k) => into(k, cx, cy, half + near)), cx, cy, half);
-    });
+    const half = h / 2, parts = [[], [], [], []];
+    for (const i of ends) parts[(X[i] >= x ? 1 : 0) + (Y[i] >= y ? 2 : 0)].push(i);
+    for (let c = 0; c < 4; c++) {
+      if (!parts[c].length) continue;
+      const cx = x + (c & 1 ? half : -half), cy = y + (c & 2 ? half : -half), here = [];
+      for (const k of those) if (into(k, cx, cy, half + near)) here.push(k);
+      square(parts[c], here, cx, cy, half);
+    }
   };
-  if (edges.length) square(all.flatMap((k) => [2 * k, 2 * k + 1]), all, (x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) / 2);
+  if (n) square(Array.from({ length: 2 * n }, (_, i) => i), Array.from({ length: n }, (_, k) => k), (x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) / 2);
 }
 /** The piece of edge a-b (places in q) that edge c-d runs along the other way, within GAP in plan and `high` in height: [from, to] as shares of a-b, or null. */
 function overlap(q, a, b, c, d, high) {
