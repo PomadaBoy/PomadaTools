@@ -260,3 +260,16 @@ test('both sides of a window that came; one that takes the side the Area stands 
     await o.replace(wall(one, smooth)); assert.deepEqual(state(o), then, 'both sides again'); near(o.kg(), 5, 'kg');
   }
 });
+
+test('the last strip of a curve and a straight end in one plane, one face only in the Zone, a window beside them: a click marks both, as it did', async () => {
+  const at = (r, a, b) => Array.from({ length: b - a + 1 }, (_, k) => [r * Math.cos(STRIP * (a + k)), r * Math.sin(STRIP * (a + k))]), part = (a, b, y0, y1) => plan([...at(5, a, b), ...at(4.7, a, b).reverse()], y0, y1);
+  const [p, q] = at(5, MANY - 1, MANY), [i] = at(4.7, MANY, MANY), w = wide(false), go = (x) => x.map((v, k) => v + (2 * (q[k] - p[k])) / w), end = [q, go(q), go(i), i];   // (2 m on, the way the last strip goes)
+  // on the whole they have no edge in common: a line across the end at 1.5 m, none across the strips
+  const bodies = [part(0, MANY, 0, 1), part(0, 10, 1, 2), part(MANY - 3, MANY, 1, 2), part(0, MANY, 2, 3), plan(end, 0, 1.5), plan(end, 1.5, 3)], solid = { positions: [], normals: [], indices: [] };
+  for (const b of bodies) { const n = solid.positions.length / 3; solid.positions.push(...b.positions); solid.normals.push(...b.normals); solid.indices.push(...[...b.indices].map((k) => k + n)); }
+  const wallOf = () => [{ name: 'curved', category: 'Walls', solid: { positions: new Float32Array(solid.positions), normals: new Float32Array(solid.normals), indices: new Uint32Array(solid.indices) } }];
+  const o = await scene(wallOf(), [band(1.5, 2)]);
+  onWall(o, MANY - 1, 1.7); near(net(o), (w + 2) * 0.5, 'the strip and the end');
+  await o.replace(wallOf()); near(net(o), (w + 2) * 0.5, 'the same in a newer version');
+  near(net(await scene(wallOf(), [band(1.5, 2)], o.saved())), (w + 2) * 0.5, 'opened again');
+});

@@ -710,10 +710,12 @@ export class AreaItems {
     const { s, face } = r, d = [0, 1, 2].map((i) => r.c.getComponent(i) - host.c.getComponent(i)), at = (v) => [0, 1, 2].map((i) => s.p[3 * v + i] + d[i]);
     const all = its.face.ids.map((_, i) => i), found = sidesOf(its.s, all), from = new Set(its.from);
     // (on the Part it may go on past the Element's face, over what is narrower there: it stays what it is on the Part)
-    const isMore = found.every((x) => x.lot === found[0].lot) && face.ids.some((k) => !from.has(k)), lots = isMore ? [all] : found.map((x) => x.ids);
+    const isPast = face.ids.some((k) => !from.has(k)), isMore = isPast && found.every((x) => x.lot === found[0].lot), lots = isMore ? [all] : found.map((x) => x.ids);
     if (face.flat && !host.face.halves && (isMore || !found.some((x) => x.curved))) return;   // (all there is of it in the Zone is no curve)
     const f = face.ids[0], q = [0, 1, 2].map((i) => [0, 1, 2].reduce((t, k) => t + at(s.t[3 * f + k])[i], 0) / 3);
     const mine = lots.length < 2 ? 0 : lots.findIndex((ids) => ids.some((g) => onTriangle(its.s, g, q)));
+    // (the same of a flat one that is bigger than the side it is on)
+    if (face.flat && !host.face.halves && isPast && (mine < 0 || curvedFace(its.s, found.flatMap((x) => (x.side === found[mine].side ? x.ids : []))).area < face.area)) return;
     const borders = lots.map((ids) => curvedFace(its.s, ids).border), long = (ring) => borders.map((b) => alongBorder(ring, b));
     const of = its.face.opens.map((o, i) => {
       if (lots.length < 2) return { o, lot: 0 };
