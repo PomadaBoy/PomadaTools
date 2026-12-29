@@ -114,6 +114,8 @@ export function byExact(n, thousands, exact) {
 /** A value's number; exact: the number the file has beside its text, which tells "1,234 m²" (1234) from "1,234 m²" (1.234). */
 const numberIn = (v, exact) => byExact(parseNumber(v), () => thousandsIn(v), exact);
 const lower = (v) => String(v).trim().toLocaleLowerCase();
+/** A number's text to compare with another: 1.10 is not 1.1, but 1,1 is, and −5 with a long minus is -5. */
+const plainNumber = (v) => ungrouped(lower(v).replace(/−/g, '-')).replace(',', '.');
 /**
  * What a value's number is to be multiplied by to compare it with a rule's that says its unit (to): "4000 mm"
  * against "5 m" is 0.001. 1 when either says none, or one nobody knows; NaN, which matches nothing,
@@ -172,11 +174,11 @@ function testOne(v, op, value, exact) {
       // "8.53" equals "8.53 m³", "1.5" equals "1,5"; 12 is not 12A, 12/3 or 012, and a mark 1.1 is not 1.10
       const q = asked(value);
       if (q.error != null) return false;   // a text only, not the one of this value
-      const unit = unitAfter(v), k = q.unit ? unitScale(unit, q.unit) : 1;
+      const worked = typeof v === 'number', unit = worked ? '' : unitAfter(v), k = q.unit ? unitScale(unit, q.unit) : 1;   // (0.0000004 as a text is "4e-7")
       if (unit == null || (q.unit && !unit) || k == null) return false;   // (12.5 m³ is 12.5 m3, 4000 mm is 4 m)
-      if (!unit && !number) return ungrouped(lower(v)).replace(',', '.') === ungrouped(lower(value)).replace(',', '.');
+      if (!unit && !number) return plainNumber(v) === plainNumber(value);
       const a = numberIn(v, exact) * k, b = q.value;
-      return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
+      return Math.abs(a - b) <= 1e-9 * (worked && a !== 0 && Math.abs(a) < 1e-6 ? Math.abs(b) : Math.max(1, Math.abs(b)));   // (one so small is not 0)
     }
     case 'contains': return hasValue(v) && lower(v).includes(lower(value));
     case 'begins': return hasValue(v) && lower(v).startsWith(lower(value));

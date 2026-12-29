@@ -1026,3 +1026,17 @@ test('a saved page inside another: what else was made in it, in words', async ()
   assert.deepEqual(modelsInPage(page).holds, ['3 zones', '1 own parameter', '2 views', '1 clash check', 'densities']);
   assert.deepEqual(modelsInPage(tag('rte-views', { views: [] })).holds, []);
 });
+
+test('equals finds what the viewer shows: a very small volume, and a number written with a long minus; a rule on 0 finds what it did', () => {
+  const vol = (v) => ({ volume_m3: v }), rule = (value, op = 'eq', name = 'Volume (m³)') => ({ name, op, value }), P = (v, n) => ({ params: { P: v }, ...(n != null && { paramNumbers: { P: n } }) });
+  for (const [v, value, is] of [[4e-7, '0.0000004', true], [4e-7, '0,0000004', true], [4e-7, '4e-7', true], [4e-7, '0.00000041', false], [4e-7, '0', false], [1e-9, '0', false], [0, '0', true], [4e-7, '4', false],
+    [3.5999999999999996, '3.6', true], [3.6, '3.6', true], [3.6, '3.61', false], [1.2345e-7, '0.00000012345', true]]) {
+    assert.equal(testRule(vol(v), rule(value)), is, `${v} equals ${value}`);
+    assert.equal(testRule(vol(v), rule(value, 'ne')), !is, `${v} does not equal ${value}`);
+  }
+  for (const [v, value, is] of [['−5', '-5', true], ['-5', '−5', true], ['−5', '−5', true], ['−5', '5', false], ['5', '-5', false], ['−5,5', '-5.5', true], ['−1 234', '-1234', true], ['−5 m', '-5', true], ['−1.1', '-1.10', false], ['A−5', 'A-5', false], ['−', '-', false]]) {
+    assert.equal(testRule(P(v), rule(value, 'eq', 'P')), is, `“${v}” equals “${value}”`);
+    assert.equal(testRule(P(v), rule(value, 'ne', 'P')), !is, `“${v}” does not equal “${value}”`);
+  }
+  assert.equal(testRule(P('−5', -5), rule('-5', 'eq', 'P')), true, 'with the number beside it, as before');
+});
