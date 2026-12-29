@@ -50,14 +50,32 @@ const tidy = (n, digits = 10) => Number(n.toPrecision(digits));
  * all of them can be turned into it ("3000 mm" beside "4 m"). list: [[text, how many]]. { unit, scales: what
  * the number of each is multiplied by }; unit '' when they can't be, or some have none: the numbers as they are.
  * said: the unit to read, as a column of Quantities has it: one name for one written two ways (m³ and m3, lb and lbs).
+ * apart: they are in units that can't be compared (kg and m, or some without one).
  */
 function commonUnit(list) {
   const units = new Map(), of = list.map(([text, n]) => { const u = unitOf(text); units.set(u, (units.get(u) ?? 0) + n); return u; });
   const unit = [...units].sort((a, b) => b[1] - a[1])[0]?.[0] ?? '';
   const scales = new Map([...units.keys()].map((u) => [u, u && unit ? unitScale(u, unit) : u === unit ? 1 : null]));
   const ways = [...units.keys()].filter((u) => unitName(u) === unitName(unit));
-  if ([...scales.values()].includes(null)) return { unit: '', said: ways.length === units.size ? unitName(unit) : '', scales: of.map(() => 1) };
+  if ([...scales.values()].includes(null)) return { unit: '', said: ways.length === units.size ? unitName(unit) : '', scales: of.map(() => 1), apart: ways.length !== units.size };
   return { unit, said: ways.length > 1 ? unitName(unit) : unit, scales: of.map((u) => scales.get(u)) };
+}
+
+/** Whether numbers without a unit are written as names are: 1.1, 1.9, 1.10. (One who writes numbers gives all as many decimals, or drops the zeros at the end.) */
+function likeNames(texts) {
+  const decimals = texts.map((t) => /[.,](\d+)$/.exec(t)?.[1] ?? '');
+  return decimals.some((d) => d.endsWith('0')) && new Set(decimals.map((d) => d.length)).size > 1;
+}
+/**
+ * How big each of a parameter's values is, to put them in order of size; null when they stay in natural order: not all of them are numbers, their units
+ * can't be compared, or they are names that look like numbers. list: [[text, its number (NaN: none), how many have it]]; areNumbers(): whether the File says they
+ * are numbers (it has them beside the texts), asked for only when the texts leave it open.
+ */
+export function sizesOf(list, areNumbers) {
+  if (!list.length || !list.every(([, n]) => Number.isFinite(n))) return null;
+  const { scales, apart } = commonUnit(list.map(([text, , count]) => [text, count]));
+  if (apart || (list.every(([text]) => !unitOf(text)) && likeNames(list.map(([text]) => text)) && !areNumbers())) return null;
+  return list.map(([, n], i) => tidy(n * scales[i], 12));
 }
 
 /** Items that have at least one of the keys. */
@@ -83,6 +101,7 @@ const oldDay = (x, region) => new Date(x * 86400000).toLocaleDateString(region, 
  *   dateScale: the parameter's format).
  *   { kind } for a field the viewer works out: 'volume', 'area' or 'weight' (units.js): the numbers among the
  *   items are in SI, and written as Settings > Units has them; what reads the same then is one value.
+ *   { text }: the values are names or texts, whatever they look like (Mark): in natural order, not by size.
  *   { exact(i) }: the exact number the File has beside item i's text (filter.js byExact), asked for only
  *   where the text can be read two ways.
  *
@@ -98,7 +117,7 @@ const oldDay = (x, region) => new Date(x * 86400000).toLocaleDateString(region, 
  *   row, in SI ("3.6"); a step of a range in the File's unit, or in SI without one ("8.12 – 12").
  * tones: 's1'..'s8', 'x1'.. (generated: extraColour), 'q1'..'q4', 'other', 'none'.
  */
-export function colourScheme(rawItems, mode = 'auto', { order = null, dates = false, kind: worked = null, exact = null } = {}) {
+export function colourScheme(rawItems, mode = 'auto', { order = null, dates = false, kind: worked = null, text: named = false, exact = null } = {}) {
   const scale = dates === true ? { day: dayOf, label: dayOfNumber } : dates || null;
   // a value -> its id: its text, or that of a number worked out ("\0" before it), or of a text's other reading ("\0" after it)
   const values = new Map();   // id -> { text: what it is kept by, n: its number (NaN: none), si: worked out, twoWays, thousands: its other reading, id: that one's }
@@ -153,11 +172,15 @@ export function colourScheme(rawItems, mode = 'auto', { order = null, dates = fa
       const { text, n, si } = values.get(k), label = si ? shown(worked, n) : text, row = rows.get(label);
       if (row) { row.ids.push(k); row.count += counts.get(k); } else rows.set(label, { label, ids: [k], count: counts.get(k), n });
     }
-    // the most common values get the palette, the next ones generated colours, each group in
-    // natural order; all are shown in natural order. A list's values: in the list's order.
+    // a File's own numbers, and an Own parameter's: by size, in one unit
+    const rowsNow = [...rows.values()], sizes = scale || inSI || order || named ? null
+      : sizesOf(rowsNow.map((r) => [r.label, r.n, r.count]), () => !!exact && items.some((id, i) => id !== NONE && typeof exact(i) === 'number'));
+    sizes?.forEach((n, i) => { rowsNow[i].n = n; });
+    // the most common values get the palette, the next ones generated colours, each group in the
+    // order they are shown in: numbers by size, dates in time, the rest natural. A list's values: in the list's order.
     const rank = order ? new Map(order.map((v, i) => [valueKey(v), i])) : null;
     const size = (r) => (Number.isFinite(r.n) ? r.n : Infinity), byName = (a, b) => natural(a.label, b.label);
-    const inOrder = scale || inSI ? (a, b) => (size(a) === size(b) ? 0 : size(a) - size(b)) || byName(a, b) : byName;   // dates: in time; worked out: by size, whatever the unit
+    const inOrder = scale || inSI || sizes ? (a, b) => (size(a) === size(b) ? 0 : size(a) - size(b)) || byName(a, b) : byName;   // (worked out: by size, whatever the unit)
     const placed = (r) => rank.get(r.label) ?? Infinity;
     const sorter = rank ? (a, b) => (placed(a) === placed(b) ? 0 : placed(a) - placed(b)) || byName(a, b) : inOrder;
     const byCount = rank ? [...rows.values()].sort(sorter) : [...rows.values()].sort((a, b) => b.count - a.count || inOrder(a, b));

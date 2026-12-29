@@ -20,7 +20,7 @@ import { Measure } from './measure.js';
 import { snapNormal, nearestWithin, faceUnder, faceEdgeDirection, alongFace, isOnFace, bestTurn, preciseBox } from './geom.js';
 import * as U from './units.js';
 import { Frames, REVIT_AXES, hasSurvey, sceneFrame, sameFrame, keptTogether, normDeg, alignTwoPoints, drawnBox } from './frames.js';
-import { buildQto, cellText, toCsv, toSheet, compileFormula, describeColumn, moveField, qtoSpec, countColumn, AGGREGATES, VARIES } from './qto.js';
+import { buildQto, isName, cellText, toCsv, toSheet, compileFormula, describeColumn, moveField, qtoSpec, countColumn, AGGREGATES, VARIES } from './qto.js';
 import { xlsx } from './xlsx.js';
 import { ICONS, placeIcons } from './icons.js';
 import { Batches, GHOST_COLOUR } from './batches.js';
@@ -3207,8 +3207,8 @@ const takeOwnRenamed = () => { const t = ownRenamed.join(' '); ownRenamed = []; 
 /** For Colour by: a list's order, yes before no, dates as a range. */
 function ownColourOpts(name) {
   const def = ownParams.def(name);
-  if (!def) return { dates: onlyDates(name, countedItems()) };
-  return { order: def.kind === 'list' ? def.list : def.kind === 'yesno' ? ['Yes', 'No'] : null, dates: def.kind === 'date' ? dateScale(def) : null };
+  if (!def) return { dates: onlyDates(name, countedItems()), text: isName(name) };
+  return { text: def.kind !== 'number', order: def.kind === 'list' ? def.list : def.kind === 'yesno' ? ['Yes', 'No'] : null, dates: def.kind === 'date' ? dateScale(def) : null };
 }
 
 function setGhostRest(on) {
@@ -4981,7 +4981,7 @@ function renderQto() {
   const counted = qtoCounted(), word = countedWord(qtoOf(), byParts());
   qto.items = counted.filter(inQto);
   if (qtoAsMade === qto.spec) qto.spec.columns = startColumns();
-  const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName, convert: U.columnIn, isDate: (n) => (ownParams.def(n) ? ownParams.def(n).kind === 'date' : onlyDates(n, qto.items)) });
+  const t = buildQto(qto.items.map((e) => e.d), qto.spec, { resolve: resolveName, convert: U.columnIn, isDate: (n) => (ownParams.def(n) ? ownParams.def(n).kind === 'date' : onlyDates(n, qto.items)), isText: (n) => (ownParams.def(n)?.kind ?? 'number') !== 'number' });
   qto.table = t;
   const n = qto.items.length;
   $('#q-count').textContent = n === counted.length ? `${n} ${word}` : `${n} of ${counted.length} ${word}`;

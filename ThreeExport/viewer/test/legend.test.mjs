@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { colourScheme, pickRow, numberOf, NOT_A_NUMBER } from '../src/colour.js';
 import { NONE } from '../src/filter.js';
 import { setUnit, resetUnits, columnIn } from '../src/units.js';
-import { buildQto, cellText } from '../src/qto.js';
+import { buildQto, cellText, isName } from '../src/qto.js';
 
 afterEach(resetUnits);
 const labels = (s) => s.entries.map((e) => e.label);
@@ -95,7 +95,7 @@ test('thousands set apart by a File: with any space or an apostrophe, or by a co
   assert.deepEqual([labels(s), counts(s)], [['1 kg', '500 kg', '1234 kg'], [1, 1, 1]]);
   assert.deepEqual([s.entryOf('1,234 kg', () => 1234), s.entryOf('1,234 kg', () => 1.234), s.rowAt(0), s.rowAt(1)], [2, 0, 2, 0]);
   const v = colourScheme(both, 'values', { exact: (i) => exact[i] });
-  assert.deepEqual([labels(v), counts(v), v.entryOf('1,234 kg', () => 1234), v.entryOf('1,234 kg', () => 1.234)], [['1,234 kg', '500 kg'], [2, 1], 0, 0]);
+  assert.deepEqual([labels(v), counts(v), v.entryOf('1,234 kg', () => 1234), v.entryOf('1,234 kg', () => 1.234)], [['500 kg', '1,234 kg'], [1, 2], 1, 1]);
 });
 
 test('a colour picked for a value stays with it in another unit and with other decimals, and one picked before the legend had units is found', () => {
@@ -153,4 +153,69 @@ test('whether Settings > Units changes what the rows say', () => {
   const said = (...a) => colourScheme(...a).bySettings;
   assert.deepEqual([said([1, 2], 'values', { kind: 'area' }), said([1, 2], 'range', { kind: 'area' }), said(['1 m', '2 m'], 'range'), said(['1 m', '2 m'], 'values'), said(['5 kN', '6 kN'], 'range'), said(['a', 'b'], 'auto')],
     [true, true, true, false, false, false]);
+});
+
+// ---------- a File's own numbers in order of size (#41) ----------
+/** Both the legend's rows (each value) and Quantities' groups of a parameter whose values are these texts, "(none)" for null. numbers: the File has the numbers beside them. */
+const rowsBoth = (texts, { name = 'P', numbers = false, dir = null, ...opts } = {}) => {
+  const ds = texts.map((t, i) => ({ id: i, params: t == null ? {} : { [name]: t }, paramNumbers: numbers && t != null ? { [name]: numberOf(t) } : {} }));
+  const legend = labels(colourScheme(texts, 'values', { exact: (i) => ds[i].paramNumbers[name], text: opts.isText?.(name) || isName(name) }));
+  const groups = buildQto(ds, { groupBy: [name], columns: [], sort: dir ? { by: 'k0', dir } : null }, opts).rows.filter((r) => r.kind === 'group').map((r) => r.keys[0]);
+  return dir ? groups : (assert.deepEqual(groups, legend, 'Quantities in the order of the legend'), legend);
+};
+
+test('a File\'s own numbers go by size, in the legend and in Quantities: decimals of any length, below zero, thousands set apart, units that can be turned into each other; "(none)" last', () => {
+  for (const right of [
+    ['1.05 m', '1.25 m', '1.3 m', '10 m', NONE], ['-10 m', '-2 m', '-1 m', '0 m'], ['−10', '-2.5', '−2.25', '1'],
+    ['30 kg', '900 kg', '1 200 kg'], ['500 mm', '1500 mm', '2 m'], ['1,05', '1,25', '1,3'], ['0.5 m³', '0.75 m3', '12 m³'], ['1.05', '1.25', '1.3']]) {
+    const texts = [...right].reverse().map((t) => (t === NONE ? null : t));
+    assert.deepEqual(rowsBoth(texts), right);
+    assert.deepEqual(rowsBoth(texts, { dir: 1 }), right);
+    assert.deepEqual(rowsBoth(texts, { dir: -1 }), [...right].reverse().sort((a, b) => (a === NONE) - (b === NONE)), 'the other way round, "(none)" still last');
+  }
+  // said by the numbers beside them
+  assert.deepEqual(rowsBoth(['1.9', '1.10', '1.2'], { numbers: true }), ['1.10', '1.2', '1.9']);
+  assert.deepEqual(labels(colourScheme(['1,250 kg', '30 kg', '900 kg'], 'values', { exact: (i) => [1250, 30, 900][i] })), ['30 kg', '900 kg', '1,250 kg']);
+});
+
+test('names and codes, texts among numbers, units that can\'t be turned into each other, and dates keep their order', () => {
+  for (const right of [
+    ['1.1', '1.2', '1.9', '1.10'], ['5.1.2', '5.1.10'], ['C25/30', 'C30/37'], ['1.3', '1.25', 'A'], ['3 kg', '4 m', '20 kg'], ['1.3', '1.25 m'], ['05.01.2026', '01.02.2026', '10.12.2027'], ['1 OG', '2 OG', '10 OG']]) {
+    const texts = [right.at(-1), ...right.slice(0, -1)];
+    if (/\d{4}$/.test(right[0])) assert.deepEqual(buildQto(texts.map((t, id) => ({ id, params: { P: t } })), { groupBy: ['P'], columns: [] }).rows.slice(0, -1).map((r) => r.keys[0]), right);
+    else assert.deepEqual(rowsBoth(texts), right);
+  }
+  for (const name of ['Mark', 'Type', 'Level']) assert.deepEqual(rowsBoth(['1.25', '1.3', '-1', '-2'], { name }), ['-1', '-2', '1.3', '1.25']);
+  assert.deepEqual(rowsBoth(['1.25', '1.3'], { isText: (n) => n === 'P' }), ['1.3', '1.25'], 'an Own parameter that is text, or a list');
+  assert.deepEqual(labels(colourScheme(['1.25', '1.3'], 'values', { order: ['1.3', '1.25'] })), ['1.3', '1.25']);
+});
+
+test('in the new order a colour picked stays with its value, and each group has its own sum', () => {
+  const texts = ['1.3 m', '1.25 m', '10 m', '1.3 m'], s = colourScheme(texts, 'values');
+  assert.deepEqual(coloured(s, { '1.3 m': 'red' }), [null, 'red', null]);
+  assert.deepEqual(texts.map((t) => labels(s)[s.entryOf(t)]), texts);
+  const t = buildQto(texts.map((p, id) => ({ id, params: { P: p }, volume_m3: id + 1 })), { groupBy: ['P'], columns: [{ name: 'Volume (m³)' }] });
+  assert.deepEqual(t.rows.map((r) => [r.keys[0], r.cells.at(-1), r.members]), [['1.25 m', 2, [1]], ['1.3 m', 5, [0, 3]], ['10 m', 3, [2]], ['Total', 10, [0, 1, 2, 3]]]);
+  // two Group bys: the blocks by size too
+  const two = buildQto(texts.map((p, id) => ({ id, category: id < 3 ? 'A' : 'B', params: { P: p } })), { groupBy: ['P', 'Category'], columns: [] });
+  assert.deepEqual(two.rows.filter((r) => r.kind === 'group').map((r) => r.keys), [['1.25 m', 'A'], ['1.3 m', 'A'], ['1.3 m', 'B'], ['10 m', 'A']]);
+});
+
+test('Quantities grouped by what the viewer works out: written as in its column, by size; what is written the same is one row with one sum; all rows together stay the same', () => {
+  const volumes = [3.6, 3.5999999999999996, 4e-7, 12, 1.3, 1.25, 8.525412, 8.5251, null, 0.1 + 0.2], ds = volumes.map((v, id) => ({ id, volume_m3: v, area_m2: v, surface_m2: v && v * 100 }));
+  const of = (groupBy, columns, sort = null) => buildQto(ds, { groupBy: [groupBy], columns: [{ name: 'Count', count: true }, ...columns.map((name) => ({ name }))], sort }, { convert: columnIn });
+  let t = of('Volume (m³)', ['Volume (m³)']);
+  assert.deepEqual(t.rows.map((r) => r.cells.slice(0, 2)), [['0', 1], ['0.3', 1], ['1.25', 1], ['1.3', 1], ['3.6', 2], ['8.525', 2], ['12', 1], [NONE, 1], ['Total', 10]]);
+  const sum = volumes.reduce((a, b) => a + (b ?? 0), 0);
+  assert.ok(Math.abs(t.rows.at(-1).cells[2] - sum) < 1e-9);
+  assert.ok(Math.abs(t.rows.slice(0, -1).reduce((a, r) => a + (r.cells[2] ?? 0), 0) - sum) < 1e-9);
+  assert.equal(t.rows[4].cells[2], 7.2);
+  assert.equal(t.rows[0].cells[2], 4e-7, 'the exact sum');
+  assert.deepEqual(of('Volume (m³)', [], { by: 'k0', dir: -1 }).rows.map((r) => r.keys[0]), ['12', '8.525', '3.6', '1.3', '1.25', '0.3', '0', NONE, 'Total']);
+  assert.deepEqual(of('Surface (m²)', []).rows.map((r) => r.keys[0]), ['0', '30', '125', '130', '360', '852.51', '852.54', '1200', NONE, 'Total']);
+  // in the unit and the decimals of Settings, as its column
+  setUnit('volume', 'dm³');
+  t = of('Volume (m³)', ['Volume (m³)']);
+  assert.deepEqual([t.head[0].label, t.head[2].label], ['Volume (dm³)', 'Volume (dm³)']);
+  assert.deepEqual(t.rows.map((r) => r.keys[0]), ['0', '300', '1250', '1300', '3600', '8525', '12000', NONE, 'Total']);
 });

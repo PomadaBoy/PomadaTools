@@ -2,9 +2,9 @@
 // (Category, Type ...) and totals the number parameters of each group, like a Revit
 // schedule. Totals use the exporter's exact values (paramNumbers / typeParamNumbers):
 // Revit's display text is rounded ("86 m²"), so summing it would drift from Revit.
-import { fieldValue, NONE, dateKey, byExact, thousandsIn } from './filter.js';
+import { fieldValue, NONE, dateKey, byExact, thousandsIn, exactBeside } from './filter.js';
 import { compareDates } from './dates.js';
-import { valueKey, numberOf } from './colour.js';
+import { valueKey, numberOf, sizesOf } from './colour.js';
 import { isUnit, typed, written, runOf, unitName, sumPlaces, isFraction } from './units.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD } from './amounts.js';
 import { LEADING_NUMBER, unitOf, parseNumber } from './text.js';
@@ -31,6 +31,8 @@ export const AGGREGATES = [
 export const VARIES = Object.freeze({ varies: true });
 /** Identifiers and names, never added up even when they look like numbers (a type called 200). */
 const TEXT_FIELDS = new Set([ELEMENT_ID, UNIQUE_ID, 'Mark', 'Type Mark', 'Type Id', 'Category', 'Family', 'Type', 'Level', 'Material', 'File', 'Link', 'Zone']);
+/** Whether a field's values are names, whatever they look like: they are not added up, nor put in order of size. */
+export const isName = (name) => TEXT_FIELDS.has(name);
 /** How a header says that its column isn't added up. */
 const NOT_SUM = { avg: ', average', min: ', min', max: ', max' };
 /** The unit a name says itself: "m³" for "Volume (m³)"; '' for "Area (gross)". */
@@ -265,7 +267,10 @@ export function qtoSpec(raw) {
  *         or null: a column of numbers in `unit` ("mm", "m²") added up in another (Settings >
  *         Units, units.js; scale: how many of it in one of `unit`), isDate(name): a
  *         parameter of dates, which are never added up; asked once for each name, not for each
- *         element: the answer may take a look at them all }
+ *         element: the answer may take a look at them all; isText(name): an Own parameter of texts or of a list,
+ *         whose values are never put in order of size }
+ * Grouped by a field the viewer works out (Volume (m³) ...), its numbers are written as its column writes them, zeros at the end dropped, and
+ * those written the same are one group.
  * Returns {
  *   head: [{ key, kind: 'key'|'count'|'value', name, label, numeric, unit, places, agg, formula, error,
  *            without: how many of ds have no number for a column of numbers: they are not in its total,
@@ -315,12 +320,22 @@ export function buildQto(ds, spec, opts = {}) {
   }).filter(Boolean);
   if (firstCount) columns.unshift({ count: true });
 
+  // a number worked out as a key: as its column has it
+  const workedOut = keyNames.map((n) => {
+    const of = own(NUMBERS, n) ? NUMBERS[n] : null, to = of && (opts.convert?.(of.unit) ?? { scale: 1, unit: of.unit, places: of.places ?? of.most });
+    return to && { ...to, label: n.replace(/\([^()]*\)\s*$/, `(${to.unit})`) };
+  });
+  const keyText = (d, k) => {
+    const v = fieldValue(d, keyNames[k]), to = workedOut[k];
+    return to && typeof v === 'number' && Number.isFinite(v) ? written(v * to.scale, to.places, true) : valueKey(v);
+  };
+
   // each element's values once
   const values = ds.map((d, i) => columns.map((c) => (c.count ? null : c.value(d, i))));
   const without = (ci) => values.reduce((n, v) => n + !Number.isFinite(v[ci]), 0);
   const countHead = { key: 'count', kind: 'count', name: COUNT, label: COUNT, numeric: true, places: 0 };
   const head = [
-    ...keyNames.map((n, i) => ({ key: `k${i}`, kind: 'key', name: n, label: n })),
+    ...keyNames.map((n, i) => ({ key: `k${i}`, kind: 'key', name: n, label: workedOut[i]?.label ?? n })),
     ...columns.map((c, ci) => (c.count ? countHead : {
       key: `c${c.i}`, kind: 'value', name: c.name, numeric: c.info.numeric, unit: c.info.unit, places: c.info.places,
       agg: c.info.numeric ? c.agg : null, formula: c.formula ?? null, error: c.error ?? null, mixedUnits: !!c.info.mixedUnits,
@@ -347,7 +362,7 @@ export function buildQto(ds, spec, opts = {}) {
   const leaves = new Map();
   ds.forEach((d, i) => {
     // one row per element; a Part has a row of its own ("843064 · Zone 1", zones.js partData)
-    const keys = keyNames.map((n, k) => (spec.itemize && k === keyNames.length - 1 ? String(d.item ?? d.id) : valueKey(fieldValue(d, n))));
+    const keys = keyNames.map((n, k) => (spec.itemize && k === keyNames.length - 1 ? String(d.item ?? d.id) : keyText(d, k)));
     const k = spec.itemize ? i : JSON.stringify(keys);
     let g = leaves.get(k);
     if (!g) leaves.set(k, (g = { keys, members: [] }));
@@ -359,9 +374,21 @@ export function buildQto(ds, spec, opts = {}) {
     ...(spec.itemize ? { uid: String(ds[g.members[0]].rowKey ?? ds[g.members[0]].uniqueId ?? '') } : {}),
   }));
 
-  // order: by the keys (natural, "(none)" last), or by the column the reader clicked
+  // order: by the keys (numbers by size, the rest natural, "(none)" last), or by the column the reader clicked
+  const sizes = keyNames.map((n, k) => {
+    if (isName(n) || isDate(n) || opts.isText?.(n)) return null;
+    const texts = new Map();   // text -> [text, its number, how many rows have it]
+    for (const { keys: { [k]: text }, members: [first] } of leaves.values()) {
+      const t = texts.get(text);
+      if (t) t[2]++; else if (text !== NONE) texts.set(text, [text, byExact(numberOf(text), () => thousandsIn(text), exactBeside(ds[first], n)), 1]);
+    }
+    const list = [...texts.values()], found = sizesOf(list, () => !!workedOut[k] || ds.some((d) => typeof exactBeside(d, n) === 'number'));
+    return found && new Map(list.map(([text], i) => [text, found[i]]));
+  });
+  /** Two values of key column i: "(none)" last, and which is first of the others. */
+  const inOrder = (i, a, b) => (sizes[i]?.has(a) && sizes[i].has(b) ? sizes[i].get(a) - sizes[i].get(b) || natural(a, b) : byKey(a, b));
   const byKeys = (a, b) => {
-    for (let i = 0; i < a.keys.length; i++) { const c = byKey(a.keys[i], b.keys[i]); if (c) return c; }
+    for (let i = 0; i < a.keys.length; i++) { const c = inOrder(i, a.keys[i], b.keys[i]); if (c) return c; }
     return 0;
   };
   const col = spec.sort ? head.findIndex((h) => h.key === spec.sort.by) : -1;
@@ -370,6 +397,7 @@ export function buildQto(ds, spec, opts = {}) {
   const byValue = (x, y) => {
     const empty = (v) => v == null || v === VARIES || v === NONE || (typeof v === 'number' && !Number.isFinite(v));
     if (empty(x) || empty(y)) return { blank: empty(x) - empty(y) };
+    if (col < keyNames.length) return { c: inOrder(col, x, y) * dir };
     return { c: (typeof x === 'number' && typeof y === 'number' ? x - y : byTime(x, y) || natural(x, y)) * dir };
   };
   const cmp = (a, b) => {
@@ -388,8 +416,8 @@ export function buildQto(ds, spec, opts = {}) {
       if (!blocks.has(r.keys[0])) blocks.set(r.keys[0], []);
       blocks.get(r.keys[0]).push(r);
     }
-    let order = [...blocks.keys()].sort(byKey);
-    if (col === 0) order = order.sort((a, b) => byKey(a, b) * (a === NONE || b === NONE ? 1 : dir));
+    let order = [...blocks.keys()].sort((a, b) => inOrder(0, a, b));
+    if (col === 0) order = order.sort((a, b) => inOrder(0, a, b) * (a === NONE || b === NONE ? 1 : dir));
     else if (col > 0) {
       // the blocks follow the clicked column too: a number by the block's total (its subtotal, as
       // the column adds up), anything else by its first row (its rows are in that order already)
@@ -398,7 +426,7 @@ export function buildQto(ds, spec, opts = {}) {
         const block = blocks.get(k0);
         return [k0, h.numeric && at >= 0 ? cellsOf(block.flatMap((r) => r.members))[at] : block[0].cells[col]];
       }));
-      order.sort((a, b) => { const v = byValue(value.get(a), value.get(b)); return (v.blank ?? v.c) || byKey(a, b); });
+      order.sort((a, b) => { const v = byValue(value.get(a), value.get(b)); return (v.blank ?? v.c) || inOrder(0, a, b); });
     }
     for (const k0 of order) {
       const block = blocks.get(k0);
