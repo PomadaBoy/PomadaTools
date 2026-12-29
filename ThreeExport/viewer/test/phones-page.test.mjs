@@ -1,5 +1,5 @@
 // Phones: every panel and button can be used. The page in a phone's browser with touch, upright (375 x 812,
-// and lower ones) and sideways (812 x 375), tapped and swiped as a finger does: the card open beside an
+// and lower ones) and sideways (812 x 375, and smaller ones), tapped and swiped as a finger does: the card open beside an
 // Element's details, a Zone's Values, the prompt of a section box's arrow, the menu of the bubble.
 //   node build.mjs && node --test test/phones-page.test.mjs
 import { test, before, after } from 'node:test';
@@ -320,7 +320,7 @@ test('sideways 812 x 375: every line of the bubble\'s menus can be seen and tapp
 });
 
 test('sideways on a very low screen: a menu too tall for it scrolls to its last line', async () => {
-  const s = await phone([boxes('Low', WALL), boxes('Other 2', [{ id: 5, name: 'far', at: [300, 0, 0], size: [1, 1, 1] }])], { width: 700, height: 220 }), { page } = s;
+  const s = await phone([boxes('Low', WALL), boxes('Other 2', [{ id: 5, name: 'far', at: [300, 0, 0], size: [1, 1, 1] }])], { width: 730, height: 220 }), { page } = s;
   await closeUp(page);
   await tapModel(page, 200, 150);
   assert.deepEqual(await selection(page), [1]);
@@ -330,4 +330,154 @@ test('sideways on a very low screen: a menu too tall for it scrolls to its last 
   await page.locator('#pk-menu button').last().scrollIntoViewIfNeeded();
   assert.deepEqual(await outOfReach(page, '#pk-menu button:last-child'), []);
   await s.close();
+});
+
+// ---------- held sideways: Back, and a panel beside the details ----------
+const entry = (page) => page.evaluate(() => history.state?.rteSheet ?? null);
+/** The phone turned; the page has a moment to take it in. */
+const turn = async (page, to) => { await page.setViewportSize(to); await page.waitForTimeout(150); };
+const TURNS = {
+  'held sideways all the time': [],
+  'turned upright while they are open': [UPRIGHT],
+  'turned upright and back': [UPRIGHT, SIDEWAYS],
+};
+for (const size of [SIDEWAYS, { width: 667, height: 375 }, { width: 640, height: 360 }]) {
+  for (const [how, turns] of Object.entries(TURNS)) {
+    test(`sideways ${size.width} x ${size.height}, ${how}: Back closes a Zone's Values, then the details, and not the page`, async () => {
+      const s = await phone([boxes('Back', HOUSE)], size), { page } = s;
+      const upright = { width: size.height, height: size.width };
+      await valuesOpen(s, true);
+      for (const t of turns) await turn(page, t === UPRIGHT ? upright : size);
+      await page.goBack();
+      await page.waitForTimeout(150);
+      assert.deepEqual([await details(page), (await selection(page)).length], ['Floors', 1]);
+      await page.goBack();
+      await page.waitForTimeout(150);
+      assert.deepEqual([await details(page), await selection(page), await entry(page)], [null, [], null]);
+      assert.equal(await page.locator('#z-list li').count(), 1, 'the page is still there, with its Zone');
+      // closed with ×: no entry stays behind
+      if (await page.isVisible('#zones')) await page.tap('#tb-zones');
+      await tapSlab(page);
+      assert.notEqual(await entry(page), null);
+      await page.tap('#close');
+      await page.waitForTimeout(150);
+      assert.deepEqual([await details(page), await entry(page)], [null, null]);
+      await s.close();
+    });
+  }
+}
+test('selected upright, the phone then turned sideways: Back closes the details, and not the page', async () => {
+  const s = await phone([boxes('Back 2', HOUSE)]), { page } = s;
+  await tapSlab(page);
+  await turn(page, SIDEWAYS);
+  await page.goBack();
+  await page.waitForTimeout(150);
+  assert.deepEqual([await details(page), await selection(page), (await page.evaluate(() => window.viewer.models())).length], [null, [], 1]);
+  await s.close();
+});
+test('a PC, a low PC window and a tablet: nothing selected adds to the browser\'s history', async () => {
+  for (const [viewport, mobile] of [[{ width: 1300, height: 850 }, false], [{ width: 812, height: 375 }, false], [{ width: 1024, height: 768 }, true], [{ width: 768, height: 1024 }, true]]) {
+    const s = await open([boxes('Back 3', HOUSE)], { viewport, mobile }), { page } = s;
+    const was = await page.evaluate(() => history.length);
+    await page.click('#tb-filter');
+    await page.locator('#f-list button', { hasText: 'column 7' }).first().click();
+    await page.waitForTimeout(80);
+    assert.deepEqual([await selection(page), await entry(page), await page.evaluate(() => history.length)], [[16], null, was], JSON.stringify(viewport));
+    await s.close();
+  }
+});
+
+for (const viewport of [{ width: 667, height: 375 }, { width: 640, height: 360 }, { width: 640, height: 280 }, { width: 568, height: 320 }]) {
+  test(`sideways ${viewport.width} x ${viewport.height}, a lot switched on and an Element selected: the card open and the details beside each other, both can be used and scrolled, every button in sight`, async () => {
+    const s = await phone([boxes('Beside', HOUSE)], viewport), { page } = s;
+    const view = await page.locator('#viewport canvas').boundingBox();
+    await lotsOn(page);
+    const HEAD = '#head .row button', room = viewport.height - 80;
+    /** Beside each other, both as tall as the screen lets them, or all of what is in them. */
+    const beside = async (card, body) => {
+      const [c, d] = [await page.locator(card).boundingBox(), await page.locator('#panel').boundingBox()], at = `${card}: ${JSON.stringify(c)}, details ${JSON.stringify(d)}`;
+      assert.ok(c.x + c.width <= d.x && d.x + d.width <= viewport.width && c.y + c.height <= viewport.height && d.y + d.height <= viewport.height, at);
+      assert.ok(c.width >= 220 && d.width >= 220 && d.height >= room, at);
+      const hidden = await page.$eval(body, (b) => b.scrollHeight - b.clientHeight);
+      assert.ok(c.height >= room || hidden <= 0, at);
+      assert.deepEqual(await outOfReach(page, `${HEAD}, ${card} header button, #panel .p-close`), [], at);
+      const past = await page.$$eval(`${card} :is(button, input, select), #panel :is(button, input, select)`, (l) => l.filter((e) => {
+        const box = e.closest('.card').getBoundingClientRect(), r = e.getBoundingClientRect();
+        return r.width && !e.closest('.q-wrap, .acts') && (r.left < box.left || r.right > box.right);
+      }).map((e) => e.textContent.trim() || e.title || e.id));
+      assert.deepEqual(past, [], `past the edge of its panel, ${at}`);
+      return hidden;
+    };
+    for (const card of ['files', 'explode', 'filter', 'colour', 'cuts', 'measure', 'zones', 'clashes', 'views']) {   // (Areas lets the Selection go)
+      if (await page.isHidden(`#${card}`)) await page.tap(`#tb-${card}`);
+      await page.waitForTimeout(60);
+      assert.equal(await details(page), 'Floors', card);
+      if (await beside(`#${card}`, `#${card}`) < 0) continue;
+      const body = page.locator(`#${card} .f-body`);
+      if (!await body.count() || await body.evaluate((b) => b.scrollHeight - b.clientHeight) <= 30) continue;
+      const b = await body.boundingBox();
+      await body.evaluate((el) => { el.scrollTop = 0; });
+      await swipe(page, [b.x + 8, b.y + b.height - 12], -80);
+      assert.ok(await body.evaluate((el) => el.scrollTop) > 0, `${card} scrolls`);
+    }
+    // the details scroll too, and Hide, Isolate and Cut are in them, with their menus
+    const p = await page.locator('#panel .p-body').boundingBox();
+    await swipe(page, [p.x + 8, p.y + p.height - 12], -80);
+    assert.ok(await page.$eval('#panel .p-body', (b) => b.scrollTop) > 0);
+    assert.equal(await page.isHidden('#pick'), true);
+    await page.locator('#panel .pk-more[data-act="hide"]').scrollIntoViewIfNeeded();
+    await page.touchscreen.tap(...await middle(page, '#panel .pk-more[data-act="hide"]'));
+    assert.deepEqual([await page.locator('#pk-menu button').count(), await outOfReach(page, '#pk-menu button')], [5, []]);
+    await page.touchscreen.tap(...await middle(page, '#panel .pk-more[data-act="hide"]'));
+    // Quantities in the card's place, with rows in sight
+    await page.tap('#tb-qto');
+    await page.tap('#q-scope [data-scope="all"]');
+    await page.waitForTimeout(60);
+    assert.equal(await page.isHidden('#views'), true);
+    await beside('#qto', '#qto');
+    const rows = await page.$$eval('#q-table tbody tr', (l) => l.filter((tr) => { const b = tr.getBoundingClientRect(); return tr.contains(document.elementFromPoint(b.left + 40, b.top + b.height / 2)); }).length);
+    assert.ok(rows >= 1, `${rows} rows in sight`);
+    const w = await page.locator('.q-wrap').boundingBox();
+    await swipe(page, [w.x + 60, w.y + w.height - 34], -40);
+    assert.ok(await page.$eval('.q-wrap', (b) => b.scrollTop) > 0, 'its rows scroll');
+    await page.tap('#q-close');
+    // what is on is said in full; the panels float: the view keeps its size
+    assert.equal(await page.$eval('#vis-text', (t) => t.scrollWidth > t.clientWidth || t.scrollHeight > t.clientHeight + 1), false);
+    assert.deepEqual(await page.locator('#viewport canvas').boundingBox(), view);
+    // the tools there is no room for are scrolled to; Settings and what opens under the title are inside the screen
+    await page.tap('#tb-files');
+    assert.equal(await page.isVisible('#files'), true);
+    await page.tap('#settings-toggle');
+    const set = await page.locator('#settings').boundingBox();
+    assert.ok(set.x >= 0 && set.x + set.width <= viewport.width && set.y + set.height <= viewport.height, JSON.stringify(set));
+    await s.close();
+  });
+}
+test('sideways, Properties folded away on a larger screen: a small phone has no place for its tab, and shows them', async () => {
+  const s = await phone([boxes('Folded', HOUSE)], SIDEWAYS), { page } = s;
+  await tapSlab(page);
+  await page.tap('#panel .p-fold');
+  assert.equal(await page.isHidden('#panel'), true);
+  await turn(page, { width: 640, height: 360 });
+  assert.deepEqual([await page.isVisible('#panel'), await page.isHidden('#props-tab')], [true, true]);
+  await page.tap('#close');
+  assert.equal(await page.isHidden('#panel'), true);
+  await s.close();
+});
+
+test('Hide, Isolate and Cut in the details: their icons have their full size, and nothing of the row is cut off', async () => {
+  for (const viewport of [{ width: 320, height: 568 }, { width: 360, height: 640 }, UPRIGHT, { width: 412, height: 915 }, { width: 568, height: 320 }, { width: 640, height: 360 }]) {
+    const s = await phone([boxes('Icons', HOUSE)], viewport), { page } = s;
+    await tapSlab(page);
+    if (viewport.width > viewport.height) await page.tap('#tb-filter');   // (the narrowest they get there)
+    const row = await page.$$eval('#panel .pactions .split', (l) => {
+      const box = l[0].parentElement.getBoundingClientRect();
+      return l.map((x) => {
+        const [svg, main, more, r] = [x.querySelector('svg'), x.querySelector('.pk-main'), x.querySelector('.pk-more'), x.getBoundingClientRect()], i = svg.getBoundingClientRect();
+        return { icon: [i.width, i.height], cut: main.scrollWidth > main.clientWidth || x.scrollWidth > x.clientWidth || r.left < box.left - 0.5 || r.right > box.right + 0.5, more: more.getBoundingClientRect().width >= 20, top: Math.round(r.top) };
+      });
+    });
+    assert.deepEqual(row.map((x) => [x.icon, x.cut, x.more, x.top]), row.map(() => [[18, 18], false, true, row[0].top]), JSON.stringify([viewport, row]));
+    await s.close();
+  }
 });

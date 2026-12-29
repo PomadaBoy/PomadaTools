@@ -174,7 +174,7 @@
   button.p-close { width: 36px; height: 36px; padding: 0; border-radius: 8px; display: grid; place-items: center; font-size: 26px; }
   button.p-close:hover { background: var(--well); }
   .p-grip { display: none; }
-  @media (max-width: 640px) {
+  @media --phone {
     /* the details: 58% of the screen, less when what is on in the top bar, Settings or an open panel needs the
        room (they scroll). --room-h: what is left under the tools for the panel and the details, less the gaps
        of 10px above, between and under those (with no panel one of them is the details' own) */
@@ -193,7 +193,7 @@
     button.p-close { width: 44px; height: 44px; font-size: 28px; }
     #hint { display: none; }
   }
-  @media (max-width: 640px) and (prefers-reduced-motion: reduce) { #panel { transition: none; } }
+  @media (prefers-reduced-motion: reduce) { #panel { transition: none; } }
   .chip {
     background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 11.5px;
     padding: 3px 9px; border-radius: 99px; letter-spacing: .03em;
@@ -341,7 +341,7 @@
   @media (min-width: 641px) and (max-width: 860px) {
     body.inspecting #side { width: max(200px, calc(100vw - 380px - 3 * var(--gap))); }
   }
-  @media (max-width: 640px) {
+  @media --phone {
     /* keep the lower part of the screen for the model */
     #side { width: auto; right: calc(var(--gap) + env(safe-area-inset-right, 0px)); bottom: calc(40% + env(safe-area-inset-bottom, 0px)); }
     body.sheet #side { bottom: var(--over-sheet); }
@@ -355,7 +355,7 @@
   }
   .tool svg { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
   /* phones: icons only; the names stay for screen readers and as tooltips */
-  @media (max-width: 640px) {
+  @media --phone {
     #tools { gap: 3px; }
     .tool { position: relative; padding: 8px 5px; }
     /* a count or the colour dot sits on the icon's corner: ten tools on one row of a 360 px phone */
@@ -551,13 +551,20 @@
     position: fixed; left: 0; top: 0; z-index: 4; min-width: 150px; display: grid; padding: 4px;
     background: var(--card-solid); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow);
   }
-  /* Phones: no room for a floating bar above the bottom sheet; Hide / Isolate sit in the sheet */
+  /* Phones: no room for a floating bar beside the details; Hide / Isolate sit in them */
   .pactions { display: none; gap: 8px; margin: 0 0 10px; }
   .pactions .split { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; flex: 1; }
   .pactions .pk-main { display: inline-flex; align-items: center; gap: 7px; padding: 7px 10px; min-width: 0; flex: 1; justify-content: center; border-radius: 0; }
   .pactions .pk-main svg { width: 18px; height: 18px; }
   .pactions .pk-more { padding: 0 12px; border-left: 1px solid var(--line); border-radius: 0; }
-  @media (max-width: 640px) {
+  /* a phone has no room for an icon beside its name: above it, as in the bar; never narrower than what is in them */
+  @media --small {
+    .pactions { flex-wrap: wrap; gap: 6px; }
+    .pactions .split { flex: 1 0 auto; }
+    .pactions .pk-main { display: grid; justify-items: center; gap: 1px; padding: 5px 4px 4px; flex: 1 0 auto; }
+    .pactions .pk-more { flex: 0 1 34px; min-width: 20px; padding: 0; }
+  }
+  @media --phone {
     .pactions { display: flex; }
     #pick { display: none !important; }
   }
@@ -878,10 +885,10 @@
     height: 36vh; min-height: 150px; max-height: calc(100vh - 120px);
     display: flex; flex-direction: column; font-size: 12.5px;
   }
-  @media (min-width: 641px) {
+  @media --wide {
     body.inspecting #qto { right: calc(2 * var(--gap) + min(380px, calc(100vw - 2 * var(--gap))) + env(safe-area-inset-right, 0px)); }
   }
-  @media (max-width: 640px) {
+  @media --phone {
     #qto { height: 46%; }
     body.qto-open.sheet #side { bottom: var(--over-sheet); }
     body.sheet #settings { max-height: calc(100vh - 460px); max-height: calc(100dvh - 460px); }   /* they scroll: the tools and the details' title stay in sight under them */
@@ -981,7 +988,7 @@
   button.p-fold { width: 36px; height: 36px; padding: 0; border-radius: 8px; display: grid; place-items: center; font-size: 20px; color: var(--muted); margin-left: auto; }
   button.p-fold:hover { background: var(--well); color: var(--ink); }
   #panel .p-head .p-fold { margin-left: auto; margin-right: -6px; }
-  @media (max-width: 640px) {
+  @media --phone {
     /* the title, Settings and Fit on the first line; Quantities, Save, .glb and what is hidden on the second */
     #head .row { flex-wrap: wrap; row-gap: 4px; }
     #head .row::before { content: ""; order: 2; flex-basis: 100%; }
@@ -990,11 +997,11 @@
     #head #vis { order: 4; flex: 1 1 auto; padding: 0 0 0 4px; border: 0; background: none; }
   }
 
-  /* ---------- PCs and tablets: a docked workspace ----------
+  /* ---------- PCs and tablets (and phones held sideways): a docked workspace ----------
      the top bar (#head) across the top; the rail (#tools) down the left; one panel at a time
      docked beside it (#side), as wide as it is dragged; the 3D view and its labels (#viewport,
      #marks) in what is left, so no panel lies over the model */
-  @media (min-width: 641px) {
+  @media --wide {
     body {
       --rail-w: 64px; --dock-w: 360px; --dock-cur: var(--dock-w); --vp-r: 0px;
       --vp-t: calc(var(--gap) + env(safe-area-inset-top, 0px) + var(--head-h, 46px) + var(--gap) / 2);
@@ -1046,11 +1053,11 @@
     #qto { left: var(--vp-l); }
   }
   /* Properties floats over the view on the right; the panel on the left narrows so they do not meet */
-  @media (min-width: 641px) {
+  @media --wide {
     body.inspecting { --dock-cur: max(220px, min(var(--dock-w), calc(100vw - var(--rail-w) - min(380px, 100vw - 2 * var(--gap)) - 5 * var(--gap)))); }
   }
   /* Properties folded away by » to a tab on the edge (kept in this browser), while something is selected */
-  @media (min-width: 641px) {
+  @media --wide {
     body.props-off #panel { display: none !important; }
     body.props-off.inspecting #props-tab {
       display: block; position: fixed; z-index: 2; right: 0; top: calc(var(--vp-t) + 12px);
@@ -1059,7 +1066,46 @@
     }
     body.props-off #props-tab:hover { color: var(--accent); }
   }
-  @media (max-width: 640px) { button.p-fold { display: none; } }
+  @media --phone { button.p-fold { display: none; } }
+
+  /* ---------- a small phone held sideways ----------
+     the layout above, where a panel and Properties have no room beside each other at their sizes: they share what is
+     right of the tools, half each, and Quantities takes a panel's place; Hide, Isolate and Cut are in Properties, which
+     do not fold away; the buttons of the top bar are icons, so all of them are in sight whatever is on */
+  @media --sideways {
+    :root { --gap: 8px; }
+    body, body.inspecting {
+      --rail-w: 58px;
+      --beside: calc(100vw - var(--dock-x) - var(--gap) - env(safe-area-inset-right, 0px));   /* right of the tools */
+      --half: calc((var(--beside) - 8px) / 2);
+      --low: calc(100dvh - var(--vp-t) - var(--gap) - env(safe-area-inset-bottom, 0px));      /* under the top bar */
+      --dock-cur: calc(var(--beside) * .6);
+    }
+    body.inspecting { --dock-cur: var(--half); }
+    #hint, #dock-grip, #pick, button.p-fold, body.props-off.inspecting #props-tab, .q-grip { display: none !important; }
+    .pactions { display: flex; }
+    #head { padding: 5px 8px; }
+    #head .row { gap: 6px; }
+    #head h1, #head:not(.collapsed) h1 { flex: 1 1000 auto; font-size: 16px; }
+    #head-acts { margin-left: 0; }
+    #head-acts .tl { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+    #head-acts .tool { position: relative; padding: 5px 7px; }
+    #head-acts .tool svg { width: 19px; height: 19px; }
+    #head #vis { flex: 0 1 auto; min-width: 0; height: auto; min-height: 26px; }
+    #head #vis-text { font-size: 11px; line-height: 13px; white-space: normal; min-width: 0; }
+    #fit, #head #vis button.ghost { flex: none; font-size: 0; gap: 0; padding: 4px 7px; }   /* their names stay, for screen readers */
+    #settings-toggle { margin-right: 0; }
+    #side, body.inspecting #side, body.qto-open #side { max-height: var(--low); }
+    #panel, body.props-off #panel:not([hidden]) { display: flex !important; width: min(340px, var(--beside)); max-height: var(--low); }
+    #panel[hidden] { display: none !important; }
+    body:is(.docked, .qto-open) #panel { width: var(--half); max-height: var(--low); }
+    button.p-close { width: 40px; height: 40px; }
+    .f-head { gap: 6px; padding-left: 10px; }
+    .f-head, .seg, .own-head, #cut-list li { flex-wrap: wrap; }   /* what is too long for half the room goes on a second line, none of it cut off */
+    .seg button { flex: 1 1 auto; }
+    #qto { left: var(--dock-x); height: min(240px, var(--low)) !important; min-height: 0; max-height: var(--low); }   /* (a height dragged on a larger screen is that one's) */
+    body.inspecting #qto { top: var(--vp-t); right: auto; bottom: auto; width: var(--half); height: var(--low) !important; }
+  }
 </style>
 
 <div id="viewport"></div>

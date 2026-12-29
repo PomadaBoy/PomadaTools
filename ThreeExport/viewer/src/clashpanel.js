@@ -57,7 +57,7 @@ export function valueText(x, kind) {
  *   free(): the middle of the view no card covers (x, y: -1 to 1) and its share of it (w, h: to 1),
  *   survey(p): [x, y, z] for a point of the scene, fly(position, target, animate), apply(): the Look drawn again,
  *   unexplode(): the model put together, returns how far apart it was; explode(that), invalidate(), changed(): the checks are not in the file yet, step(step): into the Undo history,
- *   dropStep(step), saveFile(blob, name), fileBase(), isPhone()
+ *   dropStep(step), saveFile(blob, name), fileBase(), onPhone()
  */
 export function clashPanel(v, saved) {
   const { esc } = v, root = document.querySelector('#clashes'), $ = (s) => root.querySelector(s);
@@ -387,7 +387,7 @@ export function clashPanel(v, saved) {
       r = await runCheck({
         boxes: list.map((e) => [...e.box0.min.toArray(), ...e.box0.max.toArray()]), sideA, sideB, kind: c.kind, limit: c.limit,
         meshes: (n) => meshesOf(list[n]), triangles: (n) => trianglesOf(list[n]), skip: (a, b) => skips(list[a], list[b]),
-        workers: workersFor(navigator.hardwareConcurrency, v.isPhone()), signal: abort.signal,
+        workers: workersFor(navigator.hardwareConcurrency, v.onPhone()), signal: abort.signal,
         progress: (n, of, found) => {
           hits = found ?? hits;
           $('#cl-prog').value = of ? n / of : 1;

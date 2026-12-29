@@ -20,13 +20,16 @@ import zlib from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as esbuild from 'esbuild';
+import { PHONE, SIDEWAYS, SMALL, WIDE } from './src/screens.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const outFile = path.resolve(process.argv[2] ??
   path.join(here, '..', 'src', 'RevitThreeExport', 'Resources', 'viewer.html'));
 
 // line ends as LF whatever the checkout has, so a build is the same bytes on any machine
-const template = fs.readFileSync(path.join(here, 'src', 'template.html'), 'utf8').replace(/\r\n/g, '\n');
+const template = fs.readFileSync(path.join(here, 'src', 'template.html'), 'utf8').replace(/\r\n/g, '\n')
+  .replace(/@media --(phone|sideways|small|wide)\b/g, (_, name) => `@media ${{ phone: PHONE, sideways: SIDEWAYS, small: SMALL, wide: WIDE }[name]}`);
+if (/@media --/.test(template)) throw new Error('a layout in template.html that src/screens.js does not have');
 // bundled libraries whose sources carry no licence comment: their MIT notice goes at the end
 const NOTICES = ['three-mesh-bvh', 'meshoptimizer'];
 const notices = NOTICES.map((pkg) => {

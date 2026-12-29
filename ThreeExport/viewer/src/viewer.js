@@ -7,6 +7,7 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshBVH, acceleratedRaycast } from 'three-mesh-bvh';
+import { PHONE, SIDEWAYS } from './screens.js';
 import { explodeOffsets } from './explode.js';
 import {
   OPERATORS, FACETS, FIELDS, NONE, emptyFilter, filterActive, matches, searchText, facetValues,
@@ -1999,7 +2000,11 @@ function hidePanel() {
 // header closes it, and so does the phone's Back button: each thing it shows has a history entry,
 // a Zone's Values over an Element's details one of their own (added at the tap that opens them:
 // a browser's Back passes over an entry the page adds by itself).
-const isPhone = () => matchMedia('(max-width: 640px)').matches;
+const isPhone = () => matchMedia(PHONE).matches;
+/** A phone, upright or held sideways (small or large): its screen is small whichever way it is held, and a finger is on it. */
+const onPhone = () => isPhone() || (Math.min(screen.width, screen.height) <= 500 && matchMedia('(any-pointer: coarse)').matches);
+/** One panel at a time, Quantities too: there is no room for two. */
+const onePanel = () => isPhone() || matchMedia(SIDEWAYS).matches;
 const sheetEntries = [];   // the numbers of the entries added for what the sheet shows, the top one last
 let entryNo = history.state?.rteSheet ?? 0;   // the last number given (one is there already when the page was loaded again)
 /** The sheet shows something else, or nothing: an entry for each thing in it, and room for it beside the cards (body.sheet). */
@@ -2010,7 +2015,7 @@ function sheetChanged() {
     if (over > 0) {
       sheetEntries.length = want;   // first: the popstate that going back causes then closes nothing
       history.go(-over);
-    } else if (isPhone()) {
+    } else if (onPhone()) {
       while (sheetEntries.length < want) { history.pushState({ rteSheet: entryNo + 1 }, ''); sheetEntries.push(++entryNo); }
     }
   } catch { /* not allowed here */ }
@@ -3320,7 +3325,7 @@ function freeArea(y = -Infinity) {
   if (p.width) {
     if (p.left - v.left > W * 0.3) { if (near(p)) a.r = Math.min(a.r, p.left - v.left - g); } else a.b = Math.min(a.b, p.top - v.top - g);
   }
-  if (innerWidth > 640 && document.body.classList.contains('docked')) {
+  if (!isPhone() && document.body.classList.contains('docked')) {
     const sd = $('#side').getBoundingClientRect(), l = sd.right - v.left + g;
     // no room for the bar between the two panels (a narrow screen): over the one on the left, not Properties
     if (near(sd) && a.r - l >= (pickSize?.w ?? 0)) a.l = Math.max(a.l, l);
@@ -3745,14 +3750,14 @@ function setPanel(button, section, open) {
 /** Whether a card may open: it leaves a drawing, or Edit box, alone, or the reader lets that go. Measure and Areas take the clicks; one drawn on an Area is in that card, which another takes the place of (closed by hand: closeCard). */
 function makesRoom(section) {
   if (!(clickModes.is(sketchMode) || clickModes.is(boxEditMode)) || !section.hidden) return true;
-  const inAreas = zoneForm?.goal?.card === '#areas', docked = section !== qtoEl || isPhone();
+  const inAreas = zoneForm?.goal?.card === '#areas', docked = section !== qtoEl || onePanel();
   return !(section.id === 'measure' || section.id === 'areas' || (inAreas && docked)) || clickModes.makeRoom();
 }
 function togglePanel(button, section, open) {
   if (open && !makesRoom(section)) return;
   // one tool panel at a time in the dock (Quantities, along the bottom, apart); phones: one of any
   if (open) {
-    const phone = matchMedia('(max-width: 640px)').matches;
+    const phone = onePanel();
     for (const b of document.querySelectorAll('.tool[aria-controls]')) {
       if (b === button) continue;
       const other = document.getElementById(b.getAttribute('aria-controls'));
@@ -5334,7 +5339,7 @@ function setupQto() {
   // grouping and columns: shown on wide screens; on phones the table needs the room
   const setupBtn = $('#q-setup'), bar = $('#q-bar');
   const showBar = (open) => { bar.hidden = !open; setupBtn.setAttribute('aria-expanded', String(open)); };
-  showBar(!matchMedia('(max-width: 640px)').matches);
+  showBar(!onePanel());
   setupBtn.addEventListener('click', () => showBar(bar.hidden));
   const changed = (resetSort = false) => { if (resetSort) qto.spec.sort = null; saveQto(); renderQto(); };
 
@@ -5795,7 +5800,7 @@ areaItems.zonesOf = (e, c) => zones.list.filter((z) => !z.only || z.only.include
   .map((z) => ({ id: z.id, cells: zoneCells(z).map((cell) => cell.map(({ n, d }) => ({ n, d: d - n[0] * c.x - n[1] * c.y - n[2] * c.z }))) }));
 // the Clashes card (clashpanel.js; CONTEXT.md: Clash check, Clash): what it needs of the rest
 const clash = clashPanel({
-  esc, noteIn, overlay, marks, camera, controls, elements, models, byKey, look, selection, nameOf: elementName, resolveName, isPhone,
+  esc, noteIn, overlay, marks, camera, controls, elements, models, byKey, look, selection, nameOf: elementName, resolveName, onPhone,
   select: (e) => select(e.obj),
   unselect: () => { if (selection.clear()) selectionChanged(); },
   filterNow: () => (filterActive(filter) ? viewState.features.find((f) => f.name === 'filter').save().filter : null), refusedRules,
@@ -8859,7 +8864,7 @@ async function readFile(file, say, { unitless = 'm' } = {}) {
   if (ext === 'ifc') {
     if (!hasIfcEngine()) throw new Error('this page has no IFC engine (an export made before it): open the IFC in PB Viewer');
     // a phone's browser gives a page far less memory than a PC's
-    if (isPhone() && file.size > PHONE_IFC_BYTES &&
+    if (onPhone() && file.size > PHONE_IFC_BYTES &&
       !window.confirm(`${file.name} is ${Math.round(file.size / 1048576)} MB. A phone may run out of memory on an IFC this big. ` +
         'Better: open it on a PC and Save file there; that file opens here quickly. Try anyway?')) return [];
     const { glb } = await ifcToGlb(file, base, (t) => say(`${file.name}: ${t}`));
