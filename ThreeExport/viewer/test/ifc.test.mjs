@@ -270,6 +270,25 @@ for (const [schema, unit] of [['IFC4', 'mm'], ['IFC4', 'ft'], ['IFC2X3', 'mm'], 
   });
 }
 
+test('IFC convert: elements that share one shape have each their own openings, in every order in the file; a shape without any is kept once', () => {
+  const m3 = (n) => (120 - n * Math.PI * 0.04) * 0.3, m2 = (n) => 2 * (120 - n * Math.PI * 0.04) + 68 * 0.3 + n * Math.PI * 0.4 * 0.3;
+  for (const shared of [[0, 3, 14], [0, 14, 3], [3, 0, 14], [3, 14, 0], [14, 0, 3], [14, 3, 0], [3, 5, 3], [30, 0, 14, 20, 0, 14]]) {
+    const { glb } = convertText(sampleRoundIfc({ shared })), els = Object.fromEntries(elementsOf(gltfOf(glb)).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb);
+    shared.forEach((n, k) => {
+      const name = `Plank ${k + 1} with ${n}`, said = `${shared}: ${name}`;
+      within(els[name].volume_m3, m3(n), said, 3e-4);   // (with more than 12 a hole is 0.6 % smaller)
+      within(outsideArea(solids[name]), m2(n), `${said}, surface`, 1e-3);
+      const top = wholeFace(solids[name], [14.5, 0.15, 0], [0, 1, 0], { reach: 0.01 });
+      assert.equal(top.opens.length, n, `${said}: its holes`);
+    });
+  }
+  // kept once: a hundred without openings, and those with the very same ones
+  const kept = (shared) => convertText(sampleRoundIfc({ shared })).stats.geometries, none = kept([0]);
+  assert.equal(kept(Array.from({ length: 100 }, () => 0)), none);
+  assert.equal(kept([0, 3, 0, 3, 3, 0]), none + 1);
+  assert.equal(kept([14, 0, 14, 0]), none + 1);
+});
+
 test('IFC convert: elements with very many openings, round ones among them, are cut in a pass of their own, in fewer pieces: their m³ and m², where they stand and their order stay right; a round tower keeps its pieces', () => {
   for (const [schema, unit] of [['IFC4', 'mm'], ['IFC2X3', 'ft']]) {
     const { glb, stats } = convertText(sampleRoundIfc({ schema, unit, openings: true })), nodes = elementsOf(gltfOf(glb)), solids = solidsOf(glb);

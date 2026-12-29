@@ -59,7 +59,7 @@ export function convertIfc(api, W, { read, name = 'IFC model', onProgress = () =
   };
   let id = open({ CIRCLE_SEGMENTS: PIECES + 1 });
   try {
-    const { apart, links } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null };
+    const { apart, links, cut } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null, cut };
     onProgress('Reading the geometry…');
     for (const rid of links) api.DeleteLine(id, rid);   // so this pass does not cut them (in memory only: the file stays as it is)
     readShapes(api, id, shapes, onProgress, apart);
@@ -206,20 +206,22 @@ const INTO_ARCS = [...INTO, 'Segments', 'ParentCurve', 'BasisCurve'];
 /**
  * What is cut in the pass of its own. apart: the elements with very many openings, round ones among them, that are not round
  * themselves, with what they are made of (web-ifc cuts the layers of a wall by the wall's openings). links: the lines that say
- * those openings are theirs (IfcRelVoidsElement): without them the first pass leaves them uncut, which takes no time.
+ * those openings are theirs (IfcRelVoidsElement): without them the first pass leaves them uncut, which takes no time. cut: every element
+ * with openings, with what it is made of.
  */
 function manyOpenings(api, W, id) {
-  const { line, idsOf } = reader(api, id), openingsOf = new Map(), parts = new Map(), apart = new Set(), links = [];
+  const { line, idsOf } = reader(api, id), openingsOf = new Map(), parts = new Map(), apart = new Set(), links = [], cut = new Set();
   for (const rid of idsOf(W.IFCRELVOIDSELEMENT)) {
     const rel = line(rid), eid = ref(rel?.RelatingBuildingElement);
     if (eid != null) openingsOf.set(eid, [...(openingsOf.get(eid) ?? []), [rid, ref(rel.RelatedOpeningElement)]]);
   }
-  const many = [...openingsOf].filter(([, list]) => list.length > MANY);
-  if (!many.length) return { apart, links };
+  if (!openingsOf.size) return { apart, links, cut };
   for (const rid of idsOf(W.IFCRELAGGREGATES)) {
     const rel = line(rid), whole = ref(rel?.RelatingObject);
     if (whole != null) parts.set(whole, [...(parts.get(whole) ?? []), ...refs(rel.RelatedObjects)]);
   }
+  const withParts = (eid) => { const all = new Set([eid]); for (const x of all) for (const y of parts.get(x) ?? []) all.add(y); return all; };
+  for (const eid of openingsOf.keys()) for (const x of withParts(eid)) cut.add(x);
   const round = (eid, into, depth = 0) => {
     const l = depth < 20 ? line(eid) : null;
     if (!l) return false;
@@ -229,24 +231,27 @@ function manyOpenings(api, W, id) {
     return ROUND.test(api.GetNameFromTypeCode(l.type)) || (into === INTO_ARCS && segments.some((x) => x?.value?.length === 3))
       || into.some((k) => refs(l[k]).some((x) => round(x, into, depth + 1)));
   };
-  for (const [eid, list] of many) {
-    const all = new Set([eid]);
-    for (const x of all) for (const y of parts.get(x) ?? []) all.add(y);
+  for (const [eid, list] of openingsOf) {
+    if (list.length <= MANY) continue;
+    const all = withParts(eid);
     if (!list.some(([, opening]) => round(opening, INTO_ARCS)) || [...all].some((x) => round(x, INTO))) continue;
     for (const x of all) apart.add(x);
     links.push(...list.map(([rid]) => rid));
   }
-  return { apart, links };
+  return { apart, links, cut };
 }
 
 /**
  * The shapes of the elements into `shapes`: elements (expressID -> { id, parts }), geometries (one part per placed geometry; one
  * used again is kept once) and coord, how web-ifc moved the model near the origin. Those in `apart` get only their place in the
  * order; again: now these, alone. web-ifc moves the model by the first shape it reads, so they are moved to match the others.
+ * web-ifc gives a shape that several elements share one number, though each has it cut by openings of its own (shapes.cut): of those one is
+ * kept again only when it is the very same.
  */
 function readShapes(api, id, shapes, onProgress, apart, again = false) {
-  const { elements, geometries } = shapes, geoIndex = new Map(), read = [];
+  const { elements, geometries, cut } = shapes, geoIndex = new Map(), cutIndex = new Map(), read = [];
   let count = 0;
+  const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const take = (mesh) => {
     const pgs = mesh.geometries;
     let e = elements.get(mesh.expressID);
@@ -254,7 +259,8 @@ function readShapes(api, id, shapes, onProgress, apart, again = false) {
     if (!again && apart.has(mesh.expressID)) return;
     for (let i = 0; i < pgs.size(); i++) {
       const pg = pgs.get(i);
-      let gi = geoIndex.get(pg.geometryExpressID);
+      const isCut = cut.has(mesh.expressID);
+      let gi = isCut ? undefined : geoIndex.get(pg.geometryExpressID);
       if (gi === undefined) {
         const g = api.GetGeometry(id, pg.geometryExpressID);
         const v = api.GetVertexArray(g.GetVertexData(), g.GetVertexDataSize());
@@ -267,8 +273,10 @@ function readShapes(api, id, shapes, onProgress, apart, again = false) {
         }
         const indices = Uint32Array.from(ix);   // out of web-ifc's memory
         if (typeof g.delete === 'function') g.delete();
-        gi = geometries.push({ positions, normals, indices }) - 1;
-        geoIndex.set(pg.geometryExpressID, gi);
+        const others = isCut ? cutIndex.get(pg.geometryExpressID) ?? [] : [];
+        gi = others.find((k) => same(geometries[k].indices, indices) && same(geometries[k].positions, positions));
+        gi ??= geometries.push({ positions, normals, indices }) - 1;
+        if (!isCut) geoIndex.set(pg.geometryExpressID, gi); else if (!others.includes(gi)) cutIndex.set(pg.geometryExpressID, [...others, gi]);
       }
       const c = pg.color, part = {
         geometry: gi, rgb: [c.x, c.y, c.z].map((x) => Math.round(clamp01(x) * 255)), alpha: clamp01(c.w),

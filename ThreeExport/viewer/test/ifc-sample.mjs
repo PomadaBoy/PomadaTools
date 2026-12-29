@@ -477,8 +477,8 @@ function roundWindow(R, r, a) {
   for (let i = 0; i < 1e4; i++) { const y = a * Math.cos((PI * (i + 0.5)) / 1e4), s = Math.sqrt(a * a - y * y); v += 2 * s * (Math.sqrt(R * R - y * y) - Math.sqrt(r * r - y * y)) * s * (PI / 1e4); }
   return v;
 }
-/** The file with ROUND's shapes, 6 m apart; openings: OPENINGS' too; sections: SECTIONS' too, and a beam with a hole; bars: so many bars more, each with a shape of its own (for the times in the README). */
-export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false, sections = false } = {}) {
+/** The file with ROUND's shapes, 6 m apart; openings: OPENINGS' too; sections: SECTIONS' too, and a beam with a hole; shared: slabs of 30 x 4 x 0.3 m that have one shape, each with so many round openings of its own (0.2 m; [0, 3, 14]), in that order, 0.5 m over each other; bars: so many bars more, each with a shape of its own (for the times in the README). */
+export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false, sections = false, shared = [] } = {}) {
   const old = schema === 'IFC2X3', per = { mm: 1000, m: 1, ft: 1 / 0.3048 }[unit];
   const L = [], add = (text) => `#${L.push(`#${L.length + 1}=${text};`)}`;
   const f = (v) => { const s = String(+(v).toPrecision(15)); return /e/.test(s) ? v.toFixed(12) : /\./.test(s) ? s : `${s}.`; };
@@ -570,6 +570,13 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
     add(`IFCRELAGGREGATES(${g()},${own},$,$,${wall},(${layer}))`);
     all[all.indexOf(layer)] = wall;
     for (let i = 0; i < 14; i++) opening([wall, where], add(`IFCEXTRUDEDAREASOLID(${circle(0.5)},${at3(2 * i - 13, -0.5, 1.5, Y, X)},${Z},${u(1)})`));
+  }
+  if (shared.length) {
+    const plank = add(`IFCREPRESENTATIONMAP(${world},${shape('SweptSolid', up(rect(0, 0, 30, 4), 0.3))})`), move = add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${O},1.,$)`);
+    shared.forEach((n, k) => {
+      const e = element(`Plank ${k + 1} with ${n}`, shape('MappedRepresentation', add(`IFCMAPPEDITEM(${plank},${move})`)), 'IFCSLAB');
+      for (let i = 0; i < n; i++) opening(e, add(`IFCEXTRUDEDAREASOLID(${circle(0.2)},${at3((i % 25) - 12, i < 25 ? 1 : -1, -0.2)},${Z},${u(1)})`));
+    });
   }
   if (sections) {
     const mm = (v) => (v == null ? '$' : typeof v === 'string' ? f(Math.atan(parseFloat(v) / 100)) : u(v / 1000));
