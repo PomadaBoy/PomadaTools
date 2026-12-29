@@ -65,6 +65,10 @@ function areApart(list) {
     return true;
   });
 }
+/** An Element's shape as its File has it, as a text: the same when that same File is read again. */
+const shapeOf = (e) => e.meshes.map((m) => { const pos = numbers(m.geometry.getAttribute('position')); let h = 0; for (let i = 0; i < pos.length; i++) h = (h * 31 + Math.round(pos[i] * 1e4)) | 0; return `${pos.length}:${h}`; }).join();
+/** Edges or triangles of a flat face (four or six numbers each) laid from its own plane into another's that is the same plane. */
+const layerOf = (from, plane) => (list) => list.map((v) => Array.from({ length: v.length / 2 }, (_, k) => to2(plane, to3(from, [v[2 * k], v[2 * k + 1]]))).flat());
 /** What a flat face is made of: its lots (AreaItems._addLots), or itself. */
 const lotsOfFace = (face) => face.lots ?? [face];
 /** A flat face in several lots as a piece that is all of them; null for one in one. */
@@ -291,6 +295,7 @@ export class AreaItems {
     this._boxes = new WeakMap();  // a face -> the box around it on its plane
     this._halves = new WeakMap(); // the meshes of an Element a newer Version cut in halves -> which of its faces were one: [[{ p, n }: a point on each, in its File's own coordinates, ...], ...] (_findHalves)
     this._asked = new WeakMap();  // a record (areas.js) -> the meshes it was asked for
+    this._alone = new WeakMap();  // a record -> the shapes of its Element (shapeOf) in which it was on one face only: that they had two is no slot of a newer Version
     this._ids = new WeakMap();    // faces told apart in keys
     this._lastId = 0;
     /** What may stand against a face: list(): every Element; now(): a text that changes when one comes, goes or is moved. Set by the page. */
@@ -299,7 +304,7 @@ export class AreaItems {
     this.zonesOf = () => [];
     this._from = null;            // what update was given last, for _lay: { store, element, toScene, toOwn }
     this._marks = new Map();      // Area id -> its mark
-    this._were = new Map();       // Area id -> what it was last, to know it by when its point is covered or cut out (_remember); v: how its Element stood then (_standing); p: the Area's own point then; also: those in its other pieces; on: the meshes of its Element then (_id); went: it went along since (_goneAlong): true, or 'turned'
+    this._were = new Map();       // Area id -> what it was last, to know it by when its point is covered or cut out (_remember); v: how its Element stood then (_standing); p: the Area's own point then; also: those in its other pieces; all: the whole face of its Element then, where it has only a part of it; on: the meshes of its Element then (_id); went: it went along since (_goneAlong): true, or 'turned'
     this._list = [];              // the records (areas.js) there were at the last update
     this._past = new WeakMap();   // a record that is not in the list any more (or has another point since) -> _were's of it then: Undo brings the very record back (_recall)
     this._ends = new WeakMap();   // the lines of a record (its cut) -> Map: its by -> { scene, bases: the faces they cut there (_id), at: endsAtEdge's }
@@ -428,7 +433,7 @@ export class AreaItems {
     allOf(of.piece).forEach(({ outline, holes }, i) => {
       const q = middle(of, { outline, holes, own: [] }), f = wholeFace(s, at(q), face.normal);
       if (!f?.flat || lots.some((x) => x.ids[0] === f.ids[0])) return;
-      const on = (list) => list.map((x) => Array.from({ length: x.length / 2 }, (_, k) => to2(plane, to3(f.flat.plane, [x[2 * k], x[2 * k + 1]]))).flat()), { gaps, ...sizes } = openingsAt(of, q);
+      const on = layerOf(f.flat.plane, plane), { gaps, ...sizes } = openingsAt(of, q);
       lots.push({ ...f, ...sizes, flat: { plane, area: f.area, edges: on(f.flat.edges), tris: on(f.flat.tris) }, gaps: gaps.map((g) => Object.assign(lay(g), { of: g.of, holes: g.holes.map(lay) })), piece: { outline: lay(outline), holes: holes.map(lay) }, at: lay([q])[0], cell: cells[i] });
     });
     if (lots.length < 2 || !lots.some((x) => x.id === face.id)) return;
@@ -454,7 +459,7 @@ export class AreaItems {
     for (let k = -1; k < its.size;) { k = its.size; for (const g of at) if (g.some((f) => its.has(f.id))) for (const f of g) if (!its.has(f.id)) its.set(f.id, f); }
     if (its.size < 2) return;
     const { plane } = face.flat, lots = [...its.values()].sort((a, b) => a.id - b.id).map((f) => {
-      const lay = (q) => to2(plane, to3(f.flat.plane, q)), on = (list) => list.map((v) => Array.from({ length: v.length / 2 }, (_, k) => lay([v[2 * k], v[2 * k + 1]])).flat());
+      const lay = (q) => to2(plane, to3(f.flat.plane, q)), on = layerOf(f.flat.plane, plane);
       const flat = { plane, area: f.flat.area, edges: on(f.flat.edges), tris: on(f.flat.tris) }, all = new Regions(flat.edges.map((v) => [[v[0], v[1]], [v[2], v[3]]])), [{ outline, holes }] = all.join((r) => inFace(flat, r.mid)).sort((a, b) => b.area - a.area);
       return { ...f, flat, gaps: f.gaps.map((g) => Object.assign(g.map(lay), { of: Math.abs(ringArea(g)), holes: [] })), piece: { outline, holes }, at: middle({ flat }, { outline, holes, own: [] }) };
     });
@@ -483,6 +488,10 @@ export class AreaItems {
       const e = element(a.on), were = this._were.get(a.id);
       if (!e?.meshes.length || this._asked.get(a) === e.meshes) continue;
       this._asked.set(a, e.meshes);
+      const shape = shapeOf(e), alone = this._alone.get(a) ?? new Set();
+      this._alone.set(a, alone);
+      if (!a.also && alone.has(shape)) continue;   // (back in a Version it was in, as by Undo of Replace)
+      alone.add(shape);   // until halves of it are found, below
       if (!a.also && (!were || were.on === this._id(e.meshes))) continue;
       const t = this._where(a, e, toScene);
       if (!t?.r.face.flat) continue;
@@ -500,6 +509,7 @@ export class AreaItems {
         if (isHalf) halves.push(f.mid);
       }
       if (!halves.length) continue;
+      alone.delete(shape);
       const N = V3(n), own = (q) => toOwn(e.model, V3(q).add(c), N), first = this._facing({ s, c }, _p.set(...to3(plane, [0, 0])).add(c).clone(), N, FRONT).filter((f) => face.ids.includes(f.f)).reduce((x, y) => (x && x.size >= y.size ? x : y), null);
       this._halves.set(e.meshes, [...(this._halves.get(e.meshes) ?? []), [first.mid, ...halves].map(own)]);
       for (const x of [e, ...(e.parts ?? [])]) { const kept = this._kept(x); if (kept) kept.faces.length = 0; }

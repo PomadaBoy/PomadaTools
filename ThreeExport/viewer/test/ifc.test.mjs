@@ -15,7 +15,7 @@ import * as WebIFC from 'web-ifc';
 import { convertIfc, det3, surveyOf } from '../src/ifc/convert.js';
 import { readValue, unitFactor, unitFactors, numberOf } from '../src/ifc/units.js';
 import { writeGlb, toLinear } from '../src/ifc/glbwrite.js';
-import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES, sampleRoundIfc, ROUND, OPENINGS, SECTIONS, WHOLE, byHand } from './ifc-sample.mjs';
+import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES, sampleRoundIfc, ROUND, OPENINGS, SECTIONS, TAPERED, WHOLE, byHand } from './ifc-sample.mjs';
 import { plane, solidOf, splitByPlane, volume as volumeOf } from '../src/split.js';
 import { outsideArea } from '../src/outside.js';
 import { wholeFace } from '../src/faces.js';
@@ -255,6 +255,10 @@ for (const [schema, unit, degrees = false] of [['IFC4', 'mm'], ['IFC4', 'ft'], [
     within(els[beam].volume_m3, 6 * area - Math.PI * 0.05 ** 2 * 0.0085, beam);
     within(outsideArea(solids[beam]), 6 * round + 2 * area - 2 * Math.PI * 0.05 ** 2 + 2 * Math.PI * 0.05 * 0.0085, `${beam}, surface`);
     within(els['I with two flanges'].volume_m3, 6 * byHand([[-150, -200], [150, -200], [150, -180], [6, -180, 18], [6, 185, 12], [100, 185], [100, 200], [-100, 200], [-100, 185], [-6, 185, 12], [-6, -180, 18], [-150, -180]])[0], 'I with two flanges');
+    if (schema !== 'IFC2X3') {
+      for (const [name] of TAPERED) assert.ok(els[name]?.volume_m3 > 0.01, `${name}: there`);
+      within(els['Tapered I'].volume_m3, area + 0.1 * 0.0085, 'Tapered I');   // (0.2 m more web at one end)
+    }
     // the fillet is there, as a curve of its own, and the pieces a Zone cuts it into add up to it
     const fillet = wholeFace(solids['HEA 300'], [0.004251 + 0.027 * (1 - Math.SQRT1_2), 0, 0.131 - 0.027 * (1 - Math.SQRT1_2)], [Math.SQRT1_2, 0, -Math.SQRT1_2], { reach: 0.005 });
     assert.equal(fillet.curved, true, 'the fillet');
@@ -451,7 +455,7 @@ test('IFC in the page: Files says how many elements have no shape, and which, al
   await page.setInputFiles('#fl-input', [lost, whole]);
   await page.waitForFunction(() => window.viewer.models().length === 3 && document.querySelectorAll('#fl-list li').length === 3, null, { timeout: 60000 });
   const said = (p) => p.evaluate(() => [...document.querySelectorAll('#fl-list li')].map((li) => { const d = li.querySelector('.fl-lost'); return d && [li.querySelector('.fl-name').textContent, d.open, d.querySelector('summary').textContent, ...[...d.querySelectorAll('.fl-lost-list > span')].map((s) => s.textContent)]; }).filter(Boolean));
-  const right = [['lost', true, '3 elements are not in the model: no shape could be made', 'IfcBeam 1: Beam with an axis only (only lines in the file)', 'IfcColumn 1: Column cut away', 'IfcSlab 1: Slab of nothing']];
+  const right = [['lost', true, '3 elements left out: no shape could be made', 'IfcBeam 1: Beam with an axis only (only lines in the file)', 'IfcColumn 1: Column cut away', 'IfcSlab 1: Slab of nothing']];
   assert.deepEqual(await said(page), right);
   await page.locator('#files').screenshot({ path: path.join(dir, 'lost.png') });
   await page.click('#tb-views');

@@ -461,6 +461,14 @@ export const SECTIONS = {
   'Rounded rectangle, round at its ends': { ifc: ['RoundedRectangle', 1000, 400, 200], corners: box4(1000, 400, 200) },
   'Tube 200 x 100 x 8': { ifc: ['RectangleHollow', 200, 100, 8, 8, 16], corners: box4(200, 100, 16), hole: box4(184, 84, 8) },
 };
+/** With sections, in IFC4: bars of 1 m from one section to another, [name, the sizes at its two ends]. */
+export const TAPERED = [
+  ['Tapered I', ['IShape', 300, 290, 8.5, 14, 27], ['IShape', 300, 490, 8.5, 14, 27]],
+  ['Tapered, round at one end', ['RoundedRectangle', 1200, 600, 300], ['RoundedRectangle', 1200, 800, 300]],
+  ['Tapered to a round one', ['RoundedRectangle', 1000, 1000, 300], ['RoundedRectangle', 600, 600, 300]],
+  ['Tapered I, its edges round at one end', ['IShape', 300, 290, 8.5, 14, 27, 6], ['IShape', 300, 490, 8.5, 14, 27]],
+  ['Tapered I, too low for its fillet at one end', ['IShape', 300, 290, 8.5, 14, 27], ['IShape', 300, 80, 8.5, 14, 27]],
+];
 /** A section by hand from its corners: [its area, m², the way round it, m]: that with sharp corners, less r² (tan(turn / 2) - turn / 2) at each round one, more in an inner one. */
 export function byHand(corners) {
   let area = 0, round = 0;
@@ -483,7 +491,7 @@ function roundWindow(R, r, a) {
   return v;
 }
 /** The file with ROUND's shapes, 6 m apart; openings: OPENINGS' too; sections: SECTIONS' too, and a beam with a hole; shared: slabs of 30 x 4 x 0.3 m that have one shape, each with so many round openings of its own (0.2 m; [0, 3, 14]), in that order, 0.5 m over each other; whole: columns whose outline is one arc all the way round (WHOLE);
- * lost: a beam with nothing but its axis, a slab whose outline holds nothing, a column its opening takes all of, a note drawn with lines, and a roof that is made of one part; degrees: angles in degrees; bars: so many bars more, each with a shape of its own (for the times in the README). */
+ * lost: a beam with nothing but its axis, a slab whose outline holds nothing, a column its opening takes all of, a note drawn with lines, a room, a site with its border as a line, and a roof with an axis that is made of one part; degrees: angles in degrees; bars: so many bars more, each with a shape of its own (for the times in the README). */
 export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false, sections = false, shared = [], whole = false, lost = false, degrees = false } = {}) {
   const old = schema === 'IFC2X3', per = { mm: 1000, m: 1, ft: 1 / 0.3048 }[unit];
   const L = [], add = (text) => `#${L.push(`#${L.length + 1}=${text};`)}`;
@@ -505,7 +513,7 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
   const O = pt(0, 0, 0), Z = dir(0, 0, 1), X = dir(1, 0, 0), Y = dir(0, 1, 0), world = add(`IFCAXIS2PLACEMENT3D(${O},${Z},${X})`);
   const context = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${world},$)`);
   const project = add(`IFCPROJECT(${g()},${own},'Round',$,$,$,$,(${context}),${units})`), ground = add(`IFCLOCALPLACEMENT($,${world})`);
-  const site = add(`IFCSITE(${g()},${own},'Site',$,$,${ground},$,$,.ELEMENT.,$,$,$,$,$)`);
+  const site = add(`IFCSITE(${g()},${own},'Site',$,$,${ground},${lost ? add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${context},'FootPrint','Curve2D',(${add(`IFCPOLYLINE((${add('IFCCARTESIANPOINT((0.,0.))')},${add('IFCCARTESIANPOINT((9.,0.))')}))`)}))`)}))`) : '$'},$,.ELEMENT.,$,$,$,$,$)`);
   const building = add(`IFCBUILDING(${g()},${own},'Building',$,$,${ground},$,$,.ELEMENT.,$,$,$)`);
   const storey = add(`IFCBUILDINGSTOREY(${g()},${own},'Level 1',$,$,${ground},$,$,.ELEMENT.,0.)`);
   for (const [a, b] of [[project, site], [site, building], [building, storey]]) add(`IFCRELAGGREGATES(${g()},${own},$,$,${a},(${b}))`);
@@ -598,7 +606,9 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
     opening(element('Column cut away', shape('SweptSolid', up(rect(0, 0, 0.4, 0.4), 3))), add(`IFCEXTRUDEDAREASOLID(${rect(0, 0, 1, 1)},${at3(0, 0, -1)},${Z},${u(5)})`));
     const drawn = add(`IFCSHAPEREPRESENTATION(${context},'Annotation','GeometricCurveSet',(${add(`IFCGEOMETRICCURVESET((${line([0, 0, 0], [1, 0, 0])}))`)}))`);
     all.push(add(`IFCANNOTATION(${g()},${own},'A note of lines',$,$,${ground},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${drawn}))`)})`));
-    const [cover] = element('Cover of the roof', shape('SweptSolid', up(rect(0, 0, 5, 5), 0.2)), 'IFCSLAB'), roof = add(`IFCROOF(${g()},${own},'Roof',$,$,${ground},$,$,${old ? '.NOTDEFINED.' : '$'})`);
+    const room = add(`IFCSPACE(${g()},${own},'Room',$,$,${ground},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${shape('SweptSolid', up(rect(0, 0, 4, 4), 3))}))`)},$,.ELEMENT.,.INTERNAL.,$)`);
+    add(`IFCRELAGGREGATES(${g()},${own},$,$,${storey},(${room}))`);
+    const [cover] = element('Cover of the roof', shape('SweptSolid', up(rect(0, 0, 5, 5), 0.2)), 'IFCSLAB'), axis = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${context},'Axis','Curve3D',(${line([0, 0, 0], [5, 0, 0])}))`)}))`), roof = add(`IFCROOF(${g()},${own},'Roof',$,$,${ground},${axis},$,${old ? '.NOTDEFINED.' : '$'})`);
     add(`IFCRELAGGREGATES(${g()},${own},$,$,${roof},(${cover}))`);
     all[all.indexOf(cover)] = roof;
   }
@@ -610,8 +620,10 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
     };
     for (const [name, { ifc, at, since }] of Object.entries(SECTIONS)) if (!since || !old) element(name, shape('SweptSolid', up(profile(ifc, at), 6)));
     opening(element('Beam with a hole in its web', shape('SweptSolid', up(profile(SECTIONS['HEA 300'].ifc), 6))), add(`IFCEXTRUDEDAREASOLID(${circle(0.05)},${at3(-1, 0, 3, X, Y)},${Z},${u(2)})`));
+    // tapered: from one section to another. The first keeps its fillets; the others have ends whose outlines can't be laid on each other point by point
+    if (!old) for (const [name, ...ends] of TAPERED) element(name, shape('AdvancedSweptSolid', add(`IFCEXTRUDEDAREASOLIDTAPERED(${profile(ends[0])},${world},${Z},${u(1)},${profile(ends[1])})`)));
     const [flanged] = element('I with two flanges', shape('SweptSolid', up(add(`IFCASYMMETRICISHAPEPROFILEDEF(.AREA.,$,${middle},${[300, 400, 12, 20, 18, 200, 15, 12, ...(old ? [null] : [null, null, null, null])].map(mm).join(',')})`), 6)));
-    add(`IFCRELASSOCIATESMATERIAL(${g()},${own},$,$,${list(...all.slice(all.indexOf(flanged) - Object.keys(SECTIONS).length))},${add(`IFCMATERIAL('Steel S355'${old ? '' : ',$,$'})`)})`);
+    add(`IFCRELASSOCIATESMATERIAL(${g()},${own},$,$,${list(...all.slice(all.indexOf(flanged) - Object.keys(SECTIONS).length - (old ? 0 : TAPERED.length)))},${add(`IFCMATERIAL('Steel S355'${old ? '' : ',$,$'})`)})`);
   }
   for (let i = 0; i < bars; i++) element(`Bar ${i + 1}`, shape('SweptSolid', up(circle(0.006 + 0.001 * (i % 10)), 3 + (i % 100) / 10)), 'IFCBUILDINGELEMENTPROXY');
   add(`IFCRELCONTAINEDINSPATIALSTRUCTURE(${g()},${own},$,$,${list(...all)},${storey})`);

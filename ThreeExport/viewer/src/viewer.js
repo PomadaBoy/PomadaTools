@@ -8283,7 +8283,7 @@ function renderFiles() {
 /** A drawing's File (.dwg, .dxf): by its root extras. */
 function isDwg(info) { return /^dwg$/i.test(info?.source ?? ''); }
 /**
- * What Files says of an IFC's elements that are not in the model, as no shape could be made of what the file has of them: how many, and which.
+ * What Files says of an IFC's elements that are left out, as no shape could be made of what the file has of them: how many, and which (200 by name, the rest by class).
  * Open to begin with; '' without any.
  */
 function lostRow(r) {
@@ -8296,13 +8296,13 @@ function lostRow(r) {
     const some = list.slice(0, left);
     left -= some.length;
     return `<span><strong>${esc(category)} ${list.length}</strong>${some.length ? ': ' : ''}${some.map((e) => `<span title="GlobalId ${esc(e.uniqueId ?? '?')}">${esc(e.name ?? e.uniqueId ?? '?')}${e.why === 'lines' ? ' (only lines in the file)' : ''}</span>`).join(' · ')}` +
-      `${some.length && some.length < list.length ? ` · and ${list.length - some.length} more` : ''}</span>`;
+      `${some.length && some.length < list.length ? ` · and ${list.length - some.length} more` : ''}</span>`;   // (a class with none of them named has its number)
   });
-  return `<details class="fl-dwg fl-lost"${(drawingOpen.get(r.key) ?? true) ? ' open' : ''}><summary class="warn">${lost.length === 1 ? '1 element is' : `${lost.length} elements are`} not in the model: no shape could be made</summary>` +
+  return `<details class="fl-dwg fl-lost"${(drawingOpen.get(r.key) ?? true) ? ' open' : ''}><summary class="warn">${plural(lost.length, 'element')} left out: no shape could be made</summary>` +
     `<div class="fl-lost-list">${rows.join('')}</div></details>`;
 }
 
-const drawingOpen = new Map();   // a drawing's details in Files opened or closed by hand: file key -> open
+const drawingOpen = new Map();   // a drawing's details, or an IFC's list of what is left out, in Files opened or closed by hand: file key -> open
 const UNITLESS_NAMES = { m: 'metres', cm: 'centimetres', mm: 'millimetres', km: 'kilometres', ft: 'feet', in: 'inches' };
 const sumOf = (o) => Object.values(o ?? {}).reduce((a, n) => a + n, 0);
 

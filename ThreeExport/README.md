@@ -242,7 +242,7 @@ straight pieces, 60 for a circle, with their corners on it, and everything is wo
 shape: the computed volume, the Surface, an Area on the side or round a hole, the Parts, and the mass from
 the volume. So they fit together, and are within 0.2% of the exact ones (a round column 0.5 m in
 radius and 4 m high: 3.136 m³, exactly 3.142); a sphere or a thin ring is up to 0.5% short, and the holes of elements with very many openings are, see below. An element whose IFC gives a volume keeps that one.
-An arc gets 60 pieces too, however short it is (the rounded corner of a steel section). That makes a file with very many
+An arc of an outline gets 60 pieces too, however short it is (a rounded corner that is not given by its radius, see below). That makes a file with very many
 of them heavier to open: 10,000 made-up bars, each with a shape of its own, take 3 s and 2 GB of memory on a PC instead of
 1.5 s and 1 GB, 30,000 of them 7 s and 4.5 GB instead of 4 s and 1.8 GB. An element with more than 12 openings, round ones among them,
 is cut in a second reading of the file, with 32 pieces for a circle, unless it is round itself: with 60 a slab with
@@ -255,12 +255,12 @@ and rounded rectangles, get their outline from those sizes: the fillets at the w
 drawn in 6 pieces a quarter round, placed so that its area is the exact one. So the volume of a bar is its length times the area
 in the steel tables (HEA 300: 112.5 cm², L 100 x 10: 19.15 cm²), and the drawn shape, Surface, Areas, Parts, Mass and Quantities all
 come from the same outline. web-ifc alone draws a fillet as a straight line, with twice its steel (an HEA 300 has 7% too much then), and leaves out slopes and
-rounded corners. A section whose radii do not fit into it stays as web-ifc draws it, and one that the IFC gives as an outline or
+rounded corners. A section whose radii do not fit into it stays as web-ifc draws it, so do those of a tapered shape when its two ends don't have as many corners and curves, and one that the IFC gives as an outline or
 as faces is what the file says.
 
-**Elements without a shape.** When no shape can be made of what the file has of an element, it is not in the model, the Tree or the
-numbers, and **Files** says so under the file: how many there are, and which, by class and name (hold the pointer on a name for its GlobalId).
-"Only lines in the file" is one that has an axis and no body. Openings, notes, grids, and roofs, stairs or assemblies
+**Elements without a shape.** When no shape can be made of what the file has of an element, it is left out: not drawn and not counted, and
+**Files** says so under the file: how many there are, and which, by class and name (the first 200; hold the pointer on a name for its GlobalId).
+"Only lines in the file" is one that has an axis and no body. Openings, rooms, notes, grids, alignments, and roofs, stairs or assemblies
 that are made of parts (the parts are drawn) are not counted there. When an element has several bodies and only one of them fails, nothing says so.
 
 **Pages saved before December 28, 2026** have round IFC shapes in 11 pieces: 5% too little volume where the file gives none,

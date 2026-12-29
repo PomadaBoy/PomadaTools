@@ -68,6 +68,26 @@ test('a slab that was two halves from the start: a click marks one of them, and 
   }
 });
 
+test('two halves from the start, closed in a newer version: Undo of Replace leaves the Area on its own half', async () => {
+  for (const [stands, how, one, closed] of [[[], ALL, 40, 100], [WALLS, BY, null, null]]) {
+    const o = await scene([halves(), ...stands]);
+    o.click(5, 1, how);
+    o.set({ 'slab#a1': 7 });
+    const was = state(o);
+    if (one) near(was.now[0][1], one, 'one half');
+    for (let i = 0; i < 2; i++) {
+      await o.replace([slab, ...stands]);
+      if (closed) near(o.now()[0][1], closed, 'closed');
+      await o.replace([halves(), ...stands]);
+      assert.deepEqual(state(o), was);
+    }
+    // a slot somewhere else is one that came with that version: the Area goes on past it
+    await o.replace([slab, ...stands]);
+    await o.replace([halves(7, 8), ...stands]);
+    if (one) near(o.now()[0][1], 90, 'a slot of another place');
+  }
+});
+
 test('the other half already has an Area of its own: every m² counts once', async () => {
   // marked in the version with the slot, one on each half; the slot closed, and a new one there
   const o = await scene([halves()]);

@@ -148,7 +148,7 @@ function meeting(p, d, q, e) {
  * A section's outline from its corners, a round one in so many pieces a quarter round: its ends where the sides begin to turn, the points between a hair off the
  * circle, so that the area is that of the arc. null for corners that make no section: a radius that does not fit, a flange with nothing left at its edge.
  */
-export function outlineOf(corners, pieces) {
+function outlineOf(corners, pieces) {
   const n = corners.length, at = corners.map((b, i) => {
     const a = corners[(i + n - 1) % n], c = corners[(i + 1) % n], u = unit([b[0] - a[0], b[1] - a[1]]), v = unit([c[0] - b[0], c[1] - b[1]]);
     const turn = u && v ? Math.atan2(u[0] * v[1] - u[1] * v[0], u[0] * v[0] + u[1] * v[1]) : NaN;
@@ -176,7 +176,7 @@ export function outlineOf(corners, pieces) {
  * One with nothing round or sloped web-ifc has right, but a Z and an I with two flanges, which it does not know; those stay as they are.
  */
 function exactSections(api, W, id) {
-  const { line, idsOf } = reader(api, id), angleUnit = angleUnitOf(W, { line, idsOf });
+  const { line, idsOf } = reader(api, id), angleUnit = angleUnitOf(W, { line, idsOf }), outlines = new Map();   // a section's number -> its outline, in its own axes
   for (const [type, corners] of Object.entries(SECTIONS)) for (const pid of idsOf(W[type])) {
     const p = line(pid), size = (k) => { const v = numberOf(p[k]); return Number.isFinite(v) ? v : 0; };
     if (!p || (p.ProfileType?.value ?? p.ProfileType) !== 'AREA') continue;
@@ -184,16 +184,34 @@ function exactSections(api, W, id) {
     const isFlat = !its.some((c) => c[2] > 0) && !Object.keys(p).some((k) => /Slope$/.test(k) && size(k));
     if (isFlat && !/^IFC(Z|ASYMMETRICI)SHAPE/.test(type)) continue;
     const points = outlineOf(its, type === 'IFCROUNDEDRECTANGLEPROFILEDEF' ? CORNER : FILLET);
-    if (!points) continue;
+    if (points) outlines.set(pid, points);
+  }
+  // a shape from one section to another is laid from point to point: of those whose outlines have not as many points, all stay as they are
+  const parentOf = (pid) => { for (let k = 0; k < 9; k++) { const p = outlines.has(pid) ? null : line(pid); if (ref(p?.ParentProfile) == null) return pid; pid = ref(p.ParentProfile); } return pid; };
+  const together = [
+    ...[W.IFCEXTRUDEDAREASOLIDTAPERED, W.IFCREVOLVEDAREASOLIDTAPERED].flatMap(idsOf).map(line).map((s) => [ref(s?.SweptArea), ref(s?.EndSweptArea)]),
+    ...[W.IFCSECTIONEDSPINE, W.IFCSECTIONEDSOLIDHORIZONTAL, W.IFCSECTIONEDSURFACE].flatMap(idsOf).map(line).map((s) => refs(s?.CrossSections)),
+  ].map((list) => list.map(parentOf));
+  for (let before = -1; before !== outlines.size;) {
+    before = outlines.size;
+    for (const list of together) if (list.some((pid) => outlines.get(pid)?.length !== outlines.get(list[0])?.length)) for (const pid of list) outlines.delete(pid);
+  }
+  let last = api.GetMaxExpressID(id);
+  const written = new Map();   // an outline -> its number: a file often has the same section again for every bar
+  const write = (type, args) => { api.WriteRawLineData(id, { ID: ++last, type, arguments: args }); return { type: 5, value: last }; };
+  for (const [pid, points] of outlines) {
     // its place: Position (IfcAxis2Placement2D)
-    const place = line(ref(p.Position)), o = (line(ref(place?.Location))?.Coordinates ?? []).map(numberOf), x = unit((line(ref(place?.RefDirection))?.DirectionRatios ?? []).map(numberOf).slice(0, 2)) ?? [1, 0];
-    const made = points.map(([a, b]) => api.CreateIfcEntity(id, W.IFCCARTESIANPOINT, [(o[0] || 0) + a * x[0] - b * x[1], (o[1] || 0) + a * x[1] + b * x[0]].map((v) => api.CreateIfcType(id, W.IFCLENGTHMEASURE, v))));
-    const outline = api.CreateIfcEntity(id, W.IFCPOLYLINE, [...made, made[0]]);
-    api.WriteLine(id, outline);
+    const place = line(ref(line(pid).Position)), o = (line(ref(place?.Location))?.Coordinates ?? []).map(numberOf), x = unit((line(ref(place?.RefDirection))?.DirectionRatios ?? []).map(numberOf).slice(0, 2)) ?? [1, 0];
+    const placed = points.map(([a, b]) => [(o[0] || 0) + a * x[0] - b * x[1], (o[1] || 0) + a * x[1] + b * x[0]]), key = placed.join();
+    if (!written.has(key)) {
+      const made = placed.map((q) => write(W.IFCCARTESIANPOINT, [q.map((v) => ({ type: 4, internalValue: v }))]));
+      written.set(key, write(W.IFCPOLYLINE, [[...made, made[0]]]));
+    }
+    const outline = written.get(key);
     // (a line keeps its type for good; one taken out first may come back under its number as another, and all that refer to it have that)
     const [area, name] = api.GetRawLineData(id, pid).arguments;
     api.DeleteLine(id, pid);
-    api.WriteRawLineData(id, { ID: pid, type: W.IFCARBITRARYCLOSEDPROFILEDEF, arguments: [area, name, { type: 5, value: outline.expressID }] });
+    api.WriteRawLineData(id, { ID: pid, type: W.IFCARBITRARYCLOSEDPROFILEDEF, arguments: [area, name, outline] });
   }
 }
 
@@ -276,6 +294,8 @@ function manyOpenings(api, W, id) {
 function readShapes(api, id, shapes, onProgress, apart, again = false) {
   const { elements, geometries, cut } = shapes, geoIndex = new Map(), cutIndex = new Map(), read = [];
   let count = 0;
+  /** A number for a shape by all that is in it: nearly always another for another shape (same says whether it is). */
+  const hashOf = ({ buffer }, indices) => { let h = indices.length; for (const list of [new Uint32Array(buffer), indices]) for (let i = 0; i < list.length; i++) h = Math.imul(h ^ list[i], 16777619) + (h >>> 15) | 0; return h; };
   const same = (a, b) => a.length === b.length && a.every((v, i) => v === b[i]);
   const take = (mesh) => {
     const pgs = mesh.geometries;
@@ -298,10 +318,10 @@ function readShapes(api, id, shapes, onProgress, apart, again = false) {
         }
         const indices = Uint32Array.from(ix);   // out of web-ifc's memory
         if (typeof g.delete === 'function') g.delete();
-        const others = isCut ? cutIndex.get(pg.geometryExpressID) ?? [] : [];
+        const key = isCut ? `${pg.geometryExpressID} ${hashOf(positions, indices)}` : null, others = cutIndex.get(key) ?? [];
         gi = others.find((k) => same(geometries[k].indices, indices) && same(geometries[k].positions, positions));
         gi ??= geometries.push({ positions, normals, indices }) - 1;
-        if (!isCut) geoIndex.set(pg.geometryExpressID, gi); else if (!others.includes(gi)) cutIndex.set(pg.geometryExpressID, [...others, gi]);
+        if (!isCut) geoIndex.set(pg.geometryExpressID, gi); else if (!others.includes(gi)) cutIndex.set(key, [...others, gi]);
       }
       const c = pg.color, part = {
         geometry: gi, rgb: [c.x, c.y, c.z].map((x) => Math.round(clamp01(x) * 255)), alpha: clamp01(c.w),
@@ -612,19 +632,22 @@ function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgre
 
 /**
  * The elements the file has something to draw of, and that have no shape: [{ category, name, uniqueId, why }], by class. why: 'lines' for one of which the
- * file has lines only, as an axis. Not among them: openings and others that take away, notes, grids and ports, and what is made of parts, which are drawn themselves.
+ * file has lines only, as an axis. Not among them: openings and others that take away, rooms, notes, grids, ports, alignments and what a calculation is made of
+ * (none of them is drawn), and what is made of parts, which are drawn themselves.
  */
 function lostOf(api, W, id, elements, { line, idsOf, text }) {
   const out = [], linesOnly = (r) => /^(Axis|FootPrint|Box|Annotation|Reference|CoG|Profile|Clearance|Lighting)$/i.test(text(r?.RepresentationIdentifier) ?? '')
     || /^(Point|PointCloud|Curve|Curve2D|Curve3D|Segment|GeometricCurveSet|Annotation2D|BoundingBox|LightSource)$/i.test(text(r?.RepresentationType) ?? '');
+  const others = /Opening|Voiding|EarthworksCut|VirtualElement|Annotation|Grid|Port$|Space$|SpatialZone|ExternalSpatial|Alignment|Referent|Positioning|^IfcStructural/i;
+  const places = /^Ifc(Site|Building|BuildingStorey|Facility\w*|Bridge|BridgePart|Road|RoadPart|Railway|RailwayPart|MarineFacility|MarinePart)$/i;   // (web-ifc counts them as elements)
+  const wholes = new Set(idsOf(W.IFCRELAGGREGATES).map((rid) => ref(line(rid)?.RelatingObject)));
   for (const { typeID, typeName } of api.GetAllTypesOfModel(id)) {
-    const isElement = api.IsIfcElement(typeID);
-    if (isElement ? /Opening|Voiding|EarthworksCut|VirtualElement|Annotation|Grid|Port$/i.test(typeName) : !/^Ifc(Proxy|Site)$/i.test(typeName)) continue;
+    if (others.test(typeName) || !(api.IsIfcElement(typeID) || /^IfcProxy$/i.test(typeName))) continue;
     for (const eid of idsOf(typeID)) {
       if (elements.has(eid)) continue;
       const l = line(eid), shapes = refs(line(ref(l?.Representation))?.Representations).map(line).filter((r) => refs(r?.Items).length);
       const lines = shapes.every(linesOnly);
-      if (!shapes.length || (lines && !isElement)) continue;   // (a site has its border as a line, and no more)
+      if (!shapes.length || (lines && (places.test(typeName) || wholes.has(eid)))) continue;   // (a site has its border as a line, and no more; a roof of parts its axis)
       out.push({ category: api.GetNameFromTypeCode(typeID), name: text(l.Name) ?? undefined, uniqueId: text(l.GlobalId) ?? undefined, why: lines ? 'lines' : undefined });
     }
   }
