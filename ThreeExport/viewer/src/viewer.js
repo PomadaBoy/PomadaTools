@@ -8295,11 +8295,16 @@ function renderFiles() {
 /** A drawing's File (.dwg, .dxf): by its root extras. */
 function isDwg(info) { return /^dwg$/i.test(info?.source ?? ''); }
 /**
- * What Files says of an IFC's elements that are left out, as no shape could be made of what the file has of them: how many, and which (200 by name, the rest by class).
- * Open to begin with; '' without any.
+ * What Files says of an IFC's elements that are left out, as no shape could be made of what the file has of them, and of those that miss one of their bodies for
+ * that: how many, and which (200 by name, the rest by class). Open to begin with; '' without any.
  */
 function lostRow(r) {
-  const lost = Array.isArray(r.info.withoutShape) ? r.info.withoutShape : [];
+  return lostList(r, 'withoutShape', (n) => `${plural(n, 'element')} left out: no shape could be made`)
+    + lostList(r, 'partsMissing', (n) => `${plural(n, 'element')} ${n === 1 ? 'misses a part of its' : 'miss a part of their'} shape: it could not be made`,
+      'What is missing is not in the volume and the area worked out from the shape: they are too small.');
+}
+function lostList(r, which, title, more = '') {
+  const lost = Array.isArray(r.info[which]) ? r.info[which] : [], key = `${r.key} ${which}`;
   if (!lost.length) return '';
   const SHOWN = 200, byClass = new Map();
   for (const e of lost) byClass.set(e.category, [...(byClass.get(e.category) ?? []), e]);
@@ -8310,11 +8315,11 @@ function lostRow(r) {
     return `<span><strong>${esc(category)} ${list.length}</strong>${some.length ? ': ' : ''}${some.map((e) => `<span title="GlobalId ${esc(e.uniqueId ?? '?')}">${esc(e.name ?? e.uniqueId ?? '?')}${e.why === 'lines' ? ' (only lines in the file)' : ''}</span>`).join(' · ')}` +
       `${some.length && some.length < list.length ? ` · and ${list.length - some.length} more` : ''}</span>`;   // (a class with none of them named has its number)
   });
-  return `<details class="fl-dwg fl-lost"${(drawingOpen.get(r.key) ?? true) ? ' open' : ''}><summary class="warn">${plural(lost.length, 'element')} left out: no shape could be made</summary>` +
-    `<div class="fl-lost-list">${rows.join('')}</div></details>`;
+  return `<details class="fl-dwg fl-lost" data-key="${esc(key)}"${(drawingOpen.get(key) ?? true) ? ' open' : ''}><summary class="warn">${title(lost.length)}</summary>` +
+    `${more ? `<div class="fl-lost-more">${more}</div>` : ''}<div class="fl-lost-list">${rows.join('')}</div></details>`;
 }
 
-const drawingOpen = new Map();   // a drawing's details, or an IFC's list of what is left out, in Files opened or closed by hand: file key -> open
+const drawingOpen = new Map();   // a drawing's details, or an IFC's lists of what is left out, in Files opened or closed by hand: file key (and which list) -> open
 const UNITLESS_NAMES = { m: 'metres', cm: 'centimetres', mm: 'millimetres', km: 'kilometres', ft: 'feet', in: 'inches' };
 const sumOf = (o) => Object.values(o ?? {}).reduce((a, n) => a + n, 0);
 
@@ -9090,7 +9095,7 @@ function setupFiles() {
   });
   // a drawing's details: kept open or closed as the list is drawn again (toggle does not bubble)
   $('#fl-list').addEventListener('toggle', (ev) => {
-    const key = ev.target.matches?.('details.fl-dwg') && ev.target.closest('li[data-key]')?.dataset.key;
+    const key = ev.target.matches?.('details.fl-dwg') && ev.target.closest('[data-key]')?.dataset.key;
     if (key) drawingOpen.set(key, ev.target.open);
   }, true);
   // its units, and whether its coordinates are survey coordinates

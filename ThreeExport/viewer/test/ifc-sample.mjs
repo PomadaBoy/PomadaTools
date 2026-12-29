@@ -491,8 +491,9 @@ function roundWindow(R, r, a) {
   return v;
 }
 /** The file with ROUND's shapes, 6 m apart; openings: OPENINGS' too; sections: SECTIONS' too, and a beam with a hole; shared: slabs of 30 x 4 x 0.3 m that have one shape, each with so many round openings of its own (0.2 m; [0, 3, 14]), in that order, 0.5 m over each other; whole: columns whose outline is one arc all the way round (WHOLE);
+ * several: elements with several bodies, some of which can't be made, and some of which nothing is missing;
  * lost: a beam with nothing but its axis, a slab whose outline holds nothing, a column its opening takes all of, a note drawn with lines, a room, a site with its border as a line, and a roof with an axis that is made of one part; degrees: angles in degrees; bars: so many bars more, each with a shape of its own (for the times in the README). */
-export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false, sections = false, shared = [], whole = false, lost = false, degrees = false } = {}) {
+export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false, sections = false, shared = [], whole = false, lost = false, several = false, degrees = false } = {}) {
   const old = schema === 'IFC2X3', per = { mm: 1000, m: 1, ft: 1 / 0.3048 }[unit];
   const L = [], add = (text) => `#${L.push(`#${L.length + 1}=${text};`)}`;
   const f = (v) => { const s = String(+(v).toPrecision(15)); return /e/.test(s) ? v.toFixed(12) : /\./.test(s) ? s : `${s}.`; };
@@ -611,6 +612,33 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
     const [cover] = element('Cover of the roof', shape('SweptSolid', up(rect(0, 0, 5, 5), 0.2)), 'IFCSLAB'), axis = add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${add(`IFCSHAPEREPRESENTATION(${context},'Axis','Curve3D',(${line([0, 0, 0], [5, 0, 0])}))`)}))`), roof = add(`IFCROOF(${g()},${own},'Roof',$,$,${ground},${axis},$,${old ? '.NOTDEFINED.' : '$'})`);
     add(`IFCRELAGGREGATES(${g()},${own},$,$,${roof},(${cover}))`);
     all[all.indexOf(cover)] = roof;
+  }
+  if (several) {
+    const nothing = up(add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${line([0, 0], [0, 0])})`), 1), plate = (x = 0, h = 1) => up(rect(x, 0, 0.3, 0.3), h);
+    const angle = add(`IFCLSHAPEPROFILEDEF(.AREA.,$,${middle},${u(0.2)},${u(0.1)},${u(0.01)},$,$,$${old ? ',$,$' : ''})`);
+    const mirrored = old ? add(`IFCDERIVEDPROFILEDEF(.AREA.,$,${angle},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR2D(${dir(-1, 0)},${dir(0, 1)},${add(`IFCCARTESIANPOINT((0.,0.))`)},1.)`)},$)`) : add(`IFCMIRROREDPROFILEDEF(.AREA.,$,${angle},*,$)`);
+    const mapped = (...items) => add(`IFCMAPPEDITEM(${add(`IFCREPRESENTATIONMAP(${world},${shape('SolidModel', ...items)})`)},${add(`IFCCARTESIANTRANSFORMATIONOPERATOR3D($,$,${O},1.,$)`)})`);
+    const both = (a, op, b) => add(`IFCBOOLEANRESULT(.${op}.,${a},${b})`), hole = (e, x = 0, dx = 0.1) => opening(e, up(rect(x, 0, dx, dx), 3, -1));
+    element('Plate and L', shape('SweptSolid', plate(), up(angle, 1)), 'IFCBEAM');
+    element('Plate and mirrored L', shape('SweptSolid', plate(), up(mirrored, 1)), 'IFCBEAM');
+    element('L only', shape('SweptSolid', up(angle, 1)), 'IFCBEAM');
+    element('Two sections in one, one mirrored', shape('SweptSolid', up(add(`IFCCOMPOSITEPROFILEDEF(.AREA.,$,(${rect(0, 0, 0.3, 0.3)},${mirrored}),$)`), 1)), 'IFCBEAM');
+    element('Mirrored L only', shape('SweptSolid', up(mirrored, 1)), 'IFCBEAM');
+    element('Plate and nothing', shape('SweptSolid', plate(), nothing), 'IFCBEAM');
+    element('Plate and nothing, mapped', shape('MappedRepresentation', mapped(plate(), nothing)), 'IFCBEAM');
+    element('Plate and nothing in a map of its own', shape('MappedRepresentation', mapped(plate()), mapped(nothing)), 'IFCBEAM');
+    hole(element('Plate and nothing, with a hole', shape('SweptSolid', plate(), nothing), 'IFCBEAM'));
+    element('Plate joined with nothing', shape('CSG', both(plate(), 'UNION', nothing)), 'IFCBEAM');
+    element('Nothing joined with a plate', shape('CSG', both(nothing, 'UNION', plate())), 'IFCBEAM');
+    element('Nothing in a joined body', shape('CSG', both(both(plate(), 'UNION', nothing), 'DIFFERENCE', up(rect(1, 0, 0.1, 0.1), 1))), 'IFCBEAM');
+    element('Plate less nothing', shape('CSG', both(plate(), 'DIFFERENCE', nothing)), 'IFCBEAM');
+    // nothing is missing of these
+    element('Plate with its axis', `${add(`IFCSHAPEREPRESENTATION(${context},'Axis','Curve3D',(${line([0, 0, 0], [0, 0, 1])}))`)},${shape('SweptSolid', plate())}`, 'IFCBEAM');
+    element('Plate with its footprint', `${add(`IFCSHAPEREPRESENTATION(${context},'FootPrint','GeometricCurveSet',(${add(`IFCGEOMETRICCURVESET((${line([0, 0, 0], [1, 0, 0])}))`)}))`)},${shape('SweptSolid', plate())}`, 'IFCBEAM');
+    element('Plate with a line in its body', shape('SolidModel', plate(), line([0, 0, 0], [0, 0, 2])), 'IFCBEAM');
+    hole(element('Two plates, one cut away', shape('SweptSolid', plate(), plate(1)), 'IFCBEAM'), 1, 0.5);
+    element('Two plates, one clipped away', shape('Clipping', plate(), both(plate(1), 'DIFFERENCE', up(rect(1, 0, 1, 1), 3, -1))), 'IFCBEAM');
+    element('A plate twice', shape('SweptSolid', plate(), plate(0.5), plate(1)), 'IFCBEAM');
   }
   if (sections) {
     const mm = (v) => (v == null ? '$' : typeof v === 'string' ? turn(Math.atan(parseFloat(v) / 100)) : u(v / 1000));

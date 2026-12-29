@@ -302,6 +302,28 @@ test('IFC convert: elements whose shape could not be made are said, with what th
   }
 });
 
+test('IFC convert: elements of which only one of several bodies could not be made are said; those with an axis or a footprint beside their body, or a body taken away, are not; a mirrored section is made', () => {
+  const L = 0.0029, plate = 0.09;
+  for (const schema of ['IFC4', 'IFC2X3']) {
+    const { glb, stats } = convertText(sampleRoundIfc({ schema, several: true })), gl = gltfOf(glb), els = Object.fromEntries(elementsOf(gl).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb), root = gl.nodes[gl.scenes[0].nodes[0]].extras;
+    assert.deepEqual((root.partsMissing ?? []).map(({ category, name }) => [category, name]), [
+      ['IfcBeam', 'Nothing in a joined body'], ['IfcBeam', 'Plate and nothing'], ['IfcBeam', 'Plate and nothing in a map of its own'], ['IfcBeam', 'Plate and nothing, mapped'], ['IfcBeam', 'Plate and nothing, with a hole'], ['IfcBeam', 'Plate joined with nothing']], schema);
+    assert.ok(root.partsMissing.every((e) => /^0PBR\d{18}$/.test(e.uniqueId)));
+    assert.equal(stats.partsMissing, 6);
+    assert.deepEqual(root.withoutShape.map((e) => e.name), ['Nothing joined with a plate']);
+    for (const [name, m3, m2] of [['Plate and L', plate + L, 0.18 + 1.2 + 2 * L + 0.6], ['Plate and mirrored L', plate + L, 0.18 + 1.2 + 2 * L + 0.6], ['Mirrored L only', L, 2 * L + 0.6], ['Two sections in one, one mirrored', plate + L, null],
+      ['Plate with its axis', plate, 1.38], ['Two plates, one cut away', plate, 1.38], ['Two plates, one clipped away', plate, 1.38], ['A plate twice', 3 * plate, null]]) {
+      within(els[name].volume_m3, m3, `${schema}: ${name}`, 1e-5);
+      if (m2) within(outsideArea(solids[name]), m2, `${schema}: ${name}, surface`, 0.005);   // (the two bodies go through each other: that counts here as two)
+    }
+    // mirrored about its own upright axis: the leg stands on the other side
+    const right = (name) => { const { p, t } = solids[name], high = [...new Set(t)].filter((i) => -p[3 * i + 2] > 0).map((i) => p[3 * i]); return [Math.min(...high), Math.max(...high)].map((v) => Math.round(v * 1000)); };
+    assert.deepEqual([right('L only'), right('Mirrored L only')], [[-50, -40], [40, 50]]);
+  }
+  assert.equal(convertText(sampleRoundIfc()).stats.partsMissing, 0);
+  assert.equal(gltfOf(convertText(sampleRoundIfc({ openings: true })).glb).nodes[0].extras.partsMissing, undefined);
+});
+
 test('IFC convert: elements that share one shape have each their own openings, in every order in the file; a shape without any is kept once', () => {
   const m3 = (n) => (120 - n * Math.PI * 0.04) * 0.3, m2 = (n) => 2 * (120 - n * Math.PI * 0.04) + 68 * 0.3 + n * Math.PI * 0.4 * 0.3;
   for (const shared of [[0, 3, 14], [0, 14, 3], [3, 0, 14], [3, 14, 0], [14, 0, 3], [14, 3, 0], [3, 5, 3], [30, 0, 14, 20, 0, 14]]) {
@@ -444,19 +466,29 @@ test('IFC in the page: an export opened from file:// with no network adds an IFC
   await page.close();
 });
 
-test('IFC in the page: Files says how many elements have no shape, and which, also in a saved copy; a file without any says nothing', async () => {
+test('IFC in the page: Files says how many elements have no shape and how many miss a part of it, and which, also in a saved copy; a file without any says nothing', async () => {
   const dir = path.join(out, 'ifc-page'), lost = path.join(dir, 'lost.ifc'), whole = path.join(dir, 'whole.ifc');
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(lost, sampleRoundIfc({ lost: true }));
   const text = sampleRoundIfc({ whole: true, sections: true, shared: [0, 3, 14] });
   fs.writeFileSync(whole, text, 'latin1');
+  const parts = path.join(dir, 'parts.ifc'), partsText = sampleRoundIfc({ several: true });
+  fs.writeFileSync(parts, partsText, 'latin1');
   const { page, errors } = await open();
   await page.click('#tb-files');
-  await page.setInputFiles('#fl-input', [lost, whole]);
-  await page.waitForFunction(() => window.viewer.models().length === 3 && document.querySelectorAll('#fl-list li').length === 3, null, { timeout: 60000 });
-  const said = (p) => p.evaluate(() => [...document.querySelectorAll('#fl-list li')].map((li) => { const d = li.querySelector('.fl-lost'); return d && [li.querySelector('.fl-name').textContent, d.open, d.querySelector('summary').textContent, ...[...d.querySelectorAll('.fl-lost-list > span')].map((s) => s.textContent)]; }).filter(Boolean));
-  const right = [['lost', true, '3 elements left out: no shape could be made', 'IfcBeam 1: Beam with an axis only (only lines in the file)', 'IfcColumn 1: Column cut away', 'IfcSlab 1: Slab of nothing']];
+  await page.setInputFiles('#fl-input', [lost, whole, parts]);
+  await page.waitForFunction(() => window.viewer.models().length === 4 && document.querySelectorAll('#fl-list li').length === 4, null, { timeout: 60000 });
+  const said = (p) => p.evaluate(() => [...document.querySelectorAll('#fl-list .fl-lost')].map((d) => [d.closest('li').querySelector('.fl-name').textContent, d.open, d.querySelector('summary').textContent, ...[...d.querySelectorAll('.fl-lost-list > span')].map((s) => s.textContent)]));
+  const right = [['lost', true, '3 elements left out: no shape could be made', 'IfcBeam 1: Beam with an axis only (only lines in the file)', 'IfcColumn 1: Column cut away', 'IfcSlab 1: Slab of nothing'],
+    ['parts', true, '1 element left out: no shape could be made', 'IfcBeam 1: Nothing joined with a plate'],
+    ['parts', true, '6 elements miss a part of their shape: it could not be made', 'IfcBeam 6: Nothing in a joined body · Plate and nothing · Plate and nothing in a map of its own · Plate and nothing, mapped · Plate and nothing, with a hole · Plate joined with nothing']];
   assert.deepEqual(await said(page), right);
+  // each list is opened and closed on its own
+  await page.click('#fl-list li[data-key="m4"] .fl-lost >> nth=1 >> summary');
+  await page.click('#tb-files');
+  await page.click('#tb-files');
+  assert.deepEqual((await said(page)).map((l) => l[1]), [true, true, false]);
+  await page.click('#fl-list li[data-key="m4"] .fl-lost >> nth=1 >> summary');
   await page.locator('#files').screenshot({ path: path.join(dir, 'lost.png') });
   await page.click('#tb-views');
   const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
@@ -469,6 +501,7 @@ test('IFC in the page: Files says how many elements have no shape, and which, al
   const madeOf = (glb) => elementsOf(gltfOf(glb)).map((n) => [n.extras.name, n.extras.volume_m3]), inPage = madeOf(glbs[2]);
   assert.ok(inPage.length > 45);
   assert.deepEqual(inPage, madeOf(convertText(text).glb));
+  assert.deepEqual(madeOf(glbs[3]), madeOf(convertText(partsText).glb));
   const again = await open(undefined, saved);
   await again.page.click('#tb-files');
   assert.deepEqual(await said(again.page), right);

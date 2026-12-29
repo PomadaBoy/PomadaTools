@@ -56,11 +56,12 @@ export function convertIfc(api, W, { read, name = 'IFC model', onProgress = () =
     if (id < 0) throw new Error('web-ifc could not open this file');
     exactSections(api, W, id);
     wholeTurns(api, W, id);
+    mirroredProfiles(api, W, id);
     return id;
   };
   let id = open({ CIRCLE_SEGMENTS: PIECES + 1 });
   try {
-    const { apart, links, cut } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null, cut };
+    const { apart, links, cut } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null, cut, made: new Set() };
     onProgress('Reading the geometry…');
     for (const rid of links) api.DeleteLine(id, rid);   // so this pass does not cut them (in memory only: the file stays as it is)
     readShapes(api, id, shapes, onProgress, apart);
@@ -241,6 +242,23 @@ function wholeTurns(api, W, id) {
   }
 }
 
+/**
+ * A mirrored section (IfcMirroredProfileDef), of which web-ifc makes nothing: written as what the IFC says it stands for, its parent
+ * turned over about the y axis (IfcDerivedProfileDef). In memory only.
+ */
+function mirroredProfiles(api, W, id) {
+  let last = api.GetMaxExpressID(id), over = null;
+  const write = (type, args) => { api.WriteRawLineData(id, { ID: ++last, type, arguments: args }); return { type: 5, value: last }; };
+  const real = (v) => ({ type: 4, internalValue: v });
+  for (const pid of reader(api, id).idsOf(W.IFCMIRROREDPROFILEDEF)) {
+    const [area, name, parent, , label] = api.GetRawLineData(id, pid).arguments;
+    over ??= write(W.IFCCARTESIANTRANSFORMATIONOPERATOR2D, [
+      write(W.IFCDIRECTION, [[real(-1), real(0)]]), write(W.IFCDIRECTION, [[real(0), real(1)]]), write(W.IFCCARTESIANPOINT, [[real(0), real(0)]]), real(1)]);
+    api.DeleteLine(id, pid);   // (a line keeps its type: exactSections)
+    api.WriteRawLineData(id, { ID: pid, type: W.IFCDERIVEDPROFILEDEF, arguments: [area, name, parent, over, label] });
+  }
+}
+
 /** Round shapes; the attributes that lead from an element to one that goes all the way round, and those that lead to an arc as well. */
 const ROUND = /^Ifc(Circle|CircleProfileDef|CircleHollowProfileDef|Ellipse|EllipseProfileDef|SweptDiskSolid|SweptDiskSolidPolygonal|RevolvedAreaSolid|RightCircularCylinder|RightCircularCone|Sphere)$/;
 const INTO = ['Representation', 'Representations', 'Items', 'MappingSource', 'MappedRepresentation', 'SweptArea', 'ParentProfile', 'OuterCurve', 'FirstOperand', 'TreeRootExpression'];
@@ -286,13 +304,13 @@ function manyOpenings(api, W, id) {
 
 /**
  * The shapes of the elements into `shapes`: elements (expressID -> { id, parts }), geometries (one part per placed geometry; one
- * used again is kept once) and coord, how web-ifc moved the model near the origin. Those in `apart` get only their place in the
+ * used again is kept once), made, the numbers of the bodies it made triangles of, and coord, how web-ifc moved the model near the origin. Those in `apart` get only their place in the
  * order; again: now these, alone. web-ifc moves the model by the first shape it reads, so they are moved to match the others.
  * web-ifc gives a shape that several elements share one number, though each has it cut by openings of its own (shapes.cut): of those one is
  * kept again only when it is the very same.
  */
 function readShapes(api, id, shapes, onProgress, apart, again = false) {
-  const { elements, geometries, cut } = shapes, geoIndex = new Map(), cutIndex = new Map(), read = [];
+  const { elements, geometries, cut, made } = shapes, geoIndex = new Map(), cutIndex = new Map(), read = [];
   let count = 0;
   /** A number for a shape by all that is in it: nearly always another for another shape (same says whether it is). */
   const hashOf = ({ buffer }, indices) => { let h = indices.length; for (const list of [new Uint32Array(buffer), indices]) for (let i = 0; i < list.length; i++) h = Math.imul(h ^ list[i], 16777619) + (h >>> 15) | 0; return h; };
@@ -321,6 +339,7 @@ function readShapes(api, id, shapes, onProgress, apart, again = false) {
         const key = isCut ? `${pg.geometryExpressID} ${hashOf(positions, indices)}` : null, others = cutIndex.get(key) ?? [];
         gi = others.find((k) => same(geometries[k].indices, indices) && same(geometries[k].positions, positions));
         gi ??= geometries.push({ positions, normals, indices }) - 1;
+        if (indices.length) made.add(pg.geometryExpressID);
         if (!isCut) geoIndex.set(pg.geometryExpressID, gi); else if (!others.includes(gi)) cutIndex.set(key, [...others, gi]);
       }
       const c = pg.color, part = {
@@ -338,7 +357,7 @@ function readShapes(api, id, shapes, onProgress, apart, again = false) {
   shapes.coord ??= coord;
 }
 
-function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgress) {
+function convertOpen(api, W, id, name, { elements, geometries, coord, made }, onProgress) {
   const { line, idsOf } = reader(api, id);
   const text = (v) => {
     const x = v && typeof v === 'object' ? v.value : v;
@@ -362,7 +381,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgre
   const solids = [];
   let placed = 0;
   for (const [eid, e] of elements) if (e.parts.some((p) => geometries[p.geometry].indices.length)) placed += e.parts.length; else elements.delete(eid);
-  const withoutShape = lostOf(api, W, id, elements, { line, idsOf, text });
+  const withoutShape = lostOf(api, W, id, elements, { line, idsOf, text }), partsMissing = partlyMade(api, W, id, elements, made, { line, idsOf, text });
   /** The volume (m³) of an element's solids (solid.js): each part's as placed, mirrored or not; 0 when it has none, as a terrain or another open surface. */
   const volumeOf = (parts) => {
     let v = 0;
@@ -602,6 +621,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgre
   const survey = surveyOf(idsOf(W.IFCMAPCONVERSION).map(line)[0], line, text, factors, descriptions);
   if (survey) rootExtras.sharedCoordinates = survey;
   if (withoutShape.length) rootExtras.withoutShape = withoutShape;
+  if (partsMissing.length) rootExtras.partsMissing = partsMissing;
   rootExtras.types = types;
   rootExtras.spatial = spatial;
   if (axes.length) {
@@ -625,7 +645,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgre
     stats: {
       ...stats, schema, application, products: out.length, geometries: geometries.length, placed, computedVolumes: computed,
       survey: survey?.from ?? null, alignments: axes.length,
-      withoutShape: withoutShape.length,
+      withoutShape: withoutShape.length, partsMissing: partsMissing.length,
     },
   };
 }
@@ -636,8 +656,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgre
  * (none of them is drawn), and what is made of parts, which are drawn themselves.
  */
 function lostOf(api, W, id, elements, { line, idsOf, text }) {
-  const out = [], linesOnly = (r) => /^(Axis|FootPrint|Box|Annotation|Reference|CoG|Profile|Clearance|Lighting)$/i.test(text(r?.RepresentationIdentifier) ?? '')
-    || /^(Point|PointCloud|Curve|Curve2D|Curve3D|Segment|GeometricCurveSet|Annotation2D|BoundingBox|LightSource)$/i.test(text(r?.RepresentationType) ?? '');
+  const out = [], linesOnly = isLinesOnly(text);
   const others = /Opening|Voiding|EarthworksCut|VirtualElement|Annotation|Grid|Port$|Space$|SpatialZone|ExternalSpatial|Alignment|Referent|Positioning|^IfcStructural/i;
   const places = /^Ifc(Site|Building|BuildingStorey|Facility\w*|Bridge|BridgePart|Road|RoadPart|Railway|RailwayPart|MarineFacility|MarinePart)$/i;   // (web-ifc counts them as elements)
   const wholes = new Set(idsOf(W.IFCRELAGGREGATES).map((rid) => ref(line(rid)?.RelatingObject)));
@@ -651,8 +670,53 @@ function lostOf(api, W, id, elements, { line, idsOf, text }) {
       out.push({ category: api.GetNameFromTypeCode(typeID), name: text(l.Name) ?? undefined, uniqueId: text(l.GlobalId) ?? undefined, why: lines ? 'lines' : undefined });
     }
   }
-  const key = (e) => `${e.category} ${e.name ?? ''}`;
-  return out.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
+  return out.sort(byName);
+}
+/** By class and name, as Files lists them. */
+const byName = (a, b) => { const [x, y] = [a, b].map((e) => `${e.category} ${e.name ?? ''}`); return x < y ? -1 : x > y ? 1 : 0; };
+/** Whether a representation has only lines and the like, or is not the shape itself (a clearance). */
+const isLinesOnly = (text) => (r) => /^(Axis|FootPrint|Box|Annotation|Reference|CoG|Profile|Clearance|Lighting)$/i.test(text(r?.RepresentationIdentifier) ?? '')
+  || /^(Point|PointCloud|Curve|Curve2D|Curve3D|Segment|GeometricCurveSet|Annotation2D|BoundingBox|LightSource)$/i.test(text(r?.RepresentationType) ?? '');
+
+/** The items of a representation that are a body or a surface (lines, points, texts and half spaces are not). */
+const BODY = /^Ifc(\w*AreaSolid(Tapered)?|SweptDiskSolid(Polygonal)?|SectionedSolid\w*|CsgSolid|\w+Brep(WithVoids)?|\w+FaceSet|TriangulatedIrregularNetwork|(Open|Closed)Shell|\w+BasedSurfaceModel|Boolean(Clipping)?Result|Block|Sphere|RightCircular(Cone|Cylinder)|RectangularPyramid|SectionedSpine|SectionedSurface|CurveBounded(Plane|Surface)|RectangularTrimmedSurface|SurfaceOf\w+|(Rational)?BSplineSurface\w*)$/;
+/** Those that are only made of others: where these are. */
+const MADE_OF = { IfcShellBasedSurfaceModel: 'SbsmBoundary', IfcFaceBasedSurfaceModel: 'FbsmFaces', IfcCsgSolid: 'TreeRootExpression', IfcGeometricSet: 'Elements' };
+/**
+ * The elements that are there, but not all of them: of one of their bodies at least no shape could be made: [{ category, name, uniqueId }], by class.
+ * made: the bodies web-ifc placed somewhere. One that it did not place may have been taken away whole, by an opening or in a clipping: it is made
+ * once more, by itself, to tell. Of joined bodies (a union) web-ifc says nothing when one can't be made, so those are looked at one by one.
+ */
+function partlyMade(api, W, id, elements, made, { line, idsOf, text }) {
+  const linesOnly = isLinesOnly(text), known = new Map(), out = [], isUnion = (l) => l?.Operator?.value === 'UNION', joined = idsOf(W.IFCBOOLEANRESULT).some((bid) => isUnion(line(bid)));
+  const alone = (item) => {
+    try {
+      const mesh = api.GetFlatMesh(id, item), placed = mesh.geometries;
+      let there = false;
+      for (let i = 0; i < placed.size() && !there; i++) { const g = api.GetGeometry(id, placed.get(i).geometryExpressID); there = g.GetIndexDataSize() > 0; g.delete?.(); }
+      mesh.delete?.();
+      return there;
+    } catch { return false; }
+  };
+  /** Whether nothing could be made of an item, or of one it is made of. there: something of it is placed, so that much was made. */
+  const fails = (item, there = made.has(item)) => {
+    if (known.has(item)) return known.get(item);
+    known.set(item, false);   // (an item that leads back to itself)
+    if (there && !joined) return false;
+    const l = line(item), cls = l ? api.GetNameFromTypeCode(l.type) : '';
+    const no = cls === 'IfcMappedItem' ? refs(line(ref(line(ref(l.MappingSource))?.MappedRepresentation))?.Items).some((x) => fails(x))
+      : MADE_OF[cls] ? refs(l[MADE_OF[cls]]).some((x) => fails(x))
+        // (what is taken off another body is no part of it)
+        : /^IfcBoolean/.test(cls) ? [l.FirstOperand, ...(l.Operator?.value === 'DIFFERENCE' ? [] : [l.SecondOperand])].some((x) => fails(ref(x), (there && !isUnion(l)) || made.has(ref(x))))
+          : !there && BODY.test(cls) && !alone(item);
+    known.set(item, no);
+    return no;
+  };
+  for (const eid of elements.keys()) {
+    const l = line(eid), shapes = refs(line(ref(l?.Representation))?.Representations);
+    if (shapes.some((rid) => { const r = line(rid); return refs(r?.Items).some((x) => fails(x)) && !linesOnly(r); })) out.push({ category: api.GetNameFromTypeCode(l.type), name: text(l.Name) ?? undefined, uniqueId: text(l.GlobalId) ?? undefined });
+  }
+  return out.sort(byName);
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];

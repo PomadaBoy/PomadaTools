@@ -261,7 +261,12 @@ as faces is what the file says.
 **Elements without a shape.** When no shape can be made of what the file has of an element, it is left out: not drawn and not counted, and
 **Files** says so under the file: how many there are, and which, by class and name (the first 200; hold the pointer on a name for its GlobalId).
 "Only lines in the file" is one that has an axis and no body. Openings, rooms, notes, grids, alignments, and roofs, stairs or assemblies
-that are made of parts (the parts are drawn) are not counted there. When an element has several bodies and only one of them fails, nothing says so.
+that are made of parts (the parts are drawn) are not counted there.
+
+**Elements that miss a part of their shape.** An element can have several bodies in the file. When one of them can't be made, the others are drawn and counted, and
+**Files** says how many such elements there are, and which. The volume and Surface worked out from the shape are too small then, by what is missing; a volume the file
+itself gives is right. A body that an opening or a clipping takes away is not missing. A mirrored section (`IfcMirroredProfileDef`), which web-ifc
+does not know, is made from its parent, turned over about its upright axis.
 
 **Pages saved before December 28, 2026** have round IFC shapes in 11 pieces: 5% too little volume where the file gives none,
 too little surface, and an Area on the side of a round column is one strip of it only. **Those saved before December 29, 2026** have
@@ -1188,7 +1193,8 @@ elementIds] } }`, the spatial structure and assemblies by IFC id, for the tree, 
 `alignments`: `[{ id, name, station, length, points, along }]`, each axis as a polyline in the
 model's glTF frame (`points`, x y z flat, 0.1 mm) with each point's distance along the
 horizontal (`along`) and the station at the start. `withoutShape` is there when no shape could be made of some elements:
-`[{ category, name, uniqueId, why? }]`, `why` `"lines"` for one the file has only lines of. An element's
+`[{ category, name, uniqueId, why? }]`, `why` `"lines"` for one the file has only lines of; `partsMissing`, the same without `why`,
+when some elements miss one of their bodies. An element's
 `extras`: `id` (its IFC line number), `uniqueId` (GlobalId), `category` (IFC class), `name`,
 `type`, `level` (its storey or other spatial container), `materials`, `typeRef`, `params`
 (`"IFC.Name"`, `"IFC.Tag"` …, and `"Pset.Property"` for every property and quantity, as text in
