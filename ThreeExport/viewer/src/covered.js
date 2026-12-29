@@ -195,14 +195,14 @@ function bitesOf(ring) {
  * face itself.
  */
 export function cutByCovers(face, covers, near = 0) {
-  const { flat, gaps } = face, plane = flat.plane;
+  const { flat, gaps, slots = [] } = face, plane = flat.plane;
   const coverAt = (q) => covers.findIndex((c) => c.has(q));
   const outline = [...flat.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]), ...gaps.flatMap(sides)];
   // slits are closed on a face much wider than they are: a steel plate's edge is no slit
   const around = flat.edges.reduce((t, e) => t + Math.hypot(e[0] - e[2], e[1] - e[3]), 0), wide = Math.min(Math.max(near, CRACK), SLIT);
   const slit = [wide, CRACK].find((w) => (2 * flat.area) / around > 5 * w) ?? 0;
   const cells = new Cells(outline, CRACK), lines = covers.map((c) => snapped(c.lines, outline, cells)), rims = snapped(covers.flatMap((c) => c.rims ?? []), outline, cells);
-  const all = new Regions([...outline, ...lines.flat(), ...rims, ...(slit ? across([outline, ...lines], slit) : [])]), { list } = all;
+  const all = new Regions([...outline, ...slots.flatMap(sides), ...lines.flat(), ...rims, ...(slit ? across([outline, ...lines], slit) : [])]), { list } = all;
   let cut = false;
   for (const r of list) {
     r.gap = gaps.findIndex((g) => inRing(r.mid, g));
@@ -231,6 +231,8 @@ export function cutByCovers(face, covers, near = 0) {
       else if (all.shared(own, byElements) > all.shared(own, byAreas)) for (const r of x.regions) framed.add(list[r]);
     }
   });
+  // (and of what is between its lots: facecut.js slotsBetween)
+  slots.forEach((g) => { for (const x of all.join((r) => !r.on && r.gap < 0 && inGap(g, r.mid) && coverAt(r.mid) < 0)) bare.push(x.outline); });
   // the spots covered in a part, and in its edges, with the openings they frame; the small parts first: one may stand in a hole of a big one
   for (let i = parts.length - 1; i >= 0; i--) {
     const part = parts[i], inside = (ring) => list.filter((r) => inRing(r.mid, ring));

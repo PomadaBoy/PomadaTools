@@ -28,6 +28,12 @@ export function slabOf([x0, z0, x1, z1], openings = []) {
   const ring = ([a, b, c, d]) => [[a, -d], [c, -d], [c, -b], [a, -b]], g = prism(ring([x0, z0, x1, z1]), openings.map(ring), 0, 2), lay = (list) => list.map((_, i) => (i % 3 === 0 ? list[i] : i % 3 === 1 ? list[i + 1] : -list[i - 1]));
   return { ...slab, solid: { positions: lay(g.positions), normals: lay(g.normals), indices: g.indices } };
 }
+/** One Element of several bodies: the slab in halves, a slot between them. */
+export function inBodies(...solids) {
+  const all = solids.map((x) => x.solid), join = (k) => Float32Array.from(all.flatMap((g) => [...g[k]]));
+  let from = 0;
+  return { ...solids[0], solid: { positions: join('positions'), normals: join('normals'), indices: all.flatMap((g) => { const at = from; from += g.positions.length / 3; return Array.from(g.indices, (i) => i + at); }) } };
+}
 export const wall = (x) => ({ name: `wall ${x}`, category: 'Walls', solid: box(x, 2, 0, x + 0.2, 2.3, 10) });
 /** The same solids somewhere else in a newer version: so far along x, up, and along z. */
 export const moved = (solids, dx, dy = 0, dz = 0) => solids.map((x) => ({ ...x, solid: { ...x.solid, positions: x.solid.positions.map((v, i) => v + [dx, dy, dz][i % 3]) } }));

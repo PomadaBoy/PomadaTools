@@ -96,11 +96,11 @@ export function splitFlat(face, parts, zones) {
   });
   const left = [...stay].sort((a, b) => a - b);
   if (left.length === 1) return [{ id: ids[left[0]], face }];
-  const here = zones.filter((z) => left.some((k) => ids[k] === z.id)), gaps = gapsIn(face, here);
+  const here = zones.filter((z) => left.some((k) => ids[k] === z.id)), gaps = gapsIn(face, here), slots = face.slots && gapsIn({ flat: face.flat, gaps: face.slots }, here);
   return addUp(left.map((k) => {
     // an opening in none of them (as a rule there is what is in no Zone): with the biggest
-    const openings = openingsOf(gaps.filter((g) => g.id === ids[k] || (k === big && !left.some((j) => ids[j] === g.id))));
-    return { id: ids[k], face: { ...face, ...joined(all, (r, i) => on[i] && of[i] === k, plane), ...openings } };
+    const its = (g) => g.id === ids[k] || (k === big && !left.some((j) => ids[j] === g.id)), openings = openingsOf(gaps.filter(its));
+    return { id: ids[k], face: { ...face, ...joined(all, (r, i) => on[i] && of[i] === k, plane), ...openings, ...(slots ? { slots: slots.filter(its).map((x) => x.ring) } : {}) } };
   }), face);
 }
 

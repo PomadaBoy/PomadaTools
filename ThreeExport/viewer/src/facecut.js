@@ -79,6 +79,24 @@ export function cellsOf(pieces, gaps) {
   return cells;
 }
 
+/**
+ * What is between the lots of a flat face that was one until a slot went right through its Element (areascene.js _inLots): rings, each beside two
+ * of them: from the corners of each lot straight across to the nearest other one. It is no opening of the face, but as there no line divides what
+ * is on both sides of it. lots: [{ outline, holes }, ...].
+ */
+export function slotsBetween(lots) {
+  const edges = lots.map((x) => [x.outline, ...x.holes].flatMap(sides)), across = [];
+  lots.forEach((x, i) => {
+    for (const q of [x.outline, ...x.holes].flat()) {
+      let to = null, d = Infinity;
+      edges.forEach((list, j) => { if (j !== i) for (const [a, b] of list) { const n = nearestOn(q, a, b); if (n.d < d) { d = n.d; to = n.at; } } });
+      if (d > CRACK && d < Infinity && !lots.some((y) => inPiece(y, [(q[0] + to[0]) / 2, (q[1] + to[1]) / 2]))) across.push([q, to]);
+    }
+  });
+  const all = new Regions([...edges.flat(), ...across]), of = all.list.map((r) => lots.findIndex((x) => inPiece(x, r.mid))), sets = lots.map((_, i) => new Set(of.flatMap((k, r) => (k === i ? [r] : []))));
+  return of.flatMap((k, r) => (k < 0 && sets.filter((s) => all.shared(new Set([r]), s) > CRACK).length > 1 ? all.join((_, i) => i === r).map((x) => Object.assign(x.outline, { holes: x.holes })) : []));
+}
+
 /** Lines with the open ones' ends a hair longer: one that stops at an opening's edge reaches into it, and is carried on across it. */
 function intoGaps(lines) {
   const on = (q, from) => { const d = [q[0] - from[0], q[1] - from[1]], l = Math.hypot(...d); return l > 0 ? [[q[0] + (0.01 * d[0]) / l, q[1] + (0.01 * d[1]) / l]] : []; };
@@ -96,7 +114,7 @@ function openingsOf(face, pieces, lines) {
   const cuts = intoGaps(lines).map((l) => ({ l, box: boxOf(l.points) }));
   const drawn = lines.flatMap(segmentsOf).map((e) => ({ e, box: boxOf(e) }));
   const isAlong = ({ e, box }, some) => some.some((x) => !apart(x.box, box) && e.every((q) => nearestOn(q, ...x.e).d <= CRACK));
-  for (const gap of face.gaps ?? []) {
+  for (const gap of [...(face.gaps ?? []), ...(face.slots ?? [])]) {
     const box = boxOf(gap), over = cuts.filter((x) => !apart(x.box, box)).map((x) => x.l);
     // a part of a face (covered.js) may have only a part of an opening: of says how big all of it is; and one with holes
     const rings = [gap, ...(gap.holes ?? [])], area = pieceArea(gap, gap.holes), of = gap.of ?? area;
@@ -112,7 +130,7 @@ function openingsOf(face, pieces, lines) {
       // (one beside a line that runs along the opening's edge is on the other side of that line)
       const close = by.length > 1 ? drawn.filter((x) => !apart(x.box, at)) : [], its = by.length > 1 ? new Set(by.filter((i) => sharedEdge(part.outline, edges[i].filter((x) => !apart(x.box, at) && !isAlong(x, close))) > CRACK).map((i) => cells[i])) : null;
       if (its?.size > 1) { const [first] = its; cells = cells.map((x) => (its.has(x) ? first : x)); }
-      out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own], ...kindOf(gap) });
+      if (!face.slots?.includes(gap)) out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own], ...kindOf(gap) });
     }
   }
   return { opens: out, cells };
@@ -164,7 +182,8 @@ const isNear = (q, segs) => segs.some(([a, b]) => nearestOn(q, a, b).d <= CRACK)
 
 /** A hair past q. */
 const past = (q, d) => [q[0] + 2 * CRACK * d[0], q[1] + 2 * CRACK * d[1]];
-const isInOpening = (face, q) => (face.gaps ?? []).some((g) => inGap(g, q));
+/** (or in what is between its lots) */
+const isInOpening = (face, q) => (face.gaps ?? []).some((g) => inGap(g, q)) || !!face.slots?.some((g) => inGap(g, q));
 
 const isOut = (face, q) => !inFace(face.flat, q) && !isInOpening(face, q);
 
@@ -185,7 +204,9 @@ function bordersOf(face) {
     const key = (a, b) => `${a}\n${b}`, all = borderOf(face).map((e) => ({ e, box: boxOf(e) })), has = new Set(all.map(({ e }) => key(...e)));
     // (a door is no hole: where it is open the face has no edge)
     const its = new Set((face.gaps ?? []).flatMap((g) => [sides(g).map(([a, b]) => key(b, a)), sides(g).map((e) => key(...e))]).filter((g) => g.every((k) => has.has(k))).flat());
-    borders.set(face, { all, outer: all.filter(({ e }) => !its.has(key(...e))) });
+    // (nor is one along a slot between its lots)
+    const isAtSlot = ([a, b]) => { const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1, q = [(a[0] + b[0]) / 2 + (2 * CRACK * (b[1] - a[1])) / l, (a[1] + b[1]) / 2 - (2 * CRACK * (b[0] - a[0])) / l]; return face.slots.some((g) => inGap(g, q)); };
+    borders.set(face, { all, outer: all.filter(({ e }) => !its.has(key(...e)) && !(face.slots && isAtSlot(e))) });
   }
   return borders.get(face);
 }
