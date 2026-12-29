@@ -209,6 +209,7 @@ export class AreaItems {
     this._stood = new WeakMap();  // an Area's c (areas.js) -> { v: how its Element stands with it (displacement.js standing), face: standsBy's, once it was in the scene; when the Area went along to that (_goneAlong): was: what it was, { v, were, kept }, kept: what it is since, ps: the points it was found by (a Set) }; kept: its p, n, c, cut and also, the very arrays of its record: they tell it, so they are never copied
     this._then = new WeakMap();   // the p of an Area that went along -> what _stood has of it since
     this._placed = null;          // while update runs: Area (id) -> where its face is (_where's), for all times it is laid out then
+    this.toLook = new Set();      // Areas (id) that went along with an Element that was turned, where it can't be told for sure how, and that would be elsewhere by another turn: until seen
     this.changed = new Map();     // Areas (id) whose net area changed with the Files: { was, now }, m², until seen
     this._nets = new Map();
     this._scene = null;
@@ -1317,6 +1318,7 @@ export class AreaItems {
       ({ kept } = x.was);
       if (!isSame(x.was.v, v)) continue;
       if (x.was.were) this._were.set(a.id, x.was.were);
+      this.toLook.delete(a.id);
       return kept;
     }
     // it went there before (that Version again, or Undo of a step from before it): as it was there last
@@ -1324,7 +1326,8 @@ export class AreaItems {
     let now = first?.was.kept.c === a.c && first.was.kept.cut === a.cut ? first : null;
     while (now && !isSame(now.v, v)) now = this._then.get(now.kept.p);
     const last = this._were.get(a.id), were = [last, a.cut && past?.p === a.p ? past : null].find((x) => x && x.v === stood?.v) ?? null, {   // (past: back with Undo of a step from before this Version)
-      line, point, way, sure, asFar } = goes(), went = sure ? true : 'turned';
+      line, point, way, sure, isDoubtful, asFar } = goes(), went = sure ? true : 'turned';
+    if (isDoubtful && (a.cut || Math.abs(a.n[2]) < 0.999)) this.toLook.add(a.id);   // (all of a top or bottom is that however it was turned)
     if (!now) {
       if (a.cut && !cuts.has(a.cut)) {   // (the pieces of a face have the same lines still, those read from a file too)
         const key = `${e.key}\n${JSON.stringify(a.cut)}`;
@@ -1908,7 +1911,7 @@ export class AreaItems {
       }
       this._nets.set(r.id, now);
     }
-    for (const list of [this.changed, this._were]) for (const id of list.keys()) if (!store.get(id)) list.delete(id);
+    for (const list of [this.changed, this.toLook, this._were]) for (const id of list.keys()) if (!store.get(id)) list.delete(id);
     const own = new Map([...settled].filter(([id]) => this._marks.has(id)).map(([id, t]) => [id, this._ownPoint(t, toOwn)]));
     for (const m of this.marks) if (m._alsoNow !== m._also) own.set(m.id, { ...own.get(m.id), also: m._alsoNow });
     if (own.size) {

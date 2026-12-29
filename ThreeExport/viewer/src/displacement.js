@@ -99,9 +99,9 @@ function turnFrom(a, b) {
 }
 const ENOUGH = 0.45, MOSTLY = 0.6, NEARLY = 0.75;   // how much of an Element's old corners one way has to bring onto corners it has now, to be how it was turned; and to be how it went where its ends say something else; and of one with as many points as far from each other (it may be mirrored)
 const NONE = [];
-const PAIRS = 24, TRIED = 4e6, WAYS = 60, CORNERS = 3000;   // pairs of old corners that are looked for among those of now, and how much may be looked at for that; ways tried on all corners; Elements with more corners than that are not looked at so
+const PAIRS = 60, TRIED = 4e6, WAYS = 60, CORNERS = 3000;   // pairs of old corners that are looked for among those of now, and how much may be looked at for that; ways tried on all corners; Elements with more corners than that are not looked at so
 const SAID = 0.2;   // of the pairs that say the way said most often: ways said less often than that are not tried
-const CLEAR = 0.25, SOME = 0.1;   // how much better one way keeps the order of the points in the File than another (inOrder), to say that it is that one; and to be taken first
+const CLEAR = 0.25, SOME = 0.1, KEPT = 0.75;   // how much better one way has to keep the order of the points in the File than another (inOrder): to be taken before a smaller turn, and to be sure that it was turned so; to be sure that it was not turned; and how well at least, where a slab made longer and wider looks like one turned by a right angle
 /** How long the longest row in a list of numbers is that only goes up. */
 function risesIn(list) {
   const ends = [];
@@ -110,9 +110,9 @@ function risesIn(list) {
 }
 /**
  * How an Element went that stood as box a, has another shape now (b), and was turned or moved as well: the turn about the vertical, and the move with it, that bring the most of its old corners onto corners
- * it has now. Of turns as good as each other the smallest, as the Areas are to stay where they look right; of a turn to either side the one that keeps the order of the points in the File, which a newer Version has as
- * before for all that did not change; of moves as good (it is longer) the shortest: with the end that moved least.
- * Returns { rows, from, to: turnOf's, share: how much of its corners that is, 0 to 1, isTurned, isUnsure: another turn does it as well, and the order of the points is for that one, or for none,
+ * it has now. Of turns as good as each other (a rectangle may be turned back to front) none at all, if that is one of them; else the one that clearly keeps the order of the points in the File, which a newer Version
+ * has as before for all that did not change; else the smallest; of moves as good (it is longer) the shortest: with the end that moved least.
+ * Returns { rows, from, to: turnOf's, share: how much of its corners that is, 0 to 1, isTurned, isUnsure: another turn does it as well, and the order of the points does not clearly say which,
  * agrees(move): whether any of its corners is on one of now when it just moved so }; null: nothing does it for enough of them.
  */
 function wentAs(a, b) {
@@ -170,14 +170,13 @@ function wentAs(a, b) {
   const isSame = (v, w) => Math.abs(Math.atan2(Math.sin(v.by - w.by), Math.cos(v.by - w.by))) * wide < 4 * TURNED, good = [];
   for (const w of ways.filter((x) => x.many >= most - Math.floor(0.02 * p.length)).sort((x, y) => x.far - y.far)) if (!good.some((x) => isSame(x, w))) good.push(w);
   const least = Math.min(...good.map((w) => w.turn)), first = good.filter((w) => (w.turn - least) * wide < 4 * TURNED);
-  let best = first[0], isUnsure = false;
-  if (good.length > 1) {
-    const order = inOrder(a, b), by = new Map(good.map((w) => [w, order(w)]));
-    first.sort((x, y) => by.get(y) - by.get(x));
-    best = first[0];
-    isUnsure = good.some((w) => w !== best && by.get(w) > by.get(best) + CLEAR) || (first.length > 1 && by.get(first[1]) > by.get(best) - SOME);
-  }
-  return { rows: best.rows, from: best.from, to: best.to, share: best.many / p.length, isTurned: best.rows !== XYZ, isUnsure, agrees: (move) => p.some((v) => at(v[0] + move[0], v[1] + move[1], v[2] + move[2]) >= 0) };
+  const order = inOrder(a, b), by = new Map(good.map((w) => [w, order(w)])), clearest = (list) => list.reduce((x, y) => (by.get(y) > by.get(x) ? y : x)), top = clearest(good), isStill = first[0].rows === XYZ;
+  // (not turned, where that does it as well as any turn: a square that is longer has as many corners in common with itself turned)
+  const best = !isStill && by.get(top) > by.get(clearest(first)) + CLEAR ? top : clearest(first), others = good.filter((w) => w !== best), isRight = Math.abs(Math.sin(2 * best.by)) * wide < 4 * TURNED;
+  const isAt = (move) => p.some((v) => at(v[0] + move[0], v[1] + move[1], v[2] + move[2]) >= 0), stays = farOf(along(a, a.c), along(b, a.c)).every((x) => Math.abs(x) < SAME) && isAt([0, 0, 0]);
+  if (!isStill && isRight && best.many < MOSTLY * p.length && (stays || by.get(best) < KEPT)) return null;
+  const isUnsure = others.length > 0 && by.get(best) - by.get(clearest(others)) < (isStill ? SOME : CLEAR);
+  return { rows: best.rows, from: best.from, to: best.to, share: best.many / p.length, isTurned: best.rows !== XYZ, isUnsure, agrees: isAt };
 }
 /** Says how much of the order of the points of box a is that of b's in the File, 0 to 2, when it went one way (wentAs): of points that follow each other (its sides are written one after the other), and of its corners as they come. */
 function inOrder(a, b) {
@@ -335,7 +334,7 @@ export class Displacements {
     // (turned, not longer: as many points as far from each other; where nothing tells how, its ends say nothing, and all goes as far as its middle)
     const isUnsure = !how && !isAll && isAsBig;
     this._ends(last, v, body, { back: back ? since : null, by, isAll, isUnsure });
-    last.to.isDoubtful = isUnsure || !!how?.isUnsure;
+    last.to.isDoubtful = isUnsure || (!!how?.isUnsure && last.to.goes.get(OWN).far.some((x) => Math.abs(x) > SAME));   // (one that stayed where it was is as it was)
   }
 
   /** The same by its ends alone: each face goes as farOf says. isAll: all of it went the same way; back: where it is as it was: those since; isUnsure: _goes. */

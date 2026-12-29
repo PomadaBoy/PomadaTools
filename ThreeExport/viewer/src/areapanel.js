@@ -1008,15 +1008,20 @@ export function areaPanel(v, saved) {
 
   const nearInput = () => U.lenExact(areas.near);
 
-  /** Which Areas a File that came, went or moved changed, until OK; the button on the rail shows it too. */
+  /** What a newer Version did to the Areas, until OK: which ones changed, and which are to be looked at; the button on the rail shows it too. */
   function renderChanged() {
-    const el = $('#a-changed'), list = items.marks.filter((a) => a.items.length && items.changed.has(a.id)), badge = $('#tb-areas-n');
+    const of = (its) => items.marks.filter((a) => a.items.length && its.has(a.id)), changed = of(items.changed), look = of(items.toLook), badge = $('#tb-areas-n');
+    badge.classList.toggle('news', changed.length + look.length > 0);
+    badge.title = [changed.length ? `${plural(changed.length, 'area')} changed with the model` : '', look.length ? `${plural(look.length, 'area')} to look at` : ''].filter(Boolean).join(', ');
+    const names = (list, text) => `${list.slice(0, 4).map(text).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}`, isOne = look.length === 1;
+    renderNews($('#a-changed'), changed, items.changed, () => `Changed with the model: ${names(changed, (a) => { const x = items.changed.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; })}.`);
+    renderNews($('#a-look'), look, items.toLook, () => `Look at ${names(look, areaName)}: the newer version has ${isOne ? 'its' : 'their'} element turned, and does not say for sure how. ${isOne ? 'It is' : 'They are'} counted, but may be at another place.`);
+  }
+  /** One of those notes: el, the Areas (marks) it is about, what OK empties, what it says. */
+  function renderNews(el, list, its, text) {
     el.hidden = !list.length;
-    badge.classList.toggle('news', !!list.length);
-    badge.title = list.length ? `${plural(list.length, 'area')} changed with the model` : '';
     if (!list.length) return;
-    const some = list.slice(0, 4).map((a) => { const x = items.changed.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; });
-    noteIn(el, `Changed with the model: ${some.join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}.`, { label: 'Select', run: () => {
+    noteIn(el, text(), { label: 'Select', run: () => {
       clickModes.end(mode);
       if (selection.set(list.flatMap((a) => a.items).filter((a) => look.of(a) === 'shown'))) selectionChanged();
       renderChanged();
@@ -1025,16 +1030,16 @@ export function areaPanel(v, saved) {
     ok.type = 'button';
     ok.className = 'link';
     ok.textContent = 'OK';
-    ok.addEventListener('click', () => { items.changed.clear(); renderChanged(); });
+    ok.addEventListener('click', () => { its.clear(); renderChanged(); });
     el.append(' ', ok);
   }
-  /** For the note in Files on what a File did: how many Areas it changed, once; '' for none. */
+  /** For the note in Files on what a File did: how many Areas it changed, and are to be looked at, once; '' for none. */
   let told = '';
   function news() {
-    const now = [...items.changed].map(([id, x]) => `${id} ${x.now}`).join(), n = items.changed.size;
+    const now = [...[...items.changed].map(([id, x]) => `${id} ${x.now}`), '', ...items.toLook].join(), n = items.changed.size, k = items.toLook.size;
     if (now === told) return '';
     told = now;
-    return n ? `${plural(n, 'area')} changed with it: see Areas.` : '';
+    return n || k ? `${[n ? `${plural(n, 'area')} changed with it` : '', k ? `${plural(k, 'area')} to look at` : ''].filter(Boolean).join(', ')}: see Areas.` : '';
   }
 
   /** Quantities of the Areas alone, a row for each type, and in it one for each Zone when some are split at them. */

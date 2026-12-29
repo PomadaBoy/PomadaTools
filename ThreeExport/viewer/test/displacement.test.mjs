@@ -61,6 +61,41 @@ test('turned and nothing tells how: it says that it is not sure, and all goes as
   assert.deepEqual(g.way(UP), UP);
 });
 
+test('turned and changed in one version: what is on it turns with it; longer as well, it stays with the end that moved least', () => {
+  const slab = box([0, 0, 0], [10, 4, 1]), hole = box([6, 1, 0], [7, 2, 1]), slotted = [...box([0, 0, 0], [6, 4, 1]), ...box([6.5, 0, 0], [10, 4, 1])], q = [2, 3, 1], at = (p, deg, by = [0, 0, 0]) => round(turned([p], deg)[0].map((v, i) => v + by[i]));
+  for (const [changed, deg, by] of [[[...slab, ...hole], 20, [0, 0, 0]], [slotted, 20, [3, 0, 0]], [[...slab, ...hole], 90, [0, 0, 0]], [slotted, -90, [3, 1, 2]], [box([0, 0, 0], [12, 4, 1]), 20, [0, 0, 0]], [box([0, 0, 0], [12, 4, 1]), 90, [5, 0, 0]]]) {
+    const [g] = went([slab, turned(changed, deg).map((p) => p.map((v, i) => v + by[i]))]);
+    assert.deepEqual([round(g.line(q)), round(g.point(q)), round(g.way(X))], [at(q, deg, by), at(q, deg, by), round(turned([X], deg)[0])], `${deg}`);
+  }
+  // longer at the other end: that went from 0, 2 to 3, -2, which is 5 m, and the far one from 10, 2 to 3, 10, which is 10.6 m: what was 2 m from the near one still is
+  const [f] = went([slab, turned(box([-2, 0, 0], [10, 4, 1]), 90).map(([x, y, z]) => [x + 5, y, z])]);
+  assert.deepEqual(round(f.line(q)), [2, 0, 1]);
+  // both of its ends were moved, one more than the other: 1 and 3 m along it, and 20 degrees
+  const [g] = went([slab, turned(box([1, 0, 0], [13, 4, 1]), 20)]);
+  assert.deepEqual(round(g.line(q)), at([3, 3, 1], 20));
+  // and only moved and longer: as ever, not by the corners that happen to fit
+  const [h] = went([slab, box([1, 0, 0], [13, 4, 1])]);
+  assert.deepEqual([round(h.line(q)), h.isDoubtful], [[3, 3, 1], false]);
+});
+
+test('changed, and two turns do it: none at all, if that is one of them; else by the order of its points where that is clear, else the smallest; to be looked at where the order says nothing', () => {
+  const square = box([0, 0, 0], [8, 8, 1]), slab = box([0, 0, 0], [10, 4, 1]), hole = box([5, 3, 0], [6, 4, 1]), q = [2, 3, 1], move = (points, [x, y]) => points.map((p) => [p[0] + x, p[1] + y, p[2]]);
+  const go = (was, now) => { const [g] = went([was, now]); return [round(g.point(q)), g.isDoubtful]; }, by = (deg) => round(turned([q], deg)[0]), mixed = (points) => [3, 14, 6, 9, 0, 12, 5, 11, 1, 15, 7, 10, 4, 13, 2, 8].map((k) => points[k]);
+  // a slab turned by 160 degrees looks as by -20: its points in the same order, and in one that says nothing
+  assert.deepEqual(go(slab, turned([...slab, ...hole], 160)), [by(160), false]);
+  assert.deepEqual(go(slab, turned([...slab, ...hole], -20)), [by(-20), false]);
+  assert.deepEqual(go(slab, mixed(turned([...slab, ...hole], 160, [5, 2]))), [round(turned([q], -20, [5, 2])[0]), true]);
+  // a square moved by 8 looks as one turned by 90 degrees about its corner
+  assert.deepEqual(go(square, turned([...square, ...hole], 90)), [[-6, 3, 1], true]);
+  assert.deepEqual(go(square, move([...square, ...hole], [-8, 0])), [[-6, 3, 1], false]);
+  // where it was, only longer, or longer and wider: 6 x 4 to 8 x 6 has the corners of 4 x 6 made longer
+  assert.deepEqual(go(square, box([0, 0, 0], [10, 8, 1])), [q, false]);
+  assert.deepEqual(go(box([0, 0, 0], [6, 4, 1]), box([0, 0, 0], [8, 6, 1])), [q, false]);
+  // turned and moved back: as it was, nothing to look at
+  const back = went([slab, turned([...slab, ...hole], 20), slab]).at(-1);
+  assert.deepEqual([round(back.point(q), 1e9), back.sure], [q, true]);
+});
+
 test('a Version that is back: it stands as it did, and all is where it was, to the last digit; after a turn too', () => {
   const slab = box([0, 0, 0], [10, 4, 1]), moved = slab.map(([x, y, z]) => [x + 5, y, z]), longer = box([5, 0, 0], [17, 4, 1]), q = [2, 3, 1];
   for (const list of [[slab, moved, slab], [slab, moved, longer, slab], [slab, turned(slab, 30), slab], [slab, moved, turned(moved, 30), turned(moved, 30).map(([x, y, z]) => [x, y + 7, z]), slab]]) {
