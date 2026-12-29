@@ -1,0 +1,57 @@
+// The rules in src/areascene.js that say which halves and pieces are an Area's after a newer version (issue 86), each broken in a copy of the code to see
+// that a test of Areas notices (not the random ones: each needs an example of its own). About 8 minutes:   node test/areas-rules.mjs [a part of a rule's name]
+// The copy is in tests/out/rules. When the code of a rule changes, its text here has to change too: it says so.
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+
+/** What each is, its text in the code, and what is there without it. (Of one more, "free(k)" for the most of a piece in _pick, no test can notice: it is always true there. Issue 45.) */
+const RULES = [
+  ['curved: held back where no slot', '|| (isBeside === null && !a.also)) return [];', ') return [];'],
+  ['curved: back in a shape it was in', 'if (this._back.get(a) === hostOf(t.on).meshes || (', 'if (('],
+  ['curved half: beside, not in front (layers)', 'if ([{ face: own, curve: mine }, ...halves].every((y) => isBeside(x, y))) halves.push(x);', 'halves.push(x);'],
+  ['curved half: bulges the same way', 'x.isIt = mine.way * x.curve.way >= 0 && (', 'x.isIt = ('],
+  ['curved half: evenly far', '&& isEven(at, mine) && isEven(its, x.curve) && x.off <', '&& x.off <'],
+  ['curved half: as far off as own', '&& x.off < Math.abs(mine.sag - x.curve.sag) + FRONT)', ')'],
+  ['curved half: another Area has it', 'const others = face.halves.map((_, k) => k).filter((k) => k !== i), free = others.filter((k) => !isOthers(k));', 'const others = face.halves.map((_, k) => k).filter((k) => k !== i), free = others;'],
+  ['facing lots: only the nearest', 'return of[a] !== of[b] && isNearest(a, b) && isNearest(b, a) &&', 'return of[a] !== of[b] &&'],
+  ['facing lots: no other Zone between', '&& Array.from({ length: STEPS }, (_, i) => (i + 0.5) / STEPS).every((t) => zoneAt(p.map((v, i) => v + t * (q[i] - v))) === zone); };', '; };'],
+  ['flat half: mostly in what it was', '> Math.max(LEAST, other.area / 2));', '> LEAST);'],
+  ['flat: one all round another (hole)', 'if (!in_.length) return;', 'return;'],
+  ['pieces besides: another Area has it', 'const free = some.filter((k) => !isOthers(k));', 'const free = some;'],
+  ['pieces besides: more of it than of others', '(its.get(k) > LEAST && its.get(k) >= not.get(k)) || has(k)), near', '(its.get(k) > LEAST) || has(k)), near'],
+  ['pieces besides: new pieces between', 'return more.length && near.every((k) => mine.includes(k) || more.includes(k)) ? free.filter((k) => mine.includes(k) || more.includes(k)) : mine;', 'return mine;'],
+  ['pick: half of the piece at least', 'over > (full ? LEAST : x.area / 2)', 'over > LEAST'],
+  ['where: Element left its Zone', 'if (!were?.went || !on.part) return null;', 'return null;'],
+  ['follow: lines alike after rounding', 'if (its.includes(kept.cut)) continue;', 'continue;'],
+  ['turn: order of points first', 'if (any && isPut(any, a.points, b.points)) return answer(any, a, b);', ''],
+  ['turn: the smallest one', 'turns.sort((a, b) => Math.abs(a) - Math.abs(b) || b - a)', 'turns.sort((a, b) => Math.abs(b) - Math.abs(a))'],
+  ['longer: the end that went less', '(Math.abs(a) < Math.abs(b) ? a : b) : 0;', 'a : 0;'],
+  ['longer: a face on an end goes with it', 'return end ? to[end][k] - { min, max }[end][k] - far[k] : 0; };', 'return 0; };'],
+  ['goes on to the edge: back as drawn', 'if (was.ends.every(([i, k, far]) => at[i]?.[k] != null && at[i][k] <= far + SAME))', 'if (false)'],
+  ['who has it: one with nothing left divides none', 'if (none.has(a)) continue;', ''],
+  ['who has it: rank (lines before parts)', 'rank: by ? (cut ? 2 : 3) : cut ? 1 : 0,', 'rank: 0,'],
+  ['a hair beside a triangle (56)', '>= -HAIR * Math.hypot(b[0] - a[0], b[1] - a[1]);', '>= 0;'],
+];
+
+const viewer = path.join(import.meta.dirname, '..'), copy = path.join(viewer, '..', 'tests', 'out', 'rules'), own = path.join(copy, 'src', 'areascene.js');
+const name = process.argv[2] ?? '';
+const src = fs.readFileSync(path.join(viewer, 'src', 'areascene.js'), 'utf8').replaceAll('\r\n', '\n');
+const files = ['arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'shapesstay'].map((f) => `test/${f}.test.mjs`);
+for (const dir of ['src', 'test']) { fs.rmSync(path.join(copy, dir), { recursive: true, force: true }); fs.cpSync(path.join(viewer, dir), path.join(copy, dir), { recursive: true }); }
+fs.copyFileSync(path.join(viewer, 'package.json'), path.join(copy, 'package.json'));
+if (!fs.existsSync(path.join(copy, 'node_modules'))) fs.symlinkSync(fs.realpathSync(path.join(viewer, 'node_modules')), path.join(copy, 'node_modules'), 'junction');
+
+const run = () => { const { stdout } = spawnSync(process.execPath, ['--test', '--test-concurrency=4', '--test-reporter=tap', ...files], { cwd: copy, encoding: 'utf8', maxBuffer: 1 << 28 }); return [...stdout.matchAll(/^ *not ok \d+ - (.*)$/gm)].map((m) => m[1]).filter((t) => !t.endsWith('.test.mjs')); };
+fs.writeFileSync(own, src);
+const red = run();
+let isBad = red.length > 0;
+if (isBad) console.log(`The code as it is has ${red.length} red: ${red.slice(0, 3).join('; ')}`);
+else for (const [rule, text, without] of RULES.filter(([r]) => r.includes(name))) {
+  if (src.split(text).length !== 2) { isBad = true; console.log(`?  ${rule}: its text is ${src.split(text).length - 1} times in areascene.js`); continue; }
+  fs.writeFileSync(own, src.replace(text, () => without));
+  const noticed = run();
+  if (!noticed.length) isBad = true;
+  console.log(noticed.length ? `✔  ${rule}: ${noticed.length} red, as "${noticed[0]}"` : `✖  ${rule}: no test notices`);
+}
+process.exitCode = isBad ? 1 : 0;
