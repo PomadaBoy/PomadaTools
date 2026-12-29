@@ -482,7 +482,7 @@ test('range labels keep enough decimals to tell steps apart', () => {
 // ---------- cuts and measuring ----------
 import { Vector2, Vector3, Plane, Ray, ShapeUtils } from 'three';
 import { axisParam, snapNormal, nearestWithin, keptBy, boxKeptBy, faceUnder, faceEdgeDirection, alongFace, isOnFace } from '../src/geom.js';
-import { metres } from '../src/units.js';
+import { metres, setUnit, resetUnits } from '../src/units.js';
 import { toRevit } from '../src/frames.js';
 
 test('preciseBox: the same numbers as three.js setFromObject(precise), for every kind of position data', async () => {
@@ -1025,6 +1025,40 @@ test('a saved page inside another: what else was made in it, in words', async ()
     '<script id="model-glb" data-encoding="gzip-base64">QUJDREVGR0hJSktMTU5PUA==</script>';
   assert.deepEqual(modelsInPage(page).holds, ['3 zones', '1 own parameter', '2 views', '1 clash check', 'densities']);
   assert.deepEqual(modelsInPage(tag('rte-views', { views: [] })).holds, []);
+});
+
+test('equals finds the rounded number the viewer shows too: a volume, an area, a surface, a mass, in the unit and decimals of Settings; what a File gives, and the other rules, as before', () => {
+  const is = (d, name, value, right) => {
+    assert.equal(testRule(d, rule(name, 'eq', value)), right, `${JSON.stringify(d)} ${name} equals ${value}`);
+    assert.equal(testRule(d, rule(name, 'ne', value)), !right, `${JSON.stringify(d)} ${name} does not equal ${value}`);
+  };
+  const V = 'Volume (m³)', vol = { volume_m3: 3.60042 }, surface = { surface_m2: 12.3449 }, mass = { volume_m3: 0.50016, materials: ['Beton C25/30'] };   // (1250.4 kg)
+  try {
+    for (const [value, right] of [['3.6', true], ['3,60', true], ['3.60042', true], ['3.6004', false], ['3.601', false], ['3.599', false], ['4', false], ['3.6 m³', true], ['3.6 m3', true], ['3.60042 m³', true], ['3600 dm³', true], ['3601 dm³', false], ['3.6 kg', false], ['3.6 m', false]]) is(vol, V, value, right);
+    for (const [value, right] of [['12.34', true], ['12.34 m²', true], ['12.35', false], ['12.3', false], ['12.3449', true]]) is(surface, 'Surface (m²)', value, right);
+    for (const [value, right] of [['1250.4', true], ['1250', true], ['1250 kg', true], ['1.25 t', true], ['1251', false], ['1250.5', false]]) is(mass, 'Mass (kg)', value, right);
+    is({ volume_m3: 2.0006 }, V, '2.001', true); is({ volume_m3: 2.0006 }, V, '2', false);
+    // both: 1 × 3.15 × 0.35 is 1.102 in the details, and 1.103 in Quantities and the legend, which drop what counting leaves behind first
+    for (const [value, right] of [['1.102', true], ['1.103', true], ['1.1025', true], ['1.104', false], ['1.101', false]]) is({ volume_m3: 1 * 3.15 * 0.35 }, V, value, right);
+    is({ volume_m3: 0.4875 }, V, '0.488', true); is({ volume_m3: 0.4875 }, V, '0.487', false);   // (0.488 everywhere)
+    is(vol, V, '3600 l', true);
+    // so little is not nothing
+    for (const [value, right] of [['0', false], ['0 m³', false], ['0.0000004', true]]) is({ volume_m3: 4e-7 }, V, value, right);
+    is({ volume_m3: 0 }, V, '0', true); is({}, V, '3.6', false);
+    // the decimals and the unit of Settings
+    setUnit('volume', 'm³', 1); is({ volume_m3: 47.215364 }, V, '47.2', true); is({ volume_m3: 47.215364 }, V, '47.215', false); is({ volume_m3: 47.215364 }, V, '47.215364', true);
+    setUnit('volume', 'dm³'); is({ volume_m3: 47.215364 }, V, '47215 dm³', true); is({ volume_m3: 47.215364 }, V, '47.215', true); is({ volume_m3: 47.215364 }, V, '47215', false);
+  } finally { resetUnits(); }
+  // larger and smaller, with a unit: in that unit, never the bare numbers
+  for (const [value, right] of [['3600 dm³', [true, true, false, false]], ['3 m³', [true, true, false, false]], ['3601 dm³', [false, false, true, true]], ['4 m3', [false, false, true, true]], ['3 kg', [false, false, false, false]]]) {
+    assert.deepEqual(['gt', 'ge', 'lt', 'le'].map((op) => testRule(vol, rule(V, op, value))), right, value);
+  }
+  assert.equal(testRule(mass, rule('Mass (kg)', 'gt', '1.2 t')), true);
+  // the size of the exact number, and the ID, which is no number worked out
+  assert.deepEqual(['gt', 'ge', 'lt', 'le'].map((op) => testRule(vol, rule(V, op, '3.6'))), [true, true, false, false]);
+  is({ id: 1250.4 }, 'Element ID', '1250', false);
+  // a parameter of the File with that very name is the File's text
+  is({ volume_m3: 3.60042, params: { [V]: '3.60 bags' } }, V, '3.6 m³', false);
 });
 
 test('equals finds what the viewer shows: a very small volume, and a number written with a long minus; a rule on 0 finds what it did', () => {

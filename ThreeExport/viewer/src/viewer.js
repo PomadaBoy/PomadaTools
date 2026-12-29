@@ -675,6 +675,7 @@ function unitsChanged() {
   measure?.relabel();
   renderMeasures();
   if (selection.current && !panelZone) showPanel(selection.current.obj);   // (a Zone's Values: renderZones)
+  if (filterActive(filter) && filter.rules.length) applyFilter();   // ("equals" finds what is shown)
   renderQtoSoon();
   if (colour.scheme?.bySettings) { colourElements(); look.recolour(); renderLegend(); }   // (what reads the same now has one row, so one colour)
   if (zoneForm?.kind === 'sketch' && zoneForm.face) drawSketch();

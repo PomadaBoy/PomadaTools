@@ -3,7 +3,7 @@
 // facet and the rules (combined with AND or OR).
 
 import { readDate, compareDates } from './dates.js';
-import { isUnit, unitScale, toSI, typed } from './units.js';
+import { isUnit, unitScale, toSI, typed, written, units, inUnit, atDefault, UNITS } from './units.js';
 import { parseNumber, ungrouped } from './text.js';
 import { AREA_FIELD, SURFACE_FIELD, MASS_FIELD, areaOf, massOf } from './amounts.js';
 
@@ -161,8 +161,26 @@ function dateAgainst(dv, value) {
 }
 const SIZE = { gt: (c) => c > 0, ge: (c) => c >= 0, lt: (c) => c < 0, le: (c) => c <= 0 };
 
-/** exact: the number the file has beside the text v, when it has one. */
-function testOne(v, op, value, exact) {
+/** The fields the viewer works out and shows rounded: what kind of number each is (units.js), in the first unit of its kind; table: the decimals Quantities have when they are others (qto.js NUMBERS). */
+const SHOWN = { 'Volume (m³)': { kind: 'volume' }, [AREA_FIELD]: { kind: 'area' }, [SURFACE_FIELD]: { kind: 'area' }, [MASS_FIELD]: { kind: 'weight', table: 1 } };
+/**
+ * Whether a number the viewer worked out (si) is the one asked for ({ value, unit: '' for the field's own }): that very one, or as it is shown, rounded. In the
+ * unit of Settings with the decimals set there, in another one with those it starts with. 0 is only what is nothing at all, not what is too small to show.
+ * Quantities and the legend drop what counting leaves behind before they round, the details do not: 1.1024999999999998 is 1.103 there and 1.102 here, so both are it.
+ */
+function isShownAs({ kind, table }, si, { value: b, unit: said }) {
+  const own = UNITS[kind][0][0], k = unitScale(own, said || own);
+  if (k == null) return false;
+  const [unit, , starts] = UNITS[kind].find(([u]) => unitScale(u, said || own) === 1) ?? [];   // (l is dm³)
+  const a = si * k, now = units[kind];
+  if (Math.abs(a - b) <= 1e-9 * (a !== 0 && Math.abs(a) < 1e-6 ? Math.abs(b) : Math.max(1, Math.abs(b)))) return true;   // (one so small is not 0)
+  if (b === 0) return false;
+  const places = [unit === now.unit ? now.decimals : starts, unit === own && atDefault(kind) ? table : null];
+  const into = (v) => (unit === now.unit ? inUnit(kind, v) : v * k), x = into(si), reads = (n, p) => Math.abs(Number(written(n, p)) - b) <= 1e-9 * Math.abs(b);
+  return places.some((p) => p != null && Math.abs(a - b) < 10 ** -p && [x, Number(x.toPrecision(12)), into(Number(si.toPrecision(10)))].some((n) => reads(n, p)));
+}
+/** exact: the number the file has beside the text v, when it has one; field: what kind of number the viewer worked out (SHOWN), if it did. */
+function testOne(v, op, value, exact, field) {
   const number = typeof exact === 'number' || typeof v === 'number';
   switch (op) {
     case 'has': return hasValue(v);
@@ -174,11 +192,12 @@ function testOne(v, op, value, exact) {
       // "8.53" equals "8.53 m³", "1.5" equals "1,5"; 12 is not 12A, 12/3 or 012, and a mark 1.1 is not 1.10
       const q = asked(value);
       if (q.error != null) return false;   // a text only, not the one of this value
-      const worked = typeof v === 'number', unit = worked ? '' : unitAfter(v), k = q.unit ? unitScale(unit, q.unit) : 1;   // (0.0000004 as a text is "4e-7")
+      if (field && typeof v === 'number') return isShownAs(field, v, q);
+      const unit = unitAfter(v), k = q.unit ? unitScale(unit, q.unit) : 1;
       if (unit == null || (q.unit && !unit) || k == null) return false;   // (12.5 m³ is 12.5 m3, 4000 mm is 4 m)
       if (!unit && !number) return plainNumber(v) === plainNumber(value);
       const a = numberIn(v, exact) * k, b = q.value;
-      return Math.abs(a - b) <= 1e-9 * (worked && a !== 0 && Math.abs(a) < 1e-6 ? Math.abs(b) : Math.max(1, Math.abs(b)));   // (one so small is not 0)
+      return Math.abs(a - b) <= 1e-9 * Math.max(1, Math.abs(b));
     }
     case 'contains': return hasValue(v) && lower(v).includes(lower(value));
     case 'begins': return hasValue(v) && lower(v).startsWith(lower(value));
@@ -186,7 +205,7 @@ function testOne(v, op, value, exact) {
       // dates: later and earlier; against what is no date, or no number (ruleNote says so): neither
       const dv = number ? null : dateKey(v), q = asked(value);
       if (!dv && q.error != null) return false;
-      const k = dv ? 1 : inUnitAsked(v, q.unit), a = dv ? 0 : numberIn(v, exact) * k, b = q.value;
+      const k = dv ? 1 : inUnitAsked(field && typeof v === 'number' ? `1 ${UNITS[field.kind][0][0]}` : v, q.unit), a = dv ? 0 : numberIn(v, exact) * k, b = q.value;
       return SIZE[op]?.(dv ? dateAgainst(dv, value) : Math.abs(a - b) <= (k === 1 ? 0 : 1e-9 * Math.abs(b)) ? 0 : a - b) ?? false;
     }
   }
@@ -207,7 +226,7 @@ export function testRule(d, rule, resolveName = (n) => n) {
   const name = resolveName(rule.name.trim()), v = fieldValue(d, name), exact = exactBeside(d, name);
   const positive = NEGATIVE[rule.op] ?? rule.op;
   const values = Array.isArray(v) ? v : [v];
-  const any = (values.length ? values : [undefined]).some((x) => testOne(x, positive, rule.value ?? '', exact));
+  const any = (values.length ? values : [undefined]).some((x) => testOne(x, positive, rule.value ?? '', exact, SHOWN[name]));
   return NEGATIVE[rule.op] ? !any : any;
 }
 const has = (o, k) => !!o && Object.prototype.hasOwnProperty.call(o, k);
