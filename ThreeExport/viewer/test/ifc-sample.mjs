@@ -638,6 +638,14 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
     element('Plate with a line in its body', shape('SolidModel', plate(), line([0, 0, 0], [0, 0, 2])), 'IFCBEAM');
     hole(element('Two plates, one cut away', shape('SweptSolid', plate(), plate(1)), 'IFCBEAM'), 1, 0.5);
     element('Two plates, one clipped away', shape('Clipping', plate(), both(plate(1), 'DIFFERENCE', up(rect(1, 0, 1, 1), 3, -1))), 'IFCBEAM');
+    // the same of shells and loose faces: a box as six faces, or six of which nothing can be made
+    const faces = (x, size = 0.3) => { const p = [0, 1].flatMap((z) => [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([i, j]) => pt(x + (i * size) / 2, (j * size) / 2, size && z))); return list(...['0321', '4567', '0154', '1265', '2376', '3047'].map((f) => add(`IFCFACE((${add(`IFCFACEOUTERBOUND(${add(`IFCPOLYLOOP(${list(...[...f].map((i) => p[i]))})`)},.T.)`)}))`))); };
+    const shells = (...boxes) => add(`IFCSHELLBASEDSURFACEMODEL(${list(...boxes.map((b) => add(`IFCCLOSEDSHELL(${faces(...b)})`)))})`), loose = (...boxes) => add(`IFCFACEBASEDSURFACEMODEL(${list(...boxes.map((b) => add(`IFCCONNECTEDFACESET(${faces(...b)})`)))})`);
+    for (const [name, of] of [['shells', shells], ['faces', loose]]) {
+      hole(element(`Two boxes of ${name}, one cut away`, shape('SurfaceModel', of([0]), of([1])), 'IFCBEAM'), 1, 0.5);
+      hole(element(`Two boxes of ${name} in one, one cut away`, shape('SurfaceModel', of([0], [1])), 'IFCBEAM'), 1, 0.5);
+      element(`Box and nothing, of ${name}`, shape('SurfaceModel', of([0]), of([1, 0])), 'IFCBEAM');
+    }
     element('A plate twice', shape('SweptSolid', plate(), plate(0.5), plate(1)), 'IFCBEAM');
   }
   if (sections) {

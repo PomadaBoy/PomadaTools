@@ -271,7 +271,7 @@ does not know, is made from its parent, turned over about its upright axis.
 **Pages saved before December 28, 2026** have round IFC shapes in 11 pieces: 5% too little volume where the file gives none,
 too little surface, and an Area on the side of a round column is one strip of it only. **Those saved before December 29, 2026** have
 steel sections without their true fillets, one set of openings for all elements that share a shape, and no word about elements without
-a shape. Opening them in a newer viewer does not change their numbers, and a saved page has the IFC engine of its day in it: add the IFC again in the newest PB Viewer.
+a shape, or with a part of it missing. Opening them in a newer viewer does not change their numbers, and a saved page has the IFC engine of its day in it: add the IFC again in the newest PB Viewer.
 
 **Alignments (IFC 4.3).** An `IfcAlignment` is drawn as its axis over the model, with a tick and
 the station (`3+800`) every 5 to 5,000 m, chosen by its length so it gets some ten to forty marks;
@@ -417,7 +417,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   `stress.html`, `far.html`, and `turned.html` with skewed elements for the section box).
 - `viewer/test/glb.test.mjs`: the Khronos glTF validator and three's GLTFLoader on those files.
 - `viewer/test/logic.test.mjs`: filter operators (Zone as a facet, a rule and in the search), number parsing (thousands set apart
-  by a space, a no-break or a thin one too, or by an apostrophe), explode offsets, colour
+  by a space, a no-break or a thin one too, or by an apostrophe), `equals` with a very small volume and with a long minus, explode offsets, colour
   schemes (values, generated colours, Other past 250, ranges, codes), the palette and typed
   Hex / RGB codes, Transparency (whole percents to 90 %, the swatch), cut and measure geometry (handle drag, clipping
   side, Revit axes, the turned section box and how far to turn it; a side dragged put where
@@ -425,7 +425,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   face and which way it goes: tops a little rounded, whatever their triangles, slanted, pointed and
   round ends, wings, slots, steps, lanes with other corners, a painted line, tens of thousands of triangles.
 - `viewer/test/legend.test.mjs`: the colour legend's rows (`src/colour.js`): what the viewer works out in the unit and
-  decimals of Settings, one row for what reads the same, a range as a column of Quantities, more decimals
+  decimals of Settings, one row for what reads the same, numbers by size (in Quantities' groups too), a range as a column of Quantities, more decimals
   where two steps would read the same, thousands set apart; what was picked for a row found again in other units.
 - `viewer/test/legend-page.test.mjs` (Playwright): the same in the page: the legend at once in a unit chosen; a
   colour, a transparency and an unticked row kept by their elements then, in a view and in a saved file opened
@@ -917,7 +917,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   cut by an opening, holes in slabs, curved walls, an ellipse, used again and scaled; in mm, feet and metres, IFC2x3, IFC4 and 4.3), whose
   volumes, surfaces and faces are compared with those worked out by hand; elements with very many openings; steel sections and rounded
   rectangles against the steel tables and by hand, with and without fillets and slopes; elements that share a shape, each with its own openings, in every order; columns
-  whose outline is one full arc; elements without a shape, and what Files says of them; in the page: adding the IFC from `file://` with every
+  whose outline is one full arc; elements without a shape, or with one of several bodies missing, and what Files says of them; a mirrored section; in the page: adding the IFC from `file://` with every
   network request blocked, where it lands, the inspect panel, the phone's question, and Save
   file keeping it. `PB_IFC_DIR=<folder>` also converts the IFC files in a folder (read only).
 - `viewer/test/round-page.test.mjs` (Playwright): a round column of an IFC that gives no volumes, in the page: its volume,
@@ -1195,7 +1195,7 @@ elementIds] } }`, the spatial structure and assemblies by IFC id, for the tree, 
 `alignments`: `[{ id, name, station, length, points, along }]`, each axis as a polyline in the
 model's glTF frame (`points`, x y z flat, 0.1 mm) with each point's distance along the
 horizontal (`along`) and the station at the start. `withoutShape` is there when no shape could be made of some elements:
-`[{ category, name, uniqueId, why? }]`, `why` `"lines"` for one the file has only lines of; `partsMissing`, the same without `why`,
+`[{ category, name, uniqueId, why? }]`, `why` `"lines"` for one the file has only lines of; `bodiesMissing`, the same without `why`,
 when some elements miss one of their bodies. An element's
 `extras`: `id` (its IFC line number), `uniqueId` (GlobalId), `category` (IFC class), `name`,
 `type`, `level` (its storey or other spatial container), `materials`, `typeRef`, `params`

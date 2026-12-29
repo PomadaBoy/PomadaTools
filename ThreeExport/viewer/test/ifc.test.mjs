@@ -306,13 +306,13 @@ test('IFC convert: elements of which only one of several bodies could not be mad
   const L = 0.0029, plate = 0.09;
   for (const schema of ['IFC4', 'IFC2X3']) {
     const { glb, stats } = convertText(sampleRoundIfc({ schema, several: true })), gl = gltfOf(glb), els = Object.fromEntries(elementsOf(gl).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb), root = gl.nodes[gl.scenes[0].nodes[0]].extras;
-    assert.deepEqual((root.partsMissing ?? []).map(({ category, name }) => [category, name]), [
-      ['IfcBeam', 'Nothing in a joined body'], ['IfcBeam', 'Plate and nothing'], ['IfcBeam', 'Plate and nothing in a map of its own'], ['IfcBeam', 'Plate and nothing, mapped'], ['IfcBeam', 'Plate and nothing, with a hole'], ['IfcBeam', 'Plate joined with nothing']], schema);
-    assert.ok(root.partsMissing.every((e) => /^0PBR\d{18}$/.test(e.uniqueId)));
-    assert.equal(stats.partsMissing, 6);
+    assert.deepEqual((root.bodiesMissing ?? []).map(({ category, name }) => [category, name]), [
+      ['IfcBeam', 'Box and nothing, of faces'], ['IfcBeam', 'Box and nothing, of shells'], ['IfcBeam', 'Nothing in a joined body'], ['IfcBeam', 'Plate and nothing'], ['IfcBeam', 'Plate and nothing in a map of its own'], ['IfcBeam', 'Plate and nothing, mapped'], ['IfcBeam', 'Plate and nothing, with a hole'], ['IfcBeam', 'Plate joined with nothing']], schema);
+    assert.ok(root.bodiesMissing.every((e) => /^0PBR\d{18}$/.test(e.uniqueId)));
+    assert.equal(stats.bodiesMissing, 8);
     assert.deepEqual(root.withoutShape.map((e) => e.name), ['Nothing joined with a plate']);
     for (const [name, m3, m2] of [['Plate and L', plate + L, 0.18 + 1.2 + 2 * L + 0.6], ['Plate and mirrored L', plate + L, 0.18 + 1.2 + 2 * L + 0.6], ['Mirrored L only', L, 2 * L + 0.6], ['Two sections in one, one mirrored', plate + L, null],
-      ['Plate with its axis', plate, 1.38], ['Two plates, one cut away', plate, 1.38], ['Two plates, one clipped away', plate, 1.38], ['A plate twice', 3 * plate, null]]) {
+      ['Plate with its axis', plate, 1.38], ['Two plates, one cut away', plate, 1.38], ['Two plates, one clipped away', plate, 1.38], ...['shells', 'faces'].flatMap((of) => [`Two boxes of ${of}, one cut away`, `Two boxes of ${of} in one, one cut away`, `Box and nothing, of ${of}`].map((name) => [name, plate, 1.38])), ['A plate twice', 3 * plate, null]]) {
       within(els[name].volume_m3, m3, `${schema}: ${name}`, 1e-5);
       if (m2) within(outsideArea(solids[name]), m2, `${schema}: ${name}, surface`, 0.005);   // (the two bodies go through each other: that counts here as two)
     }
@@ -320,8 +320,8 @@ test('IFC convert: elements of which only one of several bodies could not be mad
     const right = (name) => { const { p, t } = solids[name], high = [...new Set(t)].filter((i) => -p[3 * i + 2] > 0).map((i) => p[3 * i]); return [Math.min(...high), Math.max(...high)].map((v) => Math.round(v * 1000)); };
     assert.deepEqual([right('L only'), right('Mirrored L only')], [[-50, -40], [40, 50]]);
   }
-  assert.equal(convertText(sampleRoundIfc()).stats.partsMissing, 0);
-  assert.equal(gltfOf(convertText(sampleRoundIfc({ openings: true })).glb).nodes[0].extras.partsMissing, undefined);
+  assert.equal(convertText(sampleRoundIfc()).stats.bodiesMissing, 0);
+  assert.equal(gltfOf(convertText(sampleRoundIfc({ openings: true })).glb).nodes[0].extras.bodiesMissing, undefined);
 });
 
 test('IFC convert: elements that share one shape have each their own openings, in every order in the file; a shape without any is kept once', () => {

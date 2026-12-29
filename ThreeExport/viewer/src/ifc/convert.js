@@ -381,7 +381,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord, made }, on
   const solids = [];
   let placed = 0;
   for (const [eid, e] of elements) if (e.parts.some((p) => geometries[p.geometry].indices.length)) placed += e.parts.length; else elements.delete(eid);
-  const withoutShape = lostOf(api, W, id, elements, { line, idsOf, text }), partsMissing = partlyMade(api, W, id, elements, made, { line, idsOf, text });
+  const withoutShape = lostOf(api, W, id, elements, { line, idsOf, text });
   /** The volume (m³) of an element's solids (solid.js): each part's as placed, mirrored or not; 0 when it has none, as a terrain or another open surface. */
   const volumeOf = (parts) => {
     let v = 0;
@@ -559,6 +559,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord, made }, on
   let computed = 0;
   for (const [eid, e] of elements) {
     const l = line(eid);
+    e.shape = ref(l?.Representation);
     const cls = classOf(l) ?? 'IfcProduct';
     const d = { id: eid, uniqueId: text(l?.GlobalId), category: cls };
     const elName = text(l?.Name);
@@ -621,7 +622,8 @@ function convertOpen(api, W, id, name, { elements, geometries, coord, made }, on
   const survey = surveyOf(idsOf(W.IFCMAPCONVERSION).map(line)[0], line, text, factors, descriptions);
   if (survey) rootExtras.sharedCoordinates = survey;
   if (withoutShape.length) rootExtras.withoutShape = withoutShape;
-  if (partsMissing.length) rootExtras.partsMissing = partsMissing;
+  const bodiesMissing = partlyMade(api, W, id, elements, made, { line, idsOf, text });
+  if (bodiesMissing.length) rootExtras.bodiesMissing = bodiesMissing;
   rootExtras.types = types;
   rootExtras.spatial = spatial;
   if (axes.length) {
@@ -645,7 +647,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord, made }, on
     stats: {
       ...stats, schema, application, products: out.length, geometries: geometries.length, placed, computedVolumes: computed,
       survey: survey?.from ?? null, alignments: axes.length,
-      withoutShape: withoutShape.length, partsMissing: partsMissing.length,
+      withoutShape: withoutShape.length, bodiesMissing: bodiesMissing.length,
     },
   };
 }
@@ -656,7 +658,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord, made }, on
  * (none of them is drawn), and what is made of parts, which are drawn themselves.
  */
 function lostOf(api, W, id, elements, { line, idsOf, text }) {
-  const out = [], linesOnly = isLinesOnly(text);
+  const out = [], linesOnly = linesOnlyIn(text);
   const others = /Opening|Voiding|EarthworksCut|VirtualElement|Annotation|Grid|Port$|Space$|SpatialZone|ExternalSpatial|Alignment|Referent|Positioning|^IfcStructural/i;
   const places = /^Ifc(Site|Building|BuildingStorey|Facility\w*|Bridge|BridgePart|Road|RoadPart|Railway|RailwayPart|MarineFacility|MarinePart)$/i;   // (web-ifc counts them as elements)
   const wholes = new Set(idsOf(W.IFCRELAGGREGATES).map((rid) => ref(line(rid)?.RelatingObject)));
@@ -674,8 +676,8 @@ function lostOf(api, W, id, elements, { line, idsOf, text }) {
 }
 /** By class and name, as Files lists them. */
 const byName = (a, b) => { const [x, y] = [a, b].map((e) => `${e.category} ${e.name ?? ''}`); return x < y ? -1 : x > y ? 1 : 0; };
-/** Whether a representation has only lines and the like, or is not the shape itself (a clearance). */
-const isLinesOnly = (text) => (r) => /^(Axis|FootPrint|Box|Annotation|Reference|CoG|Profile|Clearance|Lighting)$/i.test(text(r?.RepresentationIdentifier) ?? '')
+/** What tells whether a representation has only lines and the like, or is not the shape itself (a clearance). */
+const linesOnlyIn = (text) => (r) => /^(Axis|FootPrint|Box|Annotation|Reference|CoG|Profile|Clearance|Lighting)$/i.test(text(r?.RepresentationIdentifier) ?? '')
   || /^(Point|PointCloud|Curve|Curve2D|Curve3D|Segment|GeometricCurveSet|Annotation2D|BoundingBox|LightSource)$/i.test(text(r?.RepresentationType) ?? '');
 
 /** The items of a representation that are a body or a surface (lines, points, texts and half spaces are not). */
@@ -684,19 +686,20 @@ const BODY = /^Ifc(\w*AreaSolid(Tapered)?|SweptDiskSolid(Polygonal)?|SectionedSo
 const MADE_OF = { IfcShellBasedSurfaceModel: 'SbsmBoundary', IfcFaceBasedSurfaceModel: 'FbsmFaces', IfcCsgSolid: 'TreeRootExpression', IfcGeometricSet: 'Elements' };
 /**
  * The elements that are there, but not all of them: of one of their bodies at least no shape could be made: [{ category, name, uniqueId }], by class.
- * made: the bodies web-ifc placed somewhere. One that it did not place may have been taken away whole, by an opening or in a clipping: it is made
+ * elements: id → { shape: the id of its IfcProductDefinitionShape }. made: the bodies web-ifc placed somewhere. One that it did not place may have been taken away whole, by an opening or in a clipping: it is made
  * once more, by itself, to tell. Of joined bodies (a union) web-ifc says nothing when one can't be made, so those are looked at one by one.
  */
 function partlyMade(api, W, id, elements, made, { line, idsOf, text }) {
-  const linesOnly = isLinesOnly(text), known = new Map(), out = [], isUnion = (l) => l?.Operator?.value === 'UNION', joined = idsOf(W.IFCBOOLEANRESULT).some((bid) => isUnion(line(bid)));
+  const linesOnly = linesOnlyIn(text), known = new Map(), out = [], isUnion = (l) => l?.Operator?.value === 'UNION', joined = idsOf(W.IFCBOOLEANRESULT).some((bid) => isUnion(line(bid)));
+  /** The bodies there are when an item is made by itself. (Not of a shell: only of the model it is in.) */
   const alone = (item) => {
+    const there = new Set();
     try {
       const mesh = api.GetFlatMesh(id, item), placed = mesh.geometries;
-      let there = false;
-      for (let i = 0; i < placed.size() && !there; i++) { const g = api.GetGeometry(id, placed.get(i).geometryExpressID); there = g.GetIndexDataSize() > 0; g.delete?.(); }
+      for (let i = 0; i < placed.size(); i++) { const { geometryExpressID } = placed.get(i), g = api.GetGeometry(id, geometryExpressID); if (g.GetIndexDataSize() > 0) there.add(geometryExpressID); g.delete?.(); }
       mesh.delete?.();
-      return there;
-    } catch { return false; }
+    } catch { /* nothing of it */ }
+    return there;
   };
   /** Whether nothing could be made of an item, or of one it is made of. there: something of it is placed, so that much was made. */
   const fails = (item, there = made.has(item)) => {
@@ -704,17 +707,19 @@ function partlyMade(api, W, id, elements, made, { line, idsOf, text }) {
     known.set(item, false);   // (an item that leads back to itself)
     if (there && !joined) return false;
     const l = line(item), cls = l ? api.GetNameFromTypeCode(l.type) : '';
-    const no = cls === 'IfcMappedItem' ? refs(line(ref(line(ref(l.MappingSource))?.MappedRepresentation))?.Items).some((x) => fails(x))
-      : MADE_OF[cls] ? refs(l[MADE_OF[cls]]).some((x) => fails(x))
+    let its = null;
+    const no = cls === 'IfcMappedItem' ? fails(ref(l.MappingSource))
+      : cls === 'IfcRepresentationMap' ? refs(line(ref(l.MappedRepresentation))?.Items).some((x) => fails(x))
+      : MADE_OF[cls] ? refs(l[MADE_OF[cls]]).some((x) => fails(x) && !(its ??= alone(item)).has(x))
         // (what is taken off another body is no part of it)
         : /^IfcBoolean/.test(cls) ? [l.FirstOperand, ...(l.Operator?.value === 'DIFFERENCE' ? [] : [l.SecondOperand])].some((x) => fails(ref(x), (there && !isUnion(l)) || made.has(ref(x))))
-          : !there && BODY.test(cls) && !alone(item);
+          : !there && BODY.test(cls) && !alone(item).size;
     known.set(item, no);
     return no;
   };
-  for (const eid of elements.keys()) {
-    const l = line(eid), shapes = refs(line(ref(l?.Representation))?.Representations);
-    if (shapes.some((rid) => { const r = line(rid); return refs(r?.Items).some((x) => fails(x)) && !linesOnly(r); })) out.push({ category: api.GetNameFromTypeCode(l.type), name: text(l.Name) ?? undefined, uniqueId: text(l.GlobalId) ?? undefined });
+  for (const [eid, { shape }] of elements) {
+    const l = refs(line(shape)?.Representations).some((rid) => { const r = line(rid); return refs(r?.Items).some((x) => fails(x)) && !linesOnly(r); }) && line(eid);
+    if (l) out.push({ category: api.GetNameFromTypeCode(l.type), name: text(l.Name) ?? undefined, uniqueId: text(l.GlobalId) ?? undefined });
   }
   return out.sort(byName);
 }

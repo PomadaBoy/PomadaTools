@@ -167,7 +167,8 @@ const rowsBoth = (texts, { name = 'P', numbers = false, dir = null, ...opts } = 
 test('a File\'s own numbers go by size, in the legend and in Quantities: decimals of any length, below zero, thousands set apart, units that can be turned into each other; "(none)" last', () => {
   for (const right of [
     ['1.05 m', '1.25 m', '1.3 m', '10 m', NONE], ['-10 m', '-2 m', '-1 m', '0 m'], ['−10', '-2.5', '−2.25', '1'],
-    ['30 kg', '900 kg', '1 200 kg'], ['500 mm', '1500 mm', '2 m'], ['1,05', '1,25', '1,3'], ['0.5 m³', '0.75 m3', '12 m³'], ['1.05', '1.25', '1.3']]) {
+    ['30 kg', '900 kg', '1 200 kg'], ['500 mm', '1500 mm', '2 m'], ['1,05', '1,25', '1,3'], ['0.5 m³', '0.75 m3', '12 m³'], ['1.05', '1.25', '1.3'],
+    ['0', '1.25 m', '1.3 m', '10 m'], ['-2', '-1.50', '0', '0.35', '0.50', '1.20']]) {
     const texts = [...right].reverse().map((t) => (t === NONE ? null : t));
     assert.deepEqual(rowsBoth(texts), right);
     assert.deepEqual(rowsBoth(texts, { dir: 1 }), right);

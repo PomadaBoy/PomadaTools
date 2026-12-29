@@ -191,7 +191,7 @@ const meshArea = (tri) => { let s = 0; for (let i = 0; i < tri.length; i += 9) {
 const coneSide = (a, b, l, share = 1) => { let s = 0; const N = 20000; for (let i = 0; i < N; i++) { const t = (2 * Math.PI * share * (i + 0.5)) / N; s += Math.hypot(l * b * Math.cos(t), l * a * Math.sin(t), a * b) / 2; } return (s * 2 * Math.PI * share) / N; };
 
 test('3D solid: a face that ends in a point, a loft\'s or a B-spline itself, has its volume, a third of its base times its length, its surface, and no gap', () => {
-  const shapes = [{}, { a: 1, b: 1, l: 3 }, { a: 0.4, b: 2, l: 9 }, { a: 3, b: 0.5, l: 2.5 }], hows = [{ fit: 0 }, { fit: 1e-6 }, { fit: 0.0003 }, { fit: 0.0003, tip: 1e-5 }, { kind: 'exact_spl_sur', fit: 0 }, { kind: 'exact_spl_sur', fit: 0, tip: 1e-5 }];
+  const shapes = [{}, { a: 1, b: 1, l: 3 }, { a: 0.4, b: 2, l: 9 }, { a: 3, b: 0.5, l: 2.5 }], hows = [{ fit: 0 }, { fit: 1e-6 }, { fit: 0.0003 }, { fit: 0.0003, tip: 1e-5 }, EXACT, { ...EXACT, tip: 1e-5 }];
   for (const shape of shapes) for (const how of hows) for (const turned of [false, true]) for (const arcs of [2, 4, 5]) for (const [make, share, more] of [[tipSat, 0.5, [{}]], [spireSat, 1, how.tip ? [] : [{}, { vertex: true }, { down: true }]]]) for (const x of more) {
     if (share === 1 && arcs === 2) continue;   // (a half round is no cubic: 2% beside it)
     const { a = 2, b = 1.5, l = 5 } = shape, volume = (share * Math.PI * a * b * l) / 3, surface = share * Math.PI * a * b + coneSide(a, b, l, share) + (share < 1 ? a * l : 0);

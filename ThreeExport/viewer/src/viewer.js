@@ -8300,8 +8300,8 @@ function isDwg(info) { return /^dwg$/i.test(info?.source ?? ''); }
  */
 function lostRow(r) {
   return lostList(r, 'withoutShape', (n) => `${plural(n, 'element')} left out: no shape could be made`)
-    + lostList(r, 'partsMissing', (n) => `${plural(n, 'element')} ${n === 1 ? 'misses a part of its' : 'miss a part of their'} shape: it could not be made`,
-      'What is missing is not in the volume and the area worked out from the shape: they are too small.');
+    + lostList(r, 'bodiesMissing', (n) => `${plural(n, 'element')} ${n === 1 ? 'misses a part of its' : 'miss a part of their'} shape: it could not be made`,
+      'What is missing is not in the Volume and the Surface worked out from the shape: they are too small.');
 }
 function lostList(r, which, title, more = '') {
   const lost = Array.isArray(r.info[which]) ? r.info[which] : [], key = `${r.key} ${which}`;

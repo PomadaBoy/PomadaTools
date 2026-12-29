@@ -277,7 +277,7 @@ export function surfaceMap(s, fit = s.fit ?? null) {
           // that wobbles by a millionth would make triangles as thin
           let [u, v] = r;
           const on = at(u, v), edge = (x, y) => dist(at(x, y), on) <= fit;
-          // (near a tip both borders are that near: then the one its u is at)
+          // (near a tip both borders are that near: then the nearer one)
           const border = (x, a, b, is) => (is(a) && !(tips.length && b - x < x - a && is(b)) ? a : is(b) ? b : x);
           if (!periodU) u = border(u, ua, ub, (x) => edge(x, v));
           if (!periodV) v = border(v, va, vb, (x) => edge(u, x));

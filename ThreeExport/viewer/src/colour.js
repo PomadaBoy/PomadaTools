@@ -61,9 +61,9 @@ function commonUnit(list) {
   return { unit, said: ways.length > 1 ? unitName(unit) : unit, scales: of.map((u) => scales.get(u)) };
 }
 
-/** Whether numbers without a unit are written as names are: 1.1, 1.9, 1.10. (One who writes numbers gives all as many decimals, or drops the zeros at the end.) */
+/** Whether numbers without a unit are written as names are: 1.1, 1.9, 1.10. (One who writes numbers gives all as many decimals, or none, or drops the zeros at the end.) */
 function likeNames(texts) {
-  const decimals = texts.map((t) => /[.,](\d+)$/.exec(t)?.[1] ?? '');
+  const decimals = texts.map((t) => /[.,](\d+)$/.exec(t)?.[1]).filter(Boolean);
   return decimals.some((d) => d.endsWith('0')) && new Set(decimals.map((d) => d.length)).size > 1;
 }
 /**
@@ -73,9 +73,11 @@ function likeNames(texts) {
  */
 export function sizesOf(list, areNumbers) {
   if (!list.length || !list.every(([, n]) => Number.isFinite(n))) return null;
-  const { scales, apart } = commonUnit(list.map(([text, , count]) => [text, count]));
+  // (a 0 is as big in every unit, also without one)
+  const its = list.filter(([text, n]) => n !== 0 || unitOf(text)), { scales, apart } = commonUnit(its.map(([text, , count]) => [text, count]));
+  let k = 0;
   if (apart || (list.every(([text]) => !unitOf(text)) && likeNames(list.map(([text]) => text)) && !areNumbers())) return null;
-  return list.map(([, n], i) => tidy(n * scales[i], 12));
+  return list.map((x) => (x === its[k] ? tidy(x[1] * scales[k++], 12) : 0));
 }
 
 /** Items that have at least one of the keys. */
@@ -103,7 +105,7 @@ const oldDay = (x, region) => new Date(x * 86400000).toLocaleDateString(region, 
  *   items are in SI, and written as Settings > Units has them; what reads the same then is one value.
  *   { text }: the values are names or texts, whatever they look like (Mark): in natural order, not by size.
  *   { exact(i) }: the exact number the File has beside item i's text (filter.js byExact), asked for only
- *   where the text can be read two ways.
+ *   where the text can be read two ways, and to tell whether the texts are numbers, which go by size.
  *
  * Returns {
  *   kind: 'values' | 'range', canRange, bySettings: whether Settings > Units changes what the rows say,
