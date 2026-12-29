@@ -47,7 +47,7 @@ const viewer = path.join(import.meta.dirname, '..'), copy = path.join(viewer, '.
 const name = process.argv[2] ?? '';
 /** The code the rules are in, by file. */
 const code = new Map(['areascene.js', 'displacement.js'].map((f) => [f, fs.readFileSync(path.join(viewer, 'src', f), 'utf8').replaceAll('\r\n', '\n')])), put = (f, text) => fs.writeFileSync(path.join(copy, 'src', f), text);
-const files = ['arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay'].map((f) => `test/${f}.test.mjs`);
+const files = ['displacement', 'arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay'].map((f) => `test/${f}.test.mjs`);
 for (const dir of ['src', 'test']) { fs.rmSync(path.join(copy, dir), { recursive: true, force: true }); fs.cpSync(path.join(viewer, dir), path.join(copy, dir), { recursive: true }); }
 fs.copyFileSync(path.join(viewer, 'package.json'), path.join(copy, 'package.json'));
 if (!fs.existsSync(path.join(copy, 'node_modules'))) fs.symlinkSync(fs.realpathSync(path.join(viewer, 'node_modules')), path.join(copy, 'node_modules'), 'junction');
