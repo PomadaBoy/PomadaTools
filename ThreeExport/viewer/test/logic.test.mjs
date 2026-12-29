@@ -799,6 +799,18 @@ test('nor does it take long over 40,000 triangles in strips side by side, none w
   assert.equal(piece.on(new Vector3(996, y(996) - 0.3, 3.1), 0.2), null, 'too far under it');
 });
 
+test('nor over 3,000 strips of 5 cm x 500 m, every second one in two pieces, whichever way they lie', () => {
+  for (const deg of [0, 20]) {
+    const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180), pos = [], P = (x, z) => new Vector3(c * x - s * z, 0, s * x + c * z);
+    const tile = (x0, x1, z0, z1) => pos.push(P(x0, z0), P(x0, z1), P(x1, z1), P(x0, z0), P(x1, z1), P(x1, z0));
+    for (let i = 0; i < 3000; i++) for (const [z0, z1] of i % 2 ? [[0, 200], [200, 500]] : [[0, 500]]) tile(i * 0.05, (i + 1) * 0.05, z0, z1);
+    const { got: [face, way], ms } = quickest(() => { const f = faceUnder({ at: (i) => pos[i], count: pos.length }, new Vector3(0, 1, 0), P(60.02, 120)); return [f, faceEdgeDirection(f)]; });
+    assert.equal(face.tris.length / 9, 9000);
+    assert.ok(Math.abs(way.dot(P(0, 1))) > 1 - 1e-9, 'along the strips, the long side');
+    assert.ok(ms < 1000, `turned by ${deg}°: ${ms.toFixed(0)} ms`);   // (some 50 on a PC; 400 and 2,400 when long edges are held against all long ones)
+  }
+});
+
 test('bestTurn: the box turns to fit a skewed element; square and round ones stay square', async () => {
   const { bestTurn, convexHull } = await import('../src/geom.js');
   const deg = (r) => (r * 180) / Math.PI;

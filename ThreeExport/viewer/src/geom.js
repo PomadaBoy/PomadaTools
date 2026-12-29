@@ -278,11 +278,6 @@ function alongside(t, facing, steep, id, q, to, shared) {
     if (!facing(f)) continue;
     for (let i = 3 * f; i < 3 * f + 3; i++) if (id[i] !== id[to(i)] && !shared(i)) alone.push({ i, a: facing(f) > 0 ? 3 * id[i] : 3 * id[to(i)], b: facing(f) > 0 ? 3 * id[to(i)] : 3 * id[i], turned: facing(f) < 0 });
   }
-  for (const e of alone) {
-    e.x0 = Math.min(q[e.a], q[e.b]) - GAP; e.x1 = Math.max(q[e.a], q[e.b]) + GAP; e.y0 = Math.min(q[e.a + 1], q[e.b + 1]) - GAP; e.y1 = Math.max(q[e.a + 1], q[e.b + 1]) + GAP;
-    e.size = 2 ** Math.ceil(Math.log2(Math.max(e.x1 - e.x0, e.y1 - e.y0)));
-    e.seen = -1;
-  }
   const put = (e, o) => {
     const f = e.i / 3 | 0, g = o.i / 3 | 0, level = !steep(f) && !steep(g), same = facing(f) === facing(g);
     const s = (level || same) && overlap(q, e.a, e.b, o.a, o.b, level && same ? OFF : GAP);
@@ -290,31 +285,45 @@ function alongside(t, facing, steep, id, q, to, shared) {
     const x = e.turned ? { edge: o.i, from: 1 - s[1], to: 1 - s[0] } : { edge: o.i, from: s[0], to: s[1] }, l = along.get(e.i);   // (as the edge itself runs, corner to corner)
     if (l) l.push(x); else along.set(e.i, [x]);
   };
-  // the longest first, each into squares about as large as it is (so 4 at most); looked for in the squares of those before it
-  alone.sort((e, o) => o.size - e.size);
-  let slots = 16;
-  while (slots < 4 * alone.length) slots *= 2;
-  const head = new Int32Array(slots).fill(-1), next = [], held = [], sizes = [];
-  const squares = (e, size, fn) => {
-    for (let x = Math.floor(e.x0 / size); x <= Math.floor(e.x1 / size); x++) for (let y = Math.floor(e.y0 / size); y <= Math.floor(e.y1 / size); y++) {
-      const k = Math.imul(x, 73856093) ^ Math.imul(y, 19349663) ^ Math.imul(Math.round(Math.log2(size)), 83492791);
-      fn((k ^ (k >>> 15)) & (slots - 1));
-    }
-  };
-  alone.forEach((e, k) => {
-    if (sizes.at(-1) !== e.size) sizes.push(e.size);
-    for (const size of sizes) squares(e, size, (slot) => {
-      for (let j = head[slot]; j >= 0; j = next[j]) {
-        const o = held[j];
-        if (o.seen === k || o.x0 > e.x1 || o.x1 < e.x0 || o.y0 > e.y1 || o.y1 < e.y0) continue;
-        o.seen = k;
-        put(e, o);
-        put(o, e);
-      }
-    });
-    squares(e, e.size, (slot) => { next.push(head[slot]); held.push(e); head[slot] = held.length - 1; });
-  });
+  touching(alone, q, (e, o) => { put(e, o); put(o, e); });
   return along;
+}
+/**
+ * Of edges ({ a, b }: places in q), those with an end of one within GAP of the other in plan: fn(e, o),
+ * once for each two. Only two like that can run along each other. The plan is halved both ways, over and
+ * over, but only where ends are: long strips beside each other are together in few squares then,
+ * whichever way they lie.
+ */
+function touching(edges, q, fn) {
+  const near = 1.01 * GAP, told = new Set(), end = (k) => (k % 2 ? edges[k >> 1].b : edges[k >> 1].a), all = edges.map((_, k) => k);
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const { a, b } of edges) for (const i of [a, b]) { x0 = Math.min(x0, q[i]); x1 = Math.max(x1, q[i]); y0 = Math.min(y0, q[i + 1]); y1 = Math.max(y1, q[i + 1]); }
+  const tell = (k, m) => {
+    const key = Math.min(k, m) * edges.length + Math.max(k, m);
+    if (told.has(key)) return;
+    told.add(key);
+    fn(edges[k], edges[m]);
+  };
+  /** Whether edge k comes into the square about x, y, half as wide as h. */
+  const into = (k, x, y, h) => {
+    const { a, b } = edges[k], ax = q[a] - x, ay = q[a + 1] - y, bx = q[b] - x, by = q[b + 1] - y;
+    if ((ax > h && bx > h) || (ax < -h && bx < -h) || (ay > h && by > h) || (ay < -h && by < -h)) return false;
+    return Math.abs(ax * by - ay * bx) <= h * (Math.abs(bx - ax) + Math.abs(by - ay)) * (1 + 1e-9);
+  };
+  const square = (ends, those, x, y, h) => {
+    if (ends.length * those.length <= 200 || h < near) {
+      for (const p of ends) for (const k of those) if (k !== p >> 1 && into(k, q[end(p)], q[end(p) + 1], near)) tell(p >> 1, k);
+      return;
+    }
+    const parts = [[], [], [], []], half = h / 2;
+    for (const p of ends) parts[(q[end(p)] >= x ? 1 : 0) + (q[end(p) + 1] >= y ? 2 : 0)].push(p);
+    parts.forEach((part, i) => {
+      if (!part.length) return;
+      const cx = x + (i & 1 ? half : -half), cy = y + (i & 2 ? half : -half);
+      square(part, those.filter((k) => into(k, cx, cy, half + near)), cx, cy, half);
+    });
+  };
+  if (edges.length) square(all.flatMap((k) => [2 * k, 2 * k + 1]), all, (x0 + x1) / 2, (y0 + y1) / 2, Math.max(x1 - x0, y1 - y0) / 2);
 }
 /** The piece of edge a-b (places in q) that edge c-d runs along the other way, within GAP in plan and `high` in height: [from, to] as shares of a-b, or null. */
 function overlap(q, a, b, c, d, high) {
