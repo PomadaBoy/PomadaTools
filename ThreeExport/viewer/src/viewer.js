@@ -6119,6 +6119,9 @@ function cutNow(f, choices = cutChoices(f)) {
   return (selection.size ? is('sel') : is('shown') ?? is('one')) ?? is('all');
 }
 
+/** Whether another one is chosen than when what is edited (a box, a Sketch) was opened. */
+const cutsChanged = (f) => !!(f?.edit && f.cuts) && cutNow(f).id !== cutNow({ ...f, cuts: null }).id;
+
 /** The row of the form that chooses it. */
 function cutRow(f) {
   const choices = cutChoices(f), now = cutNow(f, choices);
@@ -7766,7 +7769,7 @@ function editBoxOf(id) {
 const boxEditMode = {
   name: 'box-edit',
   /** Another mode, or its card closed by hand, would lose what was changed: asked then. */
-  mayEnd: () => !boxChanged() || window.confirm('Leave the box? What you changed in it is lost; Finish keeps it.'),
+  mayEnd: () => !(boxChanged() || cutsChanged(zoneForm)) || window.confirm('Leave the box? What you changed in it is lost; Finish keeps it.'),
   start() { hidePick(); },   // a click on the model does nothing while the box is edited, but with + Select more
   click(ev) { if (zoneForm?.picking) pickToCut(ev); },
   hover(ev, onHandle) { if (zoneForm?.picking && !onHandle) hoverToCut(ev); else showTip(null); },
@@ -7865,7 +7868,7 @@ const sketchMode = {
     const f = zoneForm, h = f?.history;
     if (f?.kind !== 'sketch' || !(f.lines.length || f.at.length > 1)) return true;
     const had = JSON.parse(h.states[0]).lines.length > 0;
-    if (had && h.states[h.at] === h.states[0]) return true;
+    if (had && h.states[h.at] === h.states[0] && !cutsChanged(f)) return true;
     return window.confirm(had ? 'Leave the drawing? What you changed in it is lost; Finish keeps it.' : 'Leave the drawing? Its lines are lost; Finish keeps them.');
   },
   start() {
