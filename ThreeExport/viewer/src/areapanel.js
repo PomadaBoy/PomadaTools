@@ -253,20 +253,22 @@ export function areaPanel(v, saved) {
    * it is cut by already; without one, the next click picks it. Finish: each piece an Area.
    */
   function cut(a = null) {
-    begin({ area: {} });
+    if (!begin({ area: {} })) return;
     if (a) drawOnArea(a); else v.sketch.render();
     note('');
   }
 
-  /** The sketch's tools in the Areas card, for what the next click picks. */
+  /** The sketch's tools in the Areas card, for what the next click picks. False when the card stays closed: the reader keeps what is drawn, or the box changed, in Zones. */
   function begin(more) {
     if ($('#areas').hidden) v.card.open();
+    if ($('#areas').hidden) return false;
     v.sketch.begin({ goal, ...more });
+    return true;
   }
 
   /** Draw a shape: the same tools on a face with no Area yet; Finish: what is inside each closed shape is an Area of the type picked. */
   function drawShape() {
-    begin({ tool: 'rect', area: { draw: true } });
+    if (!begin({ tool: 'rect', area: { draw: true } })) return;
     v.sketch.render();
     note('');
   }
@@ -326,7 +328,7 @@ export function areaPanel(v, saved) {
     if (kept.ids) {
       const a = items.marks.find((m) => kept.ids.includes(m.id));
       if (!a?.base.flat) return gone();
-      begin({ area: {} });
+      if (!begin({ area: {} })) return false;
       drawOnArea(a);
       return true;
     }
@@ -337,7 +339,7 @@ export function areaPanel(v, saved) {
     areas.use(kept.type);
     const t = items.target(found, areas.active, at, { by: spec.by ?? null, near: areas.near, toDraw: true }), there = t.mark ?? t.like;
     if (!there && !t.face) return gone();
-    begin({ area: { draw: true } });
+    if (!begin({ area: { draw: true } })) return false;
     if (there) drawOnArea(there); else drawOnFace({ found, at, normal }, t);
     return true;
   }

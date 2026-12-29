@@ -469,19 +469,27 @@ test('× on the Zones card and its button on the rail end + Split while its poin
   await s.close();
 });
 
-test('× on the Zones card and its button on the rail end Edit box, after a question when the box was changed; the zone stays as it was', async () => {
-  const s = await open([boxes('CloseBox', WALLS)]), { page } = s, q = questions(page);
-  const zone = () => page.evaluate(() => { const [{ min, max, angle }] = window.viewer.zones().zones; return { min, max, angle }; });
-  const box = () => page.evaluate(() => { const b = window.viewer.boxEdit(); return b && { min: b.min, max: b.max, angle: Math.round(b.angle * 1000) / 1000 }; });
-  const now = async () => [await page.isVisible('#zones'), await box()];
-  const edit = async () => { await s.card('zones'); await page.click('#z-list [data-za="edit-box"]'); };
-  const turnTo = async (deg) => { await page.click('#z-box-turn', { clickCount: 3 }); await page.keyboard.type(deg); };
+/** A box Zone around the slab, and what is done with it: zone: as it is in the list, box: the one being edited (null: none), edit: Edit box, turnTo: a turn typed, the keyboard still in its field. */
+async function boxZone(s) {
+  const { page } = s;
   await s.boxCut([5, 2, 5]);
   await s.card('zones');
   await page.click('#z-box');
   await page.click('#z-form button[type="submit"]');
   await s.settled();
   await page.click('#vis-cuts');
+  return {
+    zone: () => page.evaluate(() => { const [{ min, max, angle }] = window.viewer.zones().zones; return { min, max, angle }; }),
+    box: () => page.evaluate(() => { const b = window.viewer.boxEdit(); return b && { min: b.min, max: b.max, angle: Math.round(b.angle * 1000) / 1000 }; }),
+    edit: async () => { await s.card('zones'); await page.click('#z-list [data-za="edit-box"]'); },
+    turnTo: async (deg) => { await page.click('#z-box-turn', { clickCount: 3 }); await page.keyboard.type(deg); },
+  };
+}
+
+test('× on the Zones card and its button on the rail end Edit box, after a question when the box was changed; the zone stays as it was', async () => {
+  const s = await open([boxes('CloseBox', WALLS)]), { page } = s, q = questions(page);
+  const { zone, box, edit, turnTo } = await boxZone(s);
+  const now = async () => [await page.isVisible('#zones'), await box()];
   const was = await zone();
   for (const close of CLOSE.zones) {
     q.yes = false;
@@ -527,6 +535,97 @@ test('× on the Zones card and its button on the rail end Edit box, after a ques
     await s.card('zones');
     assert.equal(await page.isHidden('#z-form'), true, 'nothing of it is left in the card');
   }
+  await s.close();
+});
+
+/** Whether clicks on the model measure, mark faces (Areas) or pick points for a file. */
+const taken = (page) => page.evaluate(() => ['measuring', 'picking'].some((c) => document.querySelector('#viewport').classList.contains(c)));
+/** Which of these cards are open. */
+const openCards = (page, ...ids) => page.evaluate((all) => all.filter((id) => document.querySelector(`#${id}`).getClientRects().length), ids);
+
+test('Measure, Areas and Pick points ask before a changed box is lost, once; kept, all is as it was; a box not changed ends at once; other cards leave Edit box on', async () => {
+  const s = await open([boxes('BoxTaken', WALLS)]), { page } = s, q = questions(page);
+  const { zone, box, edit, turnTo } = await boxZone(s), was = await zone();
+  const cardsNow = () => openCards(page, 'zones', 'measure', 'areas', 'files', 'filter', 'colour');
+  const others = {
+    measure: { from: 'zones', press: () => page.click('#tb-measure'), to: 'measure' },
+    areas: { from: 'zones', press: () => page.click('#tb-areas'), to: 'areas' },
+    points: { from: 'files', press: () => page.click('#files [data-a="pick"].ghost'), to: 'files' },
+  };
+  const openEdit = async (name) => {
+    await edit();
+    if (name !== 'points') return;
+    await page.click('#tb-files');
+    if (await page.isHidden('#files .fl-move')) await page.click('#files [data-a="move"]');
+  };
+  for (const [name, { from, press, to }] of Object.entries(others)) {
+    q.asked.length = 0;
+    await openEdit(name);
+    await press();
+    assert.deepEqual([q.asked, await box(), await cardsNow(), await taken(page)], [[], null, [to], true], `${name}, not changed`);
+    await esc(page);
+    assert.equal(await taken(page), false);
+    // changed: kept, then left
+    await edit();
+    await turnTo('10');
+    await page.keyboard.press('Tab');
+    if (name === 'points') await page.click('#tb-files');
+    q.yes = false;
+    await press();
+    assert.deepEqual([q.asked, (await box())?.angle, await cardsNow(), await taken(page)], [[BOX_CHANGED], 10, [from], false], `${name}, kept`);
+    q.yes = true;
+    await press();
+    assert.deepEqual([q.asked, await box(), await cardsNow(), await taken(page), await zone()], [[BOX_CHANGED, BOX_CHANGED], null, [to], true, was], `${name}, left`);
+    await esc(page);
+  }
+  // the others take no clicks: Edit box goes on behind them
+  q.asked.length = 0;
+  q.yes = false;
+  await edit();
+  await turnTo('10');
+  await page.keyboard.press('Tab');
+  for (const name of ['filter', 'files', 'colour', 'views', 'clashes', 'cuts', 'qto']) {
+    await page.click(`#tb-${name}`);
+    assert.deepEqual([q.asked, (await box())?.angle, await openCards(page, name)], [[], 10, [name]], name);
+  }
+  await page.click('#tb-zones');
+  assert.deepEqual([q.asked, (await box()).angle], [[], 10]);
+  await page.click('#z-form [data-za="finish-box"]');
+  await s.settled();
+  assert.deepEqual([q.asked, Math.round((await zone()).angle * 180 / Math.PI)], [[], 10], 'Finish keeps it');
+  await s.close();
+});
+
+test('Cut with lines in an Area\'s details, Edit box or a Sketch on: asked before it is lost; kept, nothing is drawn on the Area', async () => {
+  const s = await open([boxes('BoxArea', WALLS)]), { page } = s, q = questions(page);
+  const { box, edit, turnTo } = await boxZone(s);
+  await s.card('areas');
+  await s.clickAt([20.5, 4, 5]);
+  await page.waitForFunction(() => window.viewer.areas().length === 1);
+  await page.click('#a-mark');   // Click faces off
+  const pickArea = async () => { await page.waitForTimeout(350); await s.clickAt([20.5, 4, 5]); };
+  const cutIt = () => page.click('#panel [data-area-act="cut"]');
+  await pickArea();
+  await edit();
+  await turnTo('10');
+  await page.keyboard.press('Tab');
+  await cutIt();
+  assert.deepEqual([q.asked, (await box())?.angle, await openCards(page, 'zones', 'areas'), await drawing(page)], [[BOX_CHANGED], 10, ['zones'], null]);
+  q.yes = true;
+  await cutIt();
+  assert.deepEqual([q.asked.length, await box(), await openCards(page, 'zones', 'areas'), await drawing(page)], [2, null, ['areas'], { lines: 0, at: 0, tool: 'line' }]);
+  await page.click('#a-close');
+  // a line of a Sketch of the Zones
+  await pickArea();
+  await s.card('zones');
+  await page.click('#z-sketch');
+  await s.clickAt([5, 2, 5]);
+  await line(s, 3);
+  const was = await drawing(page);
+  q.asked.length = 0;
+  q.yes = false;
+  await cutIt();
+  assert.deepEqual([q.asked, await openCards(page, 'zones', 'areas'), await drawing(page)], [[LOST], ['zones'], was]);
   await s.close();
 });
 

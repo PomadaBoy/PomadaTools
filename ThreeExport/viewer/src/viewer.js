@@ -3736,9 +3736,9 @@ function setPanel(button, section, open) {
   button.setAttribute('aria-expanded', String(open));
   if (was !== open) PANEL_HOOKS[section.id]?.(open);
 }
-/** Whether opening a card leaves a drawing alone, or the reader lets it go: Measure and Areas take the clicks; one drawn on an Area is in that card, which another takes the place of (closed by hand: closeCard). */
+/** Whether opening a card leaves a drawing, or Edit box, alone, or the reader lets it go: Measure and Areas take the clicks; one drawn on an Area is in that card, which another takes the place of (closed by hand: closeCard). */
 function drawingStays(section) {
-  if (!clickModes.is(sketchMode) || !section.hidden) return true;
+  if (!(clickModes.is(sketchMode) || clickModes.is(boxEditMode)) || !section.hidden) return true;
   const inAreas = zoneForm?.goal?.card === '#areas', docked = section !== qtoEl || isPhone();
   return !(section.id === 'measure' || section.id === 'areas' || (inAreas && docked)) || clickModes.makeRoom();
 }
@@ -3758,14 +3758,11 @@ function togglePanel(button, section, open) {
 /**
  * A card closed by hand, with its × or its button on the rail: what clicks on the model do from it (a sketch
  * drawn, on an Area too, + Split's points picked, Edit box) ends as well, unless the reader keeps the lines
- * drawn or the box changed; then the card stays open. (Another mode still takes Edit box's place unasked.)
+ * drawn or the box changed; then the card stays open.
  */
 function closeCard(button, section) {
   const itsModes = { zones: [sketchMode, zonePickMode, boxEditMode], areas: [sketchMode] }[section.id];
-  if (itsModes?.some((m) => clickModes.is(m))) {
-    if (boxChanged() && !window.confirm('Leave the box? What you changed in it is lost; Finish keeps it.')) return;
-    if (!clickModes.makeRoom()) return;
-  }
+  if (itsModes?.some((m) => clickModes.is(m)) && !clickModes.makeRoom()) return;
   togglePanel(button, section, false);
 }
 
@@ -7768,6 +7765,8 @@ function editBoxOf(id) {
 
 const boxEditMode = {
   name: 'box-edit',
+  /** Another mode, or its card closed by hand, would lose what was changed: asked then. */
+  mayEnd: () => !boxChanged() || window.confirm('Leave the box? What you changed in it is lost; Finish keeps it.'),
   start() { hidePick(); },   // a click on the model does nothing while the box is edited, but with + Select more
   click(ev) { if (zoneForm?.picking) pickToCut(ev); },
   hover(ev, onHandle) { if (zoneForm?.picking && !onHandle) hoverToCut(ev); else showTip(null); },
