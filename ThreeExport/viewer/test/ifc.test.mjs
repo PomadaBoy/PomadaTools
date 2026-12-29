@@ -481,7 +481,7 @@ test('IFC in the page: Files says how many elements have no shape and how many m
   const said = (p) => p.evaluate(() => [...document.querySelectorAll('#fl-list .fl-lost')].map((d) => [d.closest('li').querySelector('.fl-name').textContent, d.open, d.querySelector('summary').textContent, ...[...d.querySelectorAll('.fl-lost-list > span')].map((s) => s.textContent)]));
   const right = [['lost', true, '3 elements left out: no shape could be made', 'IfcBeam 1: Beam with an axis only (only lines in the file)', 'IfcColumn 1: Column cut away', 'IfcSlab 1: Slab of nothing'],
     ['parts', true, '1 element left out: no shape could be made', 'IfcBeam 1: Nothing joined with a plate'],
-    ['parts', true, '6 elements miss a part of their shape: it could not be made', 'IfcBeam 6: Nothing in a joined body · Plate and nothing · Plate and nothing in a map of its own · Plate and nothing, mapped · Plate and nothing, with a hole · Plate joined with nothing']];
+    ['parts', true, '8 elements miss a part of their shape: it could not be made', 'IfcBeam 8: Box and nothing, of faces · Box and nothing, of shells · Nothing in a joined body · Plate and nothing · Plate and nothing in a map of its own · Plate and nothing, mapped · Plate and nothing, with a hole · Plate joined with nothing']];
   assert.deepEqual(await said(page), right);
   // each list is opened and closed on its own
   await page.click('#fl-list li[data-key="m4"] .fl-lost >> nth=1 >> summary');
