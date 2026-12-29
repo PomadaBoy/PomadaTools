@@ -1030,6 +1030,14 @@ test('an Area with both sides of an opening from wall to wall, made the full fac
   const again = await scene(S, [], o.saved());
   for (const x of [o, again]) { x.by('a1'); alike(state(x), was); }
   o.undo(); assert.deepEqual(o.now(), [['a1', 90, 10]]); o.undo(); alike(state(o), was);
+  // back to the version before: kept just as it was, on a Zone's Part too
+  const p = await scene([slab], [zone(3, 5)]); p.click(4, 1, ALL);
+  const kept = JSON.stringify(p.areas.list);
+  await p.replace(S.slice(0, 1)); assert.equal(p.now()[0][1], 16); await p.replace([slab]); assert.equal(JSON.stringify(p.areas.list), kept);
+  const q = await scene([slab, wall(3), wall(7)]); q.click(5, 1, BY);
+  const first = JSON.stringify(q.areas.list);
+  await q.replace([slabOf([0, 0, 10, 10], [[2.5, 1, 7.5, 3]]), wall(3), wall(7)]); near(q.now()[0][1], 30.4, 'both sides'); assert.equal(q.areas.list[0].also.length, 1);
+  await q.replace([slab, wall(3), wall(7)]); assert.equal(JSON.stringify(q.areas.list), first);
   await o.replace(S.slice(0, 1)); assert.deepEqual(o.now(), [['a1', 90, 10]]);
   await o.replace(S); alike(state(o), was);
 });
