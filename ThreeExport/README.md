@@ -276,12 +276,13 @@ no shape can be made, or one that holds nothing as it is flat: nothing is taken 
 too large then, by what should have been taken off; a volume the file itself gives is right. An opening that lies beside its element is not among them.
 
 **More than one shape of an element.** Beside its body (`Body`) an element can have the room to keep free around it (`Clearance`) or a simpler spare body
-(`Body-FallBack`) in the file. Only the body is drawn and counted. The spare body is taken when the element has no other, or when no shape can be made of its body.
+(`Body-FallBack`) in the file. Only the body is drawn and counted. The spare body is taken when there is no other, or when no solid
+can be made of the body; the volume is then that of the spare one, and Files does not say so. The same holds for an opening. An element with a clearance and no body at all keeps that as its shape.
 
 **Pages saved before December 28, 2026** have round IFC shapes in 11 pieces: 5% too little volume where the file gives none,
 too little surface, and an Area on the side of a round column is one strip of it only. **Those saved before December 29, 2026** have
 steel sections without their true fillets, one set of openings for all elements that share a shape, and no word about elements without
-a shape, or with a part of it missing. Opening them in a newer viewer does not change their numbers, and a saved page has the IFC engine of its day in it: add the IFC again in the newest PB Viewer.
+a shape, or with a part of it missing. **Those saved before December 30, 2026** may count a clearance or a spare body with the element, and have no word about openings and cuts that could not be made. Opening them in a newer viewer does not change their numbers, and a saved page has the IFC engine of its day in it: add the IFC again in the newest PB Viewer.
 
 **Alignments (IFC 4.3).** An `IfcAlignment` is drawn as its axis over the model, with a tick and
 the station (`3+800`) every 5 to 5,000 m, chosen by its length so it gets some ten to forty marks;

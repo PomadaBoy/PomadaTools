@@ -57,23 +57,23 @@ export function convertIfc(api, W, { read, name = 'IFC model', onProgress = () =
     exactSections(api, W, id);
     wholeTurns(api, W, id);
     mirroredProfiles(api, W, id);
-    spares = oneShape(api, W, id);
+    reps = oneShape(api, W, id);
     return id;
   };
-  let spares, id = open({ CIRCLE_SEGMENTS: PIECES + 1 });
+  let reps, id = open({ CIRCLE_SEGMENTS: PIECES + 1 });
   try {
     const { apart, links, cut, openings } = manyOpenings(api, W, id), shapes = { elements: new Map(), geometries: [], coord: null, cut, openings, made: new Set() };
     onProgress('Reading the geometry…');
     for (const rid of links) api.DeleteLine(id, rid);   // so this pass does not cut them (in memory only: the file stays as it is)
-    readShapes(api, id, shapes, onProgress, apart, spares);
+    readShapes(api, id, shapes, onProgress, apart);
     if (apart.size) {
       api.CloseModel(id);   // never two at once: each holds the file
       id = null;
       id = open({ CIRCLE_SEGMENTS: COARSE + 1, BOOLEAN_UNION_THRESHOLD: JOIN });
       onProgress('Cutting what has very many openings…');
-      readShapes(api, id, shapes, onProgress, apart, spares, true);
+      readShapes(api, id, shapes, onProgress, apart, true);
     }
-    const out = convertOpen(api, W, id, name, shapes, onProgress);
+    const out = convertOpen(api, W, id, name, { ...shapes, reps }, onProgress);
     out.stats.cutApart = apart.size;
     return out;
   } finally {
@@ -260,35 +260,49 @@ function mirroredProfiles(api, W, id) {
   }
 }
 
-/** The raw text of a representation's name or type. */
-const textOf = (v) => String(v?.value ?? '');
 /** A simpler body that stands in for the element's own, for programs that can't make that one. */
-const SPARE = /^Body-?FallBack$/i;
+const SPARE = /^Body[- ]?FallBack$/i;
 /**
- * An element may have more than one representation with a shape: beside its body the room to keep free around it (Clearance), what the names of linesOnlyIn
- * stand for besides, or a simpler spare body (Body-FallBack). web-ifc makes them all, and all would be counted: beside a body they are taken out of its
- * shape, beside a spare body all but that one (in memory only: the file stays as it is). One that has none of the two stays as it is.
- * Returns the shapes (IfcProductDefinitionShape) that lost a spare body: its number -> how to write it with that one, for a body that can't be made (readShapes).
+ * An element, or an opening, may have more than one representation with a shape: beside its body the room to keep free around it (Clearance), what the other
+ * names in BESIDE stand for, or a simpler spare body (Body-FallBack). web-ifc makes them all, and all would be counted: beside a body they are taken out of
+ * its shape (in memory only: the file stays as it is). The spare body is the one that stays when there is no other, or when no solid can be made of the
+ * other, and one of the spare. A shape that has neither a body nor a spare one stays as it is.
+ * Returns what each representation (IfcShapeRepresentation) is: { items, lines: it has only lines, or is not the shape itself }.
  */
 function oneShape(api, W, id) {
-  const { idsOf } = reader(api, id), spares = new Map(), kinds = new Map();   // a representation -> 'spare', or 'beside' for one that is not the shape itself
+  const { idsOf } = reader(api, id), reps = new Map(), more = new Map(), textOf = (v) => String(v?.value ?? '');   // more: those that would be counted beside a body -> whether it is a spare one
   for (const rid of idsOf(W.IFCSHAPEREPRESENTATION)) {
-    const [, name, type] = api.GetRawLineData(id, rid).arguments;
-    if (SPARE.test(textOf(name))) kinds.set(rid, 'spare');
-    else if (BESIDE.test(textOf(name)) && !LINES.test(textOf(type))) kinds.set(rid, 'beside');
+    const [, name, type, items] = api.GetRawLineData(id, rid).arguments, beside = BESIDE.test(textOf(name)), lines = LINES.test(textOf(type)), spare = SPARE.test(textOf(name));
+    reps.set(rid, { items: refs(items), lines: beside || lines });
+    if (spare || (beside && !lines)) more.set(rid, spare);
   }
-  if (!kinds.size) return spares;
-  const isLines = (rid) => { const [, name, type] = api.GetRawLineData(id, rid).arguments; return BESIDE.test(textOf(name)) || LINES.test(textOf(type)); };
+  if (!more.size) return reps;
+  let placed = false;
+  /** Of representations: 2 when there is a solid in them, 1 when there is some shape, else 0. */
+  const madeOf = (list) => {
+    if (!placed) { placeFirst(api, id); placed = true; }
+    let best = 0;
+    for (const rid of list) for (const x of reps.get(rid)?.items ?? []) for (const { hole, flat } of alone(api, id, x).values()) best = Math.max(best, hole <= OPEN_SHARE && !flat ? 2 : 1);
+    return best;
+  };
   for (const pid of idsOf(W.IFCPRODUCTDEFINITIONSHAPE)) {
-    const raw = api.GetRawLineData(id, pid), all = Array.isArray(raw.arguments[2]) ? raw.arguments[2] : [], is = (kind) => all.some((r) => kinds.get(r?.value) === kind);
-    if (!is('spare') && !is('beside')) continue;
-    const body = all.some((r) => !kinds.has(r?.value) && !isLines(r?.value));
-    if (!body && !is('spare')) continue;
-    const write = (list) => api.WriteRawLineData(id, { ...raw, arguments: [raw.arguments[0], raw.arguments[1], list] }), without = (...out) => all.filter((r) => !out.includes(kinds.get(r?.value)));
-    write(body ? without('spare', 'beside') : without('beside'));
-    if (body && is('spare')) spares.set(pid, () => write(without('beside')));
+    const raw = api.GetRawLineData(id, pid), [name, description, list] = raw.arguments, all = refs(list), spares = all.filter((r) => more.get(r));
+    if (!all.some((r) => more.has(r))) continue;
+    const bodies = all.filter((r) => !more.has(r) && reps.get(r)?.items.length && !reps.get(r).lines);
+    if (!bodies.length && !spares.length) continue;
+    const spare = spares.length > 0 && (!bodies.length || madeOf(bodies) < madeOf(spares)), stays = (r) => (more.has(r) ? spare && more.get(r) : !(spare && bodies.includes(r)));
+    api.WriteRawLineData(id, { ...raw, arguments: [name, description, list.filter((r) => stays(ref(r)))] });
   }
-  return spares;
+  return reps;
+}
+/** web-ifc moves the model near the origin by the first shape it is asked for: an element of the file, before any item is made by itself (which stands nowhere). */
+function placeFirst(api, id) {
+  const { idsOf } = reader(api, id);
+  let there = false;
+  for (const { typeID, typeName } of api.GetAllTypesOfModel(id)) if (isDrawn(api, typeID, typeName)) for (const eid of idsOf(typeID)) {
+    api.StreamMeshes(id, [eid], (mesh) => { there ||= mesh.geometries.size() > 0; });
+    if (there) return;
+  }
 }
 
 /** Round shapes; the attributes that lead from an element to one that goes all the way round, and those that lead to an arc as well. */
@@ -337,11 +351,11 @@ function manyOpenings(api, W, id) {
 /**
  * The shapes of the elements into `shapes`: elements (expressID -> { id, parts }), geometries (one part per placed geometry; one
  * used again is kept once), made, the numbers of the bodies it made triangles of, and coord, how web-ifc moved the model near the origin. Those in `apart` get only their place in the
- * order; again: now these, alone. An element whose body can't be made gets its spare body, when it has one (spares: oneShape). web-ifc moves the model by the first shape it reads, so they are moved to match the others.
+ * order; again: now these, alone. web-ifc moves the model by the first shape it reads, so they are moved to match the others.
  * web-ifc gives a shape that several elements share one number, though each has it cut by openings of its own (shapes.cut): of those one is
  * kept again only when it is the very same.
  */
-function readShapes(api, id, shapes, onProgress, apart, spares, again = false) {
+function readShapes(api, id, shapes, onProgress, apart, again = false) {
   const { elements, geometries, cut, made } = shapes, geoIndex = new Map(), cutIndex = new Map(), read = [];
   let count = 0;
   /** A number for a shape by all that is in it: nearly always another for another shape (same says whether it is). */
@@ -384,24 +398,12 @@ function readShapes(api, id, shapes, onProgress, apart, spares, again = false) {
     if (++count % 2000 === 0) onProgress(`Reading the geometry: ${count} elements…`);
   };
   if (again) api.StreamMeshes(id, [...apart], take); else api.StreamAllMeshes(id, take);
-  if (spares.size) {
-    // (a body that an opening takes away could be made: no spare one then. Of a body that nothing at all came of web-ifc does not even give the element)
-    const { line, idsOf } = reader(api, id), made = new Map(), left = [];
-    const isMade = (shape) => { if (!made.has(shape)) made.set(shape, refs(line(shape)?.Representations).some((rid) => refs(line(rid)?.Items).some((x) => alone(api, id, x).size))); return made.get(shape); };
-    for (const { typeID, typeName } of api.GetAllTypesOfModel(id)) if (isDrawn(api, typeID, typeName)) for (const eid of idsOf(typeID)) {
-      if (again !== apart.has(eid) || elements.get(eid)?.parts.some((p) => geometries[p.geometry].indices.length)) continue;
-      const shape = ref(line(eid)?.Representation);
-      if (spares.has(shape) && !isMade(shape)) left.push([eid, shape]);
-    }
-    for (const [eid, shape] of left) { elements.get(eid)?.parts.splice(0); spares.get(shape)(); }
-    if (left.length) api.StreamMeshes(id, left.map(([eid]) => eid), take);
-  }
   const coord = Array.from(api.GetCoordinationMatrix(id));
   if (shapes.coord) for (const { matrix } of read) for (const k of [12, 13, 14]) matrix[k] += shapes.coord[k] - coord[k];
   shapes.coord ??= coord;
 }
 
-function convertOpen(api, W, id, name, { elements, geometries, coord, made, openings }, onProgress) {
+function convertOpen(api, W, id, name, { elements, geometries, coord, made, openings, reps }, onProgress) {
   const { line, idsOf } = reader(api, id);
   const text = (v) => {
     const x = v && typeof v === 'object' ? v.value : v;
@@ -666,7 +668,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord, made, open
   const survey = surveyOf(idsOf(W.IFCMAPCONVERSION).map(line)[0], line, text, factors, descriptions);
   if (survey) rootExtras.sharedCoordinates = survey;
   if (withoutShape.length) rootExtras.withoutShape = withoutShape;
-  const { bodiesMissing, cutsMissing } = partlyMade(api, W, id, elements, made, openings, { line, idsOf, text });
+  const { bodiesMissing, cutsMissing } = partlyMade(api, W, id, elements, made, openings, reps, { line, idsOf, text });
   if (bodiesMissing.length) rootExtras.bodiesMissing = bodiesMissing;
   if (cutsMissing.length) rootExtras.cutsMissing = cutsMissing;
   rootExtras.types = types;
@@ -718,7 +720,7 @@ function lostOf(api, W, id, elements, { line, idsOf, text }) {
   }
   return out.sort(byName);
 }
-/** Whether web-ifc draws the elements of a class: not what takes away, rooms, notes, grids, ports, alignments and what a calculation is made of. */
+/** Whether a class is one of elements that are drawn, and that Files names when they have no shape: not what takes away, rooms, notes, grids, ports, alignments and what a calculation is made of. */
 const isDrawn = (api, typeID, typeName) => !/Opening|Voiding|EarthworksCut|VirtualElement|Annotation|Grid|Port$|Space$|SpatialZone|ExternalSpatial|Alignment|Referent|Positioning|^IfcStructural/i.test(typeName)
   && (api.IsIfcElement(typeID) || /^IfcProxy$/i.test(typeName));
 /** By class and name, as Files lists them. */
@@ -729,16 +731,31 @@ const LINES = /^(Point|PointCloud|Curve|Curve2D|Curve3D|Segment|GeometricCurveSe
 /** What tells whether a representation is one of these. */
 const linesOnlyIn = (text) => (r) => BESIDE.test(text(r?.RepresentationIdentifier) ?? '') || LINES.test(text(r?.RepresentationType) ?? '');
 
-/** The bodies there are when an item is made by itself, and hold something: its number -> its volume, m³. (Not of a shell: only of the model it is in.) */
+/** A mesh (positions, indices) as a body: { flat, hole }, the hole worked out when it is asked for. */
+function bodyOf(p, ix) {
+  const box = [0, 1, 2].map((c) => { let lo = Infinity, hi = -Infinity; for (let k = c; k < p.length; k += 3) { if (p[k] < lo) lo = p[k]; if (p[k] > hi) hi = p[k]; } return hi - lo; });
+  const holds = (volume, surface) => volume > 1e-6 * surface * Math.hypot(...box);
+  let V = 0, S = 0, solid = null;
+  for (let t = 0; t < ix.length; t += 3) {
+    const [a, b, c] = [3 * ix[t], 3 * ix[t + 1], 3 * ix[t + 2]], ax = p[a] - p[0], ay = p[a + 1] - p[1], az = p[a + 2] - p[2];
+    const ux = p[b] - p[a], uy = p[b + 1] - p[a + 1], uz = p[b + 2] - p[a + 2], vx = p[c] - p[a], vy = p[c + 1] - p[a + 1], vz = p[c + 2] - p[a + 2];
+    const x = uy * vz - uz * vy, y = uz * vx - ux * vz, z = ux * vy - uy * vx;
+    V += ax * x + ay * y + az * z; S += Math.hypot(x, y, z);
+  }
+  const it = () => (solid ??= solidVolume(p, ix));
+  return { flat: !holds(Math.abs(V) / 6, S / 2) && !holds(it().volume, S / 2), get hole() { return it().hole; } };   // (as wound first, which is quick: with some faces the wrong way round it may come to nothing)
+}
+/** The bodies there are when an item is made by itself: its number -> { hole (solid.js), flat: it holds nothing, its thickness is rounding }. (Not of a shell: only of the model it is in.) */
 function alone(api, id, item) {
   const there = new Map();
   try {
     const mesh = api.GetFlatMesh(id, item), placed = mesh.geometries;
     for (let i = 0; i < placed.size(); i++) {
-      const { geometryExpressID, flatTransformation } = placed.get(i), g = api.GetGeometry(id, geometryExpressID);
+      const { geometryExpressID } = placed.get(i), g = api.GetGeometry(id, geometryExpressID);
       if (g.GetIndexDataSize() > 0) {
-        const v = api.GetVertexArray(g.GetVertexData(), g.GetVertexDataSize()), ix = Uint32Array.from(api.GetIndexArray(g.GetIndexData(), g.GetIndexDataSize())), det = Math.abs(det3(flatTransformation));
-        there.set(geometryExpressID, solidVolume(Float32Array.from({ length: v.length / 2 }, (_, k) => v[6 * Math.floor(k / 3) + (k % 3)]), ix, Math.cbrt(det) || 1).volume * det);
+        const v = api.GetVertexArray(g.GetVertexData(), g.GetVertexDataSize()), p = new Float32Array(v.length / 2);
+        for (let k = 0; k < p.length; k += 3) { p[k] = v[2 * k]; p[k + 1] = v[2 * k + 1]; p[k + 2] = v[2 * k + 2]; }
+        there.set(geometryExpressID, bodyOf(p, Uint32Array.from(api.GetIndexArray(g.GetIndexData(), g.GetIndexDataSize()))));
       }
       g.delete?.();
     }
@@ -761,32 +778,32 @@ const taken = (faults) => (faults & LESS ? MORE : 0) | (faults & MORE ? LESS : 0
  * elements: id → { shape: the id of its IfcProductDefinitionShape }. made: the bodies web-ifc placed somewhere. One that it did not place may have been taken away whole, by an opening or in a clipping: it is made
  * once more, by itself, to tell; so is what is taken off, which web-ifc never places. Of joined bodies (a union) and of cuts web-ifc says nothing when one can't be made, so those are looked at one by one.
  */
-function partlyMade(api, W, id, elements, made, openings, { line, idsOf, text }) {
-  const linesOnly = linesOnlyIn(text), known = [new Map(), new Map()], operator = (l) => l?.Operator?.value;
+function partlyMade(api, W, id, elements, made, openings, reps, { line, idsOf, text }) {
+  const known = [new Map(), new Map()], operator = (l) => l?.Operator?.value;
   let deep = true;   // whether what is placed must be looked into
-  /** LESS and MORE of an item, 0 for one made whole. off: it is taken off another: a half space may be, and one that holds nothing, as it is flat, is none. there: something of it is placed, so that much was made. */
+  /** LESS and MORE of an item, 0 for one made whole. off: it is taken off another: a half space may be (one without an outline can always be made), and one that holds nothing, as it is flat, is none. there: something of it is placed, so that much was made. */
   const faultsOf = (item, off = false, there = !off && made.has(item)) => {
     const seen = known[+off];
     if (seen.has(item)) return seen.get(item);
     seen.set(item, 0);   // (an item that leads back to itself)
     if (there && !deep) return 0;
-    const l = line(item), cls = l ? api.GetNameFromTypeCode(l.type) : '', all = (list) => list.reduce((f, x) => f | faultsOf(x, off), 0);
-    const holds = (bodies, x) => (off ? bodies.get(x) > NO_VOLUME : bodies.has(x));
+    const cls = item == null ? '' : api.GetNameFromTypeCode(api.GetLineType(id, item)) ?? '', l = MADE_OF[cls] || /^Ifc(MappedItem|RepresentationMap|Boolean)/.test(cls) ? line(item) : null, all = (list) => list.reduce((f, x) => f | faultsOf(x, off), 0);
+    const holds = (body) => body && !(off && body.flat);
     let faults = 0;
     if (cls === 'IfcMappedItem') faults = all([ref(l.MappingSource)]);
     else if (cls === 'IfcRepresentationMap') faults = all(refs(line(ref(l.MappedRepresentation))?.Items));
     else if (MADE_OF[cls]) {
       let its = null;
-      for (const x of refs(l[MADE_OF[cls]])) { const f = faultsOf(x, off); faults |= f & LESS && holds(its ??= alone(api, id, item), x) ? f & MORE : f; }
+      for (const x of refs(l[MADE_OF[cls]])) { const f = faultsOf(x, off); faults |= f & LESS && holds((its ??= alone(api, id, item)).get(x)) ? f & MORE : f; }
     } else if (/^IfcBoolean/.test(cls)) {
       const [a, b] = [ref(l.FirstOperand), ref(l.SecondOperand)], part = (x) => faultsOf(x, off, !off && ((there && operator(l) !== 'UNION') || made.has(x)));
       faults = part(a) | (operator(l) === 'DIFFERENCE' ? taken(faultsOf(b, true)) : part(b));
-    } else if (!there && (BODY.test(cls) || (off && /HalfSpace/.test(cls))) && ![...alone(api, id, item)].some(([, v]) => !off || v > NO_VOLUME)) faults = LESS;
+    } else if (!there && (BODY.test(cls) || (off && /BoundedHalfSpace|BoxedHalfSpace/.test(cls))) && ![...alone(api, id, item).values()].some(holds)) faults = LESS;
     seen.set(item, faults);
     return faults;
   };
   deep = [W.IFCBOOLEANRESULT, W.IFCBOOLEANCLIPPINGRESULT].flatMap(idsOf).map(line).some((l) => operator(l) === 'UNION' || (operator(l) === 'DIFFERENCE' && faultsOf(ref(l.SecondOperand), true)));
-  const inShape = (shape, off) => refs(line(shape)?.Representations).reduce((f, rid) => { const r = line(rid), its = refs(r?.Items).reduce((g, x) => g | faultsOf(x, off), 0); return its && !linesOnly(r) ? f | its : f; }, 0);
+  const inShape = (shape, off) => refs(line(shape)?.Representations).reduce((f, rid) => { const r = reps.get(rid); return r && !r.lines ? r.items.reduce((g, x) => g | faultsOf(x, off), f) : f; }, 0);
   const lists = [[LESS, []], [MORE, []]];
   for (const [eid, { shape }] of elements) {
     let faults = inShape(shape, false);
