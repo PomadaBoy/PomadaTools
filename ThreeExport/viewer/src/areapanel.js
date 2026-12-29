@@ -332,7 +332,7 @@ export function areaPanel(v, saved) {
     }
     const { spec } = kept, e = v.element(spec.on), x = spec.part == null ? e : e?.parts?.find((p) => (p.zone ?? '') === spec.part);
     if (!x) return gone();
-    const { p: at, n: normal } = frames.fromOwn(x.model, goneSince(kept, e).point(spec.p), spec.n), found = items.faceAt(x, at, normal);
+    const { point, way } = goneSince(kept, e), { p: at, n: normal } = frames.fromOwn(x.model, point(spec.p), way(spec.n)), found = items.faceAt(x, at, normal);
     if (!found?.face.flat) return gone();
     areas.use(kept.type);
     const t = items.target(found, areas.active, at, { by: spec.by ?? null, near: areas.near, toDraw: true }), there = t.mark ?? t.like;
@@ -343,7 +343,7 @@ export function areaPanel(v, saved) {
   }
 
   /** The plane such a drawing was on ({ origin, u, v } in its File's own coordinates), where that is now. */
-  const planeNow = (kept, e, plane) => ({ ...plane, origin: goneSince(kept, e).point(plane.origin) });
+  const planeNow = (kept, e, plane) => { const { point, way } = goneSince(kept, e); return { ...plane, origin: point(plane.origin), u: way(plane.u), v: way(plane.v) }; };
 
   /** cutFace's answer with the pieces that only an opening divides as one again where an Area was in several (was: AreaItems.toDraw's; match: of pieces): it stays one Area; so it does with more than that between them (loose), unless a line cuts one of them. */
   function asTheyWere(r, was, match) {

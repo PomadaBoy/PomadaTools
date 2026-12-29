@@ -2,13 +2,13 @@
 // stand-in for the page (areas-card.mjs). Its Areas, shapes and lines go along, and all that is done after that is as if the
 // Element had always been there: each case is done twice, on a slab that was moved in between and on one that always stood
 // there (twin), and both have the same m², kg and notes. Also longer, up, with Zones, with a wall, on other faces, in a file
-// moved by hand, two versions one after the other, Undo, saved and opened again; and at random.
+// moved by hand, two versions one after the other, Undo, saved and opened again; turned in a newer version; and at random.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { isOnFace } from '../src/facecut.js';
 import { goingAlong } from '../src/areascene.js';
-import { to2 } from '../src/sketch.js';
-import { HALF, moved, near, rect, scene, slab, slabOf, wall, zone } from './areas-card.mjs';
+import { to2, to3 } from '../src/sketch.js';
+import { HALF, V, moved, near, rect, scene, slab, slabOf, wall, zone } from './areas-card.mjs';
 import { box, plan, prism } from './rooms-sample.mjs';
 
 const ALL = { by: null }, BY = { by: 'elements' }, ZONED = { by: null, split: true }, ONE = rect(1, 1, 3, 3), TWO = rect(6, 6, 7, 7);   // 4 and 1 m²
@@ -352,7 +352,7 @@ test('an Area that was not in the list, or not in the scene, when the versions c
   }
 });
 
-test('an element turned in the newer version: it all goes along with its middle, none is lost; a full face that comes back with Undo on a shorter one', async () => {
+test('an element turned in the newer version: none is lost, also of what comes back with Undo; a full face that comes back with Undo on a shorter one', async () => {
   const at = (deg, [dx, dz]) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180); return ([u, v]) => [dx + u * c + v * s, dz - u * s + v * c]; };
   const turned = (deg, d, u1 = 10) => ({ ...slab, solid: plan([[0, 8], [u1, 8], [u1, 0], [0, 0]].map(at(deg, d)), 0, 2) }), begin = async () => { const o = await scene([turned(0, [0, 0])]); o.draw([4, 4], [rect(3, 3, 5, 5)], ALL); o.click(8, 6, ALL); return o; };
   for (const steps of [[[90, [3, 12]]], [[20, [9, 7]]], [[10, [1, 2]], [25, [-4, 5]]], [[180, [20, 20]], [90, [0, 0]]]]) {
@@ -374,6 +374,137 @@ test('an element turned in the newer version: it all goes along with its middle,
   await o.replace(long(0, 8));
   o.undo();
   assert.deepEqual([o.now(), o.lost()], [[['a1', 80, 50]], []]);
+});
+
+/** What an element turned by deg about the vertical, its corner at [dx, dz] then, has of a place in its own way: [u, v] -> [x, z]. */
+const turnedTo = (deg, [dx, dz]) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180); return ([u, v]) => [dx + u * c + v * s, dz - u * s + v * c]; };
+/** A slab of w x h turned so. */
+const slabAt = (deg, d, [w, h] = [10, 8]) => ({ ...slab, solid: plan([[0, h], [w, h], [w, 0], [0, 0]].map(turnedTo(deg, d)), 0, 2) });
+/** The Areas at places of such a slab's top, in its own way: their ids, '' for none, all of them where there are several. */
+const idsAt = (o, deg, d, places, y = 2) => places.map((q) => { const [x, z] = turnedTo(deg, d)(q); return o.items.all.filter((a) => a.face.flat && Math.abs(to3(a.face.flat.plane, [0, 0])[1] + a._c.y - y) < 0.01 && isOnFace(a.face, to2(a.face.flat.plane, [x - a._c.x, y - a._c.y, z - a._c.z]))).map((a) => a.id).join(); });
+const TURNS = [[5, [0, 0]], [20, [9, 7]], [45, [3, -6]], [90, [3, 12]], [180, [20, 20]], [-30, [-4, 1]], [120, [0, 0]]];
+
+test('an element turned in the newer version: its shapes, lines and strips turn with it, to the same place of it; saved, Undo, back, and two versions one after the other', async () => {
+  const places = [[1.1, 1.1], [2.9, 2.9], [1.1, 2.9], [0.9, 0.9], [3.1, 1.1], [5, 5], [9.8, 7.8], [0.2, 7.8], [9.8, 0.2]];
+  const cases = {
+    'a shape and the rest': (o) => { o.draw([2, 2], [rect(1, 1, 3, 3)], ALL); o.click(8, 6, ALL); return [4, 76]; },
+    'a line across': (o) => { o.click(5, 4, ALL); o.lines('a1', [[[2, 0], [7, 8]]]); return [36, 44]; },
+    'a strip from edge to edge, one side of it taken off': (o) => { o.click(5, 7, ALL); o.draw([5, 3], [rect(0, 2, 10, 3.5)], ALL); o.click(5, 0.5, ALL); return [45, 15]; },
+    'all of it': (o) => { o.click(5, 4, ALL); return [80]; },
+  };
+  for (const [what, mark] of Object.entries(cases)) for (const [deg, d] of TURNS) {
+    const o = await scene([slabAt(0, [0, 0])]), m2 = mark(o), sorted = (list) => sizes(list).map((x) => x[1]).sort((a, b) => a - b), name = `${what}, ${deg}`;
+    assert.deepEqual(sorted(o.now()), [...m2].sort((a, b) => a - b), what);
+    o.set({ [`slab#${o.areas.list[0].id}`]: 12 });
+    const was = state(o), then = idsAt(o, 0, [0, 0], places), isRight = (o, deg, d, more) => { alike(state(o), was, `${name}${more}`); assert.deepEqual(idsAt(o, deg, d, places), then, `${name}${more}`); };
+    await o.replace([slabAt(deg, d)]);
+    isRight(o, deg, d, '');
+    isRight(await scene([slabAt(deg, d)], [], o.saved()), deg, d, ', opened again');
+    const p = await scene([slabAt(0, [0, 0])]); mark(p); p.set({ [`slab#${p.areas.list[0].id}`]: 12 });
+    for (const [more, e] of [[33, [1, 2]], [deg + 90, [-7, 5]], [deg, d]]) { await p.replace([slabAt(more, e)]); isRight(p, more, e, `, over ${more}`); }
+    await p.replace([slabAt(0, [0, 0])]); isRight(p, 0, [0, 0], ', back');
+  }
+});
+
+test('turned in place: a square slab by 90 degrees, one of 10 x 8 m by 180: by the order of its points in the file; where that says nothing, by the smallest turn there is', async () => {
+  const mark = (o) => { o.draw([2, 2], [rect(1, 1, 3, 2)], ALL); o.click(8, 6, ALL); }, places = [[1.1, 1.1], [2.9, 1.9], [1.1, 2.1], [8.9, 1.1], [1.1, 6.9], [8.9, 6.9]];
+  for (const [size, deg, d] of [[[8, 8], 90, [0, 8]], [[8, 8], -90, [8, 0]], [[8, 8], 180, [8, 8]], [[10, 8], 180, [10, 8]]]) {
+    const o = await scene([slabAt(0, [0, 0], size)]); mark(o);
+    const was = state(o), then = idsAt(o, 0, [0, 0], places);
+    await o.replace([slabAt(deg, d, size)]);
+    alike(state(o), was, `${size}, ${deg}`); assert.deepEqual(idsAt(o, deg, d, places), then, `${size}, ${deg}`);
+    await o.replace([slabAt(0, [0, 0], size)]);
+    alike(state(o), was, 'back'); assert.deepEqual(idsAt(o, 0, [0, 0], places), then, 'back');
+  }
+  // its points in another order in the newer file: [size, the turn it was made with, the turn that is taken for it, which of its corners is the first one then]
+  const otherOrder = (x) => { const { positions: p, normals: n, indices } = x.solid, m = p.length / 3, back = (a) => a.map((_, i) => a[3 * (m - 1 - Math.floor(i / 3)) + (i % 3)]); return { ...x, solid: { positions: back(p), normals: back(n), indices: indices.map((i) => m - 1 - i) } }; };
+  for (const [size, deg, taken, corner] of [[[8, 8], 30, 30, [0, 0]], [[8, 8], 60, -30, [8, 0]], [[10, 8], 30, 30, [0, 0]], [[10, 8], 100, -80, [10, 8]], [[10, 8], 0, 0, [0, 0]], [[8, 8], 0, 0, [0, 0]]]) {
+    const o = await scene([slabAt(0, [0, 0], size)]), name = `${size}, ${deg}, in another order`; mark(o);
+    const was = state(o), then = idsAt(o, 0, [0, 0], places);
+    await o.replace([otherOrder(slabAt(deg, [2, 3], size))]);
+    alike(state(o), was, name); assert.deepEqual(idsAt(o, taken, turnedTo(deg, [2, 3])(corner), places), then, name);
+    await o.replace([slabAt(0, [0, 0], size)]); alike(state(o), was, `${name}, back`); assert.deepEqual(idsAt(o, 0, [0, 0], places), then, `${name}, back`);
+  }
+});
+
+test('turned after an opening came, and in place; a wall that turns with it, Cut by elements; tilted; an Area back with Undo has the same lines as the others', async () => {
+  const S = [8, 8], hole = [[1, 2.2], [2.2, 2.2], [2.2, 3.4], [1, 3.4]], places = [[0.9, 1.3], [2.4, 2.6], [5.9, 1.3], [1.3, 5.9], [6.4, 6.4], [2.4, 5.2]];
+  const flip = (a) => a.map((_, i) => (i % 3 === 0 ? a[i] : i % 3 === 1 ? a[i + 1] : -a[i - 1])), open = (deg, d, holes = [hole]) => { const at = turnedTo(deg, d), g = prism([[0, 8], [8, 8], [8, 0], [0, 0]].map(at).map(([x, z]) => [x, -z]), holes.map((h) => [...h].reverse().map(at).map(([x, z]) => [x, -z])), 0, 2); return { ...slab, solid: { positions: flip(g.positions), normals: flip(g.normals), indices: g.indices } }; };
+  const wallAt = (deg, d) => ({ ...wall(4), solid: plan([[4, 8], [4.2, 8], [4.2, 0], [4, 0]].map(turnedTo(deg, d)), 2, 2.3) });
+  for (const how of [ALL, BY]) for (const [first, second] of [[[90, [0, 8]], [270, [8, 0]]], [[180, [8, 8]], [0, [0, 0]]], [[30, [1, 2]], [75, [-3, 4]]]]) {
+    const o = await scene([slabAt(0, [0, 0], S), wallAt(0, [0, 0])]);
+    o.click(6, 6, how); o.click(1, 5, how); if (how === ALL) o.click(6, 6, ALL);
+    o.draw([2, 3], [rect(0.8, 1.2, 2.8, 3.8)], how);
+    await o.replace([open(0, [0, 0]), wallAt(0, [0, 0])]);
+    const was = state(o), then = idsAt(o, 0, [0, 0], places);
+    await o.replace([slabAt(first[0], first[1], S), wallAt(...first)]);
+    await o.replace([open(...first), wallAt(...first)]);
+    alike(state(o), was, `${first}`); assert.deepEqual(idsAt(o, ...first, places), then, `${first}`);
+    await o.replace([open(...second), wallAt(...second)]);
+    alike(state(o), was, `${second}`); assert.deepEqual(idsAt(o, ...second, places), then, `${second}`);
+    alike(state(await scene([open(...second), wallAt(...second)], [], o.saved())), was, `${second}, opened again`);
+    await o.replace([open(0, [0, 0]), wallAt(0, [0, 0])]);
+    alike(state(o), was, 'back'); assert.deepEqual(idsAt(o, 0, [0, 0], places), then, 'back');
+  }
+  // tilted by 25 degrees along its length, then turned as well
+  const tilt = (x, deg, d = [0, 0]) => { const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180), at = turnedTo(...(Array.isArray(d[0]) ? [d[1], d[0]] : [0, d])), one = (a, move) => a.map((_, i) => { const k = i - (i % 3), [p, q] = [a[k] * c - a[k + 1] * s, a[k] * s + a[k + 1] * c], [m, n] = move ? at([p, a[k + 2]]) : turnedTo(Array.isArray(d[0]) ? d[1] : 0, [0, 0])([p, a[k + 2]]); return [m, q, n][i % 3]; }); return { ...x, solid: { positions: one(x.solid.positions, true), normals: one(x.solid.normals, false), indices: x.solid.indices } }; };
+  const t = await scene([slabAt(0, [0, 0])]); t.draw([2, 2], [rect(1, 1, 3, 3)], ALL); t.click(8, 6, ALL);
+  const was = state(t);
+  for (const [deg, d] of [[25, [0, 0]], [25, [[4, 2], 40]], [0, [0, 0]]]) {
+    const now = tilt(slabAt(0, [0, 0]), deg, d);
+    await t.replace([now]); alike(state(t), was, `tilted ${deg}`);
+    alike(state(await scene([now], [], t.saved())), was, `tilted ${deg}, opened again`);
+  }
+  assert.deepEqual(idsAt(t, 0, [0, 0], [[1.1, 1.1], [3.1, 3.1]]), ['a1', 'a2']);
+  // longer, then turned, with a piece taken off before both and there again with Undo: a shape drawn then cuts it as well
+  const seen = [];
+  for (const deg of [0, 75]) {
+    const L = [12, 5], from = deg ? [7.3, -9.6] : [0, 0], at = turnedTo(deg, from), u = await scene([slabAt(0, [0, 0], L)]);
+    u.draw([1, 2], [rect(0, 1, 12, 2.2)], ALL); u.draw([1, 0.7], [rect(0, 0.4, 12, 1.6)], ALL); u.click(9, 1.9, ALL);
+    await u.replace([slabAt(0, [0, 0], [14, 5])]);
+    await u.replace([slabAt(deg, from, [14, 5])]);
+    u.undo();
+    u.draw(at([1, 1.2]), [rect(0, 0.7, 14, 1.9).map(at)], ALL);
+    assert.equal(new Set(u.areas.list.map((a) => JSON.stringify(a.cut))).size, 1, 'the same lines');
+    seen.push(state(u));
+  }
+  alike(...seen);
+});
+
+test('an element turned in the newer version under a Zone: on its Part is what of the face is in that Zone then; back again', async () => {
+  const o = await scene([slabAt(0, [0, 0])], [zone(-1, 5, -1, 11)]);
+  o.click(2, 4, ALL); o.set({ 'slab~z1#a1': 10 });
+  const m2 = o.now()[0][1], was = state(o);
+  assert.equal(m2, 40);
+  await o.replace([slabAt(180, [10, 8])]);   // in place: the Zone has the other half of it now, as big
+  assert.deepEqual([o.now().reduce((n, x) => n + x[1], 0), o.lost()], [40, []]);
+  await o.replace([slabAt(0, [0, 0])]); alike(state(o), was, 'back');
+  await o.replace([slabAt(20, [0, 1])]);
+  assert.equal(o.lost().length, 0); assert.ok(o.now().reduce((n, x) => n + x[1], 0) > 20);
+  await o.replace([slabAt(0, [0, 0])]); alike(state(o), was, 'back again');
+});
+
+test('an Area on a side, on the end and below of a wall turned in the newer version, with a shape on its long side: each on its own side still; saved, back', async () => {
+  const wallAt = (deg, d) => ({ ...slab, solid: plan([[0, 0.3], [10, 0.3], [10, 0], [0, 0]].map(turnedTo(deg, d)), 0, 3) }), c = [5, -0.15, 1.5];
+  // (places and ways in the wall's own way, x along it, z across it, then in the file's own coordinates: x, -z, y)
+  const long = [[4, 1.5, 0.3], [0, 0, 1]], end = [[10, 2, 0.15], [1, 0, 0]], below = [[7, 0, 0.1], [0, -1, 0]], own = ([x, y, z]) => [x, -z, y], ring = [[1, 0.5], [3, 0.5], [3, 1.5], [1, 1.5]].map(([x, y]) => [x, -0.3, y]), cut = [{ points: ring, closed: true }];
+  const spec = ([p, n], more = {}) => ({ on: 'm1/slab', part: null, p: own(p), n: own(n), c, ...more });
+  for (const [deg, d] of TURNS) {
+    const o = await scene([wallAt(0, [0, 0])]);
+    o.areas.draw([spec(long, { cut }), spec([[2, 1, 0.3], [0, 0, 1]], { cut, shape: true }), spec(end), spec(below)]);
+    o.update();
+    const was = state(o), at = ([x, y, z]) => { const [a, b] = turnedTo(deg, d)([x, z]); return V(a, y, b); }, way = ([x, y, z]) => { const [a, b] = turnedTo(deg, [0, 0])([x, z]); return V(a, y, b).toArray(); };
+    assert.deepEqual(sizes(o.now()).map((x) => x[1]).sort((p, q) => p - q), [0.9, 2, 3, 28], `${deg}`);
+    await o.replace([wallAt(deg, d)]);
+    alike(state(o), was, `${deg}`);
+    const who = (p, n) => o.items.marks.filter((m) => o.items._holds(m, at(p), way(n))).map((m) => m.id).join();
+    const [low, inShape, far] = [[1.1, 0.3], [1.1, 0.7], [8.9, 0.6]].map(([x, y]) => who([x, y, 0.3], [0, 0, 1]));
+    assert.ok(low && low === far && inShape && inShape !== low, `${deg}: ${[low, inShape, far]}`);
+    assert.deepEqual([who(...end), who(...below)].map(Boolean), [true, true], `${deg}`);
+    assert.equal(who([1.1, 0.6, 0], [0, 0, -1]), '');
+    alike(state(await scene([wallAt(deg, d)], [], o.saved())), was, `${deg}, opened again`);
+    await o.replace([wallAt(0, [0, 0])]); alike(state(o), was, `${deg}, back`);
+  }
 });
 
 test('on the Part of a Zone that stays: what of the face is in that Zone, wherever the slab goes; cut with a line too; back again', async () => {
