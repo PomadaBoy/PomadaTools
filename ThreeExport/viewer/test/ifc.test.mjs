@@ -7,6 +7,7 @@ import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import zlib from 'node:zlib';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { launch } from './browser.mjs';
 import { buildTree } from '../src/tree.js';
@@ -14,7 +15,7 @@ import * as WebIFC from 'web-ifc';
 import { convertIfc, det3, surveyOf } from '../src/ifc/convert.js';
 import { readValue, unitFactor, unitFactors, numberOf } from '../src/ifc/units.js';
 import { writeGlb, toLinear } from '../src/ifc/glbwrite.js';
-import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES, sampleRoundIfc, ROUND, OPENINGS, SECTIONS, byHand } from './ifc-sample.mjs';
+import { sampleIfc, SAMPLE, sampleShapesIfc, SHAPES, sampleRoundIfc, ROUND, OPENINGS, SECTIONS, WHOLE, byHand } from './ifc-sample.mjs';
 import { plane, solidOf, splitByPlane, volume as volumeOf } from '../src/split.js';
 import { outsideArea } from '../src/outside.js';
 import { wholeFace } from '../src/faces.js';
@@ -238,9 +239,9 @@ test('IFC sections by hand: as the steel tables have them', () => {
   for (const [name, { corners, table }] of Object.entries(SECTIONS)) if (table) within(byHand(corners)[0] * 1e4, table, `${name}, cm²`, 0.002);   // (the tables are rounded)
 });
 
-for (const [schema, unit] of [['IFC4', 'mm'], ['IFC4', 'ft'], ['IFC2X3', 'mm'], ['IFC2X3', 'ft'], ['IFC4X3_ADD2', 'mm']]) {
-  test(`IFC convert: steel sections and rounded rectangles have their m³ and m² to 0.2 %, with their fillets and slopes (${schema}, ${unit})`, () => {
-    const { glb } = convertText(sampleRoundIfc({ schema, unit, sections: true })), els = Object.fromEntries(elementsOf(gltfOf(glb)).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb), wrong = [];
+for (const [schema, unit, degrees = false] of [['IFC4', 'mm'], ['IFC4', 'ft'], ['IFC2X3', 'mm'], ['IFC2X3', 'ft'], ['IFC4X3_ADD2', 'mm', true]]) {
+  test(`IFC convert: steel sections and rounded rectangles have their m³ and m² to 0.2 %, with their fillets and slopes (${schema}, ${unit}${degrees ? ', degrees' : ''})`, () => {
+    const { glb } = convertText(sampleRoundIfc({ schema, unit, degrees, sections: true })), els = Object.fromEntries(elementsOf(gltfOf(glb)).map((n) => [n.extras.name, n.extras])), solids = solidsOf(glb), wrong = [];
     const is = (got, want, what, share) => { try { within(got, want, what, share); } catch (e) { wrong.push(e.message); } };
     for (const [name, { corners, hole, since }] of Object.entries(SECTIONS)) {
       if (since && schema === 'IFC2X3') continue;
@@ -269,6 +270,33 @@ for (const [schema, unit] of [['IFC4', 'mm'], ['IFC4', 'ft'], ['IFC2X3', 'mm'], 
     assert.deepEqual(boxOf('HEA 300, turned and beside its axis').map((v) => Math.round(v * 1000)), [Math.round(300 * 0.6 + 290 * 0.8), Math.round(300 * 0.8 + 290 * 0.6)]);
   });
 }
+
+test('IFC convert: a column whose outline is one arc all the way round is there, from whatever angle it goes and however its 2π is rounded, in radians and degrees', () => {
+  for (const schema of ['IFC4', 'IFC2X3']) for (const degrees of [false, true]) {
+    const { glb, stats } = convertText(sampleRoundIfc({ schema, degrees, whole: true })), nodes = elementsOf(gltfOf(glb)), els = Object.fromEntries(nodes.map((n) => [n.extras.name, n])), solids = solidsOf(glb), names = Object.keys(WHOLE), first = els['Column from -pi to pi'];
+    for (const name of names) {
+      const said = `${schema}, ${degrees ? 'degrees' : 'radians'}: ${name}`;
+      assert.ok(els[name], `${said}: not there`);
+      within(els[name].extras.volume_m3, Math.PI, said);
+      within(outsideArea(solids[name]), Math.PI * 4.5, `${said}, surface`);
+      assert.ok(near(els[name].matrix[12] - first.matrix[12], 6 * (names.indexOf(name) - names.indexOf('Column from -pi to pi')), 0.002), `${said}: where it stands`);
+    }
+    assert.equal(stats.withoutShape, 0);
+    assert.equal(gltfOf(glb).nodes[0].extras.withoutShape, undefined);
+  }
+});
+
+test('IFC convert: elements whose shape could not be made are said, with what they are; openings, notes and those made of parts are not among them', () => {
+  for (const schema of ['IFC4', 'IFC2X3']) {
+    const { glb, stats } = convertText(sampleRoundIfc({ schema, lost: true })), gl = gltfOf(glb), said = gl.nodes[gl.scenes[0].nodes[0]].extras.withoutShape;
+    assert.equal(stats.withoutShape, 3);
+    assert.deepEqual(said.map(({ category, name, why }) => [category, name, why]), [
+      ['IfcBeam', 'Beam with an axis only', 'lines'], ['IfcColumn', 'Column cut away', undefined], ['IfcSlab', 'Slab of nothing', undefined]]);
+    assert.ok(said.every((e) => /^0PBR\d{18}$/.test(e.uniqueId)));
+    const there = elementsOf(gl).map((n) => n.extras.name);
+    assert.ok(there.includes('Cover of the roof') && !there.some((n) => said.some((e) => e.name === n)));
+  }
+});
 
 test('IFC convert: elements that share one shape have each their own openings, in every order in the file; a shape without any is kept once', () => {
   const m3 = (n) => (120 - n * Math.PI * 0.04) * 0.3, m2 = (n) => 2 * (120 - n * Math.PI * 0.04) + 68 * 0.3 + n * Math.PI * 0.4 * 0.3;
@@ -410,6 +438,38 @@ test('IFC in the page: an export opened from file:// with no network adds an IFC
   assert.equal(network(), 0, 'no network');
   assert.deepEqual(errors(), []);
   await page.close();
+});
+
+test('IFC in the page: Files says how many elements have no shape, and which, also in a saved copy; a file without any says nothing', async () => {
+  const dir = path.join(out, 'ifc-page'), lost = path.join(dir, 'lost.ifc'), whole = path.join(dir, 'whole.ifc');
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(lost, sampleRoundIfc({ lost: true }));
+  const text = sampleRoundIfc({ whole: true, sections: true, shared: [0, 3, 14] });
+  fs.writeFileSync(whole, text, 'latin1');
+  const { page, errors } = await open();
+  await page.click('#tb-files');
+  await page.setInputFiles('#fl-input', [lost, whole]);
+  await page.waitForFunction(() => window.viewer.models().length === 3 && document.querySelectorAll('#fl-list li').length === 3, null, { timeout: 60000 });
+  const said = (p) => p.evaluate(() => [...document.querySelectorAll('#fl-list li')].map((li) => { const d = li.querySelector('.fl-lost'); return d && [li.querySelector('.fl-name').textContent, d.open, d.querySelector('summary').textContent, ...[...d.querySelectorAll('.fl-lost-list > span')].map((s) => s.textContent)]; }).filter(Boolean));
+  const right = [['lost', true, '3 elements are not in the model: no shape could be made', 'IfcBeam 1: Beam with an axis only (only lines in the file)', 'IfcColumn 1: Column cut away', 'IfcSlab 1: Slab of nothing']];
+  assert.deepEqual(await said(page), right);
+  await page.locator('#files').screenshot({ path: path.join(dir, 'lost.png') });
+  await page.click('#tb-views');
+  const [dl] = await Promise.all([page.waitForEvent('download'), page.click('#v-file')]);
+  const saved = path.join(dir, 'lost-saved.html');
+  await dl.saveAs(saved);
+  assert.deepEqual(errors(), []);
+  await page.close();
+  // web-ifc's build for a page takes what is written into the open file more strictly than the one for Node: the same elements and m³ from both
+  const glbs = [...fs.readFileSync(saved, 'utf8').matchAll(/<script (?:id="model-glb"|data-model)[^>]*>(H4sI[^<]*)/g)].map((m) => new Uint8Array(zlib.gunzipSync(Buffer.from(m[1], 'base64'))));
+  const madeOf = (glb) => elementsOf(gltfOf(glb)).map((n) => [n.extras.name, n.extras.volume_m3]), inPage = madeOf(glbs[2]);
+  assert.ok(inPage.length > 45);
+  assert.deepEqual(inPage, madeOf(convertText(text).glb));
+  const again = await open(undefined, saved);
+  await again.page.click('#tb-files');
+  assert.deepEqual(await said(again.page), right);
+  assert.deepEqual(again.errors(), []);
+  await again.page.close();
 });
 
 test('IFC in the page: a phone asks before opening a big IFC', async () => {

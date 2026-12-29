@@ -55,6 +55,7 @@ export function convertIfc(api, W, { read, name = 'IFC model', onProgress = () =
     const id = api.OpenModelFromCallback(read, { COORDINATE_TO_ORIGIN: true, ...settings });
     if (id < 0) throw new Error('web-ifc could not open this file');
     exactSections(api, W, id);
+    wholeTurns(api, W, id);
     return id;
   };
   let id = open({ CIRCLE_SEGMENTS: PIECES + 1 });
@@ -175,9 +176,7 @@ export function outlineOf(corners, pieces) {
  * One with nothing round or sloped web-ifc has right, but a Z and an I with two flanges, which it does not know; those stay as they are.
  */
 function exactSections(api, W, id) {
-  const { line, idsOf } = reader(api, id);
-  let angle = null;
-  const angleUnit = () => (angle ??= unitFactors(refs(line(ref(line(idsOf(W.IFCPROJECT)[0])?.UnitsInContext))?.Units).map(line), line).PLANEANGLEUNIT ?? 1);
+  const { line, idsOf } = reader(api, id), angleUnit = angleUnitOf(W, { line, idsOf });
   for (const [type, corners] of Object.entries(SECTIONS)) for (const pid of idsOf(W[type])) {
     const p = line(pid), size = (k) => { const v = numberOf(p[k]); return Number.isFinite(v) ? v : 0; };
     if (!p || (p.ProfileType?.value ?? p.ProfileType) !== 'AREA') continue;
@@ -195,6 +194,32 @@ function exactSections(api, W, id) {
     const [area, name] = api.GetRawLineData(id, pid).arguments;
     api.DeleteLine(id, pid);
     api.WriteRawLineData(id, { ID: pid, type: W.IFCARBITRARYCLOSEDPROFILEDEF, arguments: [area, name, { type: 5, value: outline.expressID }] });
+  }
+}
+
+/** The file's unit of angles in radians, read when it is first asked for. */
+function angleUnitOf(W, { line, idsOf }) {
+  let angle = null;
+  return () => (angle ??= unitFactors(refs(line(ref(line(idsOf(W.IFCPROJECT)[0])?.UnitsInContext))?.Units).map(line), line).PLANEANGLEUNIT ?? 1);
+}
+
+/**
+ * Arcs all the way round, as an outline of one arc from 0 to 2π: web-ifc takes 2π off an end past it, and 2π as a file has it (6.28318530717959, or 360 degrees)
+ * is a hair past it, so nothing was left of the arc, nor of the element. From an angle to that same one web-ifc draws the whole circle: they are made so (in memory only).
+ */
+function wholeTurns(api, W, id) {
+  const { line, idsOf } = reader(api, id), angleUnit = angleUnitOf(W, { line, idsOf }), full = 2 * Math.PI, hair = 1e-9;
+  const angleIn = (trims) => trims?.find?.((t) => t?.typecode === W.IFCPARAMETERVALUE);
+  for (const cid of idsOf(W.IFCTRIMMEDCURVE)) {
+    const raw = api.GetRawLineData(id, cid), [basis, from, to, sense] = raw?.arguments ?? [], a = angleIn(from), b = angleIn(to);
+    if (!a || !b) continue;
+    const [start, end] = [a, b].map((t) => Number(t.value));
+    const past = Math.max(Math.abs(start), Math.abs(end)), back = sense?.value === false || sense?.value === 'F', round = back ? start - end : end - start;
+    if (!(round >= 6) || ![W.IFCCIRCLE, W.IFCELLIPSE].includes(api.GetLineType(id, basis?.value))) continue;   // (6: as good as nothing is asked twice)
+    if (round * angleUnit() < full - hair || past * angleUnit() < full - hair) continue;
+    b.value = a.value;
+    for (const k of [1, 2]) raw.arguments[k] = raw.arguments[k].map((t) => (t.typecode ? { type: 2, label: 'IFCPARAMETERVALUE', valueType: 4, internalValue: Number(t.value) } : t));   // (as web-ifc takes a value with its type; read it is text, which its build for a page does not take back)
+    api.WriteRawLineData(id, raw);
   }
 }
 
@@ -316,7 +341,8 @@ function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgre
   // ---- geometry ----
   const solids = [];
   let placed = 0;
-  for (const [eid, e] of elements) if (e.parts.length) placed += e.parts.length; else elements.delete(eid);
+  for (const [eid, e] of elements) if (e.parts.some((p) => geometries[p.geometry].indices.length)) placed += e.parts.length; else elements.delete(eid);
+  const withoutShape = lostOf(api, W, id, elements, { line, idsOf, text });
   /** The volume (m³) of an element's solids (solid.js): each part's as placed, mirrored or not; 0 when it has none, as a terrain or another open surface. */
   const volumeOf = (parts) => {
     let v = 0;
@@ -555,6 +581,7 @@ function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgre
   };
   const survey = surveyOf(idsOf(W.IFCMAPCONVERSION).map(line)[0], line, text, factors, descriptions);
   if (survey) rootExtras.sharedCoordinates = survey;
+  if (withoutShape.length) rootExtras.withoutShape = withoutShape;
   rootExtras.types = types;
   rootExtras.spatial = spatial;
   if (axes.length) {
@@ -578,8 +605,31 @@ function convertOpen(api, W, id, name, { elements, geometries, coord }, onProgre
     stats: {
       ...stats, schema, application, products: out.length, geometries: geometries.length, placed, computedVolumes: computed,
       survey: survey?.from ?? null, alignments: axes.length,
+      withoutShape: withoutShape.length,
     },
   };
+}
+
+/**
+ * The elements the file has something to draw of, and that have no shape: [{ category, name, uniqueId, why }], by class. why: 'lines' for one of which the
+ * file has lines only, as an axis. Not among them: openings and others that take away, notes, grids and ports, and what is made of parts, which are drawn themselves.
+ */
+function lostOf(api, W, id, elements, { line, idsOf, text }) {
+  const out = [], linesOnly = (r) => /^(Axis|FootPrint|Box|Annotation|Reference|CoG|Profile|Clearance|Lighting)$/i.test(text(r?.RepresentationIdentifier) ?? '')
+    || /^(Point|PointCloud|Curve|Curve2D|Curve3D|Segment|GeometricCurveSet|Annotation2D|BoundingBox|LightSource)$/i.test(text(r?.RepresentationType) ?? '');
+  for (const { typeID, typeName } of api.GetAllTypesOfModel(id)) {
+    const isElement = api.IsIfcElement(typeID);
+    if (isElement ? /Opening|Voiding|EarthworksCut|VirtualElement|Annotation|Grid|Port$/i.test(typeName) : !/^Ifc(Proxy|Site)$/i.test(typeName)) continue;
+    for (const eid of idsOf(typeID)) {
+      if (elements.has(eid)) continue;
+      const l = line(eid), shapes = refs(line(ref(l?.Representation))?.Representations).map(line).filter((r) => refs(r?.Items).length);
+      const lines = shapes.every(linesOnly);
+      if (!shapes.length || (lines && !isElement)) continue;   // (a site has its border as a line, and no more)
+      out.push({ category: api.GetNameFromTypeCode(typeID), name: text(l.Name) ?? undefined, uniqueId: text(l.GlobalId) ?? undefined, why: lines ? 'lines' : undefined });
+    }
+  }
+  const key = (e) => `${e.category} ${e.name ?? ''}`;
+  return out.sort((a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0));
 }
 
 const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];

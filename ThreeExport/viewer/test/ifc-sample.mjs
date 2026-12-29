@@ -471,14 +471,20 @@ export function byHand(corners) {
   });
   return [area / 1e6, round / 1e3];
 }
+/** With whole: true, columns of radius 0.5 m, 4 m high, whose outline is one arc: [from, to, the way of its circle, 'points': trimmed by points, 'both': by points and angles]. */
+export const WHOLE = {
+  'Column from 0 to 2pi': [0, 2 * PI], 'Column from -pi to pi': [-PI, PI], 'Column from pi to 3pi': [PI, 3 * PI], 'Column from 1 on, all the way round': [1, 1 + 2 * PI],
+  'Column from 2pi back to 0': [2 * PI, 0, false], 'Column from 0 to 2pi, by points too': [0, 2 * PI, true, 'both'], 'Column from a point to itself': [0, 2 * PI, true, 'points'],
+};
 /** What a round window of radius a takes out of a round wall between the radii R and r. */
 function roundWindow(R, r, a) {
   let v = 0;
   for (let i = 0; i < 1e4; i++) { const y = a * Math.cos((PI * (i + 0.5)) / 1e4), s = Math.sqrt(a * a - y * y); v += 2 * s * (Math.sqrt(R * R - y * y) - Math.sqrt(r * r - y * y)) * s * (PI / 1e4); }
   return v;
 }
-/** The file with ROUND's shapes, 6 m apart; openings: OPENINGS' too; sections: SECTIONS' too, and a beam with a hole; shared: slabs of 30 x 4 x 0.3 m that have one shape, each with so many round openings of its own (0.2 m; [0, 3, 14]), in that order, 0.5 m over each other; bars: so many bars more, each with a shape of its own (for the times in the README). */
-export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false, sections = false, shared = [] } = {}) {
+/** The file with ROUND's shapes, 6 m apart; openings: OPENINGS' too; sections: SECTIONS' too, and a beam with a hole; shared: slabs of 30 x 4 x 0.3 m that have one shape, each with so many round openings of its own (0.2 m; [0, 3, 14]), in that order, 0.5 m over each other; whole: columns whose outline is one arc all the way round (WHOLE);
+ * lost: a beam with nothing but its axis, a slab whose outline holds nothing, a column its opening takes all of, a note drawn with lines, and a roof that is made of one part; degrees: angles in degrees; bars: so many bars more, each with a shape of its own (for the times in the README). */
+export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, openings = false, sections = false, shared = [], whole = false, lost = false, degrees = false } = {}) {
   const old = schema === 'IFC2X3', per = { mm: 1000, m: 1, ft: 1 / 0.3048 }[unit];
   const L = [], add = (text) => `#${L.push(`#${L.length + 1}=${text};`)}`;
   const f = (v) => { const s = String(+(v).toPrecision(15)); return /e/.test(s) ? v.toFixed(12) : /\./.test(s) ? s : `${s}.`; };
@@ -491,8 +497,11 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
   const own = add(`IFCOWNERHISTORY(${both},${app},$,.ADDED.,$,$,$,0)`);
   const metre = add('IFCSIUNIT(*,.LENGTHUNIT.,$,.METRE.)');
   const foot = () => add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(1,0,0,0,0,0,0)')},.LENGTHUNIT.,'FOOT',${add(`IFCMEASUREWITHUNIT(IFCLENGTHMEASURE(0.3048),${metre})`)})`);
+  const radian = add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)');
+  const angle = () => (!degrees ? radian : add(`IFCCONVERSIONBASEDUNIT(${add('IFCDIMENSIONALEXPONENTS(0,0,0,0,0,0,0)')},.PLANEANGLEUNIT.,'DEGREE',${add(`IFCMEASUREWITHUNIT(IFCPLANEANGLEMEASURE(0.0174532925199433),${radian})`)})`));
+  const turn = (a) => f(degrees ? (a * 180) / PI : a);
   const length = unit === 'm' ? metre : unit === 'mm' ? add('IFCSIUNIT(*,.LENGTHUNIT.,.MILLI.,.METRE.)') : foot();
-  const units = add(`IFCUNITASSIGNMENT(${list(length, add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'), add('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)'), add('IFCSIUNIT(*,.PLANEANGLEUNIT.,$,.RADIAN.)'))})`);
+  const units = add(`IFCUNITASSIGNMENT(${list(length, add('IFCSIUNIT(*,.AREAUNIT.,$,.SQUARE_METRE.)'), add('IFCSIUNIT(*,.VOLUMEUNIT.,$,.CUBIC_METRE.)'), angle())})`);
   const O = pt(0, 0, 0), Z = dir(0, 0, 1), X = dir(1, 0, 0), Y = dir(0, 1, 0), world = add(`IFCAXIS2PLACEMENT3D(${O},${Z},${X})`);
   const context = add(`IFCGEOMETRICREPRESENTATIONCONTEXT($,'Model',3,1.E-05,${world},$)`);
   const project = add(`IFCPROJECT(${g()},${own},'Round',$,$,$,$,(${context}),${units})`), ground = add(`IFCLOCALPLACEMENT($,${world})`);
@@ -520,7 +529,7 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
   };
   const line = (...points) => add(`IFCPOLYLINE(${list(...points.map((p) => pt(...p)))})`);
   // an arc about (0, 0), from angle a to angle b, anticlockwise or back
-  const arc = (r, a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); return [add(`IFCTRIMMEDCURVE(${add(`IFCCIRCLE(${middle},${u(r)})`)},(IFCPARAMETERVALUE(${f(lo)})),(IFCPARAMETERVALUE(${f(hi)})),.T.,.PARAMETER.)`), b > a]; };
+  const arc = (r, a, b) => { const lo = Math.min(a, b), hi = Math.max(a, b); return [add(`IFCTRIMMEDCURVE(${add(`IFCCIRCLE(${middle},${u(r)})`)},(IFCPARAMETERVALUE(${turn(lo)})),(IFCPARAMETERVALUE(${turn(hi)})),.T.,.PARAMETER.)`), b > a]; };
   const at = (r, a) => [r * Math.cos(a), r * Math.sin(a)];
   const sector = (r, t, angle) => {
     const [a, b] = [r - t / 2, r + t / 2], parts = [arc(b, 0, angle), [line(at(b, angle), at(a, angle)), true], arc(a, angle, 0), [line(at(a, 0), at(b, 0)), true]];
@@ -578,8 +587,23 @@ export function sampleRoundIfc({ schema = 'IFC4', unit = 'mm', bars = 0, opening
       for (let i = 0; i < n; i++) opening(e, add(`IFCEXTRUDEDAREASOLID(${circle(0.2)},${at3((i % 25) - 12, i < 25 ? 1 : -1, -0.2)},${Z},${u(1)})`));
     });
   }
+  if (whole) for (const [name, [a, b, same = true, by]] of Object.entries(WHOLE)) {
+    const ends = [a, b].map((t) => list(...(by ? [pt(...at(0.5, t))] : []), ...(by === 'points' ? [] : [`IFCPARAMETERVALUE(${turn(t)})`])));
+    const c = add(`IFCTRIMMEDCURVE(${add(`IFCCIRCLE(${middle},${u(0.5)})`)},${ends},.${same ? 'T' : 'F'}.,.PARAMETER.)`);
+    element(name, shape('SweptSolid', up(add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${add(`IFCCOMPOSITECURVE((${add(`IFCCOMPOSITECURVESEGMENT(.CONTINUOUS.,.T.,${c})`)}),.F.)`)})`), 4)));
+  }
+  if (lost) {
+    element('Beam with an axis only', add(`IFCSHAPEREPRESENTATION(${context},'Axis','Curve3D',(${line([0, 0, 0], [5, 0, 0])}))`), 'IFCBEAM');
+    element('Slab of nothing', shape('SweptSolid', up(add(`IFCARBITRARYCLOSEDPROFILEDEF(.AREA.,$,${line([0, 0], [0, 0])})`), 0.3)), 'IFCSLAB');
+    opening(element('Column cut away', shape('SweptSolid', up(rect(0, 0, 0.4, 0.4), 3))), add(`IFCEXTRUDEDAREASOLID(${rect(0, 0, 1, 1)},${at3(0, 0, -1)},${Z},${u(5)})`));
+    const drawn = add(`IFCSHAPEREPRESENTATION(${context},'Annotation','GeometricCurveSet',(${add(`IFCGEOMETRICCURVESET((${line([0, 0, 0], [1, 0, 0])}))`)}))`);
+    all.push(add(`IFCANNOTATION(${g()},${own},'A note of lines',$,$,${ground},${add(`IFCPRODUCTDEFINITIONSHAPE($,$,(${drawn}))`)})`));
+    const [cover] = element('Cover of the roof', shape('SweptSolid', up(rect(0, 0, 5, 5), 0.2)), 'IFCSLAB'), roof = add(`IFCROOF(${g()},${own},'Roof',$,$,${ground},$,$,${old ? '.NOTDEFINED.' : '$'})`);
+    add(`IFCRELAGGREGATES(${g()},${own},$,$,${roof},(${cover}))`);
+    all[all.indexOf(cover)] = roof;
+  }
   if (sections) {
-    const mm = (v) => (v == null ? '$' : typeof v === 'string' ? f(Math.atan(parseFloat(v) / 100)) : u(v / 1000));
+    const mm = (v) => (v == null ? '$' : typeof v === 'string' ? turn(Math.atan(parseFloat(v) / 100)) : u(v / 1000));
     const profile = ([kind, ...sizes], [x, y, dx, dy] = [0, 0, 1, 0]) => {   // (IFC2X3: no edge radius or slope of an I, the middle of gravity of an L, a U, a T and a C)
       const more = !old ? [] : { LShape: ['$', '$'], UShape: ['$'], TShape: ['$'], CShape: ['$'] }[kind] ?? [], its = kind === 'IShape' ? Array.from({ length: old ? 5 : 7 }, (_, i) => sizes[i] ?? null) : sizes;
       return add(`IFC${kind.toUpperCase()}PROFILEDEF(${['.AREA.', `'${kind}'`, add(`IFCAXIS2PLACEMENT2D(${pt(x / 1000, y / 1000)},${dir(dx, dy)})`), ...its.map(mm), ...more].join(',')})`);

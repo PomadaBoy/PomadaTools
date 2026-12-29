@@ -8270,7 +8270,7 @@ function renderFiles() {
       `<button type="button" class="icon" data-a="move" aria-expanded="${moveOpen === r.key}" title="Move this file">${ICONS.move}</button>` +
       `<button type="button" class="icon" data-a="replace" title="Replace with a newer version (.ifc, .dwg, .dxf, .glb or .html): views, hidden elements and measurements carry over" aria-label="Replace ${esc(r.name)}">${ICONS.replace}</button>` +
       (many ? `<button type="button" class="icon" data-a="remove" title="Take this file out of the scene" aria-label="Remove ${esc(r.name)}">×</button>` : '') +
-      `</div>${isDwg(r.info) ? drawingRow(r) : ''}${row}</li>`;
+      `</div>${isDwg(r.info) ? drawingRow(r) : lostRow(r)}${row}</li>`;
   }).join('') +
     // taken out: can be put back until the page closes
     removedFiles.map((f) => `<li data-out="${esc(f.key)}" class="out"><div class="fl-row">` +
@@ -8282,6 +8282,26 @@ function renderFiles() {
 // ---------- drawings (.dwg, .dxf): their details in Files ----------
 /** A drawing's File (.dwg, .dxf): by its root extras. */
 function isDwg(info) { return /^dwg$/i.test(info?.source ?? ''); }
+/**
+ * What Files says of an IFC's elements that are not in the model, as no shape could be made of what the file has of them: how many, and which.
+ * Open to begin with; '' without any.
+ */
+function lostRow(r) {
+  const lost = Array.isArray(r.info.withoutShape) ? r.info.withoutShape : [];
+  if (!lost.length) return '';
+  const SHOWN = 200, byClass = new Map();
+  for (const e of lost) byClass.set(e.category, [...(byClass.get(e.category) ?? []), e]);
+  let left = SHOWN;
+  const rows = [...byClass].map(([category, list]) => {
+    const some = list.slice(0, left);
+    left -= some.length;
+    return `<span><strong>${esc(category)} ${list.length}</strong>${some.length ? ': ' : ''}${some.map((e) => `<span title="GlobalId ${esc(e.uniqueId ?? '?')}">${esc(e.name ?? e.uniqueId ?? '?')}${e.why === 'lines' ? ' (only lines in the file)' : ''}</span>`).join(' · ')}` +
+      `${some.length && some.length < list.length ? ` · and ${list.length - some.length} more` : ''}</span>`;
+  });
+  return `<details class="fl-dwg fl-lost"${(drawingOpen.get(r.key) ?? true) ? ' open' : ''}><summary class="warn">${lost.length === 1 ? '1 element is' : `${lost.length} elements are`} not in the model: no shape could be made</summary>` +
+    `<div class="fl-lost-list">${rows.join('')}</div></details>`;
+}
+
 const drawingOpen = new Map();   // a drawing's details in Files opened or closed by hand: file key -> open
 const UNITLESS_NAMES = { m: 'metres', cm: 'centimetres', mm: 'millimetres', km: 'kilometres', ft: 'feet', in: 'inches' };
 const sumOf = (o) => Object.values(o ?? {}).reduce((a, n) => a + n, 0);
