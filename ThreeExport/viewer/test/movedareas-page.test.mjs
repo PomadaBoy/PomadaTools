@@ -159,6 +159,52 @@ test('a slab at 30 degrees, in the newer version moved and 4 m longer: the shape
   await s.close();
 });
 
+test('a slab turned by 20 degrees, then by 110 in all: the shape and the rest are at the same places of it; a drawing left with Esc before both, open again with Ctrl+Z; Save file', async () => {
+  const at20 = (deg, dx, dz) => ([u, v]) => { const c = Math.cos((deg * Math.PI) / 180), k = Math.sin((deg * Math.PI) / 180); return [dx + u * c + v * k, dz - u * k + v * c]; };
+  const slab = (file, ...to) => boxes('Turns', [{ id: 1, name: 'slab', category: 'Floors', volume: 160, solid: plan([[0, 8], [10, 8], [10, 0], [0, 0]].map(at20(...to)), 0, 2) }], { file });
+  const s = await open([slab('Turns', 0, 0, 0)], { viewport: { width: 1500, height: 900 } }), { page } = s, FIRST = { A1: [4, null], A2: [76, null] };
+  s.x0 = 0;
+  await s.look([0, 0, 0], [10, TOP, 8]);
+  await draw(s, [2, 2], [1, 1], '2x2');
+  await marking(s);
+  await at(s, 8, 6);
+  assert.deepEqual(await areas(page), FIRST);
+  await draw(s, [6, 6], [6, 6], '1x1', false);
+  for (let k = 0; k < 4 && await page.isVisible('#z-form [data-za="finish"]'); k++) await page.keyboard.press('Escape');
+  /** The Area a click at a place of the slab picks. */
+  const picked = async (x, ...to) => {
+    const [a, b] = [[0, 0], [10, 8]].map(at20(...to)), names = [];
+    await x.look([Math.min(a[0], b[0]) - 3, 0, Math.min(a[1], b[1]) - 3], [Math.max(a[0], b[0]) + 3, TOP, Math.max(a[1], b[1]) + 3]);
+    for (const q of [[1.2, 1.2], [2.8, 2.8], [3.3, 1.5], [6, 5]]) {
+      const [u, v] = at20(...to)(q);
+      await free(x.page);
+      for (let k = 0; k < 3; k++) await x.page.keyboard.press('Escape');
+      await x.page.waitForTimeout(420);
+      await x.clickAt([u, TOP, v]);
+      names.push(await x.page.evaluate(() => window.viewer.areas().filter((y) => y.selected).map((y) => y.id).join()));
+    }
+    return names;
+  };
+  for (const [file, ...to] of [['Turns 2', 20, 3, 2], ['Turns 3', 110, -1, 6]]) {
+    await s.card('files');
+    await Promise.all([page.waitForEvent('filechooser').then((x) => x.setFiles(slab(file, ...to))), page.locator('#fl-list li').first().locator('[data-a="replace"]').click()]);
+    await page.waitForFunction(() => /^Replaced/.test(document.querySelector('#fl-note').textContent));
+    assert.deepEqual(await areas(page), FIRST, file);
+  }
+  const names = await picked(s, 110, -1, 6);
+  assert.deepEqual(names, ['A1', 'A1', 'A2', 'A2']);
+  const again = await open(null, { url: await save(page, 'turned.html'), viewport: { width: 1500, height: 900 } });
+  assert.deepEqual(await areas(again.page), FIRST);
+  assert.deepEqual(await picked(again, 110, -1, 6), names);
+  await again.close();
+  for (const n of ['Turns 2', 'Turns']) { await undo(s); await page.waitForFunction((x) => document.querySelector('#fl-note').textContent.startsWith(`Back to “${x}”`), n); await s.settled(); assert.deepEqual(await areas(page), FIRST, n); }
+  await undo(s);
+  assert.equal(await page.textContent('#z-sketch-n'), '1 shape: 1.00 m². It becomes an area. A2 keeps 75.00 m².');
+  await done(s);
+  assert.deepEqual(await areas(page), { A1: [4, null], A2: [75, null], A3: [1, null] });
+  await s.close();
+});
+
 test('a piece cut with a line, taken off, the slab 2.5 m further along, clicked again: 40 and 60 m²; its line moved after that', async () => {
   const s = await begun('Line'), { page } = s;
   await marking(s);

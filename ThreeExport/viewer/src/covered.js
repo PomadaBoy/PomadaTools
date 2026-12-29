@@ -10,7 +10,7 @@ import { inFace, inRing, nearestOn, ringArea, to3, triangles } from './sketch.js
 import { CRACK } from './split.js';
 import { IN_LINE, kindOf, TINY } from './faces.js';
 import { OuterEdges, Regions, parted, sides } from './regions.js';
-import { edgesOf, hangsOf, inGap, isOnFace, middle } from './facecut.js';
+import { edgesOf, cellsOf, inGap, isOnFace, middle } from './facecut.js';
 
 /** What is in front of a face starts here (metres): what lies nearer to its plane is in it. */
 export const FRONT = 0.001;
@@ -251,7 +251,7 @@ export function cutByCovers(face, covers, near = 0) {
       if (x.area > TINY) opens[i].push({ area: x.area, of: x.area, ring: x.outline, holes: x.holes, covered: true, held });
     }
   }
-  const hangs = hangsOf(parts, bare);
+  const divided = cellsOf(parts, bare);
   return {
     coverAt,
     parts: parts.map((x, i) => {
@@ -259,7 +259,7 @@ export function cutByCovers(face, covers, near = 0) {
       const piece = lazy({ outline: ring, holes }, 'mesh', () => triangles(ring, holes));
       const own = lazy({ plane, area, edges: edges.map(([a, b]) => [...a, ...b]) }, 'tris', () => piece.mesh.tris.map((t) => t.flatMap((k) => piece.mesh.all[k])));
       return lazy({
-        ...face, flat: own, area, whole: face, piece, cell: hangs[i],
+        ...face, flat: own, area, whole: face, piece, cell: divided[i],
         opens: opens[i].map((o) => ({ area: o.area, of: o.of, ...kindOf(o) })), openings: opens[i].reduce((t, o) => t + o.area, 0),
         // (with holes: walls standing in a ring, a room inside)
         gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...kindOf(o) })),

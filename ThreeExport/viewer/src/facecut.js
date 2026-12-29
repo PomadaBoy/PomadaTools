@@ -68,15 +68,15 @@ export function sharedEdge(ring, list) {
 }
 
 /** For each of some pieces of a face, { outline, holes }, a number: the same for those that only openings divide (gaps: their rings, as far as nothing covers them). */
-export function hangsOf(pieces, gaps) {
-  let hangs = pieces.map((_, i) => i);
-  if (pieces.length < 2 || !gaps.length) return hangs;
+export function cellsOf(pieces, gaps) {
+  let cells = pieces.map((_, i) => i);
+  if (pieces.length < 2 || !gaps.length) return cells;
   const edges = pieces.map((x) => [x.outline, ...x.holes].flatMap(sides).map((e) => ({ e, box: boxOf(e) })));
   for (const g of gaps) {
-    const by = new Set(hangs.filter((_, i) => sharedEdge(g, edges[i]) > CRACK)), [first] = by;
-    if (by.size > 1) hangs = hangs.map((x) => (by.has(x) ? first : x));
+    const by = new Set(cells.filter((_, i) => sharedEdge(g, edges[i]) > CRACK)), [first] = by;
+    if (by.size > 1) cells = cells.map((x) => (by.has(x) ? first : x));
   }
-  return hangs;
+  return cells;
 }
 
 /** Lines with the open ones' ends a hair longer: one that stops at an opening's edge reaches into it, and is carried on across it. */
@@ -291,7 +291,7 @@ export function endsAtEdge(face, lines, extensions, whole = face) {
  * Where the ends of lines that reached the edge of a face (at: endsAtEdge's) go on to now it is farther away: along their last stretch, over closed shapes
  * and openings, to the edge or the open line they meet first: [{ line: which, end: 0: its first or 1: its last, put: [[which of its points, where that is
  * then], ...], isElse: whether cutFace, which stops at a shape or an opening, would not carry it on as far }, ...]. Not those it carries on by itself no
- * farther than before. Of a closed shape from edge to edge end is a side of it, that goes on to the edge (of whole, as above) as a whole.
+ * farther than before. Of a closed shape from edge to edge end is a side of it, or (counted on after those) a corner, that goes on to the edge (of whole, as above) as a whole.
  */
 export function onToEdge(face, lines, at, whole = face) {
   const border = borderOf(face), out = [];

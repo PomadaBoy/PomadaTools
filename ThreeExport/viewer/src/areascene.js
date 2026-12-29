@@ -25,7 +25,7 @@ import { asBuiltSolid, numbers } from './partscene.js';
 import { wholeFace, curvedFace, lotsOf, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
 import { allOf, faceAxes, inFace, inRing, nearestOn, normalOf, pieceOverlap, sketchPlane, to2, to3, triangles } from './sketch.js';
 import { CRACK, woundOut } from './split.js';
-import { apart, cutFace, edgesOf, endsAtEdge, hangsOf, inPiece, isBetween, isOnFace, middle, onToEdge, pieceAt, boxOf, boxOfPiece } from './facecut.js';
+import { apart, cutFace, edgesOf, endsAtEdge, cellsOf, inPiece, isBetween, isOnFace, middle, onToEdge, pieceAt, boxOf, boxOfPiece } from './facecut.js';
 import { OuterEdges, sides } from './regions.js';
 import { coverOf, coverOfFaces, coveredArea, coversFaces, cutByCovers, reachOf, FRONT } from './covered.js';
 import { addUp, asOne, joinedParts, LEAST, openingsAt, restOf, ringShares, splitFlat } from './zonecut.js';
@@ -150,15 +150,15 @@ function cornersOf(box) {
 }
 /** The smallest turn about the vertical that brings some points all onto others, in whatever order they are: its rows, or null. */
 function smallestTurn(some, others) {
-  const near = new Map(), cell = (p) => p.map((v) => Math.floor(v / (4 * TURNED))), key = (a, b, c) => `${a},${b},${c}`, apart = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+  const near = new Map(), cell = (p) => p.map((v) => Math.floor(v / (4 * TURNED))), key = (a, b, c) => `${a},${b},${c}`, offOf = (p, q) => Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
   /** The one of others nearest to p, as far as a turn may be off as it is tried. */
   const at = (p) => {
     const [x, y, z] = cell(p);
     let best = null;
-    for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) for (const k of [-1, 0, 1]) for (const q of near.get(key(x + i, y + j, z + k)) ?? []) if (!best || apart(p, q) < apart(p, best)) best = q;
-    return best && apart(p, best) < 4 * TURNED ? best : null;
+    for (const i of [-1, 0, 1]) for (const j of [-1, 0, 1]) for (const k of [-1, 0, 1]) for (const q of near.get(key(x + i, y + j, z + k)) ?? []) if (!best || offOf(p, q) < offOf(p, best)) best = q;
+    return best && offOf(p, best) < 4 * TURNED ? best : null;
   };
-  for (const q of others) if (!at(q) || apart(at(q), q) > SAME) { const k = key(...cell(q)); near.set(k, [...(near.get(k) ?? []), q]); }
+  for (const q of others) if (!at(q) || offOf(at(q), q) > SAME) { const k = key(...cell(q)); near.set(k, [...(near.get(k) ?? []), q]); }
   const round = (p) => Math.hypot(p[0], p[1]), far = some.reduce((a, b) => (round(a) >= round(b) ? a : b)), turns = [];
   for (const q of [...near.values()].flat()) if (Math.abs(q[2] - far[2]) < TURNED && Math.abs(round(q) - round(far)) < TURNED) { const t = Math.atan2(far[0] * q[1] - far[1] * q[0], far[0] * q[0] + far[1] * q[1]); if (!turns.some((x) => Math.abs(x - t) < 1e-9)) turns.push(t); }
   for (const t of turns.sort((a, b) => Math.abs(a) - Math.abs(b) || b - a)) {
@@ -181,6 +181,7 @@ function turnOf(a, b) {
   turnsKnown.set(a, known);
   return known.get(b);
 }
+/** The same, worked out. */
 function turnFrom(a, b) {
   const isLike = (p, q) => p.points.length === q.points.length && Math.abs(p.spread - q.spread) < 1e-4 * p.spread, answer = (rows, p, q) => (isPut(XYZ, p.points, p.points.map((x) => putBy(rows, x))) ? false : { rows, from: p.middle, to: q.middle });
   if (a.many === b.many && isLike(a, b)) {
@@ -295,11 +296,11 @@ export class AreaItems {
     this.zonesOf = () => [];
     this._from = null;            // what update was given last, for _lay: { store, element, toScene, toOwn }
     this._marks = new Map();      // Area id -> its mark
-    this._were = new Map();       // Area id -> what it was last, to know it by when its point is covered or cut out (_remember); v: how its Element stood then (_standing); p: the Area's own point then; went: it went along since (_goneAlong): true, or 'turned'
+    this._were = new Map();       // Area id -> what it was last, to know it by when its point is covered or cut out (_remember); v: how its Element stood then (_standing); p: the Area's own point then; also: those in its other pieces; went: it went along since (_goneAlong): true, or 'turned'
     this._list = [];              // the records (areas.js) there were at the last update
     this._past = new WeakMap();   // a record that is not in the list any more (or has another point since) -> _were's of it then: Undo brings the very record back (_recall)
     this._ends = new WeakMap();   // the lines of a record (its cut) -> Map: its by -> { scene, bases: the faces they cut there (_id), at: endsAtEdge's }
-    this._drawn = new WeakMap();  // lines that went on to the edge (_goOn) -> { cut: as they were drawn, ends: which: [[line, 0 or 1 (or a shape's side), how far they were carried on then: endsAtEdge's], ...] }
+    this._drawn = new WeakMap();  // lines that went on to the edge (_goOn) -> { cut: as they were drawn, ends: which: [[line, 0 or 1 (or a shape's side, or a corner of it, counted on after those), how far they were carried on then: endsAtEdge's], ...] }
     this._ownBoxes = new WeakMap();  // an Element -> { meshes, box: ownBox's answer }
     this._versions = new Map();   // the key of an Element with Areas -> how it stands: _standing's answer
     this._ways = new WeakMap();   // a flat face -> the directions it lies in, { ways, face: their key } (standsBy)
@@ -419,7 +420,7 @@ export class AreaItems {
    * side of an opening as wide as the Zone, as a rule: it is all of them then, with lots: each as covered.js cutByCovers has a part of a face.
    */
   _addLots({ s, face }, of, lay, at) {
-    const { plane } = face.flat, cells = hangsOf(allOf(of.piece), of.gaps ?? []), lots = [];
+    const { plane } = face.flat, cells = cellsOf(allOf(of.piece), of.gaps ?? []), lots = [];
     allOf(of.piece).forEach(({ outline, holes }, i) => {
       const q = middle(of, { outline, holes, own: [] }), f = wholeFace(s, at(q), face.normal);
       if (!f?.flat || lots.some((x) => x.ids[0] === f.ids[0])) return;
@@ -670,7 +671,7 @@ export class AreaItems {
 
   /**
    * The part of its face, or with lines of its piece of it, a mark would be with Cut by elements: the
-   * one its point is in, or where that is covered the biggest; null when all of it is covered.
+   * one its point is in, with those of it that only an opening divides from that, or where that is covered the biggest; null when all of it is covered.
    */
   cutOf(m, near = NEAR) {
     const { plane } = m.whole.flat, at = to2(plane, m._at), parts = this.partsOf(m, near), bases = m.lined ? [...new Set(parts.map((x, i) => this._baseOf(m.whole, parts, i)))] : [];
@@ -1397,7 +1398,7 @@ export class AreaItems {
    * { ...found, mark: the Area of the type there already (its record: of a split one its piece
    * there), or null, face: the whole face, or the piece there, cut: the lines (areas.js) Areas of
    * the type there are cut by, or null (then like: the mark of one of them, again: whether one has that piece already), by:
-   * 'elements' when it is the part Elements leave there, whole: the whole face, other: what the
+   * 'elements' when it is the part Elements leave there, whole: the whole face (of a Part's in several lots, _addLots, the one clicked), other: what the
    * other choice (all of it, or that part) would mark, or null when it is the same, back: the piece
    * of a split Area there that was taken off ({ id, zone }), or null, instead: Areas (ids) that all
    * of the face takes the place of: on Parts of the Element, or those in what of it is marked }. by and near:

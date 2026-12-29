@@ -1075,7 +1075,7 @@ rewritten to go along with it, so they always say where the Element is in the fi
 reached the edge of the face goes on to that where it is farther away, and so does a side of a shape from edge to edge. `cut`
 is there when the face was cut by lines: `[{ points: [[x, y, z], ...], closed, along? }]` (`along` as in the lines of a zone), in the file's own
 coordinates; the area is then the piece of the face that `p` is in (`viewer/src/facecut.js`). `also`
-is there when an opening that came with a newer version cut that piece in two or more, or, without `cut`, the part of the face that is marked (up to the elements, or on a Part): a point in each of the others, which are the
+is there when the area is in several pieces: an opening that came with a newer version cut that piece in two or more, or, without `cut`, the part of the face that is marked (up to the elements, or on a Part), or a shape drawn across a wall left it on both sides of something: a point in each of the others, which are the
 area's too. An
 area's `by` is `"elements"` when it is the part of the face, around `p`, that the elements against it
 leave (`viewer/src/covered.js`), worked out again each time; its `cut` lines then divide that part.
