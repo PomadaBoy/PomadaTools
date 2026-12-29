@@ -97,7 +97,7 @@ function turnFrom(a, b) {
   const [p, q] = [cornersOf(a), cornersOf(b)], rows = isLike(p, q) ? smallestTurn(p.points, q.points) : null;
   return rows && answer(rows, p, q);
 }
-const ENOUGH = 0.45, MOSTLY = 0.6, NEARLY = 0.75;   // how much of an Element's old corners one way has to bring onto corners it has now, to be how it was turned; and to be how it went where its ends say something else; and of one with as many points as far from each other (it may be mirrored)
+const ENOUGH = 0.4, MOSTLY = 0.6, NEARLY = 0.75;   // how much of an Element's old corners one way has to bring onto corners it has now, to be how it was turned; and to be how it went where its ends say something else; and of one with as many points as far from each other (it may be mirrored)
 const NONE = [];
 const PAIRS = 60, TRIED = 4e6, WAYS = 60, CORNERS = 3000;   // pairs of old corners that are looked for among those of now, and how much may be looked at for that; ways tried on all corners; Elements with more corners than that are not looked at so
 const SAID = 0.2;   // of the pairs that say the way said most often: ways said less often than that are not tried
@@ -113,7 +113,7 @@ function risesIn(list) {
  * it has now. Of turns as good as each other (a rectangle may be turned back to front) none at all, if that is one of them; else the one that clearly keeps the order of the points in the File, which a newer Version
  * has as before for all that did not change; else the smallest; of moves as good (it is longer) the shortest: with the end that moved least.
  * Returns { rows, from, to: turnOf's, share: how much of its corners that is, 0 to 1, isTurned, isUnsure: another turn does it as well, and the order of the points does not clearly say which,
- * agrees(move): whether any of its corners is on one of now when it just moved so }; null: nothing does it for enough of them.
+ * order: how well it keeps that order (inOrder), lead: how much better than any other turn that does it, agrees(move): whether any of its corners is on one of now when it just moved so }; null: nothing does it for enough of them.
  */
 function wentAs(a, b) {
   const [p, q] = [a, b].map((x) => { const c = cornersOf(x); return c.points.map((v) => v.map((w, i) => w + c.middle[i])); });
@@ -176,8 +176,8 @@ function wentAs(a, b) {
   const isAt = (move) => p.some((v) => at(v[0] + move[0], v[1] + move[1], v[2] + move[2]) >= 0), stays = farOf(along(a, a.c), along(b, a.c)).every((x) => Math.abs(x) < SAME) && isAt([0, 0, 0]);
   // (others: on the same corners, as a rectangle back to front. A round further along itself is on others: which of its ends is longer, that is, and it is the one that moved least)
   if (!isStill && isRight && best.many < MOSTLY * p.length && (stays || by.get(best) < KEPT)) return null;
-  const isUnsure = others.length > 0 && by.get(best) - by.get(clearest(others)) < (isStill ? SOME : CLEAR);
-  return { rows: best.rows, from: best.from, to: best.to, share: best.many / p.length, isTurned: best.rows !== XYZ, isUnsure, agrees: isAt };
+  const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : CLEAR);
+  return { rows: best.rows, from: best.from, to: best.to, share: best.many / p.length, isTurned: best.rows !== XYZ, isUnsure, lead, order: by.get(best), agrees: isAt };
 }
 /** Says how much of the order of the points of box a is that of b's in the File, 0 to 2, when it went one way (wentAs): of points that follow each other (its sides are written one after the other), and of its corners as they come. */
 function inOrder(a, b) {
@@ -267,6 +267,9 @@ export class Displacements {
   /** How the one with this key stood when that was asked last; undefined: never. */
   last(key) { return this._versions.get(key); }
 
+  /** Of one that stands as v, where it stood before too, but has another shape: something (the same as long as that is so) when the order of its points is rather that of one turned where it stands, as a square may be; else null. */
+  doubtOf(v) { return v.boxes.at(-1).doubt ?? null; }
+
   /** Whether one that stood as v and one that stands as w stand alike. */
   isSame(v, w) { return isAlike(v, w); }
 
@@ -301,9 +304,13 @@ export class Displacements {
     const box = this._boxOf(body), last = this._versions.get(body.key);
     if (last?.boxes.includes(box)) return last;
     if (last && isAlike(last, { box, boxes: [box], rows: last.rows })) {
-      const same = last.boxes.findIndex((x) => x.many === box.many && isPut(XYZ, x.points, box.points));   // (made again as it was)
-      if (same < 0) last.boxes.push(box); else last.boxes.push(...last.boxes.splice(same, 1).fill(box));
-      return last;
+      const same = last.boxes.findIndex((x) => x.many === box.many && isPut(XYZ, x.points, box.points)), how = same < 0 ? wentAs(last.boxes.at(-1), box) : null;   // (made again as it was)
+      // (in the very same box, and changed: not turned, unless its corners clearly say so, as those of an L)
+      if (!(how?.isTurned && how.share >= NEARLY && how.order >= KEPT)) {
+        box.doubt = same < 0 ? (how && !how.isTurned && how.lead < 0 ? {} : last.boxes.at(-1).doubt) : last.boxes[same].doubt;
+        if (same < 0) last.boxes.push(box); else last.boxes.push(...last.boxes.splice(same, 1).fill(box));
+        return last;
+      }
     }
     const v = { box, boxes: [box], rows: last?.rows ?? XYZ, faces: new Map([[OWN, { ways: XYZ, c: box.c, ...along(box, box.c) }]]), past: last ? [...last.past, last] : [], to: null };
     if (last) this._goes(last, v, body);

@@ -27,7 +27,7 @@ A later export of the same model as a File. Replace puts it into the File's entr
 _Avoid_: revision, update
 
 **Displacement**:
-How an Element stands in a newer Version against the one before: how far it moved and how much it turned, whatever else changed. No File says it; it is worked out from the Element's points. Areas go along with it, and back when the Version before is put back. Where nothing tells how an Element was turned, that is said.
+How an Element stands in a newer Version against the one before: how far it moved and how much it turned, whatever else changed. No File says it; it is worked out from the Element's points. Areas go along with it, and back when the Version before is put back. One that was changed in the same Version too is told by the corners it still has: the turn that brings the most of them onto its corners now, the smallest one where two do. Where nothing tells how an Element was turned, or another turn does it as well, that is said.
 _Avoid_: move, placement (of a File in the Scene, by hand)
 
 **Taken out**:

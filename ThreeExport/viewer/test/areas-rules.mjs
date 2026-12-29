@@ -35,6 +35,14 @@ const RULES = [
   ['follow: lines alike after rounding', 'if (its.includes(kept.cut)) continue;', 'continue;'],
   ['turn: order of points first', 'if (any && isPut(any, a.points, b.points)) return answer(any, a, b);', ''],
   ['turn: the smallest one', 'turns.sort((a, b) => Math.abs(a) - Math.abs(b) || b - a)', 'turns.sort((a, b) => Math.abs(b) - Math.abs(a))'],
+  ['turned and changed: not turned, where that does it as well', 'const best = !isStill && by.get(top)', 'const best = by.get(top)'],
+  ['turned and changed: by the order of the points where that is clear', 'by.get(top) > by.get(clearest(first)) + CLEAR ? top : clearest(first)', 'false ? top : clearest(first)'],
+  ['turned and changed: the smallest turn, where the order is not clear', 'by.get(top) > by.get(clearest(first)) + CLEAR ? top', 'true ? top'],
+  ['turned and changed: a slab longer and wider is not one turned by 90 degrees', 'if (!isStill && isRight && best.many < MOSTLY * p.length &&', 'if (false &&'],
+  ['turned and changed: with the end that moved least', '.sort((x, y) => x.far - y.far)', '.sort((x, y) => y.far - x.far)'],
+  ['turned and changed: a round further along itself is not another turn', 'x.its.every((i) => i < 0 || there.has(i))', 'true'],
+  ['moved and longer: by the corners where its ends say something none of them does', '(how && how.share >= MOSTLY && !how.agrees(farOf(last.box, box)))', 'false'],
+  ['to be looked at: not the whole of a top', 'if (a.cut || Math.abs(a.n[2]) < 0.999) this.toLook.add(a.id);', 'this.toLook.add(a.id);'],
   ['longer: the end that went less', '(Math.abs(a) < Math.abs(b) ? a : b) : 0;', 'a : 0;'],
   ['longer: a face on an end goes with it', 'return end ? to[end][k] - { min, max }[end][k] - far[k] : 0; };', 'return 0; };'],
   ['goes on to the edge: back as drawn', 'if (was.ends.every(([i, k, far]) => at[i]?.[k] != null && at[i][k] <= far + SAME))', 'if (false)'],
@@ -47,7 +55,7 @@ const viewer = path.join(import.meta.dirname, '..'), copy = path.join(viewer, '.
 const name = process.argv[2] ?? '';
 /** The code the rules are in, by file. */
 const code = new Map(['areascene.js', 'displacement.js'].map((f) => [f, fs.readFileSync(path.join(viewer, 'src', f), 'utf8').replaceAll('\r\n', '\n')])), put = (f, text) => fs.writeFileSync(path.join(copy, 'src', f), text);
-const files = ['displacement', 'arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay'].map((f) => `test/${f}.test.mjs`);
+const files = ['displacement', 'arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay', 'turnedchanged'].map((f) => `test/${f}.test.mjs`);
 for (const dir of ['src', 'test']) { fs.rmSync(path.join(copy, dir), { recursive: true, force: true }); fs.cpSync(path.join(viewer, dir), path.join(copy, dir), { recursive: true }); }
 fs.copyFileSync(path.join(viewer, 'package.json'), path.join(copy, 'package.json'));
 if (!fs.existsSync(path.join(copy, 'node_modules'))) fs.symlinkSync(fs.realpathSync(path.join(viewer, 'node_modules')), path.join(copy, 'node_modules'), 'junction');

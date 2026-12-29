@@ -88,3 +88,28 @@ test('nothing says for sure how it was turned: its Areas are counted, by the sma
   near(net(whole, 'a1'), 63, 'the whole top');
   assert.equal(whole.items.toLook.size, 0);
 });
+
+test('a square slab turned by 90 degrees where it stands, with an opening more: counted as not turned, and to be looked at; one that only got the opening is not', async () => {
+  const square = (openings) => slabOf([-4, -4, 4, 4], openings), make = async () => { const o = await scene([square()]); o.draw([-2.5, -2.4], [rect(-3, -3, -1, -2)], ALL); o.click(2, 2, ALL); return o; }, hole = [[2, -1, 3, 0]];
+  const o = await make(), was = state(o);
+  await o.replace([put(square(hole), 90)]);
+  assert.deepEqual([o.now().map(([id, m2]) => [id, m2]), o.lost(), [...o.items.toLook].sort()], [[['a1', 2], ['a2', 61]], [], ['a1', 'a2']]);
+  assert.equal(String(whoHas(o, [-2.9, 2, -2.9])), 'a1');
+  // one more version in which nothing changed says it no more once it was seen; as it was before: nothing to look at
+  o.items.toLook.clear();
+  await o.replace([put(square(hole), 90)]);
+  assert.equal(o.items.toLook.size, 0);
+  await o.replace([square()]);
+  assert.deepEqual([state(o), o.items.toLook.size], [was, 0]);
+  await o.replace([put(square(hole), 90)]);
+  await o.replace([square()]);
+  assert.equal(o.items.toLook.size, 0, 'back before it was seen');
+  await o.replace([square(hole)]);
+  assert.deepEqual([o.now().map(([id, m2]) => [id, m2]), o.items.toLook.size], [[['a1', 2], ['a2', 61]], 0]);
+  // marked only after it: nothing to look at
+  const later = await scene([square()]);
+  await later.replace([put(square(hole), 90)]);
+  later.draw([-2.5, -2.4], [rect(-3, -3, -1, -2)], ALL);
+  await later.replace([put(square(hole), 90)]);
+  assert.equal(later.items.toLook.size, 0);
+});

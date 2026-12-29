@@ -209,6 +209,7 @@ export class AreaItems {
     this._stood = new WeakMap();  // an Area's c (areas.js) -> { v: how its Element stands with it (displacement.js standing), face: standsBy's, once it was in the scene; when the Area went along to that (_goneAlong): was: what it was, { v, were, kept }, kept: what it is since, ps: the points it was found by (a Set) }; kept: its p, n, c, cut and also, the very arrays of its record: they tell it, so they are never copied
     this._then = new WeakMap();   // the p of an Area that went along -> what _stood has of it since
     this._placed = null;          // while update runs: Area (id) -> where its face is (_where's), for all times it is laid out then
+    this._doubts = new Map();     // key of an Element -> displacement.js doubtOf's, as _follow saw it last
     this.toLook = new Set();      // Areas (id) that went along with an Element that was turned, where it can't be told for sure how, and that would be elsewhere by another turn: until seen
     this.changed = new Map();     // Areas (id) whose net area changed with the Files: { was, now }, m², until seen
     this._nets = new Map();
@@ -1287,11 +1288,13 @@ export class AreaItems {
     const { element, toScene, toOwn } = this._from, displaced = this._displaced, went = new Map(), strange = new Map(), cuts = new Map();
     for (const key of displaced.keys()) { const e = element(key); if (e?.meshes.length) displaced.standing(this._body(e, toOwn)); }   // (also those whose Areas are not in the list now)
     this._recall(store.list);
+    const doubts = new Map([...displaced.keys()].map((key) => [key, displaced.doubtOf(displaced.last(key))])), had = this._doubts;
+    this._doubts = doubts;
     for (const a of store.list) {
       const e = element(a.on);
       if (!e?.meshes.length) continue;
       const v = displaced.standing(this._body(e, toOwn)), stood = this._stood.get(a.c);
-      if (stood) { if (!displaced.isSame(stood.v, v)) went.set(a, { e, v, stood, goes: () => this.goneSince(stood, e, a.n, toOwn) }); }
+      if (stood) { if (!displaced.isSame(stood.v, v)) went.set(a, { e, v, stood, goes: () => this.goneSince(stood, e, a.n, toOwn) }); else this._doubt(a, had.get(a.on), doubts.get(a.on)); }
       else if (displaced.isAt(v, a.c)) this._stood.set(a.c, { v });
       else { const key = a.cut ? `${a.on} ${a.c}` : a.id; if (strange.has(key)) strange.get(key).push({ a, e, v }); else strange.set(key, [{ a, e, v }]); }
     }
@@ -1308,6 +1311,14 @@ export class AreaItems {
     for (const [a, kept] of last) { const its = known(a.on); if (its.includes(kept.cut)) continue; const same = its.find((cut) => isSameCut(cut, kept.cut)); if (same) kept.cut = same; else its.push(kept.cut); }
     store.settle(new Map([...gone].map(([a, kept]) => [a.id, kept])));
   }
+
+  /** An Area (a) on an Element that stands where it stood, before and now (doubtOf's): to be looked at when it may have been turned there. */
+  _doubt(a, before, now) {
+    if ((before ?? null) === (now ?? null)) return;
+    if (now) this._toLookAt(a); else this.toLook.delete(a.id);
+  }
+  /** Puts an Area into toLook, but not all of a top or bottom: it is that however it was turned. */
+  _toLookAt(a) { if (a.cut || Math.abs(a.n[2]) < 0.999) this.toLook.add(a.id); }
 
   /** What becomes of an Area's p, n, c, cut and also (areas.js) as its Element (e) stands now (v: displacement.js standing's): { p, n, c, cut, also }. stood: _stood's of it, or null; goes(): goneSince's. cuts: Map: the lines of each face as they are then, so its pieces still have the same. */
   _goneAlong(a, { e, v, stood, goes }, cuts) {
@@ -1327,7 +1338,7 @@ export class AreaItems {
     while (now && !isSame(now.v, v)) now = this._then.get(now.kept.p);
     const last = this._were.get(a.id), were = [last, a.cut && past?.p === a.p ? past : null].find((x) => x && x.v === stood?.v) ?? null, {   // (past: back with Undo of a step from before this Version)
       line, point, way, sure, isDoubtful, asFar } = goes(), went = sure ? true : 'turned';
-    if (isDoubtful && (a.cut || Math.abs(a.n[2]) < 0.999)) this.toLook.add(a.id);   // (all of a top or bottom is that however it was turned)
+    if (isDoubtful) this._toLookAt(a);
     if (!now) {
       if (a.cut && !cuts.has(a.cut)) {   // (the pieces of a face have the same lines still, those read from a file too)
         const key = `${e.key}\n${JSON.stringify(a.cut)}`;
