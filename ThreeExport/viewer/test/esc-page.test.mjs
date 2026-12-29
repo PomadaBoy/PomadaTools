@@ -729,6 +729,63 @@ test('all lines deleted is a change, of an Area\'s lines and in Edit sketch: ask
   await s.close();
 });
 
+test('Esc in a list\'s values and in a date\'s format in Manage takes back what is typed and leaves the field; the next Esc clears the Selection', async () => {
+  const s = await open([boxes('Manage', WALLS)]), { page } = s;
+  const list = () => page.evaluate(() => window.viewer.ownDefs().find((d) => d.name === 'Status').list);
+  const inManage = () => page.evaluate(() => !!document.activeElement.closest('.own-manage'));
+  const values = page.locator('#panel .own-values'), format = page.locator('#panel .own-format');
+  await s.clickAt([5, 2, 5]);
+  await page.click('#panel [data-own-act="add"]');
+  await page.fill('.own-add [name="name"]', 'Status');
+  await page.selectOption('.own-add [name="kind"]', 'list');
+  await page.fill('.own-add [name="list"]', 'Open\nDone');
+  await page.click('.own-add button[type="submit"]');
+  await s.own('Poured', null, { kind: 'date' });
+  await page.click('#panel [data-own-act="manage"]');
+  // typed: taken back, the field left, nothing taken with Done
+  await values.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('X');
+  await page.keyboard.press('Enter');
+  await page.keyboard.type('Late');
+  assert.equal(await values.inputValue(), 'Open\nDoneX\nLate');
+  await esc(page);
+  assert.deepEqual([await values.inputValue(), await inManage(), await selected(page)], ['Open\nDone', false, 1]);
+  await page.click('#panel [data-own-act="done"]');
+  assert.deepEqual(await list(), ['Open', 'Done']);
+  // taken before: back to that, not further
+  await page.click('#panel [data-own-act="manage"]');
+  await values.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('X');
+  await page.keyboard.press('Tab');
+  assert.deepEqual(await list(), ['Open', 'DoneX']);
+  await values.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('Y');
+  await esc(page);
+  assert.deepEqual([await values.inputValue(), await list(), await inManage()], ['Open\nDoneX', ['Open', 'DoneX'], false]);
+  // nothing typed: left too; the next clears the Selection
+  await values.click();
+  await esc(page);
+  assert.deepEqual([await inManage(), await selected(page)], [false, 1]);
+  await esc(page);
+  assert.equal(await selected(page), null);
+  // a date's format: one chosen is taken at once and stays
+  await page.waitForTimeout(350);
+  await s.clickAt([5, 2, 5]);
+  if (!await format.isVisible()) await page.click('#panel [data-own-act="manage"]');
+  const first = await format.inputValue();
+  await format.focus();
+  // (shown, not yet taken: as a browser does that takes it when the field is left)
+  await format.evaluate((f) => { f.selectedIndex = f.selectedIndex ? 0 : 1; });
+  await esc(page);
+  assert.deepEqual([await format.inputValue(), await inManage(), await selected(page)], [first, false, 1]);
+  await esc(page);
+  assert.equal(await selected(page), null);
+  await s.close();
+});
+
 test('× on the Areas card and its button on the rail ask before a drawing with lines in it is lost; without lines it ends at once', async () => {
   const s = await open([boxes('CloseAreas', WALLS)]), { page } = s, q = questions(page);
   const now = async () => [await page.isVisible('#areas'), await drawing(page)];
