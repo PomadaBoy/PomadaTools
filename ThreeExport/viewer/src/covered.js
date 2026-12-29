@@ -10,7 +10,7 @@ import { inFace, inRing, nearestOn, ringArea, to3, triangles } from './sketch.js
 import { CRACK } from './split.js';
 import { IN_LINE, kindOf, TINY } from './faces.js';
 import { OuterEdges, Regions, parted, sides } from './regions.js';
-import { edgesOf, inGap, isOnFace, middle } from './facecut.js';
+import { edgesOf, hangsOf, inGap, isOnFace, middle } from './facecut.js';
 
 /** What is in front of a face starts here (metres): what lies nearer to its plane is in it. */
 export const FRONT = 0.001;
@@ -187,6 +187,7 @@ function bitesOf(ring) {
  *   piece  { outline, holes, mesh: them as sketch.js triangles() } on the plane
  *   at     a point in it, [x, y]
  *   whole  the face it is of
+ *   cell   a number, the same for parts that only an opening divides, nothing that covers
  * Openings are the face's, and (kindOf in opens, and on their ring in gaps) the spots covered
  * inside a part or in its edge, the part going on at both sides of it (a beam's end); a strip along
  * a whole edge, or one that divides the face, is none. An opening with covered spots all round it
@@ -219,10 +220,12 @@ export function cutByCovers(face, covers, near = 0) {
   const sets = parts.map((x) => new Set(x.regions)), mine = parts.map(() => new Set());
   const taken = (held) => new Set(list.flatMap((r, i) => (r.by >= 0 && !!covers[r.by].held === held ? [i] : []))), byElements = taken(false), byAreas = taken(true);
   const framed = new Set();
+  const bare = [];   // what of the openings nothing covers
   gaps.forEach((_, k) => {
     for (const x of all.join((r) => r.gap === k && r.by < 0)) {
       const own = new Set(x.regions);
       let best = -1, most = 0;
+      bare.push(x.outline);
       sets.forEach((s, i) => { const l = all.shared(own, s); if (l > most) { most = l; best = i; } });
       if (best >= 0) for (const r of x.regions) mine[best].add(list[r]);
       else if (all.shared(own, byElements) > all.shared(own, byAreas)) for (const r of x.regions) framed.add(list[r]);
@@ -248,6 +251,7 @@ export function cutByCovers(face, covers, near = 0) {
       if (x.area > TINY) opens[i].push({ area: x.area, of: x.area, ring: x.outline, holes: x.holes, covered: true, held });
     }
   }
+  const hangs = hangsOf(parts, bare);
   return {
     coverAt,
     parts: parts.map((x, i) => {
@@ -255,7 +259,7 @@ export function cutByCovers(face, covers, near = 0) {
       const piece = lazy({ outline: ring, holes }, 'mesh', () => triangles(ring, holes));
       const own = lazy({ plane, area, edges: edges.map(([a, b]) => [...a, ...b]) }, 'tris', () => piece.mesh.tris.map((t) => t.flatMap((k) => piece.mesh.all[k])));
       return lazy({
-        ...face, flat: own, area, whole: face, piece,
+        ...face, flat: own, area, whole: face, piece, cell: hangs[i],
         opens: opens[i].map((o) => ({ area: o.area, of: o.of, ...kindOf(o) })), openings: opens[i].reduce((t, o) => t + o.area, 0),
         // (with holes: walls standing in a ring, a room inside)
         gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...kindOf(o) })),

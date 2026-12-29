@@ -12,7 +12,7 @@
 //     somewhere else: they go along with it (areascene.js _follow); cut: only when the face was cut
 //     by lines, those lines ([{ points: [[x, y, z], ...], closed, along? }], File's coordinates too): the
 //     Area is the piece of the face that p is in (facecut.js); also: only when an opening that came with
-//     a newer Version cut that piece in two or more: a point in each of the others, which are the Area's too; p moves to another point of the Area
+//     a newer Version cut that piece in two or more, or the part of the face it is (up to Elements, or on a Part): a point in each of the others, which are the Area's too; p moves to another point of the Area
 //     when the model changed and the one clicked is covered or cut out (settle); shape: true when those lines are
 //     shapes drawn on the face, of which only what is inside one was marked; by: 'elements' only when what
 //     stands against the face cuts it (covered.js): the Area is then the part of it p is in,
@@ -63,7 +63,7 @@ function cleanCut(cut) {
 function cleanArea(a) {
   const p = point(a?.p), n = point(a?.n);
   if (!p || !n || typeof a.on !== 'string' || !fileOfKey(a.on)) return null;
-  const cut = cleanCut(a.cut), also = (cut && Array.isArray(a.also) ? a.also : []).map(point).filter(Boolean);
+  const cut = cleanCut(a.cut), also = (Array.isArray(a.also) && (cut || a.by === 'elements' || typeof a.part === 'string') ? a.also : []).map(point).filter(Boolean);
   return {
     id: number(a.id) && String(a.id)[0] === 'a' ? a.id : null, type: String(a.type ?? ''), on: a.on, part: typeof a.part === 'string' ? a.part : null,
     p, n, c: point(a.c) ?? p, ...(cut ? { cut } : {}), ...(cut && a.shape === true ? { shape: true } : {}), ...(also.length ? { also } : {}), ...(a.by === 'elements' ? { by: 'elements' } : {}),
@@ -274,7 +274,7 @@ export class Areas {
     const of = this.list.filter((a) => ids.includes(a.id));
     const lines = cleanCut(cut), added = [], all = [], after = new Map(of.map((a) => [a.id, []]));
     // (isNew: a shape that was not there: nothing came over it yet, and no piece of it was taken off)
-    const take = (a, id, { p, also, back }, isNew) => { const { cut: _, shape, under, not, also: __, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(lines && also ? { also } : {}), ...(not && !isNew && !back ? { not } : {}), ...(under && !isNew ? { under } : {}), ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
+    const take = (a, id, { p, also, back }, isNew) => { const { cut: _, shape, under, not, also: __, ...rest } = a; return { ...rest, id, p: point(p) ?? a.p, ...(also ? { also } : {}), ...(not && !isNew && !back ? { not } : {}), ...(under && !isNew ? { under } : {}), ...(lines ? { cut: lines, ...(shape ? { shape } : {}) } : {}) }; };
     const mine = pieces.filter((x) => after.has(x.from ?? x.like));
     if (!of.length || !mine.length) return { step: null, added, made: all };
     for (const x of [...mine].sort((a, b) => !!b.keep - !!a.keep)) {   // the one going on first, then those new beside it

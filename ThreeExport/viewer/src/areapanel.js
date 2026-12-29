@@ -345,11 +345,13 @@ export function areaPanel(v, saved) {
   /** The plane such a drawing was on ({ origin, u, v } in its File's own coordinates), where that is now. */
   const planeNow = (kept, e, plane) => ({ ...plane, origin: goneSince(kept, e).point(plane.origin) });
 
-  /** cutFace's answer with the pieces that only an opening divides as one again where an Area was in several (was: AreaItems.toDraw's; match: of pieces): it stays one Area. */
+  /** cutFace's answer with the pieces that only an opening divides as one again where an Area was in several (was: AreaItems.toDraw's; match: of pieces): it stays one Area; so it does with more than that between them (loose), unless a line cuts one of them. */
   function asTheyWere(r, was, match) {
-    const several = new Set(was.filter((w) => w.id != null && w.piece?.also).map((w) => w.id));
+    const several = new Map(was.filter((w) => w.id != null && w.piece?.also).map((w) => [w.id, w]));
     if (!several.size) return r;
-    const of = match(r.pieces), key = (x, i) => (several.has(of[i].from) ? `${of[i].from} ${x.cell}` : i), lots = new Map();
+    const of = match(r.pieces), lots = new Map(), its = (id) => r.pieces.filter((_, i) => of[i].from === id);
+    const isWhole = new Map([...several].map(([id, w]) => [id, !!w.loose && allOf(w.piece).every(({ outline, holes }) => its(id).filter((x) => inPiece({ outline, holes }, x.at)).length < 2)]));
+    const key = (x, i) => (several.has(of[i].from) ? `${of[i].from} ${isWhole.get(of[i].from) ? '' : x.cell}` : i);
     r.pieces.forEach((x, i) => { const k = key(x, i); if (lots.has(k)) lots.get(k).push(x); else lots.set(k, [x]); });
     return { ...r, pieces: [...lots.values()].map(asOne) };
   }

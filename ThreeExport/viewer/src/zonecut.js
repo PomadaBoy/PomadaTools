@@ -122,6 +122,12 @@ export function asOne(pieces) {
   return { ...first, area: sum('area'), openings: sum('openings'), opens: all('opens'), gaps: all('gaps'), border: all('border'), piece: { ...lots[0], also: lots.slice(1), mesh: meshOf(lots) }, ats: more.map((x) => x.at) };
 }
 
+/** Parts of a flat face, each with a flat of its own (covered.js cutByCovers), as one that lines can cut as they cut any. */
+export function joinedParts(parts) {
+  const one = asOne(parts), { plane } = parts[0].flat, all = (k) => parts.flatMap((x) => x.flat[k]);
+  return parts.length < 2 ? one : { ...one, flat: { plane, area: one.area, edges: all('edges'), tris: all('tris') } };
+}
+
 /**
  * What of a flat face (or of a part or a piece of one) others in its plane do not have. covers: theirs (covered.js
  * coverOfFaces). The face itself when they have nothing of it or its openings, null when they have all; else one as splitFlat's, in however

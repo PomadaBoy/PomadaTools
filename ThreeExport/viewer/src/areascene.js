@@ -12,7 +12,8 @@
 // of its face (facecut.js: face.piece, face.whole) and has outline: [a LineSegments], its edges.
 // One cut by Elements (by) is a part of its face too (covered.js), which lines may cut again:
 // base is the face its lines are drawn on (that part, or the whole face), lined: whether they cut it.
-// Where an opening that came with a newer Version divides its piece it is all of those (zonecut.js asOne).
+// Where an opening that came with a newer Version divides its piece it is all of those (zonecut.js asOne); so it is where one divides the
+// part itself, from one cover to another, or as wide as the Zone its Part is in: a Part's face in several lots has them as lots, parts of it.
 //
 // One split at the Zones is several records, one for each Part of its Element it is on (zonecut.js):
 // split: true, zoneId (the Part's Zone, '' for none), on: that Part, key: pieceKey. What the records
@@ -24,10 +25,10 @@ import { asBuiltSolid, numbers } from './partscene.js';
 import { wholeFace, curvedFace, lotsOf, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
 import { allOf, faceAxes, inFace, inRing, nearestOn, normalOf, pieceOverlap, sketchPlane, to2, to3, triangles } from './sketch.js';
 import { CRACK, woundOut } from './split.js';
-import { apart, cutFace, edgesOf, endsAtEdge, inPiece, isBetween, isOnFace, onToEdge, pieceAt, boxOf, boxOfPiece } from './facecut.js';
+import { apart, cutFace, edgesOf, endsAtEdge, hangsOf, inPiece, isBetween, isOnFace, middle, onToEdge, pieceAt, boxOf, boxOfPiece } from './facecut.js';
 import { OuterEdges, sides } from './regions.js';
 import { coverOf, coverOfFaces, coveredArea, coversFaces, cutByCovers, reachOf, FRONT } from './covered.js';
-import { addUp, asOne, LEAST, openingsAt, restOf, ringShares, splitFlat } from './zonecut.js';
+import { addUp, asOne, joinedParts, LEAST, openingsAt, restOf, ringShares, splitFlat } from './zonecut.js';
 import { areaKey, pieceKey, areaData, goesOn, goesUnder, measured, NEAR, oneIsOver } from './areas.js';
 
 /** How far in front of its face an Area is drawn (metres). */
@@ -53,16 +54,20 @@ const shownArea = (r, a) => (r.has.get(a)?.shown ?? []).reduce((t, f) => t + f.f
 /** What a mark has (or some of what it marks: faces), as _shared, _rest and _left take others' faces: [{ face, c: the middle it is about }]. */
 const facesOf = (m, faces = m.items.map((x) => x.face)) => faces.map((face) => ({ face, c: m._c }));
 const TRIES = 9;   // rounds in which Areas that depend on each other come to rest: two or three as a rule
-/** Whether those that mark some of one face (AreaItems._lay claims) are in parts of it, or pieces lines cut one of these into, that are apart as they are made. */
+/** Whether those that mark some of one face (AreaItems._lay claims) are in parts of it, or pieces lines cut one of these into (or several, as one), that are apart as they are made. */
 function areApart(list) {
   const at = new Map();
   return list.every((x) => {
-    const was = at.get(x.part);
-    if (x.of !== list[0].of || (was && (!x.cutKey || was.cutKey !== x.cutKey || x.piece < 0 || x.pieces.some((k) => was.pieces.has(k))))) return false;
-    if (was) x.pieces.forEach((k) => was.pieces.add(k)); else at.set(x.part, { cutKey: x.cutKey, pieces: new Set(x.pieces) });
+    const there = [...new Set(x.parts.map((k) => at.get(k)).filter(Boolean))], [was] = there;
+    if (x.of !== list[0].of || there.some((y) => !x.cutKey || y.cutKey !== x.cutKey || y.base !== x.m.base || x.piece < 0 || x.pieces.some((k) => y.pieces.has(k)))) return false;
+    if (was) x.pieces.forEach((k) => was.pieces.add(k)); else { const its = { cutKey: x.cutKey, base: x.m.base, pieces: new Set(x.pieces) }; x.parts.forEach((k) => at.set(k, its)); }
     return true;
   });
 }
+/** What a flat face is made of: its lots (AreaItems._addLots), or itself. */
+const lotsOfFace = (face) => face.lots ?? [face];
+/** A flat face in several lots as a piece that is all of them; null for one in one. */
+const lotsPiece = (face) => { const [first, ...also] = face.lots ? face.lots.map((x) => x.piece) : face.piece?.also ? allOf(face.piece).map(({ outline, holes }) => ({ outline, holes })) : []; return first ? { ...first, also } : null; };
 /** A flat piece's outline and holes, and those of what of it is apart from that: [[outline, ...holes], ...]; and back. */
 const lotsOfPiece = (piece) => allOf(piece).map((x) => [x.outline, ...x.holes]);
 const pieceOfLots = (lots) => { const [first, ...also] = lots.map(([outline, ...holes]) => ({ outline, holes })); return also.length ? { ...first, also } : first; };
@@ -182,6 +187,7 @@ export class AreaItems {
     this._near = new WeakMap();   // a whole face -> the Elements beside it (_beside)
     this._covers = new WeakMap(); // a whole face -> what stands against it (_against)
     this._parts = new WeakMap();  // a whole face -> Map: key -> covered.js cutByCovers (_cutBy)
+    this._joins = new WeakMap();  // the parts of a face -> Map: which of them -> those as one (_joined)
     this._zones = new WeakMap();  // a face -> { parts, list: what of it is on each Part (_zoned) }
     this._rests = new WeakMap();  // a face -> Map: beside which others -> what is left of it (_rest)
     this._lefts = new WeakMap();  // such a rest -> _left's answer with it
@@ -272,7 +278,7 @@ export class AreaItems {
     const { s, c, faces } = this._solid(x);
     // one object for a face, however often it is found: what is worked out for it is kept with it
     const same = (r) => {
-      const had = faces.find((f) => f.side === r.side && f.face.id === r.face.id);
+      const had = faces.find((f) => f.side === r.side && (f.face.id === r.face.id || (f.face.lots && f.face.ids.includes(r.face.id))));
       if (!had) { if (x.part) this._openPart(r, p, n); faces.push(r); }
       return had ?? r;
     };
@@ -310,6 +316,26 @@ export class AreaItems {
     const big = face.flat.tris.reduce((a, b) => (size(b) > size(a) ? b : a)), where = [(big[0] + big[2] + big[4]) / 3, (big[1] + big[3] + big[5]) / 3];
     const { gaps, ...sizes } = openingsAt(its.face, to2(from, to3(to, where).map((v, i) => v - d[i])));
     Object.assign(face, sizes, { gaps: gaps.map((g) => Object.assign(lay(g), { of: g.of, holes: g.holes.map(lay) })) });
+    if (its.face.piece?.also) this._addLots(r, its.face, lay, (q) => to3(from, q).map((v, i) => v + d[i]));
+  }
+
+  /**
+   * A Part's face just found (r) with the others its Element's face has in its Zone (of: all of that; lay: a ring of it on r's plane, at: a point of it on the solid), one on each
+   * side of an opening as wide as the Zone, as a rule: it is all of them then, with lots: each as covered.js cutByCovers has a part of a face.
+   */
+  _addLots({ s, face }, of, lay, at) {
+    const { plane } = face.flat, cells = hangsOf(allOf(of.piece), of.gaps ?? []), lots = [];
+    allOf(of.piece).forEach(({ outline, holes }, i) => {
+      const q = middle(of, { outline, holes, own: [] }), f = wholeFace(s, at(q), face.normal);
+      if (!f?.flat || lots.some((x) => x.ids[0] === f.ids[0])) return;
+      const on = (list) => list.map((x) => Array.from({ length: x.length / 2 }, (_, k) => to2(plane, to3(f.flat.plane, [x[2 * k], x[2 * k + 1]]))).flat()), { gaps, ...sizes } = openingsAt(of, q);
+      lots.push({ ...f, ...sizes, flat: { plane, area: f.area, edges: on(f.flat.edges), tris: on(f.flat.tris) }, gaps: gaps.map((g) => Object.assign(lay(g), { of: g.of, holes: g.holes.map(lay) })), piece: { outline: lay(outline), holes: holes.map(lay) }, at: lay([q])[0], cell: cells[i] });
+    });
+    if (lots.length < 2 || !lots.some((x) => x.id === face.id)) return;
+    const all = (k) => lots.flatMap((x) => x[k]), sum = (k) => lots.reduce((t, x) => t + x[k], 0), ids = all('ids').sort((a, b) => a - b);
+    Object.assign(face, { ids, id: ids[0], area: sum('area'), openings: sum('openings'), opens: all('opens'), gaps: all('gaps'), border: all('border'), flat: { plane, area: sum('area'), edges: lots.flatMap((x) => x.flat.edges), tris: lots.flatMap((x) => x.flat.tris) } });
+    for (const x of lots) Object.assign(x, { id: face.id, whole: face });
+    Object.defineProperty(face, 'lots', { value: lots });   // (not handed on to what is made of it)
   }
 
   /** The same for a curved one: of what its Element's face has in the Zone (its: _zoned's), the openings that this lot of it borders most. */
@@ -456,7 +482,7 @@ export class AreaItems {
       const other = b.faces[0].flat.plane;
       return Object.assign(coverOfFaces(b.faces, between(plane, c, other, b.c), between(other, b.c, plane, c)), { a: b.a, own: hostOf(b.on) === hostOf(x) });
     })];
-    const r = { ...cutByCovers(face, covers, near ?? 0), covers };
+    const cut = cutByCovers(face, covers, near ?? 0), r = { ...cut, parts: cut.parts[0] === face ? lotsOfFace(face) : cut.parts, covers };
     if (kept.size >= CUTS) kept.delete(kept.keys().next().value);
     kept.set(key, r);
     return r;
@@ -552,10 +578,27 @@ export class AreaItems {
    * one its point is in, or where that is covered the biggest; null when all of it is covered.
    */
   cutOf(m, near = NEAR) {
-    const { plane } = m.whole.flat, at = to2(plane, m._at), parts = this.partsOf(m, near);
-    const mine = m.lined ? parts.flatMap((x) => this._pieces(x, m.cutLines)).filter((x) => inPiece(m.face.piece, x.at)) : parts;
+    const { plane } = m.whole.flat, at = to2(plane, m._at), parts = this.partsOf(m, near), bases = m.lined ? [...new Set(parts.map((x, i) => this._baseOf(m.whole, parts, i)))] : [];
+    const mine = m.lined ? bases.flatMap((x) => this._pieces(x, m.cutLines)).filter((x) => inPiece(m.face.piece, x.at)) : parts;
     const one = mine[pieceAt(mine, at)] ?? mine.reduce((a, b) => (a && a.area >= b.area ? a : b), null);
-    return m.lined && one ? asOne([one, ...mine.filter((x) => x !== one && x.whole === one.whole && x.cell === one.cell)]) : one;
+    const its = one && (m.lined ? (x) => x.whole === one.whole : (x) => m._alsoNow && isOnFace(m.face, x.at));   // (of one with a point on each side of an opening both)
+    return one && asOne([one, ...mine.filter((x) => x !== one && x.cell === one.cell && its(x))]);
+  }
+
+  /** What lines are drawn on of a flat face in parts: the part i, with those that only an opening divides from it. */
+  _baseOf(whole, parts, i) {
+    if (parts === whole.lots) return whole;
+    return parts[0] === whole ? whole : this._joined(parts, parts.flatMap((x, k) => (x.cell === parts[i].cell ? [k] : [])));
+  }
+
+  /** Some parts of a face (which, from the first on) as one, kept with them. */
+  _joined(parts, which) {
+    if (which.length < 2) return parts[which[0]];
+    if (which.length === parts.length && parts === parts[0].whole.lots) return parts[0].whole;
+    const key = which.join(), kept = this._joins.get(parts) ?? new Map();
+    if (!kept.has(key)) kept.set(key, joinedParts(which.map((k) => parts[k])));
+    this._joins.set(parts, kept);
+    return kept.get(key);
   }
 
   /**
@@ -768,7 +811,7 @@ export class AreaItems {
 
   /** The Areas with nothing left, which a file from before (areas.js mayCountTwice) counted beside those that have their m²: [{ mark, pieces: [{ zone (null: not split), on, face }] }]. */
   countedTwice() {
-    const { list, near } = this._from.store, r = this._lay(list, near), same = (x, y) => y.of === x.of && y.part === x.part && y.cutKey === x.cutKey && y.piece === x.piece;
+    const { list, near } = this._from.store, r = this._lay(list, near), same = (x, y) => y.of === x.of && y.parts.some((k) => x.parts.includes(k)) && y.cutKey === x.cutKey && y.piece === x.piece;
     // (one under a full face, or in the very same part as another, was not counted then either)
     return [...r.claims.values()].filter((x) => x.all.shown.length && !r.has.has(x.a) && !x.line?.slice(0, x.k).some((y) => r.has.has(y.a) && (!y.rank || same(x, y))))
       .map((x) => ({ mark: { ...x.m, type: x.a.type }, pieces: x.all.shown.map((f) => ({ zone: x.all.pieces ? f.zone : null, on: f.on, face: f.face })) }));
@@ -821,7 +864,7 @@ export class AreaItems {
    * What to draw on for an Area whose lines (or shapes) are drawn, or drawn anew: { face: a flat
    * one as sketch.js has it, about nothing: its whole face, or the part of it Elements leave,
    * whole: that with its openings, c: the middle it is about, lines: those there now on its plane,
-   * was: the Areas they make of it, [{ id, piece }], old: for shapes, every piece they make (those that only an opening divides as one), with
+   * was: the Areas they make of it, [{ id, piece, loose: of one in several pieces: whether more than an opening is between them }], old: for shapes, every piece they make (those that only an opening divides as one), with
    * the id of the Area that has it, or null, and shapes: those of the lines it is inside (facecut.js matchPieces, matchShapes), less: null, or less(face): what of a piece of it is not
    * another's that goes before a, null for nothing }.
    */
@@ -833,12 +876,12 @@ export class AreaItems {
     // (by where each is: one marked later has the same lines, but its face is another object)
     const spots = there.map((y) => (y.lined ? to2(plane, to3(y.face.flat.plane, y.face.at)) : null));
     // (one in several pieces: those as one; of one cut by Elements, on another face then, those its points are in)
-    const pieces = a.shape ? this.piecesOf(a) : [], its = (y) => { const at = [y.face.at, ...(y.face.ats ?? [])].map((q) => to2(plane, to3(y.face.flat.plane, q))); return pieces.flatMap((x, i) => (at.some((q) => inPiece(x.piece, q)) ? [i] : [])); };
-    const several = there.filter((y) => y._pieces.length > 1).map((y) => (y.base === a.base ? { of: y._pieces, face: y.face } : { of: its(y) })).filter((y) => y.of.length > 1);
-    const faces = [...pieces.filter((_, i) => !several.some((y) => y.of.includes(i))), ...several.map((y) => y.face ?? asOne(y.of.map((i) => pieces[i])))];
+    const pieces = a.shape ? this.piecesOf(a) : [], isLoose = (y) => { const all = y._pieces.length > 1 ? this.piecesOf(y) : [], [k] = y._pieces; return y._pieces.some((i) => all[i]?.cell !== all[k]?.cell); }, its = (y) => { const at = [y.face.at, ...(y.face.ats ?? [])].map((q) => to2(plane, to3(y.face.flat.plane, q))); return pieces.flatMap((x, i) => (at.some((q) => inPiece(x.piece, q)) ? [i] : [])); };
+    const several = there.filter((y) => y._pieces.length > 1).map((y) => (y.base === a.base ? { of: y._pieces, face: y.face, loose: isLoose(y) } : { of: its(y) })).filter((y) => y.of.length > 1);
+    const faces = [...pieces.filter((_, i) => !several.some((y) => y.of.includes(i))), ...several.map((y) => ({ ...(y.face ?? asOne(y.of.map((i) => pieces[i]))), loose: y.loose }))];
     const old = a.shape ? faces.map((x) => ({ ...x, id: there.find((_, i) => !spots[i] || inPiece(x.piece, spots[i]))?.id ?? null, shapes: lines.filter((l) => l.closed && inRing(x.at, l.points)) })) : null;
     const ahead = this._ahead(there), less = ahead.length ? (face) => this._free(face, c, ahead) : null;
-    return { less, face: aboutNothing(whole.flat, c), whole, c, lines, was: there.map((x) => ({ id: x.id, piece: x.lined ? x.face.piece : null })), old };
+    return { less, face: aboutNothing(whole.flat, c), whole, c, lines, was: there.map((x) => ({ id: x.id, piece: x.lined ? x.face.piece : lotsPiece(x.face), loose: isLoose(x) })), old };
   }
 
   /**
@@ -871,7 +914,7 @@ export class AreaItems {
    * newer Version, or by something put there: { spots: other points of its face, [{ p, n }], rings:
    * the outline and the holes of the piece of a flat one it is (lotsOfPiece), or null for all of it }, in its File's own
    * coordinates, where its own point is kept; border: null, or of all of a flat one its edges (_borderOf), but not of
-   * one with very many: its spots are all over it; base: of a piece those of what its lines cut (the whole face, or its part up to the Elements), or null; also: its points in its other pieces then (areas.js), or null.
+   * one with very many: its spots are all over it; base: of a piece those of what it is a piece of (the whole face, or of one with lines its part up to the Elements), or null; also: its points in its other pieces then (areas.js), or null.
    */
   _remember(m, toOwn) {
     const { face, _s: s, _c: c } = m, own = (q, n) => toOwn(m.of.model, new THREE.Vector3(...q).add(c), new THREE.Vector3(...n));
@@ -891,7 +934,7 @@ export class AreaItems {
     const borderOf = (of) => { const { p: at, n: x } = own([0, 0, 0], XYZ[0]), { n: y } = own([0, 0, 0], XYZ[1]); return { edges: of.border, at, x, y, went: [] }; };
     return {
       spots, rings: face.piece ? lotsOfPiece(face.piece).map((lot) => lot.map((ring) => ring.map((q) => own(to3(plane, q), n).p))) : null,
-      border: plane && !face.piece && face.border.length <= SIDES ? borderOf(face) : null, base: m.lined ? borderOf(m.base) : null, also: m._alsoNow,
+      border: plane && !face.piece && face.border.length <= SIDES ? borderOf(face) : null, base: face.piece ? borderOf(m.lined ? m.base : m.whole) : null, also: m._alsoNow,
     };
   }
 
@@ -1233,9 +1276,11 @@ export class AreaItems {
    */
   target(found, type, point, { by = null, near = NEAR, toDraw = false } = {}, quick = false) {
     const p = [point.x - found.c.x, point.y - found.c.y, point.z - found.c.z], whole = found.face, host = hostOf(found.x);
+    /** All of the face there: of one in lots the one clicked. */
+    const lot = whole.lots ? whole.lots[pieceAt(whole.lots, to2(whole.flat.plane, p))] ?? whole.lots[0] : whole;
     const same = this.marks.filter((a) => a.type === type && a.of === host), here = same.filter((a) => a.on === found.x && a.face.id === whole.id);
     // each face has a plane of its own, about the point it was found by
-    const at = (face) => to2(face.flat.plane, p), out = { ...found, whole, mark: null, cut: null, like: null, by: null, other: null, back: null, instead: [] };
+    const at = (face) => to2(face.flat.plane, p), out = { ...found, whole: lot, mark: null, cut: null, like: null, by: null, other: null, back: null, instead: [] };
     // on this face; or, the Element cut into Parts, on all of it or on that Part
     const n = whole.flat ? normalOf(whole.flat.plane).map((v) => found.side * v) : null;
     const hits = here.filter((a) => !a.face.piece || inPiece(a.face.piece, at(a.face))), others = () => same.filter((a) => a.on !== found.x && (a.on === host || found.x === host) && this._holds(a, point, n));
@@ -1278,12 +1323,12 @@ export class AreaItems {
     // all of it, but for what is marked: on a Part, by Areas on all of the Element; for a shape, by those on its Parts
     const own = toDraw || found.x !== host ? before.filter((b) => hostOf(b.on) === host && b.on !== found.x) : [];
     if (quick && own.length && whole.flat.edges.length > SIDES) return null;
-    const left = own.length ? this._cutBy(found, null, own) : null, full = left ? part(left) : whole;
-    const all = { ...out, face: full, covered: full ? null : left.covers[left.coverAt(at(whole))] ?? null, instead: [...instead(whole), ...within(full)] };
+    const left = own.length ? this._cutBy(found, null, own) : null, full = left ? part(left) : lot;
+    const all = { ...out, face: full, covered: full ? null : left.covers[left.coverAt(at(whole))] ?? null, instead: [...instead(lot), ...within(full)] };
     if (quick && this.isBusy(found, near, before)) return by === 'elements' ? null : { ...all, later: true };
     const cut = this._cutBy(found, near, before), room = part(cut), mine = room && free(room), differs = mine && full && mine !== full && Math.abs(mine.area - full.area) > LEAST;
     if (by !== 'elements') return { ...all, other: differs ? mine : null };
-    if (!mine) return { ...out, by, face: null, covered: cut.covers[cut.coverAt(at(whole))] ?? null, other: whole };
+    if (!mine) return { ...out, by, face: null, covered: cut.covers[cut.coverAt(at(whole))] ?? null, other: lot };
     return { ...out, by, face: mine, other: differs ? piece ?? full : null, instead: instead(mine) };
   }
 
@@ -1376,17 +1421,18 @@ export class AreaItems {
      * Which other pieces of its face an Area has beside the one it is found in (i): an opening that came with a newer Version cut what it was in two, or
      * more, or what cuts the face is between them. As a rule []. With what it was known, those that are mostly of that; and, of those that no line divides from
      * that one, one all in what the face has more now, unless another in between was not its; else (a file just opened, or drawn again) those it has a point in.
-     * Never one another Area is found in.
+     * Never one another Area is found in. pieces: those its lines cut, or without any the parts of the face (then none that something covers divides from it).
      */
     const besides = (a, t, pieces, i, plane) => {
-      const known = this._were.get(a.id), were = known?.p === a.p && known.also === (a.also ?? null) && known.rings && known.base ? known : null, key = JSON.stringify(a.cut);
-      const box = were && boxOf(were.rings.flat(2).map((q) => laidOn(a, t, plane, q))), isBeside = (x) => x.cell === pieces[i].cell;
-      const some = were || a.also ? pieces.flatMap((x, k) => (k !== i && (!were || isBeside(x) || !apart(box, this._box(x), 0)) ? [k] : [])) : [];
+      const known = this._were.get(a.id), were = known?.p === a.p && known.also === (a.also ?? null) && (!a.cut || (known.rings && known.base)) ? known : null, key = JSON.stringify(a.cut), isBeside = (x) => x.cell === pieces[i].cell;
+      const box = were?.rings && a.cut ? boxOf(were.rings.flat(2).map((q) => laidOn(a, t, plane, q))) : null, isNear = (x) => isBeside(x) || (a.cut ? !!box && !apart(box, this._box(x), 0) : pieces === t.r.face.lots);
+      const some = were || a.also ? pieces.flatMap((x, k) => (k !== i && (!were || isNear(x)) ? [k] : [])) : [];
       if (!some.length) return some;
-      const isOthers = (k) => [...at].some(([b, u]) => b !== a && b.cut && b.type === a.type && u.on === t.on && u.r.face.id === t.r.face.id && (b.by ?? null) === (a.by ?? null) && inPiece(pieces[k].piece, to2(plane, u.p)) && JSON.stringify(b.cut) === key);
+      const isOthers = (k) => [...at].some(([b, u]) => b !== a && !b.cut === !a.cut && b.type === a.type && u.on === t.on && u.r.face.id === t.r.face.id && (b.by ?? null) === (a.by ?? null) && inPiece(pieces[k].piece, to2(plane, u.p)) && JSON.stringify(b.cut) === key);
       if (!were) { const points = a.also.map((q) => laidOn(a, t, plane, q)); return some.filter((k) => points.some((q) => inPiece(pieces[k].piece, q)) && !isOthers(k)); }
       const free = some.filter((k) => !isOthers(k));
-      const on = (edges) => edges.map((e) => e.map((q) => laidOn(a, t, plane, q))), was = on(were.rings.flat().flatMap(sides)), face = on(this._borderOf(were.base)), m2 = (k, lines, has) => {
+      if (!were.rings && !were.border) return free.filter((k) => isBeside(pieces[k]));   // (it was all of the face, one with very many edges)
+      const on = (edges) => edges.map((e) => e.map((q) => laidOn(a, t, plane, q))), was = on(were.rings ? were.rings.flat().flatMap(sides) : this._borderOf(were.border)), face = were.rings ? on(this._borderOf(were.base)) : was, m2 = (k, lines, has) => {
         const x = pieces[k], box = boxOfPiece(x.piece), some = lines.filter((e) => !apart(boxOf(e), box)), its = edgesOf(x);
         // (none goes through it, only along its edges: all of it or nothing)
         if (some.every((e) => its.some(([p, q]) => e.every((r) => nearestOn(r, p, q).d <= CRACK)))) return has(x.at) ? x.area : 0;
@@ -1410,9 +1456,12 @@ export class AreaItems {
       const piece = pick(a, t, pieces, plane, false, false, isBeside);
       if (piece < 0) return null;
       const more = besides(a, t, pieces, piece, plane);
-      if (!more.length) return { piece, face: pieces[piece], lines };
+      return more.length ? { piece, face: this._several(base, lines, [piece, ...more]), lines, pieces: [piece, ...more], also: alsoIn(a, t, pieces, more, plane) } : { piece, face: pieces[piece], lines };
+    };
+    /** An Area's points in those pieces: its own, very array too when they are those it has, else one well inside. */
+    const alsoIn = (a, t, pieces, more, plane) => {
       const had = (a.also ?? []).map((q) => ({ q, at: laidOn(a, t, plane, q) })), also = more.map((k) => had.find((x) => inPiece(pieces[k].piece, x.at))?.q ?? this._from.toOwn(hostOf(t.on).model, new THREE.Vector3(...to3(plane, pieces[k].at)).add(t.r.c), UP).p);
-      return { piece, face: this._several(base, lines, [piece, ...more]), lines, pieces: [piece, ...more], also: also.length === a.also?.length && also.every((q, i) => q === a.also[i]) ? a.also : also };
+      return also.length === a.also?.length && also.every((q, i) => q === a.also[i]) ? a.also : also;
     };
     for (const a of [...list].sort((x, y) => (x.on < y.on ? -1 : x.on > y.on ? 1 : order.get(x) - order.get(y)))) {
       const e = element(a.on);
@@ -1450,17 +1499,20 @@ export class AreaItems {
         let own = by ? marked(a.type) : whole.flat ? this._level(t.r, marked(`${a.type} ${a.on}`)) : [];
         // (one that came over it, or that it came over, divides no face: of the two one has all it marks, the other what is left, below)
         if (some || first.has(a.id)) own = own.filter((b) => !(first.has(a.id) && hostOf(b.on) === hostOf(t.on)) && !oneIsOver(a, b.a));
-        const cuts = by || own.length ? this._cutBy(t.r, by ? near : null, own) : { parts: [whole], covers: [] }, pieces = cuts.parts;
+        const cuts = by || own.length ? this._cutBy(t.r, by ? near : null, own) : { parts: lotsOfFace(whole), covers: [] }, pieces = cuts.parts;
         for (const c of cuts.covers) if (c.a) divide.add(c.a.id);
         parts.set(a, pieces);
-        const i = pieces[0] === whole ? 0 : pick(a, t, pieces, whole.flat.plane, true, !by && !cut), base = pieces[i], cutKey = cut ? JSON.stringify(cut) : '';
-        if (!base) continue;
+        const i = pieces[0] === whole ? 0 : pick(a, t, pieces, whole.flat.plane, true, !by && !cut), cutKey = cut ? JSON.stringify(cut) : '';
+        if (!pieces[i]) continue;
+        // (with lines all that only an opening divides, which those go over; else the part it is in, with those that were its before an opening came between)
+        const more = pieces.length > 1 && !cut ? besides(a, t, pieces, i, whole.flat.plane) : [], base = cut ? this._baseOf(whole, pieces, i) : this._joined(pieces, [i, ...more].sort((x, y) => x - y));
+        const its = pieces.flatMap((x, k) => (k === i || more.includes(k) || (cut && (base === whole || x.cell === pieces[i].cell)) ? [k] : []));
         // the same part as before: nothing to do again
-        const keep = t.old && t.old.base === base && t.old.cutKey === cutKey && t.old.by === by, to = keep ? { piece: t.old._piece } : cut ? lined(a, t, base, this._id(base)) : { piece: -1, face: base, lines: null };
+        const keep = t.old && t.old.base === base && t.old.cutKey === cutKey && t.old.by === by, to = keep ? { piece: t.old._piece } : cut ? lined(a, t, base, this._id(base)) : { piece: -1, face: base, lines: null, also: more.length ? alsoIn(a, t, pieces, more, whole.flat.plane) : null };
         if (!to) continue;
         if (t.spot && pieces[0] === whole && to.piece < 0) { t.p = arr(t.spot.p.clone().sub(t.r.c)); settled.set(a.id, t); }   // (no piece of it: that has a point of its own, pick)
         const m = keep ? t.old : mark(a, t, cutKey, base, to), all = this._has(a, m), faces = all.shown.map((f) => f.face);
-        claims.set(a, { a, m, all, faces, of: pieces[0] === whole ? whole : pieces, part: i, cutKey, piece: to.piece, pieces: m._pieces, rank: by ? (cut ? 2 : 3) : cut ? 1 : 0, line: null, k: 0 });
+        claims.set(a, { a, m, all, faces, of: pieces[0] === whole ? whole : pieces, parts: its, cutKey, piece: to.piece, pieces: m._pieces, rank: by ? (cut ? 2 : 3) : cut ? 1 : 0, line: null, k: 0 });
         if (!by && !cut) full.set(a, m.face);
         if (none.has(a)) continue;
         const it = { on: m.on, faces, c: m._c, side: m.side, a: { id: a.id, under: a.under } };
@@ -1604,7 +1656,7 @@ export class AreaItems {
         const { c, p: was } = store.get(id), { ps, kept } = this._stood.get(c) ?? {}, were = this._were.get(id);
         if (ps?.has(was)) ps.add(p);
         if (kept?.p === was) { kept.p = p; if (also !== undefined) kept.also = also; }
-        if (were?.p === was) { this._past.set(store.get(id), { ...were }); were.p = p; if (also !== undefined) were.also = also; }
+        if (were?.p === was) { this._past.set(store.get(id), { ...were, also: store.get(id).also ?? null }); were.p = p; if (also !== undefined) were.also = also; }
       }
       store.settle(own);
       for (const id of own.keys()) { const m = this._marks.get(id); m._p = store.get(id).p; m._also = m._alsoNow; }

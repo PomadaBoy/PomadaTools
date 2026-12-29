@@ -775,6 +775,32 @@ test('a strip across a leg of an L-shaped slab, right at the inner corner, and o
   assert.equal(first(t), drawn);
 });
 
+test('a strip with a pointed end, or drawn as two shapes end to end, and the slab longer there: it goes on to the edge, so the part that was taken off beside it stays off; back, saved; one that ends short of the edge keeps its size', async () => {
+  const back = (ring) => ring.map(([x, z]) => [10 - x, z]), tip = [[-1, 4], [9, 4], [10, 5], [9, 6], [-1, 6]], past = [[0, 4], [9.5, 4], [10.4, 5], [9.5, 6], [0, 6]], both = [[0, 5], [1, 4], [9, 4], [10, 5], [9, 6], [1, 6]];
+  const cases = [   // its shapes; the longer slab; its m² before and after; how far the rest beside it reaches then
+    ['a pointed end', [tip], [0, 12], 19, 21], ['one past the edge', [past], [0, 12], 19.72, 21.51], ['pointed at both ends', [both], [0, 12], 18, 20], ['the point at the end that moves the other way', [back(tip)], [-2, 10], 19, 21],
+    ['two shapes end to end', [rect(-1, 4, 5, 6), rect(5, 4, 11, 6)], [0, 12], 20, 24], ['three, one a little wider', [rect(0, 4, 3, 6), rect(3, 3.5, 6, 6.5), rect(6, 4, 10, 6)], [0, 12], 23, 27], ['two that lie over each other', [rect(0, 4, 6, 6), rect(5, 4, 10, 6)], [0, 12], 20, 24],
+    ['two, the second pointed', [rect(0, 4, 5, 6), [[5, 4], [9, 4], [10, 5], [9, 6], [5, 6]]], [0, 12], 19, 21],
+  ];
+  for (const [what, shapes, [x0, x1], before, after] of cases) {
+    const o = await scene([slab]);
+    o.click(5, 1, ALL); o.draw([5, 5], shapes, ALL);
+    const other = o.items.all.find((a) => isOnFace(a.face, to2(a.face.flat.plane, [5 - a._c.x, 2 - a._c.y, 9 - a._c.z])));
+    o.areas.remove([other.id]); o.update();
+    const its = () => o.now().filter((x) => o.areas.get(x[0]).id !== (o.items.all.find((a) => isOnFace(a.face, to2(a.face.flat.plane, [5 - a._c.x, 2 - a._c.y, 1 - a._c.z])))?.id)).reduce((n, x) => n + x[1], 0), was = state(o);
+    assert.ok(Math.abs(its() - before) < 0.02, `${what}: ${its()} for ${before}`);
+    await o.replace(long(x0, x1));
+    assert.ok(Math.abs(its() - after) < 0.06, `${what}, longer: ${its()} for ${after}`);
+    for (const x of [x0 + 0.3, 3.3, 5.3, 9.3, x1 - 0.3]) for (const z of [0.4, 2.9, 7.1, 9.6]) assert.equal(o.items.all.some((a) => isOnFace(a.face, to2(a.face.flat.plane, [x - a._c.x, 2 - a._c.y, z - a._c.z]))), z < 5, `${what}: at ${x}, ${z}`);
+    const again = await scene(long(x0, x1), [], o.saved()); alike(state(again), state(o), what);
+    await o.replace([slab]); alike(state(o), was, `${what}: back`);
+  }
+  for (const shape of [[[2, 4], [9, 4], [10, 5], [9, 6], [2, 6]], [[0, 4], [8.5, 4], [9.5, 5], [8.5, 6], [0, 6]], [[0, 0], [2, 0], [3, 1.5], [2, 3], [0, 3]]]) {
+    const o = await scene([slab]);
+    o.draw([5, 5], [shape], ALL); const m2 = o.now()[0][1]; await o.replace(long(0, 12)); near(o.now()[0][1], m2, `keeps its size: ${shape}`);
+  }
+});
+
 test('a strip an opening cut in two, cut by elements: both pieces stay its when the wall there goes, or is somewhere else; and made so when a wall stands in it', async () => {
   const hole = [[4, 3, 6, 7]], strip = async (from, how) => { const o = await scene(from); o.click(3, 1, how); o.draw([1, 5], [rect(0, 4, 10, 6)], how); o.set({ 'slab#a2': 9 }); return o; };
   const is = (o, m2, what) => { near(o.now().find((x) => x[0] === 'a2')[1], m2, what); near(o.kg(), 9, `${what}: kg`); };
@@ -799,6 +825,103 @@ test('a strip an opening cut in two, cut by elements: both pieces stay its when 
   const m2 = () => t.now().reduce((n, x) => n + x[1], 0), all = m2();
   t.draw([3, 7.5], [rect(2, 5, 3, 8)], ALL);
   near(m2(), all, 'none is lost'); near(t.now().find((x) => x[0] === 'a1')[1], 8, 'both of its pieces, without what the new shape has');
+});
+
+/** The spots (x, z) of a slab's top, a grid of them, that an Area (its id; none: any) has: [[x, z], ...]; at: where the slab is; two on one spot are said. */
+function spotsOf(o, id = null, [dx, dz] = [0, 0], [w, d] = [10, 10]) {
+  const out = [];
+  for (let x = 0.137; x < w; x += 0.31) for (let z = 0.119; z < d; z += 0.33) {
+    const has = o.items.all.filter((a) => a.face.flat && Math.abs(a._c.y + a.face.flat.plane.origin[1] - 2) < 0.01 && isOnFace(a.face, to2(a.face.flat.plane, [x + dx - a._c.x, 2 - a._c.y, z + dz - a._c.z])));
+    assert.ok(has.length < 2, `twice at ${x}, ${z}: ${has.map((a) => a.id)}`);
+    if (has.length && (id == null || has[0].id === id)) out.push(`${x.toFixed(2)},${z.toFixed(2)}`);
+  }
+  return out;
+}
+
+test('an opening from wall to wall, or as wide as the Zone: one Area with both sides of it and all of its kg; a shape and a strip there too; one more opening; back, Undo, saved and opened again', async () => {
+  const S = [0, 0, 10, 10], walls = [wall(3), wall(7)], at = (r, [dx, dz]) => [r[0] + dx, r[1] + dz, r[2] + dx, r[3] + dz];
+  const face = (how) => (o) => o.click(5, 1, how), shape = (how) => (o) => o.draw([5, 3], [rect(4, 3, 6, 7)], how), strip = (how) => (o) => { o.click(5, 1, how); o.lines('a1', [[[4, -1], [4, 11]], [[6, -1], [6, 11]]]); for (const a of [...o.items.marks]) if (!isOnFace(a.face, to2(a.face.flat.plane, [5 - a._c.x, 2 - a._c.y, 1 - a._c.z]))) o.areas.remove([a.id]); o.update(); };
+  const cases = [   // what, what stands on it, Zones, what is marked, the opening, m² before and after it, and with one more
+    ['cut by elements', walls, [], face(BY), [2.5, 4, 7.5, 6], 38, 30.4, 22.8], ['cut by elements, right up to the walls', walls, [], face(BY), [3.2, 4, 7, 6], 38, 30.4, 22.8],
+    ['cut by elements, its point in the opening', walls, [], (o) => o.click(5, 5, BY), [2.5, 4, 7.5, 6], 38, 30.4, 22.8],
+    ['a shape cut by elements', walls, [], shape(BY), [2.5, 4, 7.5, 6], 8, 4, 4], ['a strip cut by elements', walls, [], strip(BY), [2.5, 4, 7.5, 6], 20, 16, 12],
+    ['on a Part', [], [zone(2, 8)], face(ALL), [1, 4, 9, 6], 60, 48, 36], ['on a Part, as wide as the Zone', [], [zone(2, 8)], face(ALL), [2, 4, 8, 6], 60, 48, 36], ['on a Part in a corner', [], [zone(-1, 6, -1, 6)], (o) => o.click(1, 1, ALL), [-1, 2, 7, 4], 36, 24, 24],
+    ['a shape on a Part', [], [zone(2, 8)], shape(ALL), [1, 4, 9, 6], 8, 4, 4], ['a strip on a Part', [], [zone(2, 8)], strip(ALL), [1, 4, 9, 6], 20, 16, 12],
+    ['on a Part, cut by elements', walls, [zone(2, 8)], face(BY), [1, 4, 9, 6], 38, 30.4, 22.8],
+  ];
+  const open = { ...slab, solid: plan([[0, 0], [0, 2], [7, 2], [7, 4], [0, 4], [0, 10], [10, 10], [10, 0]], 0, 2) };   // (that opening goes out to the slab's edge)
+  for (const [what, stands, zones, mark, opening, before, after, more] of cases) for (const d of [[0, 0], [2.5, 0], [-2.5, 4]]) {
+    const here = zonesAt(zones, d), said = `${what}, moved ${d}`, on = (openings) => [...moved([openings[0]?.[0] < 0 ? open : slabOf(S, openings)], d[0], 0, d[1]), ...moved(stands, d[0], 0, d[1])], isIn = (r, s) => { const [x, z] = s.split(',').map(Number); return x > r[0] && x < r[2] && z > r[1] && z < r[3]; };
+    const o = await scene([slab, ...stands], zones);
+    mark(o);
+    const id = o.items.marks[0].id, key = o.items.all[0].key.replace(/^m1\//, ''), spots = spotsOf(o);
+    o.set({ [key]: 9 });
+    const was = state(o), is = (m2, openings, x = o) => { near(x.now().reduce((n, y) => n + y[1], 0), m2, said); near(x.kg(), 9, `${said}: kg`); assert.deepEqual([x.items.marks.map((m) => m.id), x.lost()], [[id], []], said); assert.deepEqual(spotsOf(x, null, d), spots.filter((s) => !openings.some((r) => isIn(r, s))), said); };
+    near(was.now[0][1], before, `${said}: before`);
+    await o.replace(on([opening]), here); is(after, [opening]);
+    const again = await scene(on([opening]), here, o.saved()); is(after, [opening], again);
+    alike(state(again), state(o), `${said}: opened again`);
+    await again.replace(on([]), here); alike(state(again), was, `${said}: opened again, and without the opening`);
+    const two = [opening, [opening[0], 7.5, opening[2], 9.5]]; await o.replace(on(two), here); is(more, two);
+    await o.replace(on([]), here); alike(state(o), was, `${said}: without them again`);
+    await o.replace(on([opening]), here); is(after, [opening]);
+    // taken off and back with Undo: it has both sides
+    const then = state(o), [x, z] = [5 + d[0] - (what.includes('corner') ? 3 : 0), 1 + d[1] + (/shape/.test(what) ? 2.5 : 0)];
+    o.click(x, z, /elements/.test(what) ? BY : ALL); assert.deepEqual(o.now(), [], `${said}: taken off`); o.undo(); alike(state(o), then, `${said}: Undo`);
+    await o.replace([slab, ...stands], zones); alike(state(o), was, `${said}: Undo of Replace`);
+  }
+});
+
+test('two openings wider than the Zone, between walls, one of them near the edge: the narrow strip there keeps its place in the Area', async () => {
+  const o = await scene([slab, wall(2), wall(6.5)], [zone(1.5, 6, -1, 8.3)]);
+  o.click(4, 3, { by: 'elements' }); near(o.now()[0][1], 3.8 * 8.3, 'before');
+  await o.replace([slabOf([0, 0, 10, 10], [[1.45, 5.2, 6.2, 7.4], [1.45, 0.3, 6.2, 1.2]]), wall(2), wall(6.5)], [zone(1.5, 6, -1, 8.3)]);
+  near(o.now()[0][1], 3.8 * 5.2, 'after');
+});
+
+test('what is marked on one side of such an opening stays on that side: two Areas, one on each, and one alone', async () => {
+  const hole = [[1, 4, 9, 6]], cut = [slabOf([0, 0, 10, 10], hole)], other = [slabOf([0, 0, 10, 10], [[1, 4, 9, 6], [4, 1, 5, 2]])];
+  for (const [zones, stands, how] of [[[zone(2, 8)], [], ALL], [[], [wall(3), wall(7)], BY]]) {
+    const k = how.by ? 3.8 : 6, o = await scene([...cut, ...stands], zones);
+    o.click(5.5, 1, how); assert.deepEqual(sizes(o.now()), [['a1', 4 * k]]);
+    await o.replace([...other, ...stands]); assert.deepEqual(sizes(o.now()), [['a1', 4 * k - 1]], 'one alone');
+    await o.replace([...cut, ...stands]); o.click(5.5, 9, how); assert.deepEqual(sizes(o.now()), [['a1', 4 * k], ['a2', 4 * k]]);
+    await o.replace([...other, ...stands]); assert.deepEqual(sizes(o.now()), [['a1', 4 * k - 1], ['a2', 4 * k]], 'one on each');
+    const again = await scene([...other, ...stands], zones, o.saved()); assert.deepEqual(again.now(), o.now());
+    // a shape on one side, and its rest
+    o.draw([5.5, 8], [rect(5, 7.5, 6, 9)], how); assert.deepEqual(sizes(o.now()).sort(), [['a1', 4 * k - 1], ['a2', 4 * k - 1.5], ['a3', 1.5]]);
+  }
+});
+
+test('an Area with both sides of such an opening: a shape drawn on it, lines, Full face, Cut by elements', async () => {
+  for (const [zones, stands, how, all] of [[[zone(2, 8)], [], ALL, 48], [[], [wall(3), wall(7)], BY, 30.4]]) {
+    const cut = [slabOf([0, 0, 10, 10], [[1, 4, 9, 6]]), ...stands], o = await scene([slab, ...stands], zones), m2 = () => o.now().reduce((n, x) => n + x[1], 0);
+    o.click(5, 1, how); const key = o.items.all[0].key.replace(/^m1\//, ''); o.set({ [key]: 9 });
+    await o.replace(cut);
+    const was = state(o);
+    o.draw([5, 8], [rect(4, 7, 5, 9)], how); assert.deepEqual(sizes(o.now()).sort(), [['a1', all - 2], ['a2', 2]]); near(o.kg(), 9, 'a shape on it');
+    o.undo(); alike(state(o), was, 'Undo');
+    o.lines('a1', [[[5, -1], [5, 11]]]); assert.equal(o.items.marks.length, 2); near(m2(), all, 'a line along it'); near(o.kg(), 9, 'a line along it');
+    o.lines('a1', []); near(m2(), all, 'whole again'); assert.equal(o.items.marks.length, 1); o.undo(); o.undo();
+    o.full('a1'); near(m2(), how.by ? 100 - 16 : all, 'Full face'); if (how.by) o.undo(); alike(state(o), was, 'Undo of Full face');
+  }
+});
+
+test('a cut-out open to the edge that cuts a shape or a strip in two: one Area with both pieces; another shape drawn after it leaves it so; back, saved', async () => {
+  const ring = (w0, w1, to) => [[0, 0], [w0, 0], [w0, to], [w1, to], [w1, 0], [10, 0], [10, 10], [0, 10]], slot = (...r) => [{ ...slab, solid: plan([...ring(...r)].reverse(), 0, 2) }];
+  for (const [what, how, after] of [['a shape', (o) => o.draw([5, 5], [rect(4, 4, 8, 6)], ALL), 6], ['a strip', (o) => { o.click(1, 5, ALL); o.lines('a1', [[[0, 4], [10, 4]], [[0, 6], [10, 6]]]); }, 18], ['the rest beside it', (o) => { o.click(1, 1, ALL); o.draw([5, 5], [rect(4, 4, 8, 6)], ALL); }, 6]]) {
+    const o = await scene([slab]);
+    how(o);
+    const its = () => o.items.marks.find((a) => isOnFace(a.face, to2(a.face.flat.plane, [4.5 - a._c.x, 2 - a._c.y, 5 - a._c.z]))), id = its().id, m2 = (x = o) => x.now().find((y) => y[0] === id)[1];
+    o.set({ [`slab#${id}`]: 9 });
+    const was = state(o), ids = o.areas.list.map((a) => a.id);
+    await o.replace(slot(5.5, 6.5, 8));
+    near(m2(), after, what); near(o.kg(), 9, what); assert.deepEqual(o.areas.list.map((a) => a.id), ids, what); spotsOf(o);
+    const again = await scene(slot(5.5, 6.5, 8), [], o.saved()); assert.deepEqual(again.now(), o.now(), what);
+    const then = state(o);
+    o.draw([1, 9.5], [rect(1, 9, 2, 9.8)], ALL); near(m2(), after, `${what}: another shape`); assert.ok(o.areas.list.length <= ids.length + 1, what); o.undo(); alike(state(o), then, what);
+    await o.replace([slab]); alike(state(o), was, `${what}: back`);
+  }
 });
 
 test('shapes drawn again where one is not cut by elements: what is cut by them stays on its side of the wall, in one piece or two', async () => {
