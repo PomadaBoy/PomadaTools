@@ -309,6 +309,32 @@ test('Cut with lines and Edit the lines after a piece was taken off and clicked 
 });
 
 // ---------- at random ----------
+test('a shape drawn from the rest across the wall that cuts another: the piece it takes out of that keeps its m² and its share of the kg, wherever its middle is; Undo, saved', async () => {
+  const tee = { ...wall(0), name: 'wall t', solid: box(2, 2, 4.4, 8, 2.3, 4.6) }, m2 = (o, id) => o.now().filter((x) => id === undefined || x[0] === id).reduce((n, x) => n + x[1], 0);
+  const cases = [   // what stands on the slab, the shape cut by it, the one drawn over it; its m², those of its new piece, and all it had
+    ['its middle in the wall', wall(5.8), rect(1, 4.5, 8, 8.3), rect(5.1, 6.8, 6.7, 9.3), 17.19, 1.05, 18.24], ['its middle past the wall', wall(5.8), rect(1, 4.5, 8, 8.3), rect(5.1, 6.8, 7.7, 9.3), 17.19, 1.05, 18.24],
+    ['only past the wall', wall(5.8), rect(1, 4.5, 8, 8.3), rect(6.2, 6.8, 7, 9.3), 18.24, 0, 18.24], ['right across it', wall(5.8), rect(1, 4.5, 8, 8.3), rect(0.5, 6, 6.6, 7), 13.44, 4.8, 18.24],
+    ['round both sides of a short wall', tee, rect(4.3, 1.1, 7, 6.8), rect(5.8, 1, 7.9, 3.1), 12.45, 2.4, 14.85], ['the piece on both sides of it', tee, rect(4.3, 1.1, 7, 6.8), rect(5, 3, 9, 6), 9.25, 5.6, 14.85],
+  ];
+  for (const [what, on, first, over, keeps, piece, all] of cases) {
+    const o = await scene([slab, on]), [x, z] = [first[0][0] + 0.2, first[0][1] + 0.2];
+    o.draw([x, z], [first], ALL); o.click(0.3, 0.3, ALL); o.by('a1'); o.set({ 'slab#a1': 20 });
+    near(m2(o, 'a1'), all, what);
+    const was = o.now(), kept = o.kept(), sum = m2(o);
+    o.draw([0.3, 0.3], [over], ALL);
+    const its = o.areas.list.filter((a) => a.by).map((a) => a.id);
+    assert.equal(its.length, piece ? 2 : 1, what);
+    near(m2(o, 'a1'), keeps, what); if (piece) near(m2(o, its[1]), piece, what);
+    near(o.kg(), 20, `${what}: kg`); near(m2(o), sum, `${what}: all of them`);
+    for (const id of its) near(o.now().find((y) => y[0] === id)[2], (20 * m2(o, id)) / all, `${what}: the share of ${id}`);
+    assert.deepEqual(o.lost(), [], what);
+    const again = await scene([slab, on], [], o.saved());
+    assert.deepEqual([again.now(), again.lost()], [o.now(), []], `${what}: opened again`);
+    o.undo();
+    assert.deepEqual([o.now(), o.kept()], [was, kept], `${what}: Undo`);
+  }
+});
+
 test('at random, spot by spot: draw, click the rest, draw again, edit, take off, click again, Undo: no m² lost, none twice, no kg lost, no Area gone that was not touched', async () => {
   let seed = 0, steps = 0;
   const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; }, pick = (l) => l[Math.floor(rnd() * l.length)], r2 = (x) => Math.round(x * 100) / 100, spots = [];

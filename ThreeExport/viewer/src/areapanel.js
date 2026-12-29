@@ -10,7 +10,7 @@ import { AREA_NUMBERS, areaKey, areaName, Areas, backIn, goesUnder, limitText, m
 import { andOf, plural } from './text.js';
 import { aboutNothing, AreaItems } from './areascene.js';
 import { swatchBackground } from './colour.js';
-import { cutFace, hadBefore, inPiece, matchPieces, matchShapes, SEEN } from './facecut.js';
+import { cutFace, hadBefore, inPiece, matchPieces, matchShapes, middle, SEEN } from './facecut.js';
 import { ICONS } from './icons.js';
 import { valueText } from './ownparams.js';
 import { sides } from './regions.js';
@@ -620,6 +620,21 @@ export function areaPanel(v, saved) {
     return made;
   }
 
+  /**
+   * Of a piece drawn on all of the face that is an Area's cut by Elements: what that has of it, on its own side of what cuts it (left, and area: how much);
+   * the others as they are, and so all of one with nothing there (a shape moved past the wall); beside one that has something a piece with nothing is none: it was not marked.
+   */
+  function onItsSide(f, made) {
+    const out = new Map(made.map((x) => [x, x]));
+    for (const { id } of f.area.was) {
+      const mark = items.mark(id), its = mark?.by && mark.base !== f.area.whole ? made.filter((x) => x.from === id) : [], has = its.map((x) => items.onSideOf(mark, x.left ?? x.face, f.area.c));
+      if (!has.some(Boolean)) continue;
+      const m2 = has.map((face) => (face ? measured(face, f.area.type).net : 0)), most = its.some((x, i) => x.keep && has[i]) ? -1 : m2.indexOf(Math.max(...m2));
+      its.forEach((x, i) => out.set(x, has[i] && { ...x, ...(most < 0 ? {} : { keep: i === most }), ...(has[i] === (x.left ?? x.face) ? {} : { left: has[i], area: m2[i], sided: true }) }));
+    }
+    return [...out.values()].filter(Boolean);
+  }
+
   /** Finish: the Areas on the face are its pieces now; the ones new take the type and own values of the one they were part of, of a number that adds up each its share (sharedNumbers). */
   function finish(f) {
     if (!goal.ok(f)) { note(f.area.shape ? 'Draw a closed shape first.' : 'Draw a line across the area first.', null, true); return; }
@@ -628,7 +643,7 @@ export function areaPanel(v, saved) {
     const own = (q) => frames.toOwn(rec, new THREE.Vector3(...to3(pl, q)), n).p.map((x) => Math.round(x * 1e6) / 1e6);
     const drawn = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])];
     const cut = shape || f.result.pieces.length > 1 ? drawn.map((l) => ({ ...copyLine(l), points: l.points.map(own) })) : null;
-    const made = madeOf(f);
+    const made = onItsSide(f, madeOf(f));
     if (spec) {   // the first shapes on that face
       areas.show(type.id, true);
       v.sketch.end();
@@ -637,20 +652,19 @@ export function areaPanel(v, saved) {
       done(r, () => `: ${made.map((x) => U.area(x.area)).join(', ')}${splitText(ids)}${lessText(before, ids)}`, over?.own);
       return;
     }
-    // (a shape new on the face is as the Area it has most of)
-    const had = hadBefore(f.area.old ?? was, made.map((x) => x.face)), mostly = (i) => had[i].reduce((a, b) => (b.part > (a?.part ?? 0) ? b : a), null)?.id;
+    // (a shape new on the face is as the Area it has most of; drawn on all of the face not as one cut by Elements: it would have only what is on one side)
+    const isBy = !!items.mark(was[0].id)?.by, had = hadBefore(f.area.old ?? was, made.map((x) => x.face)), mostly = (i) => had[i].reduce((a, b) => (!!areas.get(b.id)?.by === isBy && b.part > (a?.part ?? 0) ? b : a), null)?.id;
     /**
-     * The points a piece is found by, the first its own: its middles. Of an Area cut by Elements that goes on as it, a middle that is not in what that had
-     * (it is on the other side of what cuts it, or covered) gives way to a point it had, well in the piece; those it had come first.
+     * The points a piece is found by, the first its own: its middles. Of one with only what is on its side of what cuts it (onItsSide) one in each lot of that:
+     * the middle where that is in it, of an Area that goes on as it else a point it had, well in the lot; else the lot's own middle.
      */
     const pointsOf = (x) => {
-      const lots = allOf(x.face.piece ?? x), at = lots.map((_, k) => (k ? x.face.ats[k - 1] : x.at)), mark = x.keep ? items.mark(x.from) : null;
-      if (!mark?.by || !mark.face.piece) return at.map(own);
-      const { plane } = mark.face.flat, isIts = (q) => inPiece(mark.face.piece, to2(plane, new THREE.Vector3(...to3(pl, q)).sub(mark._c).toArray()));
-      const had = [mark.face.at, ...(mark.face.ats ?? [])].map((q) => to2(pl, new THREE.Vector3(...to3(plane, q)).add(mark._c).toArray()));
+      const lots = allOf((x.sided ? x.left : x.face).piece ?? x).map(({ outline, holes }) => ({ outline, holes })), at = lots.map((lot, k) => (!x.sided ? (k ? x.face.ats[k - 1] : x.at) : [x.at, ...(x.face.ats ?? [])].find((q) => inPiece(lot, q)) ?? null));
+      if (!x.sided) return at.map(own);
+      const mark = items.mark(x.from), had = !x.keep || !mark.face.piece ? [] : [mark.face.at, ...(mark.face.ats ?? [])].map((q) => to2(pl, new THREE.Vector3(...to3(mark.face.flat.plane, q)).add(mark._c).toArray()));
       const isWellIn = ({ outline, holes }, q) => inPiece({ outline, holes }, q) && ![outline, ...holes].flatMap(sides).some(([a, b]) => nearestOn(q, a, b).d < 0.005);
-      const its = lots.map((lot, k) => (isIts(at[k]) ? at[k] : had.find((q) => isWellIn(lot, q)) ?? null));
-      return [...its.filter(Boolean), ...at.filter((_, k) => !its[k])].map(own);
+      const its = lots.map((lot, k) => at[k] ?? had.find((q) => isWellIn(lot, q)) ?? null);
+      return [...its.filter(Boolean), ...lots.filter((_, k) => !its[k]).map((lot) => middle(x.face, { ...lot, own: [] }))].map(own);
     };
     const pieces = made.map((x, i) => ({ from: x.from, keep: x.keep, again: x.again, back: x.back, ...(([p, ...also]) => ({ p, also: also.length ? also : undefined }))(pointsOf(x)), drawn: x, had: had[i], ...(x.fresh ? { like: mostly(i) ?? was[0].id } : {}) }));
     const there = was.map((x) => areas.get(x.id)).filter(Boolean), before = itemsNow(), r = areas.cut(was.map((x) => x.id), pieces, cut);
