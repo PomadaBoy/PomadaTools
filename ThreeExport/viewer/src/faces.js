@@ -5,7 +5,7 @@
 // without such normals (IFC) draws it as a row of flat strips, all about as wide, each turned a
 // little from the one before.
 // Pure: testable in Node.
-import { faceOf, normalOf, ringArea, to2, to3 } from './sketch.js';
+import { faceOf, inRing, normalOf, ringArea, sketchPlane, to2, to3 } from './sketch.js';
 import { CRACK } from './split.js';
 
 const DEG = Math.PI / 180;
@@ -98,8 +98,8 @@ function smoothCurve(s, m, seed) {
     [a, b].every((v) => dot(cornerNormal(s, f, v), cornerNormal(s, g, v)) > same) && dot(m.normal[f], m.normal[g]) > 0);
 }
 
-/** The curve drawn as flat strips that triangle `seed` is on, or null when it is none. */
-function stripCurve(s, m, seed) {
+/** The curve drawn as flat strips that triangle `seed` is on, or null when it is none: of fewer than so many. */
+function stripCurve(s, m, seed, strips) {
   const edges = edgesOf(s, m), flat = Math.cos(0.1 * DEG), turn = Math.cos(STRIP_TURN);
   const stripAt = new Map();   // triangle -> its strip { ids, n }
   const strip = (f) => {
@@ -136,7 +136,7 @@ function stripCurve(s, m, seed) {
       }
     }
   }
-  return got.size >= STRIPS ? [...got].flatMap((x) => x.ids) : null;
+  return got.size >= strips ? [...got].flatMap((x) => x.ids) : null;
 }
 
 /** [from, to] pairs joined end to end into closed rings of what `at` makes of each end. */
@@ -215,7 +215,7 @@ function seedAt(s, m, point, N, reach) {
 /**
  * The whole face of solid s (split.js) at `point`, facing along `normal`; when no face is right
  * there, the nearest straight in front of or behind it within `reach` (a newer Version, where it
- * moved a little). up: the way up in the solid's frame. null when there is none. Returns
+ * moved a little). up: the way up in the solid's frame. few: what a slot left of a curve is one too when it has fewer strips. null when there is none. Returns
  *   { ids      which of the solid's triangles it is
  *     id       the first of them: the same for every click on this face
  *     curved   whether it is a curved one
@@ -230,13 +230,13 @@ function seedAt(s, m, point, N, reach) {
  *     rings    a curved one's openings, each as its outline in the solid's frame, in the order of opens
  *     facing   'Up', 'Down', 'Side' (within 45° of level), or 'Mixed' }
  */
-export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0 } = {}) {
+export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0, few = false } = {}) {
   const m = meshOf(s), l = len(normal);
   if (!(l > 0)) return null;
   const N = [normal[0] / l, normal[1] / l, normal[2] / l];
   const seed = seedAt(s, m, point, N, Math.max(reach, 2 * CRACK));
   if (!seed) return null;
-  const curve = curvedAt(s, m, seed.f) ? smoothCurve(s, m, seed.f) : stripCurve(s, m, seed.f);
+  const curve = curvedAt(s, m, seed.f) ? smoothCurve(s, m, seed.f) : stripCurve(s, m, seed.f, few ? 2 : STRIPS);
   const face = curve && curve.length > 1 ? null : faceOf(s, seed.q, m.normal[seed.f]);
   if (!curve && !face?.ids.length) return null;
   const ids = (face ? face.ids : curve).sort((a, b) => a - b);
@@ -314,6 +314,78 @@ export function curvedFace(s, ids, up = [0, 1, 0]) {
     if (size > TINY && nl > 0 && dot(v, n) < -0.5 * size * nl) take(size, r.map((i) => m.P(i)));
   }
   return { ids, id: ids[0], curved: true, flat: null, facing, normal, border: pairs.map((e) => Object.assign([m.P(e[0]), m.P(e[1])], { n: e.n })), area, ...sizesOf(opens), rings };
+}
+
+/**
+ * The halves a slot left of a curved face (lots of the solid's triangles, one for each): each as curvedFace has it. One that lies in an opening of another, a
+ * slot all round it, is not open there.
+ */
+export function curvedHalves(s, lots) {
+  const m = meshOf(s), halves = lots.map((ids) => curvedFace(s, [...ids].sort((a, b) => a - b)));
+  const at = halves.map(({ ids }) => { const f = ids.reduce((a, b) => (m.area[b] > m.area[a] ? b : a)), [a, b, c] = [0, 1, 2].map((k) => m.P(s.t[3 * f + k])); return { q: a.map((v, i) => (v + b[i] + c[i]) / 3), n: m.normal[f] }; });
+  for (const y of halves) y.rings.forEach((ring, i) => {
+    const o = ring[0], v = [0, 0, 0];
+    for (let k = 1; k + 1 < ring.length; k++) { const c = cross(sub(ring[k], o), sub(ring[k + 1], o)); for (const j of [0, 1, 2]) v[j] += c[j]; }
+    const way = v.map((x) => x / (len(v) || 1)), plane = sketchPlane(o, way), flat = ring.map((q) => to2(plane, q)), far = ring.map((q) => dot(sub(q, o), way)), lo = Math.min(...far) - IN_LINE, hi = Math.max(...far) + IN_LINE;
+    // (seen straight on, and not one on the far side of the round)
+    const less = halves.reduce((t, h, k) => { const d = dot(sub(at[k].q, o), way); return h !== y && Math.abs(dot(at[k].n, way)) > 0.1 && d > lo && d < hi && inRing(to2(plane, at[k].q), flat) ? t + h.area + h.openings : t; }, 0);
+    if (!less) return;
+    y.opens[i] = { area: y.opens[i].area - less, of: y.opens[i].of - less };
+    y.openings -= less;
+  });
+  return halves;
+}
+
+/** Halves of a curved face (curvedHalves, all of them or some) as one, with halves: those, and solid: s; each has them too, itself alone. id: the face's. */
+export function inHalves(s, halves, id) {
+  const all = (k) => halves.flatMap((x) => x[k]), face = { ...curvedFace(s, all('ids').sort((a, b) => a - b)), id, opens: all('opens'), rings: all('rings'), openings: halves.reduce((t, x) => t + x.openings, 0) };
+  for (const x of [face, ...halves]) { x.id = id; Object.defineProperties(x, { halves: { value: x === face ? halves : [x], configurable: true }, solid: { value: s, configurable: true } }); }   // (not handed on to what is made of it)
+  return face;
+}
+
+/** Triangles of a curved face, to ask what lies on it (lyingOn). put(q): where a point of its solid is now. */
+export function curveOf(s, ids, put = (q) => q) {
+  const m = meshOf(s), mine = new Set(ids), edges = edgesOf(s, m);
+  let sag = 0;   // how far its flat triangles are from the curve at most
+  const tris = ids.map((f) => {
+    for (let k = 0; k < 3; k++) {
+      const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)], width = (2 * m.area[f]) / (len(sub(m.P(b), m.P(a))) || Infinity);
+      for (const g of edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []) if (g !== f && mine.has(g)) sag = Math.max(sag, (width / 2) * Math.tan(Math.acos(Math.max(-1, Math.min(1, dot(m.normal[f], m.normal[g])))) / 4));
+    }
+    const p = [0, 1, 2].map((k) => put(m.P(s.t[3 * f + k]))), c = cross(sub(p[1], p[0]), sub(p[2], p[0])), l = len(c);
+    if (!(l > 0)) return null;
+    const n = c.map((v) => v / l), sides = p.map((a, k) => { const w = cross(sub(p[(k + 1) % 3], a), n), wl = len(w) || 1; return { w: w.map((v) => v / wl), d: dot(w, a) / wl }; });
+    return { n, d: dot(n, p[0]), sides, lo: [0, 1, 2].map((i) => Math.min(p[0][i], p[1][i], p[2][i]) - REACH), hi: [0, 1, 2].map((i) => Math.max(p[0][i], p[1][i], p[2][i]) + REACH) };
+  }).filter(Boolean);
+  return { tris, sag };
+}
+
+const SPLITS = 4, ASKED = 4000;   // a triangle is asked for in 16 points, of a face with many of them fewer; and how many points at most
+/**
+ * How much of some triangles (ids) of a solid lies on a curved face (curveOf) or straight in front of or behind it within REACH, facing as it does: { area: m²,
+ * by the points asked for, off: how far in front of it, as a rule, isEven: whether as far everywhere: on another curve about the same middle }.
+ */
+export function lyingOn(s, ids, { tris, sag }) {
+  const m = meshOf(s), n = Math.max(1, Math.min(SPLITS, Math.floor(Math.sqrt(ASKED / ids.length)))), every = Math.max(1, Math.ceil(ids.length / ASKED));
+  let area = 0, sum = 0, lo = Infinity, hi = -Infinity;
+  for (let j = 0; j < ids.length; j += every) {
+    const f = ids[j], [a, b, c] = [0, 1, 2].map((k) => m.P(s.t[3 * f + k])), N = m.normal[f], size = (every * m.area[f]) / (n * n);
+    if (!(size > 0)) continue;
+    const near = tris.filter((t) => dot(t.n, N) > 0.8);
+    for (let u = 0; u < n; u++) for (let v = 0; v < n - u; v++) for (const third of v < n - u - 1 ? [1 / 3, 2 / 3] : [1 / 3]) {
+      const g = (u + third) / n, h = (v + third) / n, q = a.map((x, i) => x + g * (b[i] - x) + h * (c[i] - x));
+      let best = null;
+      for (const t of near) {
+        if (q.some((x, i) => x < t.lo[i] || x > t.hi[i])) continue;
+        const off = dot(t.n, q) - t.d, far = Math.abs(off);
+        if (far > REACH || (best != null && far >= Math.abs(best))) continue;
+        const slack = 1e-3 + sag + 0.3 * far;   // (in front of a round its triangles gape)
+        if (t.sides.every((e) => dot(e.w, q) - e.d <= slack)) best = off;
+      }
+      if (best != null) { area += size; sum += size * best; lo = Math.min(lo, best); hi = Math.max(hi, best); }
+    }
+  }
+  return { area, off: area ? sum / area : 0, isEven: hi - lo < 2 * sag + IN_LINE };
 }
 
 /** The triangles of a face (ids) that hang together, lot by lot: [[f, ...], ...]. */

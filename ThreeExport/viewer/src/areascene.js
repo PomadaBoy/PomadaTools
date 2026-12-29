@@ -14,7 +14,7 @@
 // base is the face its lines are drawn on (that part, or the whole face), lined: whether they cut it.
 // Where an opening that came with a newer Version divides its piece it is all of those (zonecut.js asOne); so it is where one divides the
 // part itself, from one cover to another, or as wide as the Zone its Part is in: a Part's face in several lots has them as lots, parts of it.
-// So has a face of an Element that a slot in a newer Version cut in halves right through it (_findHalves): one face still, for every Area on it.
+// So has a face of an Element that a slot in a newer Version cut in halves right through it (_findHalves): one face still, for every Area on it. A curved one has them as halves (faces.js inHalves), and an Area those of them that were its (_halvesOf).
 //
 // One split at the Zones is several records, one for each Part of its Element it is on (zonecut.js):
 // split: true, zoneId (the Part's Zone, '' for none), on: that Part, key: pieceKey. What the records
@@ -23,7 +23,7 @@
 // items: its records, with what it has }.
 import * as THREE from 'three';
 import { asBuiltSolid, numbers } from './partscene.js';
-import { wholeFace, curvedFace, lotsOf, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
+import { wholeFace, curvedFace, curvedHalves, curveOf, inHalves, lotsOf, lyingOn, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
 import { allOf, faceAxes, inFace, inRing, nearestOn, normalOf, pieceOverlap, ringArea, sketchPlane, to2, to3, triangles } from './sketch.js';
 import { CRACK, woundOut } from './split.js';
 import { apart, cutFace, edgesOf, endsAtEdge, cellsOf, inPiece, isBetween, isOnFace, middle, onToEdge, pieceAt, boxOf, boxOfPiece, slotsBetween } from './facecut.js';
@@ -43,6 +43,7 @@ const SIDES = 250;
 const DETAIL = 8000;   // triangles of those Elements together
 const CUTS = 6;        // ways a face is cut kept with it: of each type, up to what stands against it, or only to other Areas
 const SPOTS = 8;       // points of a face kept to find it again by
+const STEPS = 20;      // points on the way from one lot of a face to another, asked for the Zone they are in
 const HAIR = 1e-5;     // metres: a point this near beside a triangle is on it: half of what makes two points one (regions.js), so no point of what another Part has
 /** How many triangles an Element is drawn with. */
 export const trianglesOf = (x) => x.meshes.reduce((t, m) => t + (m.geometry.index?.count ?? m.geometry.getAttribute('position').count) / 3, 0);
@@ -259,6 +260,9 @@ function alongBorder(ring, border) {
   }, 0);
 }
 
+/** The half of the curved face found ({ s, face }) that a point on it is in; undefined: none. */
+const halfWith = ({ s, face }, q) => [1e-3, 1e-2].map((tol) => face.halves.find((h) => h.ids.some((f) => onTriangle(s, f, q, null, tol)))).find(Boolean);
+
 const _ray = new THREE.Ray();
 /** An Element's triangles straight in front of and behind a point q of a face, by its meshes' spatial indexes: covered.js column. */
 function columnAt(local, q) {
@@ -293,9 +297,14 @@ export class AreaItems {
     this._rests = new WeakMap();  // a face -> Map: beside which others -> what is left of it (_rest)
     this._lefts = new WeakMap();  // such a rest -> _left's answer with it
     this._boxes = new WeakMap();  // a face -> the box around it on its plane
-    this._halves = new WeakMap(); // the meshes of an Element a newer Version cut in halves -> which of its faces were one: [[{ p, n }: a point on each, in its File's own coordinates, ...], ...] (_findHalves)
+    this._halves = new WeakMap(); // the meshes of an Element a newer Version cut in halves -> which of its faces were one: [[{ p, n }: a point on each, in its File's own coordinates, ...], ...], curved: of a curved one (_findHalves)
+    this._halvesSeen = new Map(); // an Element in a shape, where it stood -> what _halves had of its curved faces then: a Version that is back has them again
     this._asked = new WeakMap();  // a record (areas.js) -> the meshes it was asked for
     this._alone = new WeakMap();  // a record -> the shapes of its Element (shapeOf) in which it was on one face only: that they had two is no slot of a newer Version
+    this._unions = new WeakMap(); // the halves of a curved face -> Map: which of them -> those as one (_halvesAsOne)
+    this._links = new WeakMap();  // a Part's curved face in halves -> which of them face each other (_facingLots)
+    this._curves = new WeakMap(); // a curve remembered (_remember) -> { s, curve: it laid into that solid (_curveIn) }
+    this._back = new WeakMap();   // a record -> the meshes of its Element that are in such a shape again
     this._ids = new WeakMap();    // faces told apart in keys
     this._lastId = 0;
     /** What may stand against a face: list(): every Element; now(): a text that changes when one comes, goes or is moved. Set by the page. */
@@ -382,7 +391,7 @@ export class AreaItems {
     const { s, c, faces } = this._solid(x);
     // one object for a face, however often it is found: what is worked out for it is kept with it
     const same = (r) => {
-      const had = faces.find((f) => f.side === r.side && (f.face.id === r.face.id || (f.face.lots && f.face.ids.includes(r.face.id))));
+      const had = faces.find((f) => f.side === r.side && (f.face.id === r.face.id || ((f.face.lots || f.face.halves) && f.face.ids.includes(r.face.id))));
       if (!had) { if (x.part) this._openPart(r, p, n); else this._addHalves(r); faces.push(r); }
       return had ?? r;
     };
@@ -411,9 +420,9 @@ export class AreaItems {
 
   /** A Part's face just found, r: its openings are its Element's face's, as far as they are in its Zone. (By itself it would take a Zone in the middle of it for one, and half a window for none.) */
   _openPart(r, p, n) {
-    const { x, face } = r, host = this.faceAt(x.of, p, n), its = host && !host.face.flat === !face.flat && this._zoned(host)?.find((z) => z.zone === (x.zone ?? ''));
+    const { x, face } = r, host = this.faceAt(x.of, p, n), its = host && (host.face.halves || !host.face.flat === !face.flat) && this._zoned(host)?.find((z) => z.zone === (x.zone ?? ''));
     if (!its) return;
-    if (!face.flat) { this._openCurved(r, host, its); return; }
+    if (!host.face.flat) { this._openCurved(r, host, its); return; }
     // from its Element's plane to this one's, and back; where: the middle of its biggest triangle
     const from = host.face.flat.plane, to = face.flat.plane, d = [0, 1, 2].map((i) => host.c.getComponent(i) - r.c.getComponent(i));
     const lay = (ring) => ring.map((q) => to2(to, to3(from, q).map((v, i) => v + d[i]))), size = (t) => (t[2] - t[0]) * (t[5] - t[1]) - (t[3] - t[1]) * (t[4] - t[0]);
@@ -451,9 +460,10 @@ export class AreaItems {
   }
 
   /** A face of an Element just found (r) with those a slot divided from it (_findHalves): all of them, as lots. */
-  _addHalves({ x, s, c, face }) {
-    const groups = face.flat && this._halves.get(x.meshes);
-    if (!groups) return;
+  _addHalves(r) {
+    const { x, s, c, face } = r, all = this._halves.get(x.meshes), groups = face.flat && all?.filter((g) => !g.curved);
+    if (all && this._addCurved(r, all.filter((g) => g.curved))) return;
+    if (!groups?.length) return;
     const its = new Map([[face.id, face]]), N = normalOf(face.flat.plane);
     const at = groups.map((g) => g.map(({ p, n }) => { const q = this._from.toScene(x.model, p, n); return dot(arr(q.n), N) > 0.999 ? wholeFace(s, arr(q.p.sub(c)), N) : null; }).filter((f) => f?.flat));
     for (let k = -1; k < its.size;) { k = its.size; for (const g of at) if (g.some((f) => its.has(f.id))) for (const f of g) if (!its.has(f.id)) its.set(f.id, f); }
@@ -477,6 +487,89 @@ export class AreaItems {
     this._inLots(face, lots, slots);
   }
 
+  /** The same for one of the halves of a curved face, which may be flat itself (a few strips of an IFC's): r has all of them then, and true is returned. */
+  _addCurved(r, groups) {
+    const { x, s, c, face } = r, its = new Map();
+    const at = groups.map((g) => g.map(({ p, n }) => { const q = this._from.toScene(x.model, p, n); return wholeFace(s, arr(q.p.sub(c)), arr(q.n), { few: true }); }).filter(Boolean));
+    for (let k = -1; k < its.size;) { k = its.size; for (const g of at) if (g.some((f) => its.has(f.id) || f.ids.includes(face.id))) for (const f of g) if (!its.has(f.id)) its.set(f.id, f); }
+    if (its.size < 2) return false;
+    const lots = [...its.values()].sort((a, b) => a.id - b.id);
+    r.face = inHalves(s, curvedHalves(s, lots.map((f) => f.ids)), lots[0].id);
+    return true;
+  }
+
+  /** Which of the halves of the curved face found (r) is at a point, facing so ([x, y, z] about the solid's middle), or straight in front of or behind it; -1: none. */
+  _halfAt({ s, face }, q, n) {
+    for (const way of [n, n.map((v) => -v)]) { const f = wholeFace(s, q, way, { reach: REACH, few: true }), i = f ? face.halves.findIndex((h) => h.ids.includes(f.id)) : -1; if (i >= 0) return i; }
+    return -1;
+  }
+
+  /** The same for an Area: the one it is found in (t: _where's r and spot). */
+  _halfOf(a, { r, spot }) { const { p, n } = this._from.toScene(r.x.of?.model ?? r.x.model, a.p, (spot ?? a).n); return this._halfAt(r, arr((spot?.p ?? p).clone().sub(r.c)), arr(n)); }
+
+  /** Some halves of a curved face (which, in order) as one, kept with them; the face itself for all, one for one. */
+  _halvesAsOne(s, face, which) {
+    const { halves } = face;
+    if (which.length === halves.length) return face;
+    if (which.length === 1) return halves[which[0]];
+    const kept = this._unions.get(halves) ?? new Map(), key = which.join();
+    if (!kept.has(key)) kept.set(key, inHalves(s, which.map((i) => halves[i]), face.id));
+    this._unions.set(halves, kept);
+    return kept.get(key);
+  }
+
+  /** A curve remembered (_remember) laid into the solid r ({ s, c }) of an Element, or of a Part of it, as it stands now: faces.js curveOf. */
+  _curveIn(r, was, model) {
+    const kept = this._curves.get(was);
+    if (kept?.s === r.s) return kept.curve;
+    const put = this._putBy(was), curve = curveOf(was.s, was.ids, (q) => arr(this._from.toScene(model, put(q), XYZ[2]).p.sub(r.c)));
+    this._curves.set(was, { s: r.s, curve });
+    return curve;
+  }
+
+  /**
+   * Which other halves of its curved face (t.r) an Area has beside the one it is found in (i), as besides (_lay) of a flat one: with what it was known, those that are mostly of
+   * that, and one all in what the face has more now, when it has every other (on a Part: when it faces one it has); else those it has a point in (also). Never one another Area is found in. isOthers(k): that.
+   */
+  _halvesOf(a, t, i, isOthers) {
+    const { s, c, face } = t.r, { model } = hostOf(t.on), known = this._were.get(a.id), were = known?.curve && known.p === a.p && known.also === (a.also ?? null) ? known : null;
+    // (it was on that one only, in this very shape; or, on a Part, no slot divides it but an opening as wide as the Zone: that leaves it the one side it is found on)
+    const isBeside = this._links.get(face);
+    if (this._back.get(a) === hostOf(t.on).meshes || (isBeside === null && !a.also)) return [];
+    const points = (a.also ?? []).map((q) => arr(this._from.toScene(model, q, a.n).p.sub(c))), has = (k) => points.some((q) => face.halves[k].ids.some((f) => onTriangle(s, f, q)));
+    const others = face.halves.map((_, k) => k).filter((k) => k !== i), free = others.filter((k) => !isOthers(k));
+    if (!were) return free.filter(has);
+    const m2 = (k, was) => lyingOn(s, face.halves[k].ids, this._curveIn(t.r, was, model)).area, size = new Map(free.map((k) => { const its = m2(k, were.curve); return [k, { its, not: were.curveOf ? m2(k, were.curveOf) - its : 0 }]; }));
+    const mine = free.filter((k) => { const { its, not } = size.get(k); return (its > LEAST && its >= not) || has(k); }), more = free.filter((k) => !mine.includes(k) && size.get(k).its <= LEAST && size.get(k).not <= LEAST);
+    if (!isBeside) return more.length && others.every((k) => mine.includes(k) || more.includes(k)) ? others : mine;
+    // (of a Part's only what faces one it has: the Zone reaches over the slot now)
+    const out = [i, ...mine];
+    for (const x of out) for (const k of more) if (!out.includes(k) && isBeside(x, k)) out.push(k);
+    return out.slice(1);
+  }
+
+  /** What an Area has of its curved face in halves: { base: those as one, its: which, also: its points in the others (areas.js), or null }; null for none. at: _lay's. */
+  _onHalves(a, t, at) {
+    const { s, c, face } = t.r, { model } = hostOf(t.on);
+    const half = (b, u) => (u.half ??= this._halfOf(b, u));
+    const i = half(a, t);
+    if (i < 0) return null;
+    const more = this._halvesOf(a, t, i, (k) => [...at].some(([b, u]) => b !== a && b.type === a.type && u.on === t.on && u.r.face.id === face.id && half(b, u) === k)), its = [i, ...more].sort((x, y) => x - y);
+    const had = (a.also ?? []).map((q) => ({ q, at: arr(this._from.toScene(model, q, a.n).p.sub(c)) }));
+    const also = more.map((k) => had.find((x) => face.halves[k].ids.some((f) => onTriangle(s, f, x.at)))?.q ?? this._from.toOwn(model, new THREE.Vector3(...this._middleOf(s, face.halves[k].ids).q).add(c), UP).p);
+    return { base: this._halvesAsOne(s, face, its), its, also: !also.length ? null : also.length === a.also?.length && also.every((q, k) => q === a.also[k]) ? a.also : also };
+  }
+
+  /** The middle of the biggest of some triangles of a solid, and the way it faces: { q, n }. */
+  _middleOf(s, ids) {
+    let best = null, most = -1;
+    for (const f of ids) {
+      const [a, b, d] = [0, 1, 2].map((k) => AXES.map((i) => s.p[3 * s.t[3 * f + k] + i])), u = b.map((v, i) => v - a[i]), w = d.map((v, i) => v - a[i]), m = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...m);
+      if (l > most) { most = l; best = { q: a.map((v, i) => (v + b[i] + d[i]) / 3), n: m.map((v) => v / l) }; }
+    }
+    return best;
+  }
+
   /**
    * Which faces of an Element were one face of it until a slot in a newer Version went right through it: those in one plane that lie in the face an
    * Area was on in the Version before (_were), or that it has a point in (also: of a file opened again). They are one still, in lots (_addHalves), so
@@ -490,11 +583,16 @@ export class AreaItems {
       this._asked.set(a, e.meshes);
       const shape = shapeOf(e), alone = this._alone.get(a) ?? new Set();
       this._alone.set(a, alone);
-      if (!a.also && alone.has(shape)) continue;   // (back in a Version it was in, as by Undo of Replace)
+      const place = `${e.key}\n${shape}\n${this.ownBox(e, toOwn).c.map((v) => rounded(v, 1e4))}`, seen = this._halvesSeen.get(place);
+      if (seen && !this._halves.has(e.meshes)) this._setHalves(e, seen);
+      if (!a.also && alone.has(shape)) { this._back.set(a, e.meshes); continue; }   // (back in a Version it was in, as by Undo of Replace)
       alone.add(shape);   // until halves of it are found, below
       if (!a.also && (!were || were.on === this._id(e.meshes))) continue;
       const t = this._where(a, e, toScene);
-      if (!t?.r.face.flat) continue;
+      // (a few strips left of an IFC's curve are flat, its other points are in no plane with them)
+      const isRound = t && (were?.curve || !t.r.face.flat || (!were && a.also.some((q) => { const { plane } = t.r.face.flat; return Math.abs(dot(arr(toScene(e.model, q, a.n).p.sub(t.r.c)).map((v, i) => v - plane.origin[i]), normalOf(plane))) > FRONT; })));
+      if (isRound) { if (this._findCurved(a, e, were, t)) { alone.delete(shape); this._halvesSeen.set(place, (this._halves.get(e.meshes) ?? []).filter((g) => g.curved)); } continue; }
+      if (!t) continue;
       const { s, c, face, side } = t.r, { plane } = face.flat, n = normalOf(plane), lay = (q) => to2(plane, arr(toScene(e.model, q, a.n).p.sub(c)));
       const was = were?.all ?? were?.base ?? were?.border, old = was ? this._borderOf(was).map((l) => l.map(lay)) : null, points = [...(a.also ?? []), ...(old ? [] : (were?.spots ?? []).map((x) => x.p))].map(lay);
       if (!old && !points.length) continue;
@@ -511,22 +609,74 @@ export class AreaItems {
       if (!halves.length) continue;
       alone.delete(shape);
       const N = V3(n), own = (q) => toOwn(e.model, V3(q).add(c), N), first = this._facing({ s, c }, _p.set(...to3(plane, [0, 0])).add(c).clone(), N, FRONT).filter((f) => face.ids.includes(f.f)).reduce((x, y) => (x && x.size >= y.size ? x : y), null);
-      this._halves.set(e.meshes, [...(this._halves.get(e.meshes) ?? []), [first.mid, ...halves].map(own)]);
-      for (const x of [e, ...(e.parts ?? [])]) { const kept = this._kept(x); if (kept) kept.faces.length = 0; }
+      this._setHalves(e, [...(this._halves.get(e.meshes) ?? []), [first.mid, ...halves].map(own)]);
     }
+  }
+
+  /**
+   * _findHalves for an Area (a) on a curved face, or on a few flat strips left of one (t: where it is, were: what it was): the other faces that lie on what that was, mostly, or that it
+   * has a point in, and as far in front of it as its own, everywhere (a column that is thicker now, but not one that is square). Returns whether there are any.
+   */
+  _findCurved(a, e, were, t) {
+    const { toScene, toOwn } = this._from, { s, c, face } = t.r, was = were?.curveAll ?? were?.curveOf ?? were?.curve, curve = was ? this._curveIn(t.r, was, e.model) : null;
+    const points = (a.also ?? []).map((q) => arr(toScene(e.model, q, a.n).p.sub(c)));
+    if (!curve && !points.length) return false;
+    const spot = this._middleOf(s, face.ids), own = face.halves?.[this._halfOf(a, t)] ?? (face.flat ? wholeFace(s, spot.q, spot.n, { few: true }) : null) ?? face, mine = curve && lyingOn(s, own.ids, curve), seen = new Set(own.ids), halves = [];
+    for (let f = 0; f < s.t.length / 3; f++) {
+      if (seen.has(f) || !(curve && lyingOn(s, [f], curve).area > 0) && !points.some((q) => onTriangle(s, f, q))) continue;
+      const { q, n } = this._middleOf(s, [f]), other = wholeFace(s, q, n, { few: true });
+      seen.add(f);
+      if (!other || other.ids.some((k) => seen.has(k) && k !== f)) continue;
+      for (const k of other.ids) seen.add(k);
+      const its = curve && lyingOn(s, other.ids, curve);
+      if (points.some((p) => other.ids.some((k) => onTriangle(s, k, p))) || (its && its.area > Math.max(LEAST, other.area / 2) && mine.isEven && its.isEven && Math.abs(its.off - mine.off) < 2 * curve.sag + FRONT)) halves.push(other);
+    }
+    if (!halves.length) return false;
+    if (face.halves && halves.every((h) => face.ids.includes(h.id))) return true;   // (known, by another Area on it)
+    const N = [own, ...halves].map((h) => { const { q, n } = this._middleOf(s, h.ids); return toOwn(e.model, new THREE.Vector3(...q).add(c), V3(n)); });
+    this._setHalves(e, [...(this._halves.get(e.meshes) ?? []), Object.assign(N, { curved: true })]);
+    return true;
+  }
+
+  /** Which faces of an Element are one (_halves): those found on it are asked for anew. */
+  _setHalves(e, groups) {
+    this._halves.set(e.meshes, groups);
+    for (const x of [e, ...(e.parts ?? [])]) { const kept = this._kept(x); if (kept) kept.faces.length = 0; }
   }
 
   /** An Element or Part where it is and as it is, as a text: another when a slot was found in it. */
   _sigOf(x) { return `${placeOf(x)}|${this._halves.get(hostOf(x).meshes)?.length ?? ''}`; }
 
-  /** The same for a curved one: of what its Element's face has in the Zone (its: _zoned's), the openings that this lot of it borders most. */
+  /** The same for a curved one: of what its Element's face has in the Zone (its: _zoned's), the openings that this lot of it borders most. Of several lots it is all of those, as halves of its own: an Area has those that were its (_halvesOf). */
   _openCurved(r, host, its) {
     const { s, face } = r, d = [0, 1, 2].map((i) => r.c.getComponent(i) - host.c.getComponent(i)), at = (v) => [0, 1, 2].map((i) => s.p[3 * v + i] + d[i]);
     const lots = lotsOf(its.s, its.face.ids.map((_, i) => i)), f = face.ids[0], q = [0, 1, 2].map((i) => [0, 1, 2].reduce((t, k) => t + at(s.t[3 * f + k])[i], 0) / 3);
     const mine = lots.length < 2 ? 0 : lots.findIndex((ids) => ids.some((g) => onTriangle(its.s, g, q)));
     const borders = lots.map((ids) => curvedFace(its.s, ids).border), long = (ring) => borders.map((b) => alongBorder(ring, b));
-    const own = its.face.opens.map((o, i) => ({ o, ring: its.face.rings[i] })).filter(({ ring }) => { const l = lots.length < 2 ? [0] : long(ring); return l.indexOf(Math.max(...l)) === mine; });
-    Object.assign(face, { opens: own.map((x) => x.o), openings: own.reduce((t, x) => t + x.o.area, 0) });
+    const of = its.face.opens.map((o, i) => { const l = lots.length < 2 ? [0] : long(its.face.rings[i]); return { o, lot: l.indexOf(Math.max(...l)) }; });
+    const setOpen = (x, lot) => { const own = of.filter((h) => h.lot === lot); Object.assign(x, { opens: own.map((h) => h.o), openings: own.reduce((t, h) => t + h.o.area, 0) }); };
+    if (lots.length < 2 || mine < 0) { setOpen(face, mine); return; }
+    const halves = curvedHalves(s, lots.map((ids) => ids.map((j) => its.from[j])));
+    halves.forEach((h, k) => { setOpen(h, k); h.rings = []; });
+    r.face = inHalves(s, halves, Math.min(...halves.map((h) => h.id)));
+    this._links.set(r.face, this._facingLots(host, its, lots, borders));
+  }
+
+  /**
+   * Which lots of a Part's curved face (its: _zoned's), its Element's being in halves (host; null when it is not), face each other over a slot with no other Zone between: (a, b) => whether. Lots of one
+   * half, on both sides of an opening as wide as the Zone, do not; and of those only the one nearest to that of another half does, when that is the nearest to it too.
+   */
+  _facingLots(host, { zone, s }, lots, borders) {
+    if (!host.face.halves) return null;
+    const of = lots.map((ids) => { const { q } = this._middleOf(s, ids); return host.face.halves.findIndex((h) => h.ids.some((f) => onTriangle(host.s, f, q))); }), ways = new Map();
+    /** The shortest way from one to another: { d, p, q }. */
+    const way = (a, b) => {
+      const key = `${Math.min(a, b)},${Math.max(a, b)}`;
+      if (!ways.has(key)) { let best = { d: Infinity }; for (const [p] of borders[a]) for (const [q] of borders[b]) { const d = Math.hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]); if (d < best.d) best = { d, p, q }; } ways.set(key, best); }
+      return ways.get(key);
+    };
+    const isNearest = (a, b) => of.every((h, k) => h !== of[b] || way(a, k).d >= way(a, b).d), zones = this.zonesOf(host.x, host.c), zoneAt = (q) => zones.find((z) => z.cells.some((cell) => cell.every(({ n, d }) => dot(n, q) <= d)))?.id ?? '';
+    return (a, b) => { const { p, q } = way(a, b); return of[a] !== of[b] && isNearest(a, b) && isNearest(b, a) && Array.from({ length: STEPS }, (_, i) => (i + 0.5) / STEPS).every((t) => zoneAt(p.map((v, i) => v + t * (q[i] - v))) === zone); };
   }
 
   /** The edges and the triangles a Part has in a plane (about c), facing as it does: zonecut.js splitFlat's part. */
@@ -554,7 +704,7 @@ export class AreaItems {
   /**
    * What the Zones divide a face into (the face found on an Element that is cut: { x, s, c, face,
    * side }): [{ zone: the id, '' for none, on: that Part, x, s: what face.ids are of, face }], all
-   * about c; null when its Element is not cut. Kept with the face.
+   * about c, from: which triangles of that Part a curved one's are; null when its Element is not cut. Kept with the face.
    */
   _zoned({ x: e, s, c, face }) {
     if (!e.parts || e.part) return null;
@@ -570,7 +720,7 @@ export class AreaItems {
         const { s: k, c: at } = this._solid(p), d = [0, 1, 2].map((i) => at.getComponent(i) - c.getComponent(i)), ids = trianglesOn(s, face.ids, k, d);
         if (!ids.length) continue;
         const solid = pickTriangles(k, ids, d);
-        list.push({ zone: p.zone ?? '', on: p, x: p, s: solid, face: { ...curvedFace(solid, ids.map((_, i) => i)), id: face.id } });
+        list.push({ zone: p.zone ?? '', on: p, x: p, s: solid, from: ids, face: { ...curvedFace(solid, ids.map((_, i) => i)), id: face.id } });
       }
       addUp(list, face);
       // its holes: a Zone goes through one as it goes through the face
@@ -740,7 +890,7 @@ export class AreaItems {
   _shares(a, b) {
     if (a.of !== b.of || !a.face.flat !== !b.face.flat || !a.items.length || !b.items.length) return false;
     if (a.on === b.on && a.face === b.face) return true;
-    if (!a.face.flat) return a.on === b.on ? a.face.id === b.face.id : [[a, b], [b, a]].some(([x, y]) => this._holds(x, _p.set(...y._at).add(y._c)));
+    if (!a.face.flat) return a.on === b.on ? ((its) => a.face.ids.some((f) => its.has(f)))(new Set(b.face.ids)) : [[a, b], [b, a]].some(([x, y]) => this._holds(x, _p.set(...y._at).add(y._c)));
     const of = (m) => ({ on: m.on, faces: m.items.map((x) => x.face), c: m._c, side: m.side });
     if (a.on !== b.on && !this._level({ x: a.on, c: a._c, face: a.face, side: a.side }, [of(b)]).length) return false;
     const [p, q] = [a.face.flat.plane, b.face.flat.plane];
@@ -1014,10 +1164,17 @@ export class AreaItems {
     return left;
   }
 
-  /** What of a face about c others in its plane ([{ face, c }]) do not have (zonecut.js restOf); null for nothing. A curved one is never a part of its face: any other has all of it. */
+  /** What of a face about c others in its plane ([{ face, c }]) do not have (zonecut.js restOf); null for nothing. A curved one is no part of its face, any other has all of it; but of one in halves those that no other has are left. */
   _rest(face, c, others) {
     if (!others.length) return face;
-    if (!face.flat) return null;
+    if (!face.flat) {
+      const free = face.halves?.filter((h) => !others.some((o) => !o.face.halves || o.face.halves.includes(h)));
+      if (!free?.length || free.length === face.halves.length) return free?.length ? face : null;
+      const kept = this._rests.get(face) ?? new Map(), key = free.map((h) => h.ids[0]).join();
+      if (!kept.has(key)) kept.set(key, inHalves(face.solid, free, face.id));
+      this._rests.set(face, kept);
+      return kept.get(key);
+    }
     const some = this._notApart(face, others), key = some.map((h) => this._id(h.face)).join();
     if (!some.length) return face;
     if (!this._rests.has(face)) this._rests.set(face, new Map());
@@ -1102,6 +1259,7 @@ export class AreaItems {
    * the outline and the holes of the piece of a flat one it is (lotsOfPiece), or null for all of it }, in its File's own
    * coordinates, where its own point is kept; border: null, or of all of a flat one its edges (_borderOf), but not of
    * one with very many: its spots are all over it; base: of a piece those of what it is a piece of (the whole face, or of one with lines its part up to the Elements), or null; all: of one on a Part those of its Element's face, of one with lines and Cut by elements those of the whole face; also: its points in its other pieces then (areas.js), or null.
+   * curve: of a curved one its triangles, { s, ids, at, x, y, went } (_putBy), curveOf: those of all of the face (of a Part's all its lots), where it has only some of that, curveAll: of one on a Part those of its Element's face.
    */
   _remember(m, toOwn) {
     const { face, _s: s, _c: c } = m, own = (q, n, about = c) => toOwn(m.of.model, new THREE.Vector3(...q).add(about), new THREE.Vector3(...n));
@@ -1119,18 +1277,23 @@ export class AreaItems {
     const spots = [...new Set([big, ...some])].map(tri).filter((t) => Math.hypot(...t.n) > 1e-9).map((t) => own(t.p, t.n));
     const n = plane && normalOf(plane);
     const borderOf = (of, about) => { const { p: at, n: x } = own([0, 0, 0], XYZ[0], about), { n: y } = own([0, 0, 0], XYZ[1]); return { edges: of.border, at, x, y, went: [] }; };
+    const curved = (of, k, about) => { const { p: at, n: x } = own([0, 0, 0], XYZ[0], about), { n: y } = own([0, 0, 0], XYZ[1]); return { s: k, ids: of.ids, at, x, y, went: [] }; };
+    const round = !plane && m.on.part ? (({ q, n: way }) => this.faceAt(m.of, new THREE.Vector3(...q).add(c), V3(way)))(this._middleOf(s, face.ids)) : null, its = round && this._zoned(round)?.find((z) => z.zone === (m.on.zone ?? ''))?.from;   // its: all the lots of the Part
     const host = plane && m.on.part ? this.faceAt(m.of, V3(m._at).add(c), V3(n).multiplyScalar(m.side)) : plane && m.lined && m.base !== m.whole ? { face: m.whole, c } : null;
     return {
       spots, rings: face.piece ? lotsOfPiece(face.piece).map((lot) => lot.map((ring) => ring.map((q) => own(to3(plane, q), n).p))) : null,
       border: plane && !face.piece && face.border.length <= SIDES ? borderOf(face) : null, base: face.piece ? borderOf(m.lined ? m.base : m.whole) : null, also: m._alsoNow,
       all: host?.face.flat && host.face.border.length <= SIDES ? borderOf(host.face, host.c) : null,
+      curve: plane ? null : curved(face, s), curveOf: plane || (m.whole === face && !its) ? null : curved(its ? { ids: its } : m.whole, s), curveAll: round && !round.face.flat ? curved(round.face, round.s, round.c) : null,
     };
   }
 
   /** The edges of a face _remember kept (border, base), [[p, q], ...] in its File's own coordinates: laid there from its solid's (at: that one's middle, x and y: the ways of its first two axes), then as far as they went along (went: goingAlong's line, one after the other). */
-  _borderOf({ edges, at, x, y, went }) {
+  _borderOf(was) { const put = this._putBy(was); return was.edges.map((e) => e.map(put)); }
+  /** Where a point of the solid something was remembered with (border, base, curve, ...) is in its File's own coordinates. */
+  _putBy({ at, x, y, went }) {
     const z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
-    return edges.map((e) => e.map((q) => went.reduce((p, line) => line(p), at.map((v, i) => v + q[0] * x[i] + q[1] * y[i] + q[2] * z[i]))));
+    return (q) => went.reduce((p, line) => line(p), at.map((v, i) => v + q[0] * x[i] + q[1] * y[i] + q[2] * z[i]));
   }
 
   /** What an Area was (_were) is kept with its record when that leaves the list, and is there again when that comes back, unless what is known of it is from the Version there is and that is not. */
@@ -1309,7 +1472,7 @@ export class AreaItems {
     // (a face is found by any point on it: also by one as far along the Element as its own was, but of one turned, whose own is just there)
     const { kept } = now, then = isExact ? null : stood?.v.box, asFar = then ? [{ p: a.p.map((x, i) => box.min[i] + ((x - then.min[i]) * (box.max[i] - box.min[i])) / Math.max(then.max[i] - then.min[i], 1e-9)), n: a.n }] : [];
     if (were) {
-      this._were.set(a.id, { spots: [...were.spots.map((s) => ({ p: point(s.p), n: isExact ? way(s.n) : s.n })), ...asFar], rings: were.rings && were.rings.map((lot) => lot.map((r) => r.map(line))), ...Object.fromEntries(['border', 'base', 'all'].map((k) => [k, were[k] && { ...were[k], went: [...were[k].went, line] }])), v: now.v, p: were.p === a.p ? kept.p : null, also: were.also === (a.also ?? null) ? kept.also : were.also, went });   // (p: null: it became another piece since, not counted: that outline is not its)
+      this._were.set(a.id, { spots: [...were.spots.map((s) => ({ p: point(s.p), n: isExact ? way(s.n) : s.n })), ...asFar], rings: were.rings && were.rings.map((lot) => lot.map((r) => r.map(line))), ...Object.fromEntries(['border', 'base', 'all', 'curve', 'curveOf', 'curveAll'].map((k) => [k, were[k] && { ...were[k], went: [...were[k].went, line] }])), v: now.v, p: were.p === a.p ? kept.p : null, also: were.also === (a.also ?? null) ? kept.also : were.also, went });   // (p: null: it became another piece since, not counted: that outline is not its)
     } else if (last?.v && isAlike(last.v, v)) { if (last.p !== kept.p) this._were.set(a.id, { ...last, p: null, went }); }   // what it was in this Version later: points of its face
     else this._were.set(a.id, { spots: asFar, v: now.v, p: null, went });
     return kept;
@@ -1437,6 +1600,11 @@ export class AreaItems {
       const { n } = toScene(model, a.p, a.n), p = this._leftOf(on, were, at, n, (q) => toScene(model, q, a.n).p), r = p && this._find(on, p, n, REACH);
       if (r) return { r, p: at, spot: { p, n: a.n } };
     }
+    if (were?.curve) {   // the same for a curved one: the biggest triangle on what it was, of those nearest to that
+      const kept = this._solid(on), curve = this._curveIn(kept, were.curve, model), there = Array.from({ length: kept.s.t.length / 3 }, (_, f) => ({ f, ...lyingOn(kept.s, [f], curve) })).filter((x) => x.area > 0), least = Math.min(...there.map((x) => Math.abs(x.off)));
+      const best = there.filter((x) => Math.abs(x.off) < least + 0.01).reduce((x, y) => (x && x.area >= y.area ? x : y), null);
+      if (best) { const { q, n } = this._middleOf(kept.s, [best.f]), p = new THREE.Vector3(...q).add(kept.c), r = this._find(on, p, V3(n)); if (r) return { r, p: at, spot: { p, n: this._from.toOwn(model, p, V3(n)).n } }; }
+    }
     if (were?.went === 'turned' && !on.part) {   // the Element has the same faces still: where it is nearest to its point on this one
       const n = toScene(model, a.p, a.n).n, p = this._nearestOn(on, at, n), r = p && this._find(on, p, n, REACH);
       return r ? { r, p: at, spot: { p, n: a.n } } : null;
@@ -1499,13 +1667,13 @@ export class AreaItems {
   target(found, type, point, { by = null, near = NEAR, toDraw = false } = {}, quick = false) {
     const p = [point.x - found.c.x, point.y - found.c.y, point.z - found.c.z], whole = found.face, host = hostOf(found.x);
     /** All of the face there: of one in lots the one clicked. */
-    const lot = whole.lots ? whole.lots[pieceAt(whole.lots, to2(whole.flat.plane, p))] ?? whole.lots[0] : whole;
+    const lot = whole.lots ? whole.lots[pieceAt(whole.lots, to2(whole.flat.plane, p))] ?? whole.lots[0] : whole.halves ? halfWith(found, p) ?? whole.halves[0] : whole;
     const same = this.marks.filter((a) => a.type === type && a.of === host), here = same.filter((a) => a.on === found.x && a.face.id === whole.id);
     // each face has a plane of its own, about the point it was found by
     const at = (face) => to2(face.flat.plane, p), out = { ...found, whole: lot, mark: null, cut: null, like: null, by: null, other: null, back: null, instead: [] };
     // on this face; or, the Element cut into Parts, on all of it or on that Part
     const n = whole.flat ? normalOf(whole.flat.plane).map((v) => found.side * v) : null;
-    const hits = here.filter((a) => !a.face.piece || inPiece(a.face.piece, at(a.face))), others = () => same.filter((a) => a.on !== found.x && (a.on === host || found.x === host) && this._holds(a, point, n));
+    const hits = here.filter((a) => (a.face.flat ? !a.face.piece || inPiece(a.face.piece, at(a.face)) : !whole.halves || a.face.halves.some((h) => lot.ids.includes(h.ids[0])))), others = () => same.filter((a) => a.on !== found.x && (a.on === host || found.x === host) && this._holds(a, point, n));
     /** What a mark has there: { z: the piece in that Zone, or null, item: its record, or undefined: taken off, or another's }. */
     const there = (a) => {
       const q = [point.x - a._c.x, point.y - a._c.y, point.z - a._c.z];
@@ -1535,7 +1703,7 @@ export class AreaItems {
     }
     // those on Parts go when all of it is marked
     const instead = (face) => (found.x !== host || toDraw ? [] : same.filter((a) => a.on !== host && isOn(found.s, { face, side: found.side }, a._at.map((v, i) => v + a._c.getComponent(i) - found.c.getComponent(i)), n)).map((a) => a.id));
-    if (!whole.flat) return { ...out, instead: instead(whole) };
+    if (!whole.flat) return { ...out, face: lot, instead: instead(lot) };
     // shapes on a face with parts marked go on in those parts; a click on all of it takes the place of those, and of full faces that have some of it, in what it marks
     // (one that others came over by what it has still)
     const onFace = (face, a, x) => isOnFace(face, to2(whole.flat.plane, inside(x).map((v, i) => v + a._c.getComponent(i) - found.c.getComponent(i)))), isLess = (a) => a.items.some((x) => !a.claim.includes(x.face));
@@ -1723,18 +1891,18 @@ export class AreaItems {
         let own = by ? marked(a.type) : whole.flat ? this._level(t.r, marked(`${a.type} ${a.on}`)) : [];
         // (one that came over it, or that it came over, divides no face: of the two one has all it marks, the other what is left, below)
         if (some || first.has(a.id)) own = own.filter((b) => !(first.has(a.id) && hostOf(b.on) === hostOf(t.on)) && !oneIsOver(a, b.a));
-        const cuts = by || own.length ? this._cutBy(t.r, by ? near : null, own) : { parts: lotsOfFace(whole), covers: [] }, pieces = cuts.parts;
+        const cuts = by || own.length ? this._cutBy(t.r, by ? near : null, own) : { parts: whole.halves ?? lotsOfFace(whole), covers: [] }, pieces = cuts.parts, round = whole.halves ? this._onHalves(a, t, at) : null;   // round: of a curved one in halves
         for (const c of cuts.covers) if (c.a) divide.add(c.a.id);
         parts.set(a, pieces);
-        const i = pieces[0] === whole ? 0 : pick(a, t, pieces, whole.flat.plane, true, !by && !cut), cutKey = cut ? JSON.stringify(cut) : '';
+        const i = round ? round.its[0] : whole.halves ? -1 : pieces[0] === whole ? 0 : pick(a, t, pieces, whole.flat.plane, true, !by && !cut), cutKey = cut ? JSON.stringify(cut) : '';
         if (!pieces[i]) continue;
         // (with lines all that only an opening divides, which those go over; else the part it is in, with those that were its before an opening came between)
-        const more = pieces.length > 1 && !cut ? besides(a, t, pieces, i, whole.flat.plane) : [], base = cut ? this._baseOf(whole, pieces, i) : this._joined(pieces, [i, ...more].sort((x, y) => x - y));
-        const its = pieces.flatMap((x, k) => (k === i || more.includes(k) || (cut && (base === whole || x.cell === pieces[i].cell)) ? [k] : []));
+        const more = pieces.length > 1 && !cut && !round ? besides(a, t, pieces, i, whole.flat.plane) : [], base = cut ? this._baseOf(whole, pieces, i) : round ? round.base : this._joined(pieces, [i, ...more].sort((x, y) => x - y));
+        const its = round ? round.its : pieces.flatMap((x, k) => (k === i || more.includes(k) || (cut && (base === whole || x.cell === pieces[i].cell)) ? [k] : []));
         // the same part as before: nothing to do again
-        const keep = t.old && t.old.base === base && t.old.cutKey === cutKey && t.old.by === by, to = keep ? { piece: t.old._piece } : cut ? lined(a, t, base, this._id(base)) : { piece: -1, face: base, lines: null, also: more.length ? alsoIn(a, t, pieces, more, whole.flat.plane) : pieces[0] === whole && !by && a.part == null ? a.also ?? null : null };   // (one made the full face has them still, for when it is cut by Elements again)
+        const keep = t.old && t.old.base === base && t.old.cutKey === cutKey && t.old.by === by, to = keep ? { piece: t.old._piece } : cut ? lined(a, t, base, this._id(base)) : { piece: -1, face: base, lines: null, also: round ? round.also : more.length ? alsoIn(a, t, pieces, more, whole.flat.plane) : pieces[0] === whole && !by && a.part == null ? a.also ?? null : null };   // (one made the full face has them still, for when it is cut by Elements again)
         if (!to) continue;
-        if (t.spot && pieces[0] === whole && to.piece < 0) { t.p = arr(t.spot.p.clone().sub(t.r.c)); settled.set(a.id, t); }   // (no piece of it: that has a point of its own, pick)
+        if (t.spot && (round || pieces[0] === whole) && to.piece < 0) { t.p = arr(t.spot.p.clone().sub(t.r.c)); settled.set(a.id, t); }   // (no piece of it: that has a point of its own, pick)
         const m = keep ? t.old : mark(a, t, cutKey, base, to), all = this._has(a, m), faces = all.shown.map((f) => f.face);
         claims.set(a, { a, m, all, faces, of: pieces[0] === whole ? whole : pieces, parts: its, cutKey, piece: to.piece, pieces: m._pieces, rank: by ? (cut ? 2 : 3) : cut ? 1 : 0, line: null, k: 0 });
         if (!by && !cut) full.set(a, m.face);
@@ -1760,7 +1928,7 @@ export class AreaItems {
         if (has.has(x.a)) return has.get(x.a).shown;
         has.set(x.a, x.all);   // (until it is known)
         const others = [], take = (y) => { for (const f of shownOf(y)) others.push({ face: f.face, c: y.m._c }); };
-        for (let k = 0; k < x.k; k++) take(x.line[k]);
+        for (let k = 0; k < x.k; k++) if (x.m.face.flat || x.parts.some((p) => x.line[k].parts.includes(p))) take(x.line[k]);   // (halves of a curved one: only who has one of them too)
         for (const id of x.a.under ?? []) { const y = byId.get(id); if (y && y.a.type === x.a.type && y.m.on !== x.m.on && this._onOneFace(x.m, y.m)) take(y); }
         const shown = others.length ? x.all.shown.map((f) => this._left(f, x.m, others)).filter(Boolean) : x.all.shown;
         if (shown.length < x.all.shown.length || shown.some((f, k) => f !== x.all.shown[k])) gave.add(x.a);
