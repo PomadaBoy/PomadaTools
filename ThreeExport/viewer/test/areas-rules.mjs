@@ -7,14 +7,23 @@ import path from 'node:path';
 
 /** What each is, its text in the code, and what is there without it. (Of one more, "free(k)" for the most of a piece in _pick, no test can notice: it is always true there. Issue 45.) */
 const RULES = [
-  ['curved: held back where no slot', '|| (isBeside === null && !a.also)) return [];', ') return [];'],
-  ['curved: back in a shape it was in', 'if (this._back.get(a) === hostOf(t.on).meshes || (', 'if (('],
+  ['curved, on a Part: with no slot what is new is no one\'s', 'if (!isBeside) return mine;', 'if (!isBeside) return [...mine, ...more];'],
+  ['curved, on a Part: a side that was more no one\'s', ' || m2(\'its\') >= m2(\'not\');', ' || true;'],
+  ['curved, on a Part: all of the side it is on', ' ?? all.find(([b, u]) => sideIn(ofSides(b, u), k)))', ')'],
+  ['curved, on a Part: not what another has of the side', '(all.find(([b, u]) => half(b, u) === k) ?? all.find(([b, u]) => ofSides(b, u).includes(k)) ?? ', '('],
+  ['curved, on a Part: every point kept where two are on a side', '(isSaid(known, k) && !all.some(([b, u]) => b !== a && sideIn(ofSides(b, u), k)))', 'isSaid(known, k)'],
+  ['curved, on a Part: a point on each half of the Element\'s face', '(isSaid(known, k) && !all', '(sideIn(known, k) && !all'],
+  ['curved, on a Part: back in a version it was in', 'this._hadIn.get(a.id)?.get(this._versionOf(e)) : null', 'null : null'],
+  ['curved, on a Part: back in it with its own point on another side', 'm._alsoNow ? [m._own, ...m._alsoNow] : []', 'm._alsoNow ?? []'],
+  ['curved, on a Part: one that goes on past the Element\'s face stays', 'isMore = isPast && found.every((x) => x.lot === found[0].lot)', 'isMore = false'],
+  ['curved, on a Part: a flat one that goes on past more than the side there stays', 'if (face.flat && !host.face.halves && isPast && (mine < 0', 'if (false && (mine < 0'],
+  ['curved: back in a shape it was in', 'if (!links && this._back.get(a) === e.meshes) return [];', ''],
   ['curved half: beside, not in front (layers)', 'if ([{ face: own, curve: mine }, ...halves].every((y) => isBeside(x, y))) halves.push(x);', 'halves.push(x);'],
   ['curved half: bulges the same way', 'x.isIt = mine.way * x.curve.way >= 0 && (', 'x.isIt = ('],
   ['curved half: evenly far', '&& isEven(at, mine) && isEven(its, x.curve) && x.off <', '&& x.off <'],
   ['curved half: as far off as own', '&& x.off < Math.abs(mine.sag - x.curve.sag) + FRONT)', ')'],
   ['curved half: another Area has it', 'const others = face.halves.map((_, k) => k).filter((k) => k !== i), free = others.filter((k) => !isOthers(k));', 'const others = face.halves.map((_, k) => k).filter((k) => k !== i), free = others;'],
-  ['facing lots: only the nearest', 'return of[a] !== of[b] && isNearest(a, b) && isNearest(b, a) &&', 'return of[a] !== of[b] &&'],
+  ['facing lots: only the nearest', 'return !isOnOne(a, b) && isNearest(a, b) && isNearest(b, a) &&', 'return !isOnOne(a, b) &&'],
   ['facing lots: no other Zone between', '&& Array.from({ length: STEPS }, (_, i) => (i + 0.5) / STEPS).every((t) => zoneAt(p.map((v, i) => v + t * (q[i] - v))) === zone); };', '; };'],
   ['flat half: mostly in what it was', '> Math.max(LEAST, other.area / 2));', '> LEAST);'],
   ['flat: one all round another (hole)', 'if (!in_.length) return;', 'return;'],
@@ -37,7 +46,7 @@ const RULES = [
 const viewer = path.join(import.meta.dirname, '..'), copy = path.join(viewer, '..', 'tests', 'out', 'rules'), own = path.join(copy, 'src', 'areascene.js');
 const name = process.argv[2] ?? '';
 const src = fs.readFileSync(path.join(viewer, 'src', 'areascene.js'), 'utf8').replaceAll('\r\n', '\n');
-const files = ['arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'shapesstay'].map((f) => `test/${f}.test.mjs`);
+const files = ['arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay'].map((f) => `test/${f}.test.mjs`);
 for (const dir of ['src', 'test']) { fs.rmSync(path.join(copy, dir), { recursive: true, force: true }); fs.cpSync(path.join(viewer, dir), path.join(copy, dir), { recursive: true }); }
 fs.copyFileSync(path.join(viewer, 'package.json'), path.join(copy, 'package.json'));
 if (!fs.existsSync(path.join(copy, 'node_modules'))) fs.symlinkSync(fs.realpathSync(path.join(viewer, 'node_modules')), path.join(copy, 'node_modules'), 'junction');

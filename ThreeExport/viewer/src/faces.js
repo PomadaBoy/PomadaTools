@@ -6,7 +6,7 @@
 // little from the one before.
 // Pure: testable in Node.
 import { faceOf, inRing, normalOf, ringArea, sketchPlane, to2, to3 } from './sketch.js';
-import { CRACK } from './split.js';
+import { CRACK, runsAlong } from './split.js';
 
 const DEG = Math.PI / 180;
 /** Two triangles' normals this near at the edge they share (radians): one curve, drawn smooth. */
@@ -21,6 +21,10 @@ const STRIPS = 4;
 export const REACH = 0.5;
 /** The edge on both sides of a door, or of a spot that something covers in it (covered.js), is on one line within this (metres). */
 export const IN_LINE = 0.005;
+/** Round an opening a curved face looks one way at least so much (1: all of it, 0: as round a pipe's end). */
+const ONE_WAY = 0.2;
+/** Two edges of a curved face this near to each other (metres) lie along each other, whatever points they end at: finer than its strips are. */
+const ALONG = 1e-4;
 /** A hole or a door smaller than this (m²) is none; nor is what is left of a face, or a spot covered in it (covered.js), or what of it is in a Zone (zonecut.js). */
 export const TINY = 1e-4;
 
@@ -137,6 +141,34 @@ function stripCurve(s, m, seed, strips) {
     }
   }
   return got.size >= strips ? [...got].flatMap((x) => x.ids) : null;
+}
+
+/**
+ * The edges that only one of some triangles (ids) has: { open: [[a, b, f], ...]: vertices, and the triangle f on the left, joins: [[f, g], ...]: triangles that lie along each other there }.
+ * Where one runs along another the other way, neither is an edge of the face, also when they end at other points (the halves of a round, each with points of its own on the line between them).
+ */
+function openOf(s, m, ids) {
+  const mine = new Set(ids), edges = edgesOf(s, m), open = [];
+  for (const f of ids) for (let k = 0; k < 3; k++) {
+    const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)];
+    if (!(edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []).some((g) => g !== f && mine.has(g))) open.push([a, b, f]);
+  }
+  const { of, runs } = runsAlong(s.p, open.map(([a, b]) => [a, b]), ALONG), bits = [], waiting = new Map(), joins = [];
+  let j = 0;
+  for (const [a, b, f] of open) {
+    if (of.get(a) === of.get(b)) continue;   // (runsAlong has none for it)
+    const run = runs[j++];
+    for (let i = 1; i < run.length; i++) {
+      const [u, v] = [run[i - 1], run[i]], bit = { u, v, f, isIn: false }, back = waiting.get(`${v},${u}`)?.find((x) => !x.isIn && x.f !== f);
+      if (u === v) continue;
+      bits.push(bit);
+      if (back) { back.isIn = bit.isIn = true; joins.push([f, back.f]); } else { const key = `${u},${v}`; if (waiting.has(key)) waiting.get(key).push(bit); else waiting.set(key, [bit]); }
+    }
+  }
+  if (!joins.length) return { open, joins };
+  const at = new Map();   // a vertex for each place
+  for (const [v, k] of of) if (!at.has(k)) at.set(k, v);
+  return { open: bits.filter((x) => !x.isIn).map(({ u, v, f }) => [at.get(u), at.get(v), f]), joins };
 }
 
 /** [from, to] pairs joined end to end into closed rings of what `at` makes of each end. */
@@ -276,13 +308,8 @@ function waysOf(m, ids, up) {
 /** Triangles of a solid (split.js) as a curved face: what wholeFace returns. */
 export function curvedFace(s, ids, up = [0, 1, 0]) {
   const m = meshOf(s), { facing, area, sum } = waysOf(m, ids, up), rings = [], opens = [];
-  // its border: the edges only one of its triangles has, the face on the left of each; n: the way it faces there
-  const mine = new Set(ids), edges = edgesOf(s, m), pairs = [];
-  for (const f of ids) for (let k = 0; k < 3; k++) {
-    const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)];
-    if ((edges.get(a < b ? `${a},${b}` : `${b},${a}`) ?? []).some((g) => g !== f && mine.has(g))) continue;
-    pairs.push(Object.assign([a, b], { n: m.normal[f] }));
-  }
+  // its border (openOf), the face on the left of each edge; n: the way it faces there
+  const pairs = openOf(s, m, ids).open.map(([a, b, f]) => Object.assign([a, b], { n: m.normal[f] }));
   const L = len(sum), normal = L > 0.2 * area ? [sum[0] / L, sum[1] / L, sum[2] / L] : [0, 0, 0];
   const take = (size, r) => { opens.push(size); rings.push(r); }, borders = ringsOf(pairs, (v) => v);
   // one that stands, as a wall does, is laid flat: along it, and up. Its doors are found so, and every opening has its real size
@@ -302,16 +329,18 @@ export function curvedFace(s, ids, up = [0, 1, 0]) {
     }
   }
   // of another, a hole goes round the other way, seen from in front of the face there; the round
-  // ends of a column lie across it and are none
+  // ends of a pipe lie across it and are none: it faces every way there, so all of them together none
   const near = new Map(pairs.map((e) => [e[0], e.n]));
   if (!stands) for (const r of borders) {
     const v = [0, 0, 0], n = [0, 0, 0], a0 = m.P(r[0]);
+    let long = 0;
     for (let i = 0; i < r.length; i++) {
-      const c = cross(sub(m.P(r[i]), a0), sub(m.P(r[(i + 1) % r.length]), a0)), w = near.get(r[i]);
-      for (let k = 0; k < 3; k++) { v[k] += c[k] / 2; n[k] += w[k]; }
+      const p = m.P(r[i]), q = m.P(r[(i + 1) % r.length]), c = cross(sub(p, a0), sub(q, a0)), w = near.get(r[i]), l = len(sub(q, p));
+      long += l;
+      for (let k = 0; k < 3; k++) { v[k] += c[k] / 2; n[k] += l * w[k]; }
     }
     const size = len(v), nl = len(n);
-    if (size > TINY && nl > 0 && dot(v, n) < -0.5 * size * nl) take(size, r.map((i) => m.P(i)));
+    if (size > TINY && nl > ONE_WAY * long && dot(v, n) < -0.5 * size * nl) take(size, r.map((i) => m.P(i)));
   }
   return { ids, id: ids[0], curved: true, flat: null, facing, normal, border: pairs.map((e) => Object.assign([m.P(e[0]), m.P(e[1])], { n: e.n })), area, ...sizesOf(opens), rings };
 }
@@ -398,8 +427,28 @@ export function lyingOn(s, ids, { tris, sag }, slack = 1e-3 + sag) {
   return { area, off: area ? sum / area : 0, uneven: area ? hi - lo : 0 };
 }
 
+/**
+ * What a curved face (ids) in a Zone is made of: [{ ids, lot, side, curved }, ...]: each what a point on it finds (wholeFace: a curve, or a strip beside fewer than makes one, or much
+ * narrower than the next); lot: a number, the same for those that share edges; side: the same for those that lie along each other, whatever points the line between them has. (Lots
+ * that touch at a corner only, or lie one in front of another, are sides of their own.) curved: whether that side is a curve.
+ */
+export function sidesOf(s, ids) {
+  const m = meshOf(s), mine = new Set(ids), lotAt = new Map(), seen = new Set(), out = [], lots = lotsOf(s, ids), up = lots.map((_, i) => i), sideOf = (i) => { while (up[i] !== i) i = up[i]; return i; };
+  lots.forEach((lot, i) => { for (const f of lot) lotAt.set(f, i); });
+  if (lots.length > 1) for (const [f, g] of openOf(s, m, ids).joins) up[sideOf(lotAt.get(f))] = sideOf(lotAt.get(g));
+  for (const f of ids) {
+    if (seen.has(f)) continue;
+    const curve = curvedAt(s, m, f) ? smoothCurve(s, m, f) : stripCurve(s, m, f, STRIPS), isCurve = curve?.length > 1;
+    const got = (isCurve ? curve : grow(s, m, f, (a, b) => dot(m.normal[a], m.normal[b]) > Math.cos(0.1 * DEG))).filter((g) => mine.has(g) && !seen.has(g));
+    for (const g of got) seen.add(g);
+    out.push({ ids: got, lot: lotAt.get(f), side: sideOf(lotAt.get(f)), isCurve });
+  }
+  for (const x of out) { const its = out.filter((y) => y.side === x.side), ways = its.map((y) => m.normal[y.ids[0]]); x.curved = its.some((y) => y.isCurve) || ways.filter((n, i) => !ways.slice(0, i).some((o) => dot(n, o) > Math.cos(0.1 * DEG))).length >= STRIPS; }
+  return out;
+}
+
 /** The triangles of a face (ids) that hang together, lot by lot: [[f, ...], ...]. */
-export function lotsOf(s, ids) {
+function lotsOf(s, ids) {
   const m = meshOf(s), mine = new Set(ids), out = [], seen = new Set();
   for (const f of ids) {
     if (seen.has(f)) continue;

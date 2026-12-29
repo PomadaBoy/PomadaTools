@@ -163,3 +163,24 @@ test('a face that moved a little in a newer version is found straight in front o
   // where the click was is a window now: nothing there
   assert.equal(wholeFace(s, [1.5, 1.5, 0.2], [0, 0, 1], { reach: 0.5 }), null);
 });
+
+test('a pipe that lies: its round ends are no openings, also where it is a little wider or narrower there; a window in its side is one', () => {
+  // about the x axis, 2 m long, radius 0.5 m in the middle, up to 5 mm more or less at the ends; strips 0 to 3 open between 0.5 and 1.5 m
+  for (const [smooth, flare] of [[true, 0], [false, 0], [true, 0.01], [true, -0.01]]) for (const open of [false, true]) {
+    const n = 32, at = (i) => (2 * Math.PI * i) / n, R = (x) => 0.5 + flare * Math.max(0, Math.abs(x - 1) - 0.5), P = (t, x) => [x, R(x) * Math.cos(t % (2 * Math.PI)), R(x) * Math.sin(t % (2 * Math.PI))], W = (t) => [0, Math.cos(t), Math.sin(t)], pos = [], nor = [];
+    for (let i = 0; i < n; i++) for (const [a, b] of [[0, 0.5], [0.5, 1.5], [1.5, 2]]) {
+      if (open && i < 4 && a === 0.5) continue;
+      const [t, u] = [at(i), at(i + 1)], m = W((t + u) / 2), [p, q] = smooth ? [W(t), W(u)] : [m, m];
+      pos.push(...P(t, a), ...P(u, b), ...P(t, b), ...P(t, a), ...P(u, a), ...P(u, b));
+      nor.push(...p, ...q, ...p, ...p, ...q, ...q);
+    }
+    for (let k = 0; k < pos.length; k += 9) {   // each triangle facing out
+      const [a, b, c] = [0, 3, 6].map((j) => pos.slice(k + j, k + j + 3)), u = b.map((v, i) => v - a[i]), w = c.map((v, i) => v - a[i]), f = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]];
+      if (f[1] * a[1] + f[2] * a[2] < 0) for (const list of [pos, nor]) list.splice(k + 3, 6, ...list.slice(k + 6, k + 9), ...list.slice(k + 3, k + 6));
+    }
+    const s = solid(Float32Array.from(pos), Float32Array.from(nor)), t = (at(10) + at(11)) / 2, d = 0.5 * Math.cos((at(11) - at(10)) / 2), f = wholeFace(s, [1.01, d * Math.cos(t), d * Math.sin(t)], W(t)), said = `${smooth ? 'smooth' : 'strips'}, ${flare}, ${open ? 'with a window' : 'without'}`;
+    near(f.area, 2 * 0.5 * Math.sin(Math.PI / n) * (2 * n - (open ? 4 : 0)), 0.02, said);
+    assert.equal(f.opens.length, open ? 1 : 0, said);
+    if (open) near(f.openings, 2 * 0.5 * Math.sin((at(4) - at(0)) / 2), 0.002, said);   // as seen straight on: 1 m by its chord
+  }
+});
