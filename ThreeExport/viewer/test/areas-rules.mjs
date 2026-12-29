@@ -7,8 +7,14 @@ import path from 'node:path';
 
 /** What each is, its text in the code, and what is there without it. (Of one more, "free(k)" for the most of a piece in _pick, no test can notice: it is always true there. Issue 45.) */
 const RULES = [
-  ['curved: held back where no slot', '|| (isBeside === null && !a.also)) return [];', ') return [];'],
-  ['curved: back in a shape it was in', 'if (this._back.get(a) === hostOf(t.on).meshes || (', 'if (('],
+  ['curved, on a Part: with no slot what is new is no one\'s', 'if (!isBeside) return mine;', 'if (!isBeside) return [...mine, ...more];'],
+  ['curved, on a Part: a side that was more no one\'s', ' || m2(\'its\') >= m2(\'not\');', ' || true;'],
+  ['curved, on a Part: all of the side it is on', ' ?? all.find(([b, u]) => sideIn(ofSides(b, u), k)))', ')'],
+  ['curved, on a Part: not what another has of the side', '(all.find(([b, u]) => half(b, u) === k) ?? all.find(([b, u]) => ofSides(b, u).includes(k)) ?? ', '('],
+  ['curved, on a Part: every point kept where two are on a side', '(sideIn(known, k) && !all.some(([b, u]) => b !== a && sideIn(ofSides(b, u), k)))', 'sideIn(known, k)'],
+  ['curved, on a Part: on more than one in this shape', 'if (more.length) this._alone.get(a)?.delete(shapeOf(hostOf(t.on)));', ''],
+  ['curved, on a Part: one that goes on past the Element\'s face stays', 'isMore = found.every((x) => x.lot === found[0].lot) && face.ids.some((k) => !from.has(k))', 'isMore = false'],
+  ['curved: back in a shape it was in', 'if (this._back.get(a) === hostOf(t.on).meshes) return [];', ''],
   ['curved half: beside, not in front (layers)', 'if ([{ face: own, curve: mine }, ...halves].every((y) => isBeside(x, y))) halves.push(x);', 'halves.push(x);'],
   ['curved half: bulges the same way', 'x.isIt = mine.way * x.curve.way >= 0 && (', 'x.isIt = ('],
   ['curved half: evenly far', '&& isEven(at, mine) && isEven(its, x.curve) && x.off <', '&& x.off <'],
@@ -37,7 +43,7 @@ const RULES = [
 const viewer = path.join(import.meta.dirname, '..'), copy = path.join(viewer, '..', 'tests', 'out', 'rules'), own = path.join(copy, 'src', 'areascene.js');
 const name = process.argv[2] ?? '';
 const src = fs.readFileSync(path.join(viewer, 'src', 'areascene.js'), 'utf8').replaceAll('\r\n', '\n');
-const files = ['arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'shapesstay'].map((f) => `test/${f}.test.mjs`);
+const files = ['arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay'].map((f) => `test/${f}.test.mjs`);
 for (const dir of ['src', 'test']) { fs.rmSync(path.join(copy, dir), { recursive: true, force: true }); fs.cpSync(path.join(viewer, dir), path.join(copy, dir), { recursive: true }); }
 fs.copyFileSync(path.join(viewer, 'package.json'), path.join(copy, 'package.json'));
 if (!fs.existsSync(path.join(copy, 'node_modules'))) fs.symlinkSync(fs.realpathSync(path.join(viewer, 'node_modules')), path.join(copy, 'node_modules'), 'junction');

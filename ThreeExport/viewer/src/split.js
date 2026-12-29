@@ -200,7 +200,7 @@ const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
  * Open edges over their cracks: { pts, of: vertex -> which of pts (their ends, those within tol
  * of each other one), runs: each edge as the pts along it, [from, ..., to] }.
  */
-function runsAlong(p, open, tol) {
+export function runsAlong(p, open, tol) {
   const P = (i) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]];
   // the ends, gathered into points within tol of each other
   const pts = [], near = new Map(), of = new Map();
@@ -221,7 +221,8 @@ function runsAlong(p, open, tol) {
     of.set(v, found);
   }
   // the edges cut at the points lying along them
-  const G = 0.5, coarse = new Map(), runs = [];
+  // (cells as big as a part of the longest edge: along one of 300 m there are thousands of small ones)
+  const G = open.reduce((l, [v, w]) => Math.max(l, apart(P(v), P(w)) / 20), 0.5), coarse = new Map(), runs = [];
   pts.forEach((q, k) => {
     const key = cellKey(...q.map((x) => Math.floor(x / G)));
     if (!coarse.has(key)) coarse.set(key, []);
