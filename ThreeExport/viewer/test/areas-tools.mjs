@@ -1,4 +1,4 @@
-// What the table of Areas (areas-table.mjs) and the random tests of them (areas-random.mjs) share: numbers thrown from a seed, solids moved and turned
+// What the table of Areas (areas-table.mjs), the random tests of them (areas-random.mjs) and arearules.test.mjs share: numbers thrown from a seed, solids moved and turned
 // in a newer version, which Area has a place. On the card itself with a stand-in for the page (areas-card.mjs); made-up solids only.
 import { isOnFace } from '../src/facecut.js';
 import { onTriangle } from '../src/faces.js';
@@ -35,7 +35,8 @@ export function plate(at, ends, openings = [], { y0 = 0, y1 = 2, name = slab.nam
 }
 
 /** The ids of the Areas that have a point ([x, y, z]) of an Element's side. */
-export function whoHas(o, q, tol = 2e-3) {
+export function whoHas(o, q) {
+  const tol = 2e-3;
   return o.items.all.filter((a) => {
     const p = [q[0] - a._c.x, q[1] - a._c.y, q[2] - a._c.z];
     if (!a.face.flat) { const s = solidOf(a); return a.face.ids.some((f) => onTriangle(s, f, p, null, tol)); }
@@ -56,7 +57,7 @@ export function places(dx, dz, [x0, z0, x1, z1] = [0, 0, 10, 10]) {
 export const having = (o, list, at = (q) => q) => { const tops = o.items.all.filter((a) => a.of.d.type === 'slab' && a.face.normal[1] > 0.9); return list.map((q) => { const [x, z] = at(q); return tops.filter((a) => isOnFace(a.face, to2(a.face.flat.plane, [x - a._c.x, 2 - a._c.y, z - a._c.z]))).map((a) => a.id); }); };
 
 const byId = (a, b) => (a[0] < b[0] ? -1 : 1);
-/** All there is to know of the Areas: what each has (m², kg), those not counted, every value kept. */
-export const state = (o) => [o.now().sort(byId), o.lost(), JSON.parse(o.kept())];
+/** All there is to know of the Areas: what each has (m², kg), those not counted, every value kept, and of each its type, whether it is a shape, cut by elements, split. */
+export const state = (o) => [o.now().sort(byId), o.lost(), JSON.parse(o.kept()), o.areas.list.map((a) => [a.id, a.type, !!a.shape, a.by ?? '', !!a.split]).sort(byId)];
 /** Whether two such are the same, numbers to within by. */
 export const same = (x, y, by = 0.011) => (Array.isArray(x) && Array.isArray(y) ? x.length === y.length && x.every((v, i) => same(v, y[i], by)) : typeof x === 'number' && typeof y === 'number' ? Math.abs(x - y) < by : x === y);

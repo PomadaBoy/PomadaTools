@@ -2,11 +2,12 @@
 // example for each that no other test had, wrong without that rule. test/areas-rules.mjs breaks the rules one by one to see that the tests notice.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { inBodies, near, scene, slab, slabOf, zone } from './areas-card.mjs';
+import { inBodies, scene, slab, slabOf, zone } from './areas-card.mjs';
 import { MANY, N, column, element, round, shell } from './round-sample.mjs';
 import { ALL } from './areas-tools.mjs';
 
-const AROUND = N * 2 * 0.5 * Math.sin(Math.PI / N), STRIP = 2 * 5 * Math.sin(Math.PI / 4 / MANY);   // m by hand, the chords: round the column (3.139), a strip of the wall's outside (0.327)
+const AROUND = N * 2 * 0.5 * Math.sin(Math.PI / N), WIDE = 2 * 5 * Math.sin(Math.PI / 4 / MANY);   // m by hand, the chords: round the column (3.139), a strip of the wall's outside (0.327)
+const near = (a, b, what) => assert.ok(Math.abs(a - b) <= 1e-5 * Math.max(1, b), `${what}: ${a} m², right ${b}`);
 const band = (from, to) => ({ kind: 'heights', from, to }), net = (o, id) => o.items.all.filter((a) => a.id === id).reduce((n, a) => n + a.m.net, 0);
 const onColumn = (o, y) => { const t = (3 * Math.PI) / N, d = 0.5 * Math.cos(Math.PI / N); return o.clickAt([2 + d * Math.cos(t), y, 3 + d * Math.sin(t)], [Math.cos(t), 0, Math.sin(t)], { on: 'column' }); };
 const onWall = (o, strip, y) => { const w = Math.PI / 2 / MANY, t = w * (strip + 0.5), d = 5 * Math.cos(w / 2); return o.clickAt([d * Math.cos(t), y, d * Math.sin(t)], [Math.cos(t), 0, Math.sin(t)], { on: 'curved' }); };
@@ -45,8 +46,8 @@ test('curved, on a Part: of the lots over the slot only the nearest is the Area\
   for (const smooth of [true, false]) {
     const o = await scene([shell(LEVELS, isWall, smooth)], [band(2, 2.6)]), v = [shell(LEVELS, isLeft, smooth)], Z = [band(1, 2.6)];
     onWall(o, 2, 2.3);
-    near(net(o, 'a1'), 10 * STRIP * 0.6, 'before');
-    await o.replace(v, Z); await has(o, v, Z, { a1: 10 * STRIP * 1.4 }, 'left of the window, on both sides of the slot');
+    near(net(o, 'a1'), 10 * WIDE * 0.6, 'before');
+    await o.replace(v, Z); await has(o, v, Z, { a1: 10 * WIDE * 1.4 }, 'left of the window, on both sides of the slot');
   }
 });
 

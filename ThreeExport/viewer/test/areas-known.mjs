@@ -3,7 +3,7 @@
 // All that are wrong now, to put here:   node test/areas-table.mjs   and   npm run test:areas -- --list
 
 /** Cells of the table (areas-table.mjs), by name. */
-export const TABLE = {
+export const WRONG_CELLS = {
   84: [   // a window as high as the Zone, on a Part of a curved wall: only one side of it; turned by 90° also 85
     'curved, on a Part, at its place: opening right across',
     'curved, on a Part, moved: opening right across',
@@ -74,7 +74,7 @@ export const TABLE = {
 };
 
 /** Cases of the random tests (areas-random.mjs): the test, what is wrong, the issue, the numbers of the cases. 45: two lines from edge to edge that cross beyond the old edge, the wedge behind it goes to one of the Areas beside them, another one after Undo or opened again; the total is right. */
-export const RANDOM = [
+export const WRONG_CASES = [
   ['windows', 'too little', 84, '0 8-10 14 26-28 43 48 51-52 54 58 60 62 65 67-68 81 83 93 108 110 112 122 125 137-138 141-142 144 147-148 152-153 157 163-164 167 169 172 182 185 187 201-202 218 220 227-228 230 232-233 236 243 245 265 269 276 279 284-285 292 304 312-314 318 320 324 326 335 344 351-352 359-360 364 369 378-379 394 399'],
   ['seam', 'Perimeter, whole side', 83, '0-4 6 8-23 25 27-35 37-50 52-58 60-62 64-79 81-88 90-111 113-140 142-172 174 176-187 189-191 193-199'],
   ['seam', 'm², on a Part', 83, '0 3-4 9-16 18 21-22 28-29 31 35 37-38 40-44 46-48 52 54 56 60 66-69 71 73-75 82 85-88 90 92 94-105 109 111 113-116 118-122 125 130 132-136 139 144-145 147 150-155 157-160 162-165 167-168 172 176 178-180 182 184 190-191 193-195 198'],
@@ -88,10 +88,10 @@ export const RANDOM = [
 ];
 
 /** The issue of a cell known to be wrong; null for none. */
-export const issueOf = (cell) => Object.keys(TABLE).find((issue) => TABLE[issue].includes(cell)) ?? null;
+export const issueOf = (cell) => Object.keys(WRONG_CELLS).find((issue) => WRONG_CELLS[issue].includes(cell)) ?? null;
 
 const casesIn = (text) => new Set(text.split(' ').flatMap((r) => { const [a, b = a] = r.split('-').map(Number); return Array.from({ length: b - a + 1 }, (_, k) => a + k); }));
-const rows = RANDOM.map(([name, kind, issue, text]) => ({ name, kind, issue, cases: casesIn(text) }));
+const rows = WRONG_CASES.map(([name, kind, issue, text]) => ({ name, kind, issue, cases: casesIn(text) }));
 /** Whether a case of a random test is known to be wrong in that way. */
 export const known = (name, kind, i) => rows.some((r) => r.name === name && r.kind === kind && r.cases.has(i));
 /** All that is known to be wrong in a case: [[what, issue]]. */

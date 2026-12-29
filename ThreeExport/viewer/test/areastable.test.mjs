@@ -3,7 +3,7 @@
 // wrong one that is right now, until it is off that list.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { TABLE, issueOf } from './areas-known.mjs';
+import { WRONG_CELLS, issueOf } from './areas-known.mjs';
 import { CELLS } from './areas-table.mjs';
 
 for (const c of CELLS) {
@@ -15,7 +15,7 @@ for (const c of CELLS) {
 }
 
 test('the list of what is wrong names cells of the table, each once', () => {
-  const names = Object.values(TABLE).flat(), all = CELLS.map((c) => c.name);
+  const names = Object.values(WRONG_CELLS).flat(), all = CELLS.map((c) => c.name);
   assert.equal(new Set(all).size, 7 * 4 * 7 + 4 * 4 * 6);
   assert.deepEqual(names.filter((n, i) => !all.includes(n) || names.indexOf(n) !== i), []);
 });

@@ -3,13 +3,11 @@
 // Area it had before, or the Element is compared with one that did not turn, or was so from the start.
 // areasrandom.test.mjs runs a few cases of each with npm test, areas-long.mjs many; those that are wrong today are in areas-known.mjs, with their issue.
 import { BY, inBodies, moved, rect, scene, slab, slabOf, wall, zone } from './areas-card.mjs';
-import { MANY, N, column, round, shell } from './round-sample.mjs';
+import { MANY, N, column, element, round, shell } from './round-sample.mjs';
 import { onTriangle } from '../src/faces.js';
 import { known, listed } from './areas-known.mjs';
-import { ALL, dice, having, places, plate, put, round1, round2, same, solidOf, state } from './areas-tools.mjs';
+import { ALL, dice, goes, having, places, plate, put, round1, round2, same, solidOf, state } from './areas-tools.mjs';
 
-/** One Element of round bodies. */
-const bodies = (name, category, list) => (list.length > 1 ? inBodies(...list.map((solid) => ({ name, category, solid }))) : { name, category, solid: list[0] });
 const net = (o, id = null) => o.items.all.filter((a) => id == null || a.id === id).reduce((n, a) => n + a.m.net, 0);
 const json = JSON.stringify, twice = (has) => has.some((ids) => ids.length > 1);
 /** The key of an Area's own value, as set() takes it: a split one's is the whole Area's. */
@@ -21,14 +19,21 @@ const ZONES = [[[-1, 11, -1, 5]], [[-1, 4.3, -1, 11], [4.3, 7.1, -1, 11]], [[2, 
 const zonesAt = (list, [dx, dz] = [0, 0]) => list.map(([a, b, c, d]) => zone(a + dx, b + dx, c + dz, d + dz));
 const standing = (s, walls, [dx, dz] = [0, 0]) => [s, ...moved(walls.map(wall), dx, 0, dz)];
 const slabAt = ([dx, dz] = [0, 0], openings = []) => slabOf([dx, dz, 10 + dx, 10 + dz], openings.map(([a, b, c, d]) => [a + dx, b + dz, c + dx, d + dz]));
-const under = (list, by = 0.02) => ([x, z]) => list.some(([a, b, c, d]) => x > a - by && x < c + by && z > b - by && z < d + by);
+const under = (list) => ([x, z]) => list.some(([a, b, c, d]) => x > a - 0.02 && x < c + 0.02 && z > b - 0.02 && z < d + 0.02);
+
+/** Where a slab's own [u, v] is when it is turned (degrees, the other way round than goes in areas-tools.mjs) and moved. */
+const pose = ([deg, dx, dz]) => { const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180); return ([u, v]) => [dx + u * c + v * s, dz - u * s + v * c]; };
+/** A wall across a slab at x, 0.2 m thick, that stands on it as at has it. */
+const wallOn = (at, x, name = `wall ${x}`, from = 0, to = 10) => plate(at, [x, from, x + 0.2, to], [], { y0: 2, y1: 2.3, name, category: 'Walls' });
+/** How far what is drawn on a slab goes along when its ends do ([x0, z0, x1, z1] before, now), by hand: as the end that went less; not where one stayed or they went apart (decided by the owner, issue 85). */
+const wentWith = (was, now) => [0, 1].map((k) => { const a = now[k] - was[k], b = now[k + 2] - was[k + 2]; return a * b > 0 ? (Math.abs(a) < Math.abs(b) ? a : b) : 0; });
 
 /** Round columns and quarter walls in layers (bodies one round the other), and pipes, any of their faces marked, on a Part or not; versions with slots or without, of other heights, drawn with other strips. The m² by hand. */
 async function layers(i, { log, fault }) {
   const { rnd, pick } = dice(77 + (i >> 1) * 104729), Z = i % 2 ? [{ kind: 'heights', from: 0.5, to: 3.2 }] : [], [low, high] = i % 2 ? [0.5, 3.2] : [0, 9];
   const R = pick([0.1, 0.3, 0.5, 1, 3, 5]), isWall = R >= 1 && rnd() < 0.6, B = isWall ? Math.PI / 2 : 2 * Math.PI, smooth = rnd() < 0.5, rs = [isWall ? R - 0.3 : pick([0, R * 0.8, R - 0.003]), R];
   for (let k = pick([0, 1, 1, 2]); k > 0; k--) rs.push(rs.at(-1) + pick([0.001, 0.002, 0.005, 0.012, 0.02, 0.05, 0.15]));
-  const n0 = pick([24, 48, 60]) / (isWall ? 2 : 1), make = (heights, n) => [bodies('x', 'Walls', rs.slice(1).flatMap((r1, k) => heights.map(([y0, y1]) => round({ a: 0, b: B, n, R: r1, r: rs[k], y0, y1, smooth }))))];
+  const n0 = pick([24, 48, 60]) / (isWall ? 2 : 1), make = (heights, n) => [element('x', 'Walls', rs.slice(1).flatMap((r1, k) => heights.map(([y0, y1]) => round({ a: 0, b: B, n, R: r1, r: rs[k], y0, y1, smooth }))))];
   // the face marked: a body's outside or its inside
   const j = Math.floor(rnd() * (rs.length - 1)), isIn = rs[j] > 0 && rnd() < 0.4, r = rs[isIn ? j : j + 1], across = (n) => n * 2 * r * Math.sin(B / n / 2);
   const right = (heights, n) => across(n) * heights.reduce((t, [a, b]) => t + Math.max(0, Math.min(b, high) - Math.max(a, low)), 0), isOff = (m2, by) => Math.abs(m2 - by) > 1e-3 * by + 1e-6;
@@ -53,12 +58,12 @@ async function layers(i, { log, fault }) {
   if (Math.abs(net(o) - first) > 1e-6) fault('back', `${net(o)}, was ${first}`);
 }
 
-const STRIP = Math.PI / 2 / MANY, ROUND = (2 * Math.PI) / N, STEP = 0.2, CURVED = [];
+const STRIP = Math.PI / 2 / MANY, ROUND = (2 * Math.PI) / N /* the angle of a strip, of the wall and of the column */, STEP = 0.2, CURVED = [];
 for (let k = 0; k < MANY; k++) for (let y = 0.0937; y < 3; y += STEP) for (const isIn of [false, true]) CURVED.push({ on: 'curved', k, y, isIn });
 for (let k = 0; k < N; k += 3) for (let y = 0.0937; y < 4; y += STEP) CURVED.push({ on: 'column', k, y });
 for (const p of CURVED) {   // where each is, and the way it faces
   const isWall = p.on === 'curved', w = isWall ? STRIP : ROUND, t = w * (p.k + 0.37), mid = w * (p.k + 0.5), d = ((isWall ? (p.isIn ? 4.7 : 5) : 0.5) * Math.cos(w / 2)) / Math.cos(t - mid), s = p.isIn ? -1 : 1;
-  Object.assign(p, { q: [(isWall ? 0 : 2) + d * Math.cos(t), p.y, (isWall ? 0 : 3) + d * Math.sin(t)], n: [s * Math.cos(mid), 0, s * Math.sin(mid)], strip: Math.floor(p.k) });
+  Object.assign(p, { q: [(isWall ? 0 : 2) + d * Math.cos(t), p.y, (isWall ? 0 : 3) + d * Math.sin(t)], n: [s * Math.cos(mid), 0, s * Math.sin(mid)] });
 }
 /** Which Areas have each of those places, the Elements moved by dx: of an Area only the triangles on the place's own strip are asked. */
 function onCurved(o, dx) {
@@ -70,7 +75,7 @@ function onCurved(o, dx) {
     }
     return { a, s, strips };
   });
-  return CURVED.map(({ on, strip, q, n }) => all.filter(({ a, s, strips }) => a.of.d.type === on && strips.get(strip)?.some((f) => onTriangle(s, f, [q[0] + dx - a._c.x, q[1] - a._c.y, q[2] - a._c.z], n, 1e-3))).map(({ a }) => a.id));
+  return CURVED.map(({ on, k, q, n }) => all.filter(({ a, s, strips }) => a.of.d.type === on && strips.get(k)?.some((f) => onTriangle(s, f, [q[0] + dx - a._c.x, q[1] - a._c.y, q[2] - a._c.z], n, 1e-3))).map(({ a }) => a.id));
 }
 /** The m² of an Area's curved face, by its triangles. */
 function byTriangles(a) {
@@ -100,8 +105,8 @@ async function slotsRound(i, { log, fault }) {
   const look = (what, s) => {
     const now = onCurved(o, dx), typeOf = (id) => o.areas.get(id).type;
     let lost = 0, strange = 0, two = 0;
-    CURVED.forEach(({ on, strip, y }, j) => {
-      if ((on === 'curved' && s.up.includes(strip)) || s.level.some((v) => y > v - 0.03 && y < v + s.wide + 0.03)) return;
+    CURVED.forEach(({ on, k, y }, j) => {
+      if ((on === 'curved' && s.up.includes(k)) || s.level.some((v) => y > v - 0.03 && y < v + s.wide + 0.03)) return;
       if (was[j].some((id) => !now[j].includes(id))) lost++;
       if (now[j].some((id) => !was[j].includes(id))) strange++;
       if (new Set(now[j].map(typeOf)).size < now[j].length) two++;
@@ -186,12 +191,12 @@ function doSome(o, { rnd, pick }, does, how, log) {
   return run;
 }
 
-/** Whether two of the same slab, turned or not, have the same Areas at its places: '' for yes, else what is not. null: nothing more to learn from them: two pieces of one size have each other's name after a step (isStep), and with it the kg: which was first is by a hair, and by the way they are turned. */
-function unlike([a, b], [hasA, hasB], isStep = false) {
+/** Whether two of the same slab, turned or not, have the same Areas at its places: '' for yes, else what is not. null: nothing more to learn from them: two pieces of one size have each other's name: which was first is by a hair, and by the way they are turned. All kg and those not counted are the same then too. */
+function unlike([a, b], [hasA, hasB]) {
   const [x, y] = [a, b].map(state), sizes = (o) => o.now().map((r) => r[1]).sort((r, s) => r - s), pairs = new Map();
-  if (same(x.slice(0, 2), y.slice(0, 2)) && same(x[2], y[2], 1e-3) && json(hasA) === json(hasB)) return '';
+  if (same(x.slice(0, 2), y.slice(0, 2)) && same(x.slice(2), y.slice(2), 1e-3) && json(hasA) === json(hasB)) return '';
   const isOne = hasA.every((ids, k) => ids.length === hasB[k].length && (!ids.length || (pairs.get(ids[0]) ?? pairs.set(ids[0], hasB[k][0]).get(ids[0])) === hasB[k][0])) && new Set(pairs.values()).size === pairs.size;
-  if (isOne && same(sizes(a), sizes(b)) && (isStep || Math.abs(a.kg() - b.kg()) < 1e-2)) return null;
+  if (isOne && same(sizes(a), sizes(b)) && Math.abs(a.kg() - b.kg()) < 1e-2 && x[1].length === y[1].length) return null;
   return `${json(x)}\n  the twin ${json(y)}`;
 }
 
@@ -327,9 +332,9 @@ async function after(i, { log, fault }) {
   if (!same(first, state(o))) fault('back', json(state(o)));
 }
 
-/** A band (a shape, or two lines) from edge to edge, one side of it taken off or not; then three versions, longer at either end or wider, with openings across the band, also over its old end; turned from the start. Each place by hand: in the band, on the one side of it, or on the other. */
+/** A band (a shape, or two lines) from edge to edge, one side of it taken off or not; then three versions, longer at either end or wider, with openings across the band, also over its old end; turned from the start. Each place, and the m², by hand: in the band, on the one side of it, or on the other. */
 async function band(i, { log, fault }) {
-  const { rnd, pick } = dice(41 + i * 7919), deg = pick([0, 0, 30, 45, -20, 70]), c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180), at = ([u, v]) => [u * c + v * s, v * c - u * s], W = pick([6, 8, 10]);
+  const { rnd, pick } = dice(41 + i * 7919), deg = pick([0, 0, 30, 45, -20, 70]), at = pose([deg, 0, 0]), W = pick([6, 8, 10]);
   const a = round1(1 + rnd() * (W - 4)), b = round1(a + 0.8 + rnd() * 1.6), isShape = rnd() < 0.7, past = isShape && rnd() < 0.25 ? 0.4 : 0, isOff = rnd() < 0.7, before = [plate(at, [0, 0, 10, W])], o = await scene(before);
   log(`turned ${deg}, 10 x ${W}, ${isShape ? 'a shape' : 'lines'} from ${a} to ${b}${past ? ', past the edges' : ''}${isOff ? ', the far side taken off' : ''}`);
   o.click(...at([5, 0.4]), ALL);
@@ -347,6 +352,10 @@ async function band(i, { log, fault }) {
     log(`version ${e}, openings ${json(holes.map((h) => h.map(round2)))}: ${json(o.now())}, not counted ${o.lost()}`);
     const off = having(o, all, at).filter((ids, j) => { const should = all[j][1] < a ? near : all[j][1] < b ? its : far; return ids.length > 1 || (ids[0] ?? null) !== should; }).length;
     if (off) return fault('place', `${off} of ${all.length}; ${[near, its, far]}`);
+    for (const [id, from, to] of [[near, e[1], a], [its, a, b], [far, b, e[3]]]) {
+      const right = (e[2] - e[0]) * (to - from) - holes.reduce((n, [x0, z0, x1, z1]) => n + (x1 - x0) * Math.max(0, Math.min(z1, to) - Math.max(z0, from)), 0);
+      if (id && Math.abs(net(o, id) - right) > 1e-3) fault('m²', `${id} ${net(o, id)}, right ${right}`);
+    }
     if (Math.abs(o.kg() - 9) > 1e-3) fault('kg', `${o.kg()}`);
     const again = state(await scene(v, [], o.saved()));
     if (!same(again, state(o))) fault('opened again', json(again));
@@ -355,14 +364,11 @@ async function band(i, { log, fault }) {
   if (!same(state(o), first)) fault('back', json(state(o)));
 }
 
-/** Where a slab's own [u, v] is when it is turned (degrees) and moved. */
-const pose = ([deg, dx, dz]) => { const c = Math.cos((deg * Math.PI) / 180), s = Math.sin((deg * Math.PI) / 180); return ([u, v]) => [dx + u * c + v * s, dz - u * s + v * c]; };
-
 /** A slab turned, walls with it, between steps and versions that make it longer or give it an opening, beside a twin that never turns: the same Areas, m², kg at the same places of it. */
 async function turns(i, { log, fault }) {
   const { rnd, pick } = dice(71 + i * 7919), [W, H] = pick([[10, 8], [10, 10], [8, 8], [12, 5]]), walls = pick([[], [], [4], [3, 6.5]]), how = walls.length && rnd() < 0.7 ? BY : ALL, start = [pick([0, 0, 30]), 0, 0];
   let form = { ends: [0, 0, W, H], holes: [] }, now = start;
-  const make = (p) => [plate(pose(p), form.ends, form.holes), ...walls.map((x) => plate(pose(p), [x, 0, x + 0.2, H], [], { y0: 2, y1: 2.3, name: `wall ${x}`, category: 'Walls' }))], poses = () => [now, start], os = [await scene(make(start)), await scene(make(start))], before = [];
+  const make = (p) => [plate(pose(p), form.ends, form.holes), ...walls.map((x) => wallOn(pose(p), x, `wall ${x}`, 0, H))], poses = () => [now, start], os = [await scene(make(start)), await scene(make(start))], before = [];
   const both = (run) => os.map((o, j) => run(o, pose(poses()[j])));
   log(`${W} x ${H}, turned ${start[0]}, walls ${walls}, ${json(how)}`);
   let undo = 0;   // (steps that can be taken back: on the page a version comes back before those under it)
@@ -390,7 +396,7 @@ async function turns(i, { log, fault }) {
       if (os[1].areas.list !== list) undo++;
       log(`${does} ${{ click: q, draw: json(ring), lines: `${id} ${json(isShape ? ring : line)}`, set: `${id} ${kg} kg` }[does] ?? id}: ${said[1] ?? ''}`);
     }
-    const all = places(0.47, 0.43, form.ends), off = unlike(os, both((o, t) => having(o, all, t)), !['turn', 'longer', 'hole', 'saved'].includes(does));
+    const all = places(0.47, 0.43, form.ends), off = unlike(os, both((o, t) => having(o, all, t)));
     if (off) fault('not as the twin', off);
     if (off !== '') return;
   }
@@ -403,13 +409,13 @@ async function changed(i, { log, fault }) {
   const v1 = slabOf([0, 0, L, W], old), v2 = {
     'an opening': () => slabOf([0, 0, L, W], [more]), 'two openings': () => slabOf([0, 0, L, W], [[0.3, 0.3, 0.9, 0.9], [L - 1.1, W - 1.3, L - 0.4, W - 0.4]]), 'a slot': () => inBodies(slabOf([0, 0, cut, W]), slabOf([cut + 0.5, 0, L, W])), longer: () => slabOf([0, 0, L + longer, W], old), 'the opening gone': () => slabOf([0, 0, L, W]),
   }[what]();
-  const deg = i % 2 ? pick([90, 180, -90]) : tenth(3, 177) * pick([1, -1]), dx = pick([0, 0, tenth(-9, 9)]), [sx, sz] = [tenth(0.5, 2), tenth(0.5, 1.5)], ring = rect(sx, sz, sx + tenth(0.8, 2), sz + tenth(0.8, 2)), all = places(0.31, 0.29, [0, 0, L, W]), a = (deg * Math.PI) / 180;
+  const deg = i % 2 ? pick([90, 180, -90]) : tenth(3, 177) * pick([1, -1]), dx = pick([0, 0, tenth(-9, 9)]), [sx, sz] = [tenth(0.5, 2), tenth(0.5, 1.5)], ring = rect(sx, sz, sx + tenth(0.8, 2), sz + tenth(0.8, 2)), all = places(0.31, 0.29, [0, 0, L, W]);
   log(`${L} x ${W}, openings ${json(old)}, a shape ${json(ring)}; then ${what}${what === 'an opening' ? ` ${json(more)}` : what === 'a slot' ? ` at ${cut}` : what === 'longer' ? ` by ${longer}` : ''}, turned ${deg}, moved ${dx}`);
   const [twin, it] = await Promise.all([[0, 0], [deg, dx]].map(async ([by, along]) => {
     const o = await scene([v1]);
     o.draw([ring[0][0] + 0.11, ring[0][1] + 0.13], [ring], ALL); o.click(L - 0.21, W - 0.17, ALL); o.clickAt([L / 2 + 0.03, 1, 0], [0, 0, -1], ALL);
     await o.replace([put(v2, by, along)]);
-    return { m2: Object.fromEntries(o.now().map(([id, m2]) => [id, m2])), lost: o.lost(), has: having(o, all, ([x, z]) => (by ? [Math.cos(a) * x - Math.sin(a) * z + dx, Math.sin(a) * x + Math.cos(a) * z] : [x, z])).map(String) };
+    return { m2: Object.fromEntries(o.now().map(([id, m2]) => [id, m2])), lost: o.lost(), has: having(o, all, ([x, z]) => { const [X, , Z] = goes(by, along)([x, 2, z]); return [X, Z]; }).map(String) };
   }));
   const place = it.has.filter((ids, j) => ids !== twin.has[j]).length, said = `not turned ${json(twin.m2)}, turned ${json(it.m2)}, not counted ${it.lost}`;
   if (['a1', 'a2', 'a3'].some((id) => Math.abs((it.m2[id] ?? 0) - (twin.m2[id] ?? 0)) > 0.02)) fault('m²', said);
@@ -421,8 +427,8 @@ async function longer(i, { log, fault }) {
   const { rnd, pick, tenth } = dice(13 + i * 7919), grow = [0, 0, 0, 0].map(() => (rnd() < 0.4 ? tenth(0.5, 3) : 0));
   if (!grow.some(Boolean)) grow[2] = 1;
   const go = rnd() < 0.4 ? [tenth(-8, 8), tenth(-8, 8)] : [0, 0], end = [go[0] - grow[0], go[1] - grow[1], 10 + go[0] + grow[2], 10 + go[1] + grow[3]];
-  // what is drawn stays with the end that went less; room: the newer slab, as seen from the older one
-  const far = [0, 1].map((k) => { const a = end[k], b = end[k + 2] - 10; return a * b > 0 ? (Math.abs(a) < Math.abs(b) ? a : b) : 0; }), room = [end[0] - far[0], end[1] - far[1], end[2] - far[0], end[3] - far[1]];
+  // far: how far what is drawn goes; room: the newer slab, as seen from the older one
+  const far = wentWith(TOP, end), room = [end[0] - far[0], end[1] - far[1], end[2] - far[0], end[3] - far[1]];
   const edge = () => { const s = tenth(0.4, 9.6); return pick([[0, s], [10, s], [s, 0], [s, 10]]); }, isOn = (v) => v === 0 || v === 10, isAlong = (a, b) => [0, 1].some((k) => a[k] === b[k] && isOn(a[k]));
   const line = () => { for (;;) { const a = edge(), b = edge(); if (Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) > 3 && !isAlong(a, b)) return rnd() < 0.5 ? [a, isOn(a[0]) ? [10 - a[0], a[1]] : [a[0], 10 - a[1]]] : [a, b]; } };
   const lines = Array.from({ length: rnd() < 0.5 ? 1 : 2 }, line), wallAt = rnd() < 0.25 ? tenth(2, 8) : null, zones = rnd() < 0.25 ? [[-1, 5, -4, 14]] : [], how = { by: wallAt != null && rnd() < 0.5 ? 'elements' : null, split: zones.length > 0 && rnd() < 0.6 };
@@ -444,7 +450,7 @@ async function longer(i, { log, fault }) {
     const touches = [x[0] <= 0, x[1] <= 0, x[2] >= 10, x[3] >= 10], goesOn = isRef && !isLater && ((touches[0] && touches[2]) || (touches[1] && touches[3])), r = x.map((v, k) => (goesOn && touches[k] ? Math[k < 2 ? 'min' : 'max'](v, room[k]) : v));
     return o.draw(there([Math.min(9.99, Math.max(0.01, x[0] + 0.093)), Math.min(9.99, Math.max(0.01, x[1] + 0.087))]), [rect(...r).map(there)], how);
   };
-  const solids = (ends, [dx, dz]) => [slabOf(ends), ...(wallAt == null ? [] : [plate(([x, z]) => [x + dx, z + dz], [wallAt, -4, wallAt + 0.2, 14], [], { y0: 2, y1: 2.3, name: 'wall', category: 'Walls' })])];
+  const solids = (ends, [dx, dz]) => [slabOf(ends), ...(wallAt == null ? [] : [wallOn(([x, z]) => [x + dx, z + dz], wallAt, 'wall', -4, 14)])];
   const now = [solids(TOP, [0, 0]), zonesAt(zones)], next = [solids(end, far), zonesAt(zones, far)], o = await scene(...now), ref = await scene(...next), all = places(0.37, 0.39, room);
   log(`the slab from ${TOP} to ${end.map(round1)}${wallAt == null ? '' : `, a wall at ${wallAt}`}, Zones ${json(zones)}, ${json(how)}`);
   for (const s of steps) { const said = run(o, s, [0, 0], false); run(ref, s, far, true); log(`${s[0]} ${json(s[1] ?? '')}: ${said}`); }
@@ -478,7 +484,7 @@ async function longer(i, { log, fault }) {
 }
 
 /** One thing done to the Areas of a slab: how (as thrown), told in the slab's own places ([x, z]); at puts such a place where it is now. null: Cut by elements where nothing stands against that face, which throws (issue 45): there is nothing more to learn then. */
-const does = (o, { what, id, q, ring, line, kg }, how, at) => ({
+const doStep = (o, { what, id, q, ring, line, kg }, how, at) => ({
   click: () => o.click(...at(q), how), draw: () => o.draw(at(q), [ring.map(at)], how), lines: () => o.lines(id, [(o.areas.get(id).shape ? ring : line).map(at)]), full: () => o.full(id), whole: () => o.whole(id), split: () => o.split(id),
   by: () => { try { return o.by(id); } catch (e) { if (/reading 'outline'/.test(e.message)) return null; throw e; } },
   set: () => o.set({ [`slab${o.areas.get(id).part != null ? `~${o.areas.get(id).part}` : ''}#${id}`]: kg }),
@@ -494,10 +500,10 @@ async function along(i, { log, fault }) {
   const deg = zs.length || rnd() < 0.5 ? 0 : pick([30, 45, 70, -20]);
   let by = [0, 0], hole = null;
   const at = (q) => pose([deg, 0, 0])([q[0] + by[0], q[1] + by[1]]), still = (q) => q, all = places(0.47, 0.53);
-  const make = (f) => [plate(f, TOP, hole ? [hole] : []), ...walls.map((x) => plate(f, [x, 0, x + 0.2, 10], [], { y0: 2, y1: 2.3, name: `wall ${x}`, category: 'Walls' }))];
+  const make = (f) => [plate(f, TOP, hole ? [hole] : []), ...walls.map((x) => wallOn(f, x))];
   const o = await scene(make(at), zonesAt(zs)), twin = await scene(make(still), zonesAt(zs));
   let undo = 0;
-  const been = [[0, 0]], check = (what) => { const has = having(o, all, at), off = unlike([o, twin], [has, having(twin, all)], what !== 'version'); if (off) fault('not as the twin', off); else if (twice(has)) fault('twice'); return off === ''; };
+  const been = [[0, 0]], check = (what) => { const has = having(o, all, at), off = unlike([o, twin], [has, having(twin, all)]); if (off) fault('not as the twin', off); else if (twice(has)) fault('twice'); return off === ''; };
   log(`turned ${deg}, walls ${walls}, Zones ${json(zs)}, ${json(how)}`);
   for (const what of ['click', 'draw', 'click', 'version', ...Array.from({ length: 8 }, () => pick(['click', 'click', 'draw', 'draw', 'lines', 'lines', 'full', 'by', 'set', 'whole', 'split', 'version', 'version', 'undo', 'saved']))]) {
     if (what === 'version') {
@@ -510,7 +516,7 @@ async function along(i, { log, fault }) {
     } else if (what === 'undo') { if (!undo) continue; undo--; o.undo(); twin.undo(); log('Undo'); if (!check('Undo')) return; } else if (what === 'saved') { const again = await scene(make(at), zonesAt(zs, by), o.saved()); if (!same(state(again), state(o))) return fault('opened again', json(state(again))); } else {
       const step = throwStep(d, what, twin), { list } = twin.areas;
       if (!canDo(o, step, walls, zs) || (hole && ['click', 'draw'].includes(what) && under([hole])(step.q))) continue;
-      const there = does(o, step, how, at), said = does(twin, step, how, still);
+      const there = doStep(o, step, how, at), said = doStep(twin, step, how, still);
       if (said === null || there === null) return;
       log(`${told(step)}: ${there}\n      the twin: ${said}\n      ${json(twin.now())}, not counted ${twin.lost()}`);
       if (twin.areas.list !== list) undo++;
@@ -524,7 +530,7 @@ async function alone(i, { log, fault }) {
   const d = dice(5 + i * 7919), { rnd, pick } = d, way = ['plain', 'zones', 'walls', 'longer'][i % 4], walls = way === 'walls' ? pick([[5.8], [3, 7]]) : [], zs = way === 'zones' ? pick([...ZONES, [[-1, 7, 4, 11]]]) : [], split = zs.length > 0 && rnd() < 0.6, how = { by: walls.length && rnd() < 0.7 ? 'elements' : null, split };
   const deg = zs.length || rnd() < 0.5 ? 0 : pick([30, 45, 70, -20]), wide = zs.length > 0 && rnd() < 0.7, zones = zonesAt(zs.map(([a, b, c, e]) => (wide ? [a === -1 ? -60 : a, b === 11 ? 60 : b, c === -1 ? -60 : c, e === 11 ? 60 : e] : [a, b, c, e]))), turned = pose([deg, 0, 0]);
   let ends = TOP, off = [0, 0];   // where the slab is; how far what is drawn went
-  const make = (e) => [plate(turned, e), ...walls.map((x) => plate(turned, [x, 0, x + 0.2, 10], [], { y0: 2, y1: 2.3, name: `wall ${x}`, category: 'Walls' }))], at = ([x, z]) => turned([x + off[0], z + off[1]]), all = places(0.47, 0.53), has = () => having(o, all, at).map(String);
+  const make = (e) => [plate(turned, e), ...walls.map((x) => wallOn(turned, x))], at = ([x, z]) => turned([x + off[0], z + off[1]]), all = places(0.47, 0.53), has = () => having(o, all, at).map(String);
   const o = await scene(make(ends), zones), back = [], been = new Map();
   log(`${way}, turned ${deg}, walls ${walls}, Zones ${json(zs)}${wide ? ' and wide' : ''}, ${json(how)}`);
   const undoOne = async () => { const b = back.pop(); if (b.ends) { await o.replace(make(b.ends), zones); ({ ends, off } = b); } else { o.undo(); been.clear(); } log(`Undo of ${b.what}`); if (!same(state(o), b.was)) { fault('Undo', `${json(state(o))}, was ${json(b.was)}`); return false; } return true; };
@@ -536,12 +542,19 @@ async function alone(i, { log, fault }) {
       const now = again ? again.ends : ends.map((v, k) => round1(v + by[k % 2] + grow[k])), had = has(), kg = o.kg(), gone = o.lost().length;
       back.push({ what, was, ends, off });
       await o.replace(make(now), zones);
-      const went = [0, 1].map((k) => { const a = now[k] - ends[k], b = now[k + 2] - ends[k + 2]; return a * b > 0 ? (Math.abs(a) < Math.abs(b) ? a : b) : 0; });
+      const went = wentWith(ends, now);
       ends = now; off = again ? again.off : off.map((v, k) => v + went[k]);
       log(`version at ${now}: ${json(o.now())}, not counted ${o.lost()}`);
       const then = has();
       if (then.some((x) => x.includes(','))) return fault('twice');
       if (again && !same(state(o), again.was)) return fault('there again', `${json(state(o))}, was ${json(again.was)}`);
+      // on a Part, not counted though its Zone (or what is in none) has some of the face that no other Area has
+      if (zones.some(({ min, max }) => ends[0] < max[0] && ends[2] > min[0] && ends[1] < max[2] && ends[3] > min[2])) for (const a of o.areas.list) {
+        if (a.part == null || a.cut || a.by || !o.lost().includes(a.id)) continue;
+        const isIn = ([x, z], { min, max }, by) => x > min[0] + by && x < max[0] - by && z > min[2] + by && z < max[2] - by, its = a.part && zones[Number(a.part.slice(1)) - 1];
+        const free = all.map(([x, z]) => [x + off[0], z + off[1]]).filter((q, k) => !then[k] && q[0] < ends[2] && q[1] < ends[3] && (its ? isIn(q, its, 0.02) : !zones.some((z) => isIn(q, z, -0.02))));
+        if (free.length > 3) return fault('not counted on its Part', `${a.id}, ${free.length} places`);
+      }
       if (walls.length || o.areas.list.some((a) => a.part != null || a.not)) continue;
       const isOne = way === 'longer' && o.lost().length > gone;   // (two pieces that are one on a longer slab)
       if (!isOne && o.lost().length > gone) return fault('not counted');
@@ -554,7 +567,7 @@ async function alone(i, { log, fault }) {
     } else if (what === 'saved') { const again = state(await scene(make(ends), zones, o.saved())); if (!same(again, was)) return fault('opened again', json(again)); } else {
       const step = throwStep(d, what, o), { list } = o.areas;
       if (!canDo(o, step, walls, zs)) continue;
-      const said = does(o, step, how, at);
+      const said = doStep(o, step, how, at);
       if (said === null) return;
       log(`${told(step)}: ${said}\n      ${json(o.now())}, not counted ${o.lost()}`);
       if (what === 'set') { back.length = 0; been.clear(); } else if (o.areas.list !== list) { back.push({ what, was }); been.clear(); }
@@ -569,7 +582,7 @@ async function steps(i, { log, fault }) {
   const d = dice(9 + i * 7919), { rnd, pick } = d, zs = pick([[], [], ...ZONES]), how = { by: null, split: zs.length > 0 && rnd() < 0.6 }, there = zs.length ? pose([0, 7.3, -4.1]) : pose([30, 7.3, -4.1]), all = places(0.47, 0.53);
   let walls = pick([[], [5.8], [3, 7]]), done = 0;
   if (walls.length && rnd() < 0.7) how.by = 'elements';
-  const make = (at, list) => [plate(at, TOP), ...list.map((x) => plate(at, [x, 0, x + 0.2, 10], [], { y0: 2, y1: 2.3, name: `wall ${walls.indexOf(x)}`, category: 'Walls' }))], still = (q) => q, zones = [zonesAt(zs), zonesAt(zs, [7.3, -4.1])];
+  const make = (at, list) => [plate(at, TOP), ...list.map((x) => wallOn(at, x))], still = (q) => q, zones = [zonesAt(zs), zonesAt(zs, [7.3, -4.1])];
   let o = await scene(make(still, walls), zones[0]), twin = await scene(make(there, walls), zones[1]);
   log(`walls ${walls}, Zones ${json(zs)}, ${json(how)}`);
   for (let k = 0; k < 11; k++) {
@@ -589,12 +602,12 @@ async function steps(i, { log, fault }) {
     } else if (what === 'undo') { if (!done) continue; done--; o.undo(); twin.undo(); log('Undo'); } else {
       const step = throwStep(d, what, o), { list } = o.areas;
       if (!canDo(o, step, walls, zs)) continue;
-      const said = does(o, step, how, still); does(twin, step, how, there);
+      const said = doStep(o, step, how, still); doStep(twin, step, how, there);
       if (said === null) return;
       if (o.areas.list !== list) done++;
       log(`${told(step)}: ${said}\n      ${json(o.now())}, not counted ${o.lost()}`);
     }
-    const has = having(o, all), off = unlike([o, twin], [has, having(twin, all, there)], what !== 'version');
+    const has = having(o, all), off = unlike([o, twin], [has, having(twin, all, there)]);
     if (twice(has)) return fault('twice');
     if (off) return fault('not as the twin', off);
     if (off === null) return;
@@ -625,4 +638,6 @@ export async function runCases(name, from, count) {
   return out;
 }
 
+/** How many cases the long run has of each (areas-long.mjs): those the list in areas-known.mjs is for. */
+export const LONG = { layers: 1200, slotsRound: 500, windows: 400, seam: 200, slots: 3000, openings: 3000, across: 3000, after: 2000, band: 2000, turns: 4000, changed: 300, longer: 4000, along: 4000, alone: 3000, steps: 4000 };
 export const RANDOM = { layers, slotsRound, windows, seam, slots, openings, across, after, band, turns, changed, longer, along, alone, steps };

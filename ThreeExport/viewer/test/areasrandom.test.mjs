@@ -1,7 +1,8 @@
 // The random tests of Areas (areas-random.mjs), a few cases of each, the same each time. Many more: npm run test:areas (areas-long.mjs).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { RANDOM, runCases } from './areas-random.mjs';
+import { WRONG_CASES } from './areas-known.mjs';
+import { LONG, RANDOM, runCases } from './areas-random.mjs';
 
 /** What each does, and how many cases, from the first on. */
 const SOME = {
@@ -13,7 +14,7 @@ const SOME = {
   openings: ['a slab, then openings anywhere: place by place, Undo of all of it', 150],
   across: ['a slab, then openings from wall to wall or as wide as a Zone: place by place, one more step and Undo', 120],
   after: ['a strip or a shape cut in two by an opening, then steps with it: every m² once, the kg, Undo, opened again', 60],
-  band: ['a band from edge to edge, the slab longer, wider, with openings across it: each place by hand', 80],
+  band: ['a band from edge to edge, the slab longer, wider, with openings across it: each place and the m² by hand', 80],
   turns: ['a slab turned between steps and versions, beside a twin that never turns', 80],
   changed: ['a slab turned and changed in one version, beside a twin that is not turned', 40],
   longer: ['a slab longer at any edge, as on one that was so long from the start', 60],
@@ -29,4 +30,7 @@ for (const [name, [what, count]] of Object.entries(SOME)) test(`${name}: ${what}
   assert.ok(tried > count / 2, `only ${tried} of ${count} cases had something to try`);
 });
 
-test('each random test has its short run', () => assert.deepEqual(Object.keys(SOME), Object.keys(RANDOM)));
+test('each random test has its short run and its long one; the list of what is wrong has only cases that the long run looks at', () => {
+  assert.deepEqual([Object.keys(SOME), Object.keys(LONG)], [Object.keys(RANDOM), Object.keys(RANDOM)]);
+  for (const [name, kind, issue, cases] of WRONG_CASES) assert.ok(name in RANDOM && Number.isInteger(issue) && cases.split(/[ -]/).every((i) => Number(i) < LONG[name]), `${name}, ${kind}`);
+});

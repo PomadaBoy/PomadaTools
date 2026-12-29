@@ -676,15 +676,15 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
 - `viewer/test/roundslot.test.mjs`: the same on a round column and a curved wall, drawn smooth (Revit) and in flat strips (IFC): slots level,
   upright, at an angle, two of them; a Part in a Zone, split at the Zones, windows and doors beside the slot, a piece with a slot all round it;
   the column moved, turned or thicker in the same version; a click on the other half, two halves from the start.
+- `viewer/test/roundslot-page.test.mjs` (Playwright): one of each in the page, with Quantities, Undo and Save file.
 - `viewer/test/areastable.test.mjs`: the table of Areas in Node (`areas-table.mjs`, which also prints it): each kind of Area on
   a slab and on a curved wall against each change in a newer version, at its place, moved, turned by 20° and by 90°; each place
   that is still there has the Area it had. The cells wrong today are in `areas-known.mjs`, with their issue.
 - `viewer/test/areasrandom.test.mjs`: Areas at random in Node (`areas-random.mjs`), the same cases each time, a few of each: round
-  bodies in layers, slots, windows, openings, bands, a slab moved, turned, longer, walls and Zones that move. The m² by hand, place
-  by place as before, or beside a twin that did not turn or was so from the start. Many more: `areas-long.mjs`, by `npm run test:areas`.
+  bodies in layers, slots, windows, openings, bands, a slab moved, turned, longer, walls and Zones that move. Place by place as
+  before, the m² by hand (round bodies and bands), or beside a twin that did not turn or was so from the start. Many more: `areas-long.mjs`, by `npm run test:areas`.
 - `viewer/test/arearules.test.mjs`: the rules about which halves and pieces are an Area's after a newer version, an example for
   each. `node test/areas-rules.mjs` breaks the rules of `src/areascene.js` one by one in a copy and says whether a test notices.
-- `viewer/test/roundslot-page.test.mjs` (Playwright): one of each in the page, with Quantities, Undo and Save file.
 - `viewer/test/areaby.test.mjs`: Areas cut by elements in Node: the choice and the distance saved,
   the parts clicked, the corner two walls share, lines on a part, a newer version, exploded and
   mirrored elements.
