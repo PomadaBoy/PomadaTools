@@ -271,6 +271,13 @@ that are made of parts (the parts are drawn) are not counted there.
 itself gives is right. A body that an opening or a clipping takes away is not missing. A mirrored section (`IfcMirroredProfileDef`), which web-ifc
 does not know, is made from its parent, turned over about its upright axis.
 
+**Openings and cuts that could not be made.** The same for an opening of an element, or a body or half space that the file takes off it (`DIFFERENCE`), of which
+no shape can be made, or one that holds nothing as it is flat: nothing is taken off, and **Files** says how many elements have one, and which. The volume worked out from the shape is
+too large then, by what should have been taken off; a volume the file itself gives is right. An opening that lies beside its element is not among them.
+
+**More than one shape of an element.** Beside its body (`Body`) an element can have the room to keep free around it (`Clearance`) or a simpler spare body
+(`Body-FallBack`) in the file. Only the body is drawn and counted. The spare body is taken when the element has no other, or when no shape can be made of its body.
+
 **Pages saved before December 28, 2026** have round IFC shapes in 11 pieces: 5% too little volume where the file gives none,
 too little surface, and an Area on the side of a round column is one strip of it only. **Those saved before December 29, 2026** have
 steel sections without their true fillets, one set of openings for all elements that share a shape, and no word about elements without

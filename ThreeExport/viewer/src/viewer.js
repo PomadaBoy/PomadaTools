@@ -8296,13 +8296,15 @@ function renderFiles() {
 /** A drawing's File (.dwg, .dxf): by its root extras. */
 function isDwg(info) { return /^dwg$/i.test(info?.source ?? ''); }
 /**
- * What Files says of an IFC's elements that are left out, as no shape could be made of what the file has of them, and of those that miss one of their bodies for
- * that: how many, and which (200 by name, the rest by class). Open to begin with; '' without any.
+ * What Files says of an IFC's elements that are left out, as no shape could be made of what the file has of them, of those that miss one of their bodies for
+ * that, and of those with an opening or a cut of which none could be made: how many, and which (200 by name, the rest by class). Open to begin with; '' without any.
  */
 function lostRow(r) {
   return lostList(r, 'withoutShape', (n) => `${plural(n, 'element')} left out: no shape could be made`)
     + lostList(r, 'bodiesMissing', (n) => `${plural(n, 'element')} ${n === 1 ? 'misses a part of its' : 'miss a part of their'} shape: it could not be made`,
-      'What is missing is not in the Volume and the Surface worked out from the shape: they are too small.');
+      'What is missing is not in the Volume and the Surface worked out from the shape: they are too small.')
+    + lostList(r, 'cutsMissing', (n) => `${plural(n, 'element')} ${n === 1 ? 'has' : 'have'} an opening or a cut that could not be made`,
+      'Nothing was taken off for it: the Volume worked out from the shape is too large, and the Surface is not right.');
 }
 function lostList(r, which, title, more = '') {
   const lost = Array.isArray(r.info[which]) ? r.info[which] : [], key = `${r.key} ${which}`;
