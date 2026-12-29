@@ -14,7 +14,7 @@ const TURNED = 1e-3, MOST = 20000;   // metres: how far a point may be from wher
 const rounded = (v, by) => Math.round(v * by) / by;
 /** A box's ends from a point c, along the axes. */
 const along = ({ min, max }, c) => ({ min: min.map((x, i) => x - c[i]), max: max.map((x, i) => x - c[i]) });
-/** Whether all of an Element went the same way, as its two ends say (boxOf). */
+/** Whether all of an Element went the same way, as its two ends say (_boxOf). */
 const isMoved = (a, b) => AXES.every((i) => Math.abs(b.min[i] - a.min[i] - (b.max[i] - a.max[i])) < SAME);
 /** How one that stood as v was turned since (turnOf's; w: as it stands now), by what any two shapes it had in both say, the last ones first; false: it was not, null: it had no shape in both. */
 function turnSince(v, w) {
@@ -44,7 +44,7 @@ function turnBetween(some, others) {
   const [a, b] = [some, others].map((l) => { const u = unit(l[i]), w = unit(cross(l[i], l[k])); return [u, w, cross(u, w)]; });
   return AXES.map((r) => AXES.map((c) => AXES.reduce((t, j) => t + b[j][r] * a[j][c], 0)));
 }
-/** The different points of an Element (boxOf): { points, about their middle, middle, spread }: the same also where its faces are made of other triangles. */
+/** The different points of an Element (_boxOf): { points, about their middle, middle, spread }: the same also where its faces are made of other triangles. */
 function cornersOf(box) {
   if (box.corners) return box.corners;
   const seen = new Map(), at = (v) => Math.round(v / TURNED);
@@ -73,9 +73,9 @@ function smallestTurn(some, others) {
   }
   return null;
 }
-const turnsKnown = new WeakMap();   // a box (boxOf) -> Map: another -> turnOf's answer
+const turnsKnown = new WeakMap();   // a box (_boxOf) -> Map: another -> turnOf's answer
 /**
- * How an Element that stood as a stands as b (boxOf) when it was turned, no more: { rows: the turn's, from, to: its points' middle then and now }; false when it was not; null when it has another shape.
+ * How an Element that stood as a stands as b (_boxOf) when it was turned, no more: { rows: the turn's, from, to: its points' middle then and now }; false when it was not; null when it has another shape.
  * The points of a mesh are written in the same order each time a File is made, so each says where it went: also of a square turned by 90 degrees, one that looks as it did. Where that order is
  * another, or the triangles are, the smallest turn about the vertical that has the same look is taken: none for one that looks as it did.
  */
