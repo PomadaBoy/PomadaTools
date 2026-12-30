@@ -256,13 +256,14 @@ test('375 px wide: nothing of the prompt of a section box\'s arrow is outside th
   if (await page.isVisible('#cuts')) await page.tap('#tb-cuts');
   await page.waitForTimeout(80);
   const arrows = (await page.evaluate(() => window.viewer.handles())).filter((h) => h.kind === 'box' && ['min', 'max'].includes(h.side));
-  let seen = 0;
+  let seen = 0, last = null;
   for (const { axis, side, at } of arrows) {
     if (!await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName === 'CANVAS', at)) continue;
     await page.touchscreen.tap(...at);
     await page.waitForTimeout(60);
     if (await page.isHidden('#cut-move')) continue;   // (behind another arrow, or the model)
     seen++;
+    if (axis !== 'y') last = at;   // (up and down there is nothing to fit to)
     assert.deepEqual(await outOfReach(page, '#cut-move, #cut-move input, #cut-move button'), [], `${axis} ${side}`);
     assert.equal(await page.$eval('#cut-move', (el) => el.scrollWidth <= el.clientWidth), true, `${axis} ${side}: nothing sticks out of it`);
     assert.ok(await page.$eval('#cut-move input', (i) => parseFloat(getComputedStyle(i).fontSize)) >= 16, 'a tap on its field does not zoom the page');
@@ -271,8 +272,7 @@ test('375 px wide: nothing of the prompt of a section box\'s arrow is outside th
   }
   assert.ok(seen >= 3, `${seen} arrows tried`);
   // its last button works
-  const side = arrows.find((h) => h.axis === 'x' && h.side === 'max');
-  await page.touchscreen.tap(...side.at);
+  await page.touchscreen.tap(...last);
   await page.touchscreen.tap(...await middle(page, '#cut-move [data-a="fit"]'));
   await page.waitForTimeout(60);
   assert.equal((await page.evaluate(() => window.viewer.align()))?.kind, 'fit');
@@ -282,13 +282,13 @@ test('375 px wide: nothing of the prompt of a section box\'s arrow is outside th
 // ---------- sideways: the menu of the bubble ----------
 const WALL = [{ id: 1, name: 'big', at: [0, 0, 0], size: [200, 200, 1] }];
 const closeUp = async (page) => { await page.evaluate(() => window.viewer.fitBox([90, 90, 0], [110, 110, 1])); await page.waitForTimeout(80); };
-test('sideways 812 x 375: every line of the bubble\'s menus can be seen and tapped, wherever the bubble is', async () => {
+test('a tablet: every line of the bubble\'s menus can be seen and tapped, wherever the bubble is', async () => {
   // a wall that fills the view; two files, for the line Same file
-  const s = await phone([boxes('Side', WALL), boxes('Other', [{ id: 5, name: 'far', at: [300, 0, 0], size: [1, 1, 1] }])], SIDEWAYS), { page } = s;
+  const s = await phone([boxes('Side', WALL), boxes('Other', [{ id: 5, name: 'far', at: [300, 0, 0], size: [1, 1, 1] }])], { width: 812, height: 500 }), { page } = s;
   await closeUp(page);
   const bar = async () => { const b = await page.locator('#head').boundingBox(); return b.y + b.height; };
   let below = 0, beside = 0;
-  for (let y = 70; y <= 350; y += 35) {
+  for (let y = 70; y <= 475; y += 35) {
     const at = [230, y];
     const free = await page.evaluate(([a, b]) => document.elementFromPoint(a, b)?.tagName === 'CANVAS', at);
     if (!free) continue;
@@ -319,12 +319,13 @@ test('sideways 812 x 375: every line of the bubble\'s menus can be seen and tapp
   await s.close();
 });
 
-test('sideways on a very low screen: a menu too tall for it scrolls to its last line', async () => {
+test('sideways on a very low screen: a menu of the details too tall for it scrolls to its last line', async () => {
   const s = await phone([boxes('Low', WALL), boxes('Other 2', [{ id: 5, name: 'far', at: [300, 0, 0], size: [1, 1, 1] }])], { width: 730, height: 220 }), { page } = s;
   await closeUp(page);
   await tapModel(page, 200, 150);
   assert.deepEqual(await selection(page), [1]);
-  await page.touchscreen.tap(...await middle(page, '#pick .pk-more[data-act="hide"]'));
+  assert.equal(await page.isHidden('#pick'), true);
+  await page.touchscreen.tap(...await middle(page, '#panel .pk-more[data-act="hide"]'));
   const head = await page.locator('#head').boundingBox(), menu = await page.locator('#pk-menu').boundingBox();
   assert.ok(menu.y >= head.y + head.height && menu.y + menu.height <= 220, JSON.stringify(menu));
   await page.locator('#pk-menu button').last().scrollIntoViewIfNeeded();
@@ -492,13 +493,15 @@ test('small phones sideways: Quantities\' grouping and columns are whole when sc
     await s.close();
   }
 });
-test('sideways, Properties folded away on a larger screen: a small phone has no place for its tab, and shows them', async () => {
-  const s = await phone([boxes('Folded', HOUSE)], SIDEWAYS), { page } = s;
+test('Properties folded away on a tablet: a phone held sideways, small or large, has no place for the tab, and shows them', async () => {
+  const s = await phone([boxes('Folded', HOUSE)], { width: 1000, height: 700 }), { page } = s;
   await tapSlab(page);
   await page.tap('#panel .p-fold');
   assert.equal(await page.isHidden('#panel'), true);
-  await turn(page, { width: 640, height: 360 });
-  assert.deepEqual([await page.isVisible('#panel'), await page.isHidden('#props-tab')], [true, true]);
+  for (const size of [SIDEWAYS, { width: 640, height: 360 }]) {
+    await turn(page, size);
+    assert.deepEqual([await page.isVisible('#panel'), await page.isHidden('#props-tab')], [true, true]);
+  }
   await page.tap('#close');
   assert.equal(await page.isHidden('#panel'), true);
   await s.close();
