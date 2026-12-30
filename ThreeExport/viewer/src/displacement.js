@@ -105,7 +105,7 @@ const ALL = 0.95;      // to be how it went where it was not turned and its ends
 const LEAD = 0.2;      // how much more a turn by a right angle has to bring there than no turn
 const LITTLE = 0.1;    // m: a turn that takes no corner farther than that is next to nothing: rather an opening that was moved
 const NONE = [];
-const PAIRS = 60, FEW = 500, TRIED = 1e6, WAYS = 60, CORNERS = 3200;   // pairs of old corners that are looked for among those of now; all of them, where they are no more than that; how much may be looked at for that; ways tried on all corners; Elements with more corners than that are not looked at so
+const PAIRS = 60, FEW = 500, TRIED = 2e5, WAYS = 60, PART = 32, CORNERS = 3200;   // pairs of old corners that are looked for among those of now; all of them, where they are no more than that; how much may be looked at for that; ways tried on all corners, and corners each is tried on first; Elements with more corners than that are not looked at so
 const SAID = 0.2;   // of the pairs that say the way said most often: ways said less often than that are not tried
 const ALIGNED = 0.005;   // rad: how near an Element has to lie to the way it would after a turn that few of its corners say
 const CLEAR = 0.25, SURE = 0.75, SOME = 0.1, KEPT = 0.75;   // how much better one way has to keep the order of the points in the File than another (inOrder): to be taken before a smaller turn, and to be sure of the smallest; to be sure of another than the smallest, or of one of two as small; to be sure that it was not turned; and how well at least, to be turned in the very same box
@@ -131,58 +131,77 @@ function wentAs(a, b) {
   q.forEach((v, i) => { put(near, key(...v.map(cell)), i); put(levels, level(v[2]), i); });
   /** The corner of now at a point: its number, or -1. */
   const at = (x, y, z) => {
-    const r = 2 * TURNED, [x1, y1, z1] = [cell(x + r), cell(y + r), cell(z + r)];
-    let best = -1, off = r;
-    for (let i = cell(x - r); i <= x1; i++) for (let j = cell(y - r); j <= y1; j++) for (let k = cell(z - r); k <= z1; k++) for (const n of near.get(key(i, j, k)) ?? NONE) { const d = Math.hypot(q[n][0] - x, q[n][1] - y, q[n][2] - z); if (d < off) { off = d; best = n; } }
+    const r = 2 * TURNED, x1 = cell(x + r), y1 = cell(y + r), z1 = cell(z + r);
+    let best = -1, off = r * r;
+    for (let i = cell(x - r); i <= x1; i++) for (let j = cell(y - r); j <= y1; j++) for (let k = cell(z - r); k <= z1; k++) {
+      const some = near.get(key(i, j, k));
+      if (some) for (const n of some) { const v = q[n], d = (v[0] - x) ** 2 + (v[1] - y) ** 2 + (v[2] - z) ** 2; if (d < off) { off = d; best = n; } }
+    }
     return best;
   };
   const wide = p.reduce((m, v) => Math.max(m, Math.hypot(v[0] - p[0][0], v[1] - p[0][1])), 0), busiest = Math.max(...[...levels.values()].map((l) => l.length)), pairs = [];
   // (which pairs: thrown all over them, the same each time; of a few corners all)
   const every = (p.length * (p.length - 1)) / 2;
-  if (every <= PAIRS || (every <= FEW && every * q.length * busiest <= TRIED)) p.forEach((v, i) => { for (let k = 0; k < i; k++) pairs.push([v, p[k]]); });
+  if (every <= PAIRS || (every <= FEW && every * q.length * busiest <= 2 * TRIED)) p.forEach((v, i) => { for (let k = 0; k < i; k++) pairs.push([v, p[k]]); });
   else for (let k = 0, g = 0, most = Math.max(4, Math.min(PAIRS, Math.floor(TRIED / (q.length * busiest)))); k < 4 * most && pairs.length < most; k++) { g = (g + 0.754877666) % 1; const v = p[Math.floor(g * p.length)]; g = (g + 0.569840291) % 1; const w = p[Math.floor(g * p.length)]; if (Math.hypot(v[0] - w[0], v[1] - w[1]) > 0.2 * wide) pairs.push([v, w]); }
   const votes = new Map();
-  for (const [A, B] of pairs) {
+  let loud = 0;
+  for (const [k, [A, B]] of pairs.entries()) {
+    if (k === PAIRS / 3 && pairs.length < every && loud >= 0.4 * k) break;   // (clear already)
     const d = Math.hypot(B[0] - A[0], B[1] - A[1]), was = Math.atan2(B[1] - A[1], B[0] - A[0]), up = B[2] - A[2], [least, most] = [(d - TURNED) ** 2, (d + TURNED) ** 2];
     if (d < 10 * TURNED) continue;
     for (const x of q) for (const l of [-1, 0, 1]) for (const n of levels.get(level(x[2] + up) + l) ?? NONE) {
       const y = q[n], dx = y[0] - x[0], dy = y[1] - x[1], far = dx * dx + dy * dy;
       if (far < least || far > most || Math.abs(y[2] - x[2] - up) > TURNED) continue;
-      const now = Math.atan2(dy, dx) - was, t = Math.atan2(Math.sin(now), Math.cos(now)), c = Math.cos(t), s = Math.sin(t), move = [x[0] - c * A[0] + s * A[1], x[1] - s * A[0] - c * A[1], x[2] - A[2]], key = `${Math.round(t * 1000)},${move.map((v) => Math.round(v * 100))}`, vote = votes.get(key);
-      if (vote) vote.n++; else votes.set(key, { t, move, n: 1 });
+      const now = Math.atan2(dy, dx) - was, t = Math.atan2(Math.sin(now), Math.cos(now)), c = Math.cos(t), s = Math.sin(t), move = [x[0] - c * A[0] + s * A[1], x[1] - s * A[0] - c * A[1], x[2] - A[2]], key = Math.imul(Math.round(t * 1000), 83492791) ^ Math.imul(Math.round(move[0] * 100), 73856093) ^ Math.imul(Math.round(move[1] * 100), 19349663) ^ Math.imul(Math.round(move[2] * 100), 49979687), vote = votes.get(key);
+      if (vote) loud = Math.max(loud, ++vote.n); else votes.set(key, { t, move, n: 1 });
     }
   }
   // (the corners of its outline count twice: an opening may be moved, and a square one looks the same after a turn of its own)
   const outlines = [p, q].map(outlineOf), isOuter = outlines.map((outline, k) => { const has = new Set(outline.map((v) => `${Math.round(v[0] / TURNED)},${Math.round(v[1] / TURNED)}`)); return [p, q][k].map((v) => has.has(`${Math.round(v[0] / TURNED)},${Math.round(v[1] / TURNED)}`)); });
-  /** A way (rows, from, to) on all corners: what it brings where, how many of them, and how many of the outline's. */
-  const tried = (rows, from, to) => {
-    const [[c, d], [s, e]] = rows, its = p.map((v) => { const x = v[0] - from[0], y = v[1] - from[1]; return at(c * x + d * y + to[0], s * x + e * y + to[1], v[2] - from[2] + to[2]); });
+  /** A way (rows, from, to) on all corners: what it brings where, how many of them, and how many of the outline's; no further when it can't be as many as least. */
+  const tried = (rows, from, to, least = 0) => {
+    const [[c, d], [s, e]] = rows, its = [];
+    for (let i = 0, off = 0; i < p.length && off <= p.length - least; i++) { const v = p[i], x = v[0] - from[0], y = v[1] - from[1], j = at(c * x + d * y + to[0], s * x + e * y + to[1], v[2] - from[2] + to[2]); its.push(j); if (j < 0) off++; }
     return { rows, from, to, its, many: its.reduce((n, i) => n + (i >= 0), 0), outer: its.reduce((n, j, i) => n + (j >= 0 && isOuter[0][i] && isOuter[1][j] ? 1 : 0), 0) };
   };
   // (a way that brings many corners somewhere is said by as many of the pairs, so few of them are to be tried)
-  const said = [...votes.values()].sort((x, y) => y.n - x.n), base = Math.min(p.length, q.length), enough = Math.max(3, ENOUGH * base), ways = [];
+  const said = [...votes.values()].sort((x, y) => y.n - x.n), were = [], base = Math.min(p.length, q.length), enough = Math.max(3, ENOUGH * base), ways = [];
   // (no turn is always tried, with its middle and with each of its ends: one made 2 mm thicker is as near to all corners by its middle as one turned back to front)
   const [ea, eb] = [a, b].map((x) => [x.min, x.c, x.max]), moves = [0, 1, 2].flatMap((x) => [0, 1, 2].flatMap((y) => [0, 1, 2].map((z) => [eb[x][0] - ea[x][0], eb[y][1] - ea[y][1], eb[z][2] - ea[z][2]])));
-  for (const move of moves) said.unshift({ t: 0, move, n: Infinity });
-  const loudest = said[moves.length]?.n ?? 0;
-  for (const { t, move, n } of said.slice(0, moves.length + Math.max(8, Math.min(WAYS, Math.floor(6e4 / p.length))))) {
+  const unturned = moves.filter((m, i) => !moves.slice(0, i).some((x) => x.every((v, k) => Math.abs(v - m[k]) < TURNED / 10))).map((move) => ({ move, many: tried(XYZ, [0, 0, 0], move, enough).many })), mostStill = Math.max(...unturned.map((x) => x.many));
+  const stills = unturned.filter((x) => x.many >= enough && x.many >= mostStill - 0.1 * base);
+  for (const { move } of stills) said.unshift({ t: 0, move, n: Infinity });
+  const loudest = said[stills.length]?.n ?? 0;
+  const part = p.length > 2 * PART ? Array.from({ length: PART }, (_, k) => p[Math.floor((((k + 1) * 0.754877666) % 1) * p.length)]) : [];
+  // (many say the same way, a little beside: tried once. Told by where it takes some corners far from each other)
+  const some = [0, 1].flatMap((k) => [p.reduce((x, v) => (v[k] < x[k] ? v : x)), p.reduce((x, v) => (v[k] > x[k] ? v : x))]), isKnown = (takes) => were.some((x) => x.every((v, i) => Math.abs(v - takes[i]) < TURNED / 2));
+  const starts = [];
+  for (const { t, move, n } of said.slice(0, stills.length + Math.max(WAYS / 2, Math.min(WAYS, Math.floor(6e3 / p.length))))) {
     if (n < SAID * loudest) break;
-    const c = Math.cos(t), s = Math.sin(t);
-    let way = tried([[c, -s, 0], [s, c, 0], [0, 0, 1]], [0, 0, 0], move);
+    const c = Math.cos(t), s = Math.sin(t), takes = some.flatMap(([x, y, z]) => [c * x - s * y + move[0], s * x + c * y + move[1], z + move[2]]);
+    if (isKnown(takes)) continue;
+    were.push(takes);
+    starts.push({ c, s, move, isStill: !t, many: part.reduce((m, [x, y, z]) => m + (at(c * x - s * y + move[0], s * x + c * y + move[1], z + move[2]) >= 0 ? 1 : 0), 0) });
+  }
+  // (of very many corners a part first: far fewer of those than another, or than enough, and it is none)
+  const fewest = Math.max(0.4 * ENOUGH * part.length, 0.5 * Math.max(0, ...starts.map((x) => x.many)));
+  for (const { c, s, move } of starts.filter((x) => x.isStill || x.many >= fewest)) {
+    let way = tried([[c, -s, 0], [s, c, 0], [0, 0, 1]], [0, 0, 0], move, enough);
     for (let k = 0; k < 2 && way.many >= enough; k++) {   // (as near as all of those it brings somewhere say)
       const from = [0, 0, 0], to = [0, 0, 0], here = [], there = [];
       way.its.forEach((j, i) => { if (j >= 0) for (const x of AXES) { from[x] += p[i][x] / way.many; to[x] += q[j][x] / way.many; } });
       way.its.forEach((j, i) => { if (j >= 0) { here.push([p[i][0] - from[0], p[i][1] - from[1]]); there.push([q[j][0] - to[0], q[j][1] - to[1]]); } });
       const rows = turnAbout(here, there);
-      way = tried(Math.abs(rows[1][0]) * wide < TURNED && rows[0][0] > 0 ? XYZ : rows, from, to);
+      way = tried(Math.abs(rows[1][0]) * wide < TURNED && rows[0][0] > 0 ? XYZ : rows, from, to, enough);
     }
     if (way.many < enough) continue;
     const by = Math.atan2(way.rows[1][0], way.rows[0][0]);
     ways.push({ ...way, by, turn: Math.abs(by), far: farBy(p, q, way) });
   }
   // (few corners: two points in plan are enough for that, top and bottom, and so far from each other two others may be as well. Then all of it has to lie so, too)
-  const [here, there] = outlines.map(ownWays), quarter = (a) => Math.abs(a - Math.round(a / (Math.PI / 2)) * (Math.PI / 2)), liesSo = ({ by }) => here.some((u) => there.some((v) => quarter(Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]) - by) < ALIGNED)), dropped = [];
-  for (let i = ways.length - 1; i >= 0; i--) if (ways[i].rows !== XYZ && ((ways[i].many < MOSTLY * base && !liesSo(ways[i])) || (ways[i].many < ALL * base && ways[i].turn * wide < LITTLE))) dropped.push(...ways.splice(i, 1));
+  const [here, there] = outlines.map(ownWays), quarter = (a) => Math.abs(a - Math.round(a / (Math.PI / 2)) * (Math.PI / 2)), liesSo = ({ by }) => here.some((u) => there.some((v) => quarter(Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]) - by) < ALIGNED));
+  for (let i = ways.length - 1; i >= 0; i--) if (ways[i].rows !== XYZ && ((ways[i].many < MOSTLY * base && !liesSo(ways[i])) || (ways[i].many < ALL * base && ways[i].turn * wide < LITTLE))) ways.splice(i, 1);
   if (!ways.length) return null;
   const isByQuarters = (w) => Math.abs(Math.sin(2 * w.by)) * wide < 4 * TURNED, still = Math.max(0, ...ways.filter((w) => w.rows === XYZ).map((w) => w.many));
   for (let i = ways.length - 1; i >= 0; i--) if (ways[i].rows !== XYZ && still > 0 && isByQuarters(ways[i]) && ways[i].many > still && ways[i].many < still + LEAD * base) ways.splice(i, 1);
@@ -198,7 +217,7 @@ function wentAs(a, b) {
   // (others: a right angle away, a turn no greater, or on the same corners, as a rectangle back to front. A round further along itself is on others: which of its ends is longer, that is, and it is the one that moved least)
   // (a slab made longer and wider may have an end of one turned by a right angle, 6 x 4 to 8 x 6: not turned, but to be looked at. Turned and longer, it is shorter one way and longer the other, 6 x 4 to 4 x 8)
   if (!isStill && isByQuarters(best) && best.many < MOSTLY * base) { const [way] = here, [l, w] = [0, 1].map((k) => widthOf(q, way, k) - widthOf(p, way, k)); if (l * w >= 0 || Math.min(Math.abs(l), Math.abs(w)) < TURNED) return { isTurned: false, isUnsure: true, share: 0, lead: 0, order: 0, agrees: isAt }; }
-  const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : first.every((w) => isSame(w, best)) ? CLEAR : SURE) || (!isStill && dropped.some((w) => count(w) >= most && w.turn < best.turn && !isSame(w, best)));
+  const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : first.every((w) => isSame(w, best)) ? CLEAR : SURE);
   // (longer, it has two ends that were turned so: it went with the one that moved least, also when the other has more of the corners)
   const went = isStill ? best : [...ways.filter((w) => isSame(w, best) && w.outer > 0), ...withAnEnd(p, q, best, here[0], tried)].reduce((x, y) => (y.far < x.far - TURNED ? y : x), best);
   return { rows: went.rows, from: went.from, to: went.to, share: best.many / base, isTurned: best.rows !== XYZ, isUnsure, lead, order: by.get(best), isPointwise: best === pointwise, agrees: isAt };

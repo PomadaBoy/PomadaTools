@@ -254,3 +254,24 @@ test('turned, and one corner moved by 6 cm: a shape is where the turn puts it, n
     assert.deepEqual([[1.02, 1.5], [1.98, 1.5], [1.5, 1.02], [1.5, 1.98]].map((q) => whoHas(o, at(q)).join()), ['a1', 'a1', 'a1', 'a1'], `turned ${deg}, corner ${k} by ${by}`);
   }
 });
+
+// [what, was, its openings, then, its openings, turned by, the sides that are looked at]
+const SLABS = [
+  ['a stair of four steps, longer in its middle, turned back to front', steps(4), [], steps(4).map(([x, y]) => [x < 0.7 ? x - 2.6 : x, y]), [], 180, [0, 1, 3, 5, 7, 9]],
+  ['an L with both arms longer, and an opening', [[0, 0], [7, 0], [7, 1], [1, 1], [1, 7], [0, 7]], [hole(0.3, 0.1, 0.5, 0.3)], [[0, 0], [10, 0], [10, 1], [1, 1], [1, 10], [0, 10]], [hole(0.3, 0.1, 0.5, 0.3)], -90, [0, 1, 2, 3, 4, 5]],
+  ['five equal sides, one corner a little further', equalSides(5, 4), [], equalSides(5, 4).map(([x, y], i) => (i === 1 ? [x + 0.05, y + 0.02] : [x, y])), [], 180, [0, 1, 2, 3, 4]],
+  ['a U longer on both sides of its middle', [[0, 0], [11, 0], [11, 4], [9, 4], [9, 2], [2, 2], [2, 4], [0, 4]], [hole(0.3, 3, 0.5, 0.5)], [[0, 0], [17, 0], [17, 4], [14, 4], [14, 2], [6.5, 2], [6.5, 4], [0, 4]], [hole(4.8, 3, 0.5, 0.5)], 30, [0, 1, 2, 3, 4, 6, 7]],
+  ['its square opening one centimetre further', [[0, 0], [8, 0], [8, 6], [0, 6]], [hole(3.7, 0.5, 1.5, 1.5)], [[0, 0], [8, 0], [8, 6], [0, 6]], [hole(3.7, 0.51, 1.5, 1.5)], -90, [0, 1, 2, 3]],
+];
+test('slabs of many shapes, turned and changed in one version: each side stays that side, with its m², and nothing is to be looked at', async () => {
+  for (const [what, was, before, then, after, deg, sides] of SLABS) {
+    const a = plate(was, before, 0.5, 0), b = plate(then, after, 0.5, deg);
+    for (const k of sides) {
+      const o = await scene([a.solid]), [p, q] = [then[k], then[(k + 1) % then.length]];
+      o.clickAt(a.side(k).at, a.side(k).n, ALL);
+      await o.replace([b.solid]);
+      assert.deepEqual([o.lost(), whoHas(o, b.side(k).at), o.items.toLook.size], [[], ['a1'], 0], `${what}, side ${k}`);
+      near(net(o, 'a1'), Math.hypot(q[0] - p[0], q[1] - p[1]) * 0.5, `${what}, side ${k}`);
+    }
+  }
+});
