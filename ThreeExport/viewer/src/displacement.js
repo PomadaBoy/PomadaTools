@@ -178,7 +178,7 @@ function wentAs(a, b) {
     }
     if (way.many < enough) continue;
     const by = Math.atan2(way.rows[1][0], way.rows[0][0]);
-    ways.push({ ...way, by, turn: Math.abs(by), far: way.its.reduce((l, j, i) => (j < 0 ? l : l + Math.hypot(q[j][0] - p[i][0], q[j][1] - p[i][1], q[j][2] - p[i][2])), 0) / way.many });
+    ways.push({ ...way, by, turn: Math.abs(by), far: farBy(p, q, way) });
   }
   // (few corners: two points in plan are enough for that, top and bottom, and so far from each other two others may be as well. Then all of it has to lie so, too)
   const [here, there] = outlines.map(ownWays), quarter = (a) => Math.abs(a - Math.round(a / (Math.PI / 2)) * (Math.PI / 2)), liesSo = ({ by }) => here.some((u) => there.some((v) => quarter(Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]) - by) < ALIGNED)), dropped = [];
@@ -199,7 +199,22 @@ function wentAs(a, b) {
   // (a slab made longer and wider may have an end of one turned by a right angle, 6 x 4 to 8 x 6: not turned, but to be looked at. Turned and longer, it is shorter one way and longer the other, 6 x 4 to 4 x 8)
   if (!isStill && isByQuarters(best) && best.many < MOSTLY * base) { const [way] = here, [l, w] = [0, 1].map((k) => widthOf(q, way, k) - widthOf(p, way, k)); if (l * w >= 0 || Math.min(Math.abs(l), Math.abs(w)) < TURNED) return { isTurned: false, isUnsure: true, share: 0, lead: 0, order: 0, agrees: isAt }; }
   const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : first.every((w) => isSame(w, best)) ? CLEAR : SURE) || (!isStill && dropped.some((w) => count(w) >= most && w.turn < best.turn && !isSame(w, best)));
-  return { rows: best.rows, from: best.from, to: best.to, share: best.many / base, isTurned: best.rows !== XYZ, isUnsure, lead, order: by.get(best), isPointwise: best === pointwise, agrees: isAt };
+  // (longer, it has two ends that were turned so: it went with the one that moved least, also when the other has more of the corners)
+  const went = isStill ? best : [...ways.filter((w) => isSame(w, best) && w.outer > 0), ...withAnEnd(p, q, best, here[0], tried)].reduce((x, y) => (y.far < x.far - TURNED ? y : x), best);
+  return { rows: went.rows, from: went.from, to: went.to, share: best.many / base, isTurned: best.rows !== XYZ, isUnsure, lead, order: by.get(best), isPointwise: best === pointwise, agrees: isAt };
+}
+/** How far the corners p went that a way (wentAs) brings onto some of q, on average. */
+const farBy = (p, q, { its, many }) => its.reduce((l, j, i) => (j < 0 ? l : l + Math.hypot(...AXES.map((x) => q[j][x] - p[i][x]))), 0) / many;
+/** Ways that turn as this one does, each with one end of the corners p along every direction (along: one of them, in plan) where that end of q is, and all of that end's corners on some of q (along a direction it is as long as before there is no such end). */
+function withAnEnd(p, q, { rows, from, to }, [x, y], tried) {
+  const put = (v) => AXES.map((i) => dot(rows[i], v.map((w, k) => w - from[k])) + to[i]), turned = p.map(put), all = [[x, y, 0], [-y, x, 0], [0, 0, 1]].map((d) => {
+    const w = rows.map((r) => dot(r, d)), [were, are] = [turned, q].map((l) => l.map((v) => dot(w, v))), [a, b] = [were, are].map((l) => [l.reduce((m, v) => Math.min(m, v)), l.reduce((m, v) => Math.max(m, v))]);
+    return [0, 1].map((k) => ({ step: w.map((v) => v * (b[k] - a[k])), by: b[k] - a[k], at: were.flatMap((v, i) => (Math.abs(v - a[k]) < TURNED ? [i] : [])) })).filter((e, k, l) => !k || Math.abs(e.by - l[0].by) > TURNED).map((e, k, l) => (l.length > 1 ? e : { ...e, at: NONE }));
+  });
+  return all[0].flatMap((e) => all[1].flatMap((f) => all[2].map((g) => [e, f, g]))).flatMap((ends) => {
+    const way = tried(rows, from, to.map((v, i) => v + ends.reduce((n, e) => n + e.step[i], 0)));
+    return ends.every((e) => e.at.every((i) => way.its[i] >= 0)) ? [{ ...way, far: farBy(p, q, way) }] : [];
+  });
 }
 /** How wide some points are in plan along a direction ([x, y]), or (k: 1) across it. */
 function widthOf(points, [x, y], k) { let min = Infinity, max = -Infinity; for (const p of points) { const at = k ? p[1] * x - p[0] * y : p[0] * x + p[1] * y; min = Math.min(min, at); max = Math.max(max, at); } return max - min; }
@@ -380,9 +395,9 @@ export class Displacements {
       return;
     }
     // (turned, not longer: as many points as far from each other; where nothing tells how, its ends say nothing, and all goes as far as its middle; made: false: not turned, to the millimetre)
-    const isUnsure = !how && !isAll && isAsBig;
+    const isUnsure = (!how || how.share < ALL) && !isAll && isAsBig;
     this._ends(last, v, body, { back: back ? since : null, by, isAll, isUnsure });
-    last.to.isDoubtful = (isUnsure && made == null) || ((!!how?.isUnsure || (made == null && !back && isTooMuch(last.boxes.at(-1), box))) && last.to.goes.get(OWN).far.some((x) => Math.abs(x) > SAME));   // (one that stayed where it was is as it was)
+    last.to.isDoubtful = (isUnsure && !how && made == null) || ((!!how?.isUnsure || (made == null && !back && isTooMuch(last.boxes.at(-1), box))) && last.to.goes.get(OWN).far.some((x) => Math.abs(x) > SAME));   // (one that stayed where it was is as it was)
   }
 
   /** The same by its ends alone: each face goes as farOf says. isAll: all of it went the same way; back: where it is as it was: those since; isUnsure: _goes. */

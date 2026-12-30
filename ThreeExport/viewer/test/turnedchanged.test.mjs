@@ -233,3 +233,24 @@ test('the side of a slab in a File whose slab stands elsewhere, and was never se
   const again = await scene([put(was.solid, 0, 20)], [], o.saved());
   assert.deepEqual([again.now().map(([id, m2]) => [id, m2]), again.lost()], [[['a1', 3]], []]);
 });
+
+test('turned and longer at the end that has more corners: a shape stays with the end that moved least', async () => {
+  for (const deg of [10, -20, 35]) {
+    const teeth = (by) => [[0, 0], [8 + by, 0], [8 + by, 1], [7 + by, 1], [7 + by, 2], [8 + by, 2], [8 + by, 3], [7 + by, 3], [7 + by, 4], [0, 4]], first = [plate(teeth(0), [], 0.5, 0).solid], o = await scene(first), a = (deg * Math.PI) / 180;
+    o.draw([1.5, -1.5], [rect(1, -2, 2, -1)], ALL);
+    await then(o, first, [plate(teeth(2), [], 0.5, deg).solid], (x) => {
+      const at = ([u, v]) => [u * Math.cos(a) - v * Math.sin(a), 0.5, -(u * Math.sin(a) + v * Math.cos(a))];
+      assert.deepEqual([[1.1, 1.1], [1.9, 1.9], [2.1, 1.5], [3.5, 1.5]].map((q) => whoHas(x, at(q)).join()), ['a1', 'a1', '', ''], `turned ${deg}`);
+      near(net(x, 'a1'), 1, `turned ${deg}`);
+    });
+  }
+});
+
+test('turned, and one corner moved by 6 cm: a shape is where the turn puts it, not 6 cm beside', async () => {
+  for (const deg of [10, -10, 25]) for (const k of [0, 1, 2, 3]) for (const by of [[0.06, 0], [-0.06, 0], [0, 0.06], [0, -0.06]]) {
+    const corners = [[0, 0], [8, 0], [8, 4], [0, 4]], o = await scene([plate(corners, [], 0.5, 0).solid]), a = (deg * Math.PI) / 180, at = ([u, v]) => [u * Math.cos(a) - v * Math.sin(a), 0.5, -(u * Math.sin(a) + v * Math.cos(a))];
+    o.draw([1.5, -1.5], [rect(1, -2, 2, -1)], ALL);
+    await o.replace([plate(corners.map(([x, y], i) => (i === k ? [x + by[0], y + by[1]] : [x, y])), [], 0.5, deg).solid]);
+    assert.deepEqual([[1.02, 1.5], [1.98, 1.5], [1.5, 1.02], [1.5, 1.98]].map((q) => whoHas(o, at(q)).join()), ['a1', 'a1', 'a1', 'a1'], `turned ${deg}, corner ${k} by ${by}`);
+  }
+});
