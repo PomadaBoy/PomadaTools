@@ -55,6 +55,7 @@ const RULES = [
   ['turned and changed: point by point, where it has as many', '(w === pointwise ? 1 : 0)', '0'],
   ['turned and longer: a face as far along is looked for the way it faces now', 'n: way(a.n) }] : []', 'n: a.n }] : []'],
   ['turned and changed: in the very same box only where its corners clearly say so', 'if (!(how?.isTurned && how.share >= NEARLY && how.order >= KEPT)) {', 'if (!how?.isTurned) {'],
+  ['turned, and neither end as it was: a shape on it is to be looked at', ' || (isAtNoEnd && a.cut)', ''],
   ['turned and changed: with the end that moved least', '.sort((x, y) => x.far - y.far)', '.sort((x, y) => y.far - x.far)'],
   ['turned and changed: a round further along itself is not another turn', 'x.its.every((i) => i < 0 || onto.has(i))', 'true'],
   ['moved and longer: by its ends, where not all corners say something else', 'how.share >= ALL &&', 'how.share >= MOSTLY &&'],

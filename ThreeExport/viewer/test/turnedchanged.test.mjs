@@ -295,3 +295,14 @@ test('six equal sides, one corner far out and the opening moved, turned by 45 de
   await o.replace([b.solid]);
   assert.deepEqual([...o.items.toLook].sort(), ['a1', 'a2']);
 });
+
+test('turned, and neither of its ends is as it was: nothing tells where a shape on it belongs, so the card names it, and not the sides; an end as it was: no word', async () => {
+  const outline = (from, to, end) => [[from, 0], [to, 0], [to, end], [7, 6], [7, 5], [6, 5], [6, 4], [3, 4], [3, 6], [from, end]];
+  for (const [from, to, end, named] of [[-1.5, 13, 5.5, ['a1']], [-1.5, 13, 6, []], [0, 13, 6, []]]) {
+    const a = plate(outline(0, 10, 6), [], 0.3, 0), b = plate(outline(from, to, end), [], 0.3, 30), o = await scene([a.solid]);
+    o.draw([4.5, -1.5], [rect(4, -2, 5, -1)], ALL); o.clickAt(a.side(0).at, a.side(0).n, ALL);
+    await o.replace([b.solid]);
+    near(net(o, 'a1'), 1, 'the shape'); near(net(o, 'a2'), (to - from) * 0.3, 'the long side');
+    assert.deepEqual([o.lost(), [...o.items.toLook]], [[], named], `from ${from} to ${to}, ends of ${end}`);
+  }
+});

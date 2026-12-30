@@ -1348,8 +1348,8 @@ export class AreaItems {
     let now = first?.was.kept.c === a.c && first.was.kept.cut === a.cut ? first : null;
     while (now && !isSame(now.v, v)) now = this._then.get(now.kept.p);
     const last = this._were.get(a.id), were = [last, a.cut && past?.p === a.p ? past : null].find((x) => x && x.v === stood?.v) ?? null, {   // (past: back with Undo of a step from before this Version)
-      way, sure, isDoubtful, asFar, ...goes } = went(), how = sure ? true : 'turned', { by, isElse } = a.cut || Math.abs(a.n[2]) > 0.999 ? {} : this._withItsEnd(a, e, goes, way), [line, point] = [goes.line, goes.point].map((f) => (by ? (q) => f(q).map((x, i) => x + by[i]) : f));
-    if (isDoubtful || isElse) this._toLookAt(a);
+      way, sure, isDoubtful, isAtNoEnd, asFar, ...goes } = went(), how = sure ? true : 'turned', { by, isElse } = a.cut || Math.abs(a.n[2]) > 0.999 ? {} : this._withItsEnd(a, e, goes, way), [line, point] = [goes.line, goes.point].map((f) => (by ? (q) => f(q).map((x, i) => x + by[i]) : f));
+    if (isDoubtful || isElse || (isAtNoEnd && a.cut)) this._toLookAt(a);
     if (!now) {
       if (a.cut && !cuts.has(a.cut)) {   // (the pieces of a face have the same lines still, those read from a file too)
         const key = `${e.key}\n${JSON.stringify(a.cut)}`;

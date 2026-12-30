@@ -122,7 +122,7 @@ const isTooMuch = (a, b) => Math.max(a.many, b.many) > MOST || Math.max(cornersO
  * it has now. Of turns as good as each other (a rectangle may be turned back to front) none at all, if that is one of them; else the one that clearly keeps the order of the points in the File, which a newer Version
  * has as before for all that did not change; else the smallest; of moves as good (it is longer) the shortest: with the end that moved least.
  * Returns { rows, from, to: turnOf's, share: how much of its corners that is (of those it has now, where they are fewer), 0 to 1, isTurned, isUnsure: another turn does it as well, and the order of the points does not clearly say which,
- * isPointwise: each point is still where the one with its number was then, order: how well it keeps that order (inOrder), lead: how much better than any other turn that does it, agrees(move): whether any of its corners is on one of now when it just moved so }; null: nothing does it for enough of them.
+ * isAtNoEnd: neither of its ends is as it was, along one of its ways, isPointwise: each point is still where the one with its number was then, order: how well it keeps that order (inOrder), lead: how much better than any other turn that does it, agrees(move): whether any of its corners is on one of now when it just moved so }; null: nothing does it for enough of them.
  */
 function wentAs(a, b) {
   const [p, q] = [a, b].map((x) => { const c = cornersOf(x); return c.points.map((v) => v.map((w, i) => w + c.middle[i])); });
@@ -220,7 +220,12 @@ function wentAs(a, b) {
   const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : SURE) || (!isStill && dropped.some((w) => count(w) >= most && w.turn < best.turn && !isSame(w, best)));
   // (longer, it has two ends that were turned so: it went with the one that moved least, also when the other has more of the corners)
   const went = isStill ? best : [...ways.filter((w) => isSame(w, best) && w.outer > 0), ...withAnEnd(p, q, best, here[0], tried)].reduce((x, y) => (y.far < x.far - TURNED ? y : x), best);
-  return { rows: went.rows, from: went.from, to: went.to, share: best.many / base, isTurned: best.rows !== XYZ, isUnsure, lead, order: by.get(best), isPointwise: best === pointwise, agrees: isAt };
+  // (at neither of its ends along one of its ways: longer at both, or shorter there)
+  const isAtNoEnd = best.rows !== XYZ && [[...here[0], 0], [-here[0][1], here[0][0], 0]].some((d) => {
+    const way = went.rows.map((r) => dot(r, d)), ends = (l) => l.reduce(([x, y], v) => [Math.min(x, v), Math.max(y, v)], [Infinity, -Infinity]), [was, is] = [ends(p.map((v) => dot(d, v.map((x, i) => x - went.from[i])))), ends(q.map((v) => dot(way, v.map((x, i) => x - went.to[i]))))];
+    return Math.min(Math.abs(is[0] - was[0]), Math.abs(is[1] - was[1])) > 10 * TURNED;
+  });
+  return { rows: went.rows, from: went.from, to: went.to, share: best.many / base, isTurned: best.rows !== XYZ, isUnsure, isAtNoEnd, lead, order: by.get(best), isPointwise: best === pointwise, agrees: isAt };
 }
 /** How far the corners p went that a way (wentAs) brings onto some of q, on average. */
 const farBy = (p, q, { its, many }) => its.reduce((l, j, i) => (j < 0 ? l : l + Math.hypot(...AXES.map((x) => q[j][x] - p[i][x]))), 0) / many;
@@ -408,7 +413,7 @@ export class Displacements {
     const isAsBig = box.many === last.box.many && Math.abs(box.spread - last.box.spread) < 1e-4 * last.box.spread, found = made == null && !back ? wentAs(last.boxes.at(-1), box) : null, how = isAsBig && found?.share < NEARLY && !found.isPointwise ? null : found;
     if (how?.isTurned || (how && how.share >= ALL && !how.agrees(farOf(last.box, box)))) {
       const between = turnedAs(last, how);
-      last.to = { v: between, goes, turn: how, keys: turnFaces(last, how, between), back: null, isDoubtful: how.isUnsure };
+      last.to = { v: between, goes, turn: how, keys: turnFaces(last, how, between), back: null, isDoubtful: how.isUnsure, isAtNoEnd: how.isAtNoEnd };
       Object.assign(v, { rows: between.rows, past: [...v.past, between] });
       this._ends(between, v, body, {});
       return;
@@ -443,25 +448,25 @@ export class Displacements {
 
   /**
    * How what is on a face of a body went along since that stood as v (standing's; face: lying's, or undefined), one Version after the other. n: the way the face faces. Returns { point(q): where a point of
-   * the face is then, line(q): one of the lines on it, way(d): a direction, sure: false when it was turned once and nothing tells how, isDoubtful: that, or it was changed as well and another turn does it too: to be looked at, withEnds(q): of one turned and longer the points q may be at, by the end it goes with, asFar(q): a point as far along the box as q was, null
+   * the face is then, line(q): one of the lines on it, way(d): a direction, sure: false when it was turned once and nothing tells how, isDoubtful: that, or it was changed as well and another turn does it too: to be looked at, isAtNoEnd: it was turned and neither of its ends is as it was, so nothing tells where on it lines belong, withEnds(q): of one turned and longer the points q may be at, by the end it goes with, asFar(q): a point as far along the box as q was, null
    * for one turned }.
    */
   since({ v, face }, body, n) {
     const now = this.standing(body), legs = [];
-    let sure = true, isDoubtful = false, isTurned = false, on = n, key = face, after = 0, ends = [];
+    let sure = true, isDoubtful = false, isAtNoEnd = false, isTurned = false, on = n, key = face, after = 0, ends = [];
     const turns = (turn, next) => { const leg = turning(turn); legs.push(leg); after = legs.length; ends = []; on = leg.way(on); key = next ?? key; isTurned = true; };
     /** Which of the faces known in x says how far this one goes (one not known then: as another that faces so). */
     const of = (x) => (x.to.goes.has(key) ? key : [...x.to.goes.keys()].find((k) => k !== OWN && x.faces.get(k).ways.some((w) => Math.abs(dot(w, on)) > 0.999)) ?? OWN);
     const forth = (x) => {
       sure &&= !x.to.isUnsure;
-      isDoubtful ||= !!x.to.isDoubtful;
+      isDoubtful ||= !!x.to.isDoubtful; isAtNoEnd ||= !!x.to.isAtNoEnd;
       if (x.to.back) for (const y of [...x.to.back].reverse()) back(y);
       else if (x.to.turn) turns(x.to.turn, x.to.keys.get(key));
       else { const it = of(x), from = x.faces.get(it), { to, far } = x.to.goes.get(it); legs.push(goingAlong(from, to, on, far)); ends.push([from, to]); }
     };
     const back = (x) => {
       sure &&= !x.to.isUnsure;
-      isDoubtful ||= !!x.to.isDoubtful;
+      isDoubtful ||= !!x.to.isDoubtful; isAtNoEnd ||= !!x.to.isAtNoEnd;
       if (x.to.back) x.to.back.forEach(forth);
       else if (x.to.turn) turns(turnedBack(x.to.turn), [...x.to.keys].find(([, k]) => k === key)?.[0]);
       else { const it = of(x), from = x.faces.get(it), { to, far } = x.to.goes.get(it); legs.push(goingAlong({ ...from, min: to.min, max: to.max }, from, on, far.map((f) => -f))); }
@@ -479,12 +484,12 @@ export class Displacements {
       const all = ways.reduce((points, w, k) => { const by = [to.min[k] - min[k], to.max[k] - max[k]]; return points.flatMap((p) => (Math.abs(by[0] - by[1]) < TURNED ? by.slice(1) : by).map((far) => p.map((x, i) => x + far * w[i]))); }, [legs.slice(0, -1).reduce((p, l) => l.point(p), q)]);
       return all.length > 1 ? all : [];
     };
-    return { line: all('line'), point: all('point'), way: all('way'), sure, isDoubtful, asFar, withEnds };
+    return { line: all('line'), point: all('point'), way: all('way'), sure, isDoubtful, isAtNoEnd, asFar, withEnds };
   }
 
   /** The same for what was never seen while its body stood where it was, but for the middle of that (c). stays: it did not go along. */
   sinceAt(c, body, n, stays) {
     const to = stays ? c : this.standing(body).box.c;
-    return { ...goingAlong({ ways: XYZ, c: [0, 0, 0], min: c, max: c }, { min: to, max: to }, n), sure: true, isDoubtful: false, asFar: () => null, withEnds: () => [] };
+    return { ...goingAlong({ ways: XYZ, c: [0, 0, 0], min: c, max: c }, { min: to, max: to }, n), sure: true, isDoubtful: false, isAtNoEnd: false, asFar: () => null, withEnds: () => [] };
   }
 }
