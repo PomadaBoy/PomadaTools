@@ -28,7 +28,7 @@ import { wholeFace, curvedFace, curvedHalves, curveOf, gentleFace, inHalves, sid
 import { Gentle, offOn, pointOn, sizeOn } from './gentle.js';
 import { allOf, faceAxes, inFace, inRing, nearestOn, normalOf, pieceOverlap, ringArea, sketchPlane, to2, to3, triangles } from './sketch.js';
 import { CRACK, woundOut } from './split.js';
-import { apart, cutFace, edgesOf, endsAtEdge, cellsOf, inPiece, isBetween, isOnFace, middle, onToEdge, pieceAt, boxOf, boxOfPiece, slotsBetween } from './facecut.js';
+import { apart, apartOn, cutFace, edgesOf, endsAtEdge, cellsOf, inPiece, isBetween, isOnFace, middle, onToEdge, pieceAt, boxOf, boxOfPiece, slotsBetween } from './facecut.js';
 import { OuterEdges, Regions, sides } from './regions.js';
 import { coverOf, coverOfFaces, coveredArea, coversFaces, cutByCovers, reachOf, FRONT } from './covered.js';
 import { addUp, asOne, joinedParts, LEAST, openingsAt, restOf, ringShares, splitFlat } from './zonecut.js';
@@ -59,6 +59,8 @@ const shownArea = (r, a) => (r.has.get(a)?.shown ?? []).reduce((t, f) => t + f.f
 /** What a mark has (or some of what it marks: faces), as _shared, _rest and _left take others' faces: [{ face, c: the middle it is about }]. */
 const facesOf = (m, faces = m.items.map((x) => x.face)) => faces.map((face) => ({ face, c: m._c }));
 const TRIES = 9;   // rounds in which Areas that depend on each other come to rest: two or three as a rule
+/** What endsAtEdge says of one line on two faces it cuts: an end that reaches the edge of both; of a closed one (one may have none of it) what goes on on either. */
+const withBoth = (x, y, isClosed) => (x && y ? x.map((far, k) => (far == null || y[k] == null ? (isClosed ? far ?? y[k] : null) : Math.max(far, y[k]))) : isClosed ? x ?? y : null);
 /** Whether those that mark some of one face (AreaItems._lay claims) are in parts of it, or pieces lines cut one of these into (or several, as one), that are apart as they are made. */
 function areApart(list) {
   const at = new Map();
@@ -207,7 +209,7 @@ export class AreaItems {
     this._were = new Map();       // Area id -> what it was last, to know it by when its point is covered or cut out (_remember); v: how its Element stood then (displacement.js standing); p: the Area's own point then; also: those in its other pieces; all: the whole face of its Element then, where it has only a part of it; on: the meshes of its Element then (_id); went: it went along since (_goneAlong): true, or 'turned'
     this._list = [];              // the records (areas.js) there were at the last update
     this._past = new WeakMap();   // a record that is not in the list any more (or has another point since) -> _were's of it then: Undo brings the very record back (_recall)
-    this._ends = new WeakMap();   // the lines of a record (its cut) -> Map: its by -> { scene, bases: the faces they cut there (_id), at: endsAtEdge's }
+    this._ends = new WeakMap();   // the lines of a record (its cut) -> Map: its by -> { scene, bases: the faces they cut there (_id), own: endsAtEdge's, key: the Parts with Areas on that face (_id), at: own with what goes on because of those }
     this._drawn = new WeakMap();  // lines that went on to the edge (_goOn) -> { cut: as they were drawn, ends: which: [[line, 0 or 1 (or a shape's side, or a corner of it, counted on after those), how far they were carried on then: endsAtEdge's], ...] }
     this._displaced = new Displacements();   // how each Element with Areas stands, and went (displacement.js)
     this._ways = new WeakMap();   // a flat face -> the directions it lies in (standsBy)
@@ -1455,6 +1457,41 @@ export class AreaItems {
     return kept;
   }
 
+  /** _atEdge for each Area with lines. found: _lay's; scene: now. */
+  _allAtEdge(found, scene) {
+    const parts = new Map();
+    for (const [a, m] of found) if (a.part != null && m.whole.flat) { if (parts.has(a.on)) parts.get(a.on).push(m); else parts.set(a.on, [m]); }
+    for (const [a, m] of found) if (m.cutLines) this._atEdge(a, m, scene, new Map(a.part == null ? (parts.get(a.on) ?? []).filter((x) => this._onOneFace(m, x)).map((x) => [x.whole, x]) : []));
+  }
+
+  /**
+   * An Area on a Part has no lines of its own where it is beside shapes on all of the Element: it has what those leave. One of those that went on to the edge (_goOn) may have nothing marked in its new end; so that this Area
+   * does not go round through that, and have what is past it too, it gets the lines of that shape. Whether any did. laid: _lay's answer.
+   */
+  _besideEnds(store, laid) {
+    const some = [...laid.found].filter(([a, m]) => a.cut && a.part == null && this._drawn.has(a.cut) && m.whole.flat), put = new Map();
+    if (!some.length) return false;
+    const m2 = (face, ring) => allOf(face.piece).reduce((t, x) => t + pieceOverlap(x, { outline: ring, holes: [] }), 0);
+    for (const [b, m] of laid.found) {
+      if (b.cut || b.part == null || !m.whole.flat || !m.face.piece) continue;
+      const lines = new Map();
+      for (const cut of new Set(some.flatMap(([a, o]) => (a.on === b.on && a.type === b.type && this._onOneFace(o, m) ? [a.cut] : [])))) {
+        const { cut: drawn, ends } = this._drawn.get(cut), on = (list) => this._inSolid(b, m.of, m._c, list).map((l) => l.points.map((q) => to2(m.whole.flat.plane, q)));
+        for (const i of new Set(ends.map(([line]) => line))) {
+          if (!cut[i].closed || lines.has(JSON.stringify(cut[i]))) continue;
+          const [now, was] = on([cut[i], drawn[i]]);
+          if (m2(m.face, now) > LEAST && !(m2(m.face, was) > LEAST)) lines.set(JSON.stringify(cut[i]), { now: cut[i], was: drawn[i], ends: ends.filter(([line]) => line === i) });
+        }
+      }
+      if (!lines.size) continue;
+      const its = [...lines.values()], cut = its.map((x) => x.now);
+      this._drawn.set(cut, { cut: its.map((x) => x.was), ends: its.flatMap((x, k) => x.ends.map(([, end, far]) => [k, end, far])) });
+      put.set(b.id, { cut });
+    }
+    if (put.size) store.settle(put);
+    return put.size > 0;
+  }
+
   /** An Area's lines (its cut) where they went along with its Element (line, sure: goneSince's), with what is known of them. */
   _alongWith(cut, line, sure) {
     const now = cut.map((l) => ({ ...l, points: l.points.map(line) })), ends = this._ends.get(cut), drawn = this._drawn.get(cut);
@@ -1469,13 +1506,25 @@ export class AreaItems {
   /** The same on the face they cut of its mark m, [{ points: [[x, y], ...], closed }] (its own: the mark has them in that frame). */
   _linesOn(a, m, cut) { return (cut === m.cut && m.cutLines ? m.cutLines : this._inSolid(a, m.of, m._c, cut)).map((l) => ({ ...l, points: l.points.map((q) => to2(m.base.flat.plane, q)) })); }
 
-  /** Keeps which ends of the lines of an Area (its mark: m), and which sides of a shape from edge to edge, reach the edge of the face they cut (_ends); where they cut more than one: on each. scene: now. */
-  _atEdge(a, m, scene) {
+  /** What Elements leave of the face an Area's lines cut, where it is up to them (its mark: m; not what other Areas have there: that is nothing the lines end at). */
+  _upTo(m) {
+    if (!m.by) return m.whole;
+    const { parts } = this._cutBy({ x: m.on, c: m._c, face: m.whole, side: m.side }, this._from.store.near, []), i = parts[0]?.piece ? pieceAt(parts, to2(m.whole.flat.plane, m._at)) : -1;
+    return i < 0 ? m.whole : this._baseOf(m.whole, parts, i);
+  }
+
+  /**
+   * Keeps which ends of the lines of an Area (its mark: m), and which sides of a shape from edge to edge, reach the edge of the face they cut (_ends); where they cut more than one: on each. onParts: the marks of the Areas on
+   * Parts on that face, of an Area on all of the Element: a shape may keep two parts of one of those apart, too. scene: now.
+   */
+  _atEdge(a, m, scene, onParts) {
     if (!m.cutLines) return;
-    const by = this._ends.get(a.cut) ?? new Map(), was = by.get(m.by), had = was?.scene === scene ? was : null, base = this._id(m.base);
-    if (had?.bases.has(base)) return;
-    const at = endsAtEdge(m.base, this._linesOn(a, m, a.cut), this._cut(m.base, m.cutLines).extensions, m.whole);
-    this._ends.set(a.cut, new Map(by).set(m.by, { scene, bases: new Set([...(had?.bases ?? []), base]), at: had ? at.map((x, i) => x && had.at[i] && x.map((far, k) => (far == null || had.at[i][k] == null ? null : Math.max(far, had.at[i][k])))) : at }));
+    const by = this._ends.get(a.cut) ?? new Map(), was = by.get(m.by), base = this._id(m.base), key = [...onParts.keys()].map((x) => this._id(x)).sort().join();
+    if (was?.bases.has(base) && was.key === key) return;
+    const had = was?.scene === scene || was?.bases.has(base) ? was : null, lines = this._linesOn(a, m, a.cut), at = had?.bases.has(base) ? had.own : endsAtEdge(m.base, lines, this._cut(m.base, m.cutLines).extensions, m.whole, this._upTo(m));
+    const own = !had || at === had.own ? at : at.map((x, i) => withBoth(x, had.own[i], a.cut[i].closed));
+    const all = [...onParts].reduce((t, [face, x]) => apartOn(face, this._inSolid(a, m.of, x._c, a.cut).map((l) => ({ ...l, points: l.points.map((q) => to2(face.flat.plane, q)) })), m.whole, lines, t), own);
+    this._ends.set(a.cut, new Map(by).set(m.by, { scene, bases: new Set([...(had?.bases ?? []), base]), key, own, at: all }));
   }
 
   /**
@@ -1493,8 +1542,11 @@ export class AreaItems {
       let cut = now.get(key) ?? a.cut;
       const was = this._drawn.get(cut), withFar = (at, list) => at.map((x, i) => x && x.map((far, k) => list.find(([line, end]) => line === i && end === k)?.[2] ?? far));
       let { at: far } = ends, more = onToEdge(m.base, this._linesOn(a, m, cut), ends.at, m.whole);
+      // (that Version again: what went on in it is where it was then, and no farther)
+      const version = was || more.length ? this._versionOf(m.of) : null;
+      if (was && was.version === version) more = more.filter((x) => !was.ends.some(([i, k]) => x.line === i && x.end === k));
       if (was && !was.ends.some(([i, k]) => more.some((x) => x.line === i && x.end === k))) {
-        const lines = this._linesOn(a, m, was.cut), at = endsAtEdge(m.base, lines, lines.every((l) => l.closed) ? [] : cutFace(m.base, lines).extensions, m.whole);   // (only an open line is carried on)
+        const lines = this._linesOn(a, m, was.cut), at = endsAtEdge(m.base, lines, lines.every((l) => l.closed) ? [] : cutFace(m.base, lines).extensions, m.whole, this._upTo(m));   // (only an open line is carried on)
         if (was.ends.every(([i, k, far]) => at[i]?.[k] != null && at[i][k] <= far + SAME)) { ({ cut } = was); isElse = true; far = withFar(far, was.ends); more = onToEdge(m.base, lines, ends.at, m.whole).filter((x) => !was.ends.some(([i, k]) => x.line === i && x.end === k)); }
       }
       if (more.length) {
@@ -1503,13 +1555,13 @@ export class AreaItems {
         const { cut: drawn, ends: had } = this._drawn.get(cut) ?? { cut, ends: [] };
         // (those of another piece that went on before, and were turned since: rounded another way, but the same lines)
         next = store.list.find((b) => b.on === a.on && b.cut && b.cut !== cut && isSameCut(b.cut, next))?.cut ?? next;
-        this._drawn.set(next, { cut: drawn, ends: [...had, ...more.filter((x) => !had.some(([i, k]) => x.line === i && x.end === k)).map(({ line, end }) => [line, end, far[line][end]])] });
+        this._drawn.set(next, { version, cut: drawn, ends: [...had, ...more.filter((x) => !had.some(([i, k]) => x.line === i && x.end === k)).map(({ line, end }) => [line, end, far[line][end]])] });
         far = withFar(far, more.map(({ line, end }) => [line, end, 0]));
         cut = next;
         isElse ||= more.some((x) => x.isElse);
       }
       if (cut !== a.cut) { now.set(key, cut); went.add(a.on); }
-      this._ends.set(cut, new Map(this._ends.get(cut)).set(m.by, { scene, bases: new Set([base]), at: far }));
+      this._ends.set(cut, new Map(this._ends.get(cut)).set(m.by, { scene, bases: new Set([base]), key: null, own: far.map((x, i) => (ends.own[i] ? x : null)), at: far }));   // (key: what Parts say is looked at anew)
     }
     if (!now.size) return false;
     const lines = new Map(), keys = new Map([...now.values()].map((cut) => [cut, JSON.stringify(cut)]));
@@ -1971,6 +2023,7 @@ export class AreaItems {
     let laid = this._lay(store.list, store.near);
     // (again where one went on: what another Area is on may reach the edge only then)
     for (let k = 0; k < TRIES && this._goOn(store, laid, scene); k++) laid = this._lay(store.list, store.near);
+    if (this._besideEnds(store, laid)) laid = this._lay(store.list, store.near);
     if (store.apart?.size) laid = this._asOneNow(store, laid);
     this._placed = null;
     const { found, has, claims, settled } = laid;
@@ -1983,7 +2036,6 @@ export class AreaItems {
       this._marks.set(a.id, m);
       if (m.whole.flat && m !== was.get(a.id)) { const stood = this._stood.get(a.c); if (stood) stood.face = this.standsBy(e, m.whole.flat, toOwn).face; }
       if (!this._were.has(a.id) || m !== was.get(a.id)) this._were.set(a.id, { ...this._remember(m, toOwn), v: this._stood.get(a.c)?.v, p: a.p, on: this._id(e.meshes) });
-      if (m !== was.get(a.id)) this._atEdge(a, m, scene);
       if (this._links.has(m.whole)) { if (!this._hadIn.has(a.id)) this._hadIn.set(a.id, new Map()); this._hadIn.get(a.id).set(this._versionOf(e), m._alsoNow ? [m._own, ...m._alsoNow] : []); }
       if (!shown.length) this.lost.push(a);   // every piece it has now was taken off
       for (const f of shown) {
@@ -2014,6 +2066,7 @@ export class AreaItems {
         if (byElement.has(e)) byElement.get(e).push(rec); else byElement.set(e, [rec]);
       }
     }
+    this._allAtEdge(found, scene);
     const kept = new Set(next.values()), had = this.all;
     for (const r of had) {
       if (r.of) r.of.areas = null;

@@ -422,6 +422,53 @@ async function changed(i, { log, fault }) {
   if (place > 3) fault('place', `${place} of ${all.length}: ${said}`);   // (a few are on an edge, turned)
 }
 
+/**
+ * Which sides of rectangles on the slab of 10 x 10 m go on to its edge when that is farther away (round their neighbours, not by the code that is tested): [[left, top, right, bottom], ...]. One from edge to edge: all of
+ * its sides at an edge. One that hangs together with others: a side across from an edge that some of those have (end to end). And its sides in a stretch of the edge between two parts of the slab, or of one of
+ * those, that nothing else keeps apart there: others, lines ([[a, b], ...]) or the end of the part (an L, a T, a shape over a band along the edge). whole: where the face begins and ends along x (a Part's, in a Zone); part: the same of the part of it up to a wall. On cells of
+ * 10 cm: all that is drawn is in whole ones, but for the lines, which no way from cell to cell crosses.
+ */
+function goingOn(rects, whole = [0, 10], part = whole, lines = []) {
+  const N = 100, [from, to] = part, wide = N / (to - from), cells = rects.map((r) => r.map((v, k) => Math.min(N, Math.max(0, Math.round(k % 2 ? v * 10 : (v - from) * wide))))), touch = rects.map((r) => [r[0] <= whole[0], r[1] <= 0, r[2] >= whole[1], r[3] >= 10]);
+  const isAcross = touch.map((t) => (t[0] && t[2]) || (t[1] && t[3])), out = touch.map((t, i) => t.map((x) => x && isAcross[i])), all = rects.map((_, i) => i), alone = all.filter((i) => !isAcross[i]);
+  const joined = (list, i) => { const its = new Set([i]); for (const a of its) for (const b of list) { const w = Math.min(rects[a][2], rects[b][2]) - Math.max(rects[a][0], rects[b][0]), h = Math.min(rects[a][3], rects[b][3]) - Math.max(rects[a][1], rects[b][1]); if (w > -1e-6 && h > -1e-6 && w + h > 1e-6) its.add(b); } return [...its]; };
+  const has = (i, x, z) => x >= cells[i][0] && x < cells[i][2] && z >= cells[i][1] && z < cells[i][3];
+  const at = ([x, z]) => [from + (x + 0.5137) / wide, (z + 0.4871) / 10], side = ([a, b], q) => (b[0] - a[0]) * (q[1] - a[1]) - (b[1] - a[1]) * (q[0] - a[0]), isCrossed = (p, q) => lines.some((l) => side(l, p) * side(l, q) < 0 && side([p, q], l[0]) * side([p, q], l[1]) <= 0);
+  // end to end: whether some have cells at the edge across
+  for (const i of alone) { const its = joined(alone, i); if (its.length > 1) for (const k of [0, 1, 2, 3]) if (touch[i][k] && its.some((j) => touch[j][(k + 2) % 4])) out[i][k] = true; }
+  // the cells round the part, one after the other: [x, z, which side they are at], those in the corners at both
+  const steps = [...Array(N).keys()], round = [...steps.map((k) => [k, 0, 1]), ...steps.map((k) => [N - 1, k, 2]), ...steps.map((k) => [N - 1 - k, N - 1, 3]), ...steps.map((k) => [0, N - 1 - k, 0])];
+  const isEdge = [part[0] <= whole[0], true, part[1] >= whole[1], true], done = new Set();
+  for (const i of all) {
+    if (done.has(i)) continue;
+    const its = joined(all, i);
+    its.forEach((j) => done.add(j));
+    if (its.every((j) => rects[j][2] <= from || rects[j][0] >= to)) continue;
+    // the parts all of them and the lines cut it into, as far as they are at its edge
+    const no = new Int32Array(N * N), over = (x, z) => its.filter((j) => has(j, x, z)).join(), isIn = (x, z) => x >= 0 && z >= 0 && x < N && z < N;
+    let n = 0;
+    for (const [x, z] of round) if (!no[x * N + z]) { const todo = [[x, z]], own = over(x, z); no[x * N + z] = ++n; while (todo.length) { const [a, b] = todo.pop(); for (const [c, d] of [[a + 1, b], [a - 1, b], [a, b + 1], [a, b - 1]]) if (isIn(c, d) && !no[c * N + d] && over(c, d) === own && !isCrossed(at([a, b]), at([c, d]))) { no[c * N + d] = n; todo.push([c, d]); } } }
+    /** Whether a line ends between two cells of a stretch: it goes on by itself. */
+    const isHeld = (run) => lines.some((l) => l.some((q) => run.some(([x, z, o]) => { const [u, v] = [(q[0] - from) * wide, q[1] * 10]; return (o % 2 ? Math.abs(v - (o === 1 ? 0 : N)) < 0.1 && u >= x - 0.01 && u <= x + 1.01 : isEdge[o] && Math.abs(u - (o ? N : 0)) < 0.1 && v >= z - 0.01 && v <= z + 1.01); })));
+    // two of them that would meet past the old edge, as nothing that goes on there lies between: what is there goes on
+    for (let isMore = true; isMore;) {
+      isMore = false;
+      const past = round.map(([x, z, o]) => its.filter((j) => has(j, x, z) && out[j][o]).join()), isDone = round.map(([x, z], k) => past[k] === over(x, z)), first = isDone.indexOf(true);
+      for (let k = first, last = first; first >= 0 && k <= first + round.length; k++) {
+        const m = k % round.length;
+        if (!isDone[m] && past[m] === past[last % round.length]) continue;
+        if (isDone[m] && past[m] === past[last % round.length] && k > last + 1) {
+          const run = Array.from({ length: k - last - 1 }, (_, i_) => round[(last + 1 + i_) % round.length]), [a, b] = [round[last % round.length], round[m]];
+          if (no[a[0] * N + a[1]] !== no[b[0] * N + b[1]] && !isHeld(run)) for (const j of its) for (const o of [0, 1, 2, 3]) if (isEdge[o] && touch[j][o] && !out[j][o] && run.some(([x, z, c]) => c === o && has(j, x, z))) { out[j][o] = true; isMore = true; }
+        }
+        for (last = k; !isDone[last % round.length] && last < first + round.length;) last++;
+        k = last;
+      }
+    }
+  }
+  return out;
+}
+
 /** Lines from edge to edge, bands, corners and shapes on a slab, on Parts and between Elements; then longer at any of its edges, and moved: as on a slab that was so long from the start, its lines and bands drawn on to its edge. */
 async function longer(i, { log, fault }) {
   const { rnd, pick, tenth } = dice(13 + i * 7919), grow = [0, 0, 0, 0].map(() => (rnd() < 0.4 ? tenth(0.5, 3) : 0));
@@ -442,18 +489,27 @@ async function longer(i, { log, fault }) {
   /** The end b of a line from a, on to the longer slab's edge. */
   const onTo = (a, b) => { const d = [b[0] - a[0], b[1] - a[1]], t = Math.min(...[0, 1].filter((k) => Math.abs(d[k]) > 1e-9).map((k) => (room[d[k] > 0 ? k + 2 : k] - b[k]) / d[k])); return t > 0 ? [b[0] + t * d[0], b[1] + t * d[1]] : b; };
   /** One step; isRef: on the slab that was so long from the start. */
+  const ons = new Map();   // what is drawn -> which of its sides go on, with what the Areas there are have drawn beside it (what was taken off with all its Areas is not there)
+  const isDrawn = (x, l) => l.closed && [x[0], x[1], x[2], x[3]].every((v, k) => Math.abs(v - Math[k < 2 ? 'min' : 'max'](...l.points.map((p) => (k % 2 ? -p[1] : p[0])))) < 1e-3);
   const run = (o, [does, x], [dx, dz], isRef, isLater = false) => {
     const there = ([a, b]) => [a + dx, b + dz];
     if (does === 'undo') return o.undo();
     if (does === 'click') return o.click(...there(x), how);
     if (does === 'lines') return o.areas.list.length ? o.lines('a1', x.map(([a, b]) => (isRef ? [onTo(b, a), onTo(a, b)] : [a, b]).map(there))) : '';
-    const touches = [x[0] <= 0, x[1] <= 0, x[2] >= 10, x[3] >= 10], goesOn = isRef && !isLater && ((touches[0] && touches[2]) || (touches[1] && touches[3])), r = x.map((v, k) => (goesOn && touches[k] ? Math[k < 2 ? 'min' : 'max'](v, room[k]) : v));
+    const goes = isRef && !isLater ? ons.get(x) : null, r = x.map((v, k) => (goes?.[k] ? Math[k < 2 ? 'min' : 'max'](v, room[k]) : v));
     return o.draw(there([Math.min(9.99, Math.max(0.01, x[0] + 0.093)), Math.min(9.99, Math.max(0.01, x[1] + 0.087))]), [rect(...r).map(there)], how);
   };
   const solids = (ends, [dx, dz]) => [slabOf(ends), ...(wallAt == null ? [] : [wallOn(([x, z]) => [x + dx, z + dz], wallAt, 'wall', -4, 14)])];
   const now = [solids(TOP, [0, 0]), zonesAt(zones)], next = [solids(end, far), zonesAt(zones, far)], o = await scene(...now), ref = await scene(...next), all = places(0.37, 0.39, room);
   log(`the slab from ${TOP} to ${end.map(round1)}${wallAt == null ? '' : `, a wall at ${wallAt}`}, Zones ${json(zones)}, ${json(how)}`);
-  for (const s of steps) { const said = run(o, s, [0, 0], false); run(ref, s, far, true); log(`${s[0]} ${json(s[1] ?? '')}: ${said}`); }
+  for (const s of steps) log(`${s[0]} ${json(s[1] ?? '')}: ${run(o, s, [0, 0], false)}`);
+  for (const { cut, part, by } of o.areas.list) {
+    if (!cut) continue;
+    const whole = part == null ? [0, 10] : part ? [0, 5] : [5, 10], open = cut.filter((l) => !l.closed).flatMap((l) => l.points.slice(1).map((q, k) => [l.points[k], q].map((p) => [p[0], -p[1]])));
+    const parts = by && wallAt != null ? [[whole[0], Math.min(whole[1], wallAt)], [Math.max(whole[0], round1(wallAt + 0.2)), whole[1]]].filter(([u, v]) => v - u > 0.01) : [whole], its = steps.filter(([does, x]) => does === 'draw' && cut.some((l) => isDrawn(x, l)) && x[0] < whole[1] && x[2] > whole[0]).map(([, x]) => x);
+    for (const its_ of parts) goingOn(its, whole, its_, open).forEach((on, i) => ons.set(its[i], on.map((v, k) => v || !!ons.get(its[i])?.[k])));
+  }
+  for (const s of steps) run(ref, s, far, true);
   /** How many places are not in the same piece as on that slab, whatever the pieces are called there; the m² that are too much. A piece there that is all beside the older slab may be anyone's here, or no one's. */
   const compare = (isBefore = false) => {
     const [A, B] = [o, ref].map((x) => having(x, all, ([u, v]) => (isBefore && x === o ? [u, v] : [u + far[0], v + far[1]]))), isOld = ([u, v]) => u > 0 && u < 10 && v > 0 && v < 10, inOld = new Set(B.flatMap((ids, k) => (isOld(all[k]) ? ids : []))), pairs = new Map(), to = new Map(), of = new Map();

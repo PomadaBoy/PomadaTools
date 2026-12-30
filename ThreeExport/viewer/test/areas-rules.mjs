@@ -1,4 +1,4 @@
-// The rules in src/areascene.js that say which halves and pieces are an Area's after a newer version (issue 86), and those in src/displacement.js for how its element went, each broken in a copy of the code to see
+// The rules in src/areascene.js that say which halves and pieces are an Area's after a newer version (issue 86), those in src/displacement.js for how its element went, and those in src/facecut.js for which shapes go on to the edge, each broken in a copy of the code to see
 // that a test of Areas notices (not the random ones: each needs an example of its own). About 8 minutes:   node test/areas-rules.mjs [a part of a rule's name]
 // The copy is in tests/out/rules. When the code of a rule changes, its text here has to change too: it says so.
 import { spawnSync } from 'node:child_process';
@@ -65,6 +65,23 @@ const RULES = [
   ['longer: the end that went less', '(Math.abs(a) < Math.abs(b) ? a : b) : 0;', 'a : 0;'],
   ['longer: a face on an end goes with it', 'return end ? to[end][k] - { min, max }[end][k] - far[k] : 0; };', 'return 0; };'],
   ['goes on to the edge: back as drawn', 'if (was.ends.every(([i, k, far]) => at[i]?.[k] != null && at[i][k] <= far + SAME))', 'if (false)'],
+  ['goes on to the edge: an Area on a Part gets the end of a shape that went on', 'if (this._besideEnds(store, laid))', 'if (false)'],
+  ['goes on to the edge: shapes end to end', 'if (at.get(s).some((e) => e.has.length && dot2(x.n, e.n) < -0.5))', 'if (false)'],
+  ['goes on to the edge: between two parts', 'if (run.length && !run.some((x) => x.isHeld) && isApart(partAt(last.e.q), partAt(e.q)))', 'if (false)'],
+  ['goes on to the edge: not where the same part is on both sides', ' && isApart(partAt(last.e.q), partAt(e.q)))', ')'],
+  ['goes on to the edge: a line that ends there does it', '!run.some((x) => x.isHeld) && ', ''],
+  ['goes on to the edge: a line drawn past it too', 'u * v < 0 ? [r + ', 'false ? [r + '],
+  ['goes on to the edge: a whole end, not a long side at an angle', 'for (const x of whole.length ? whole : list)', 'for (const x of list)'],
+  ['goes on to the edge: only what Elements leave ends the part, not what other Areas have', 'if (!m.by) return m.whole;', 'return m.base;'],
+  ['goes on to the edge: Cut by elements, not what other Areas have either', 'const { parts } = this._cutBy({ x: m.on, c: m._c, face: m.whole, side: m.side }, this._from.store.near, [])', 'if (m.base) return m.base; const parts = []'],
+  ['goes on to the edge: two parts of a Part', 'if (a.part != null && m.whole.flat) {', 'if (false) {'],
+  ['goes on to the edge: only whole ends, no corner', 'y.i < sidesOf(x).length && go[k]', 'go[k]'],
+  ['goes on to the edge: shapes that touch in a point hang together', 'gaps ? ends(a, b) || ends(b, a) : ', ''],
+  ['goes on to the edge: shapes at one opening hang together', "hangs = togetherIn(shapes, base.gaps ?? []);", 'hangs = togetherIn(shapes, []);'],
+  ['goes on to the edge: in a sharp corner', ' && !isOut(face, q) ? [{', ' ? [{'],
+  ['goes on to the edge: what went on in a version goes no farther when that comes again', 'if (was && was.version === version)', 'if (false)'],
+  ['goes on to the edge: a sliver is nothing to look at closer', 't - at[k] > CRACK && isOn(', 'isOn('],
+  ['goes on to the edge: a strip with only a little on the Part', 'return some.length ? some : all;', 'return all;'],
   ['who has it: one with nothing left divides none', 'if (none.has(a)) continue;', ''],
   ['who has it: rank (lines before parts)', 'rank: by ? (cut ? 2 : 3) : cut ? 1 : 0,', 'rank: 0,'],
   ['a hair beside a triangle (56)', '>= -HAIR * Math.hypot(b[0] - a[0], b[1] - a[1]);', '>= 0;'],
@@ -73,8 +90,8 @@ const RULES = [
 const viewer = path.join(import.meta.dirname, '..'), copy = path.join(viewer, '..', 'tests', 'out', 'rules');
 const name = process.argv[2] ?? '';
 /** The code the rules are in, by file. */
-const code = new Map(['areascene.js', 'displacement.js'].map((f) => [f, fs.readFileSync(path.join(viewer, 'src', f), 'utf8').replaceAll('\r\n', '\n')])), put = (f, text) => fs.writeFileSync(path.join(copy, 'src', f), text);
-const files = ['displacement', 'arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay', 'turnedchanged'].map((f) => `test/${f}.test.mjs`);
+const code = new Map(['areascene.js', 'displacement.js', 'facecut.js'].map((f) => [f, fs.readFileSync(path.join(viewer, 'src', f), 'utf8').replaceAll('\r\n', '\n')])), put = (f, text) => fs.writeFileSync(path.join(copy, 'src', f), text);
+const files = ['displacement', 'arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay', 'turnedchanged', 'shapecorners'].map((f) => `test/${f}.test.mjs`);
 for (const dir of ['src', 'test']) { fs.rmSync(path.join(copy, dir), { recursive: true, force: true }); fs.cpSync(path.join(viewer, dir), path.join(copy, dir), { recursive: true }); }
 fs.copyFileSync(path.join(viewer, 'package.json'), path.join(copy, 'package.json'));
 if (!fs.existsSync(path.join(copy, 'node_modules'))) fs.symlinkSync(fs.realpathSync(path.join(viewer, 'node_modules')), path.join(copy, 'node_modules'), 'junction');
