@@ -6,6 +6,7 @@ As of December 23, 2026. Each line links to the details and the decisions below.
 
 **Next**
 
+- [ ] [Full screen on phones](#full-screen-on-phones): the model alone, with a few small buttons over it
 - [ ] [BCF issues](#2-bcf-issues), to and from Revit, Solibri, BIMcollab and others
 - [ ] [Selection sets](#7-selection-sets), as in Navisworks: elements kept under a name, to use again
 - [ ] [Alignments with stations](#8-alignments-with-stations) from a Civil 3D drawing, used to split
@@ -607,6 +608,23 @@ Tested on December 21, 2026, and fixed the same day:
    the prompt has Fit to an element (the side to where the element clicked ends). Done.
 
 Still open: a mode bar, and Quantities as a drawer (it would shrink the view, so ask first).
+
+### Full screen on phones
+
+Asked for on December 30, 2026, after a try on a real phone held sideways (891 × 411). Under the
+browser's bars the page is 231 px high there, and the top bar, a panel, the details and the bubble
+leave nothing of the model to see.
+
+- A button for full screen: the browser's bars go away, the viewer's own bars fold to a few small
+  buttons, and the model fills the screen.
+- A panel opens over the model when its button is tapped, one at a time, and × closes it.
+- A tap selects. Hide, Isolate and Cut stand in one small row at the edge, not in a bubble over the
+  model or over a panel (now, sideways on a phone wider than 715 px, the bubble lies over the panel).
+- The phone's Back leaves full screen first, and the page stays.
+
+To decide: whether it is for phones held upright too, and whether it starts by itself when the phone
+is turned. To check: a page on an iPhone may not be allowed to go full screen. PB Viewer added to the
+home screen has no address bar already.
 
 ## 7. Selection sets
 
