@@ -188,7 +188,7 @@ function wentAs(a, b) {
   const count = (w) => w.many + w.outer, most = Math.max(...ways.map(count));
   // one for each turn, that with the shortest move
   const isSame = (v, w) => Math.abs(Math.atan2(Math.sin(v.by - w.by), Math.cos(v.by - w.by))) * wide < 4 * TURNED, good = [];
-  for (const w of ways.filter((x) => count(x) >= most - Math.floor(0.02 * base)).sort((x, y) => x.far - y.far)) if (!good.some((x) => isSame(x, w))) good.push(w);
+  for (const w of ways.filter((x) => count(x) === most).sort((x, y) => x.far - y.far)) if (!good.some((x) => isSame(x, w))) good.push(w);
   const least = Math.min(...good.map((w) => w.turn)), first = good.filter((w) => (w.turn - least) * wide < 4 * TURNED);
   const order = inOrder(a, b), pointwise = pointByPoint(a, b, good), by = new Map(good.map((w) => [w, order(w) + (w === pointwise ? 1 : 0)])), clearest = (list) => list.reduce((x, y) => (by.get(y) > by.get(x) ? y : x)), top = clearest(good), isStill = first[0].rows === XYZ;
   // (not turned, where that does it as well as any turn: a square that is longer has as many corners in common with itself turned)
