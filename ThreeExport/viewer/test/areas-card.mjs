@@ -49,13 +49,13 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
     rec = { key: 'm1', name: 'R', info: {}, move, rotate, pivot: [0, 0], root: new THREE.Group() };
     version++;
     frames.place(rec);
-    els = list.map(({ name, category, solid }) => {
+    els = list.map(({ name, category, solid, height }) => {
       const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(solid.positions, 3)).setAttribute('normal', new THREE.BufferAttribute(solid.normals, 3)).setIndex([...solid.indices]);
       const obj = new THREE.Group(), mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'Concrete' }));
       obj.add(mesh);
       rec.root.add(obj);
       rec.root.updateMatrixWorld(true);
-      return { key: `m1/${name}`, d: { id: 7, category, type: name, level: 'L1', file: 'R' }, obj, meshes: [mesh], offset: V(), model: rec, box0: new THREE.Box3().setFromObject(obj, true), top: Math.max(...solid.positions.filter((_, i) => i % 3 === 1)) };
+      return { key: `m1/${name}`, d: { id: 7, category, type: name, level: 'L1', file: 'R' }, obj, meshes: [mesh], offset: V(), model: rec, box0: new THREE.Box3().setFromObject(obj, true), height, top: solid.positions.reduce((t, v, i) => (i % 3 === 1 ? Math.max(t, v) : t), -Infinity) };
     });
     byKey = new Map(els.map((e) => [e.key, e]));
   };
@@ -94,7 +94,9 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
   };
   let clicks = 0;
   /** A point of an Element's top, in the file's own coordinates, where that is in the scene; and the way it faces there. */
-  const top = (x, z, e = els.find((y) => y.d.type === 'slab')) => V(x, e.top, z).applyMatrix4(rec.root.matrix), upward = () => UP.clone().transformDirection(rec.root.matrix);
+  const top = (x, z, e = els.find((y) => y.d.type === 'slab')) => V(x, e.height?.(x, z) ?? e.top, z).applyMatrix4(rec.root.matrix);
+  /** The way it faces there: up, but on a slightly curved top (gentle-sample.mjs: height). */
+  const upward = (x, z, { height: h } = {}) => (h ? V((h(x - 1e-3, z) - h(x + 1e-3, z)) / 2e-3, 1, (h(x, z - 1e-3) - h(x, z + 1e-3)) / 2e-3).normalize() : UP.clone()).transformDirection(rec.root.matrix);
   /** Points of the slab's top, [[x, z], ...], on the plane drawn on. */
   const laid = (points) => points.map(([x, z]) => to2(form.face.plane, top(x, z).toArray()));
   /** Finish, with these lines ([{ points: [[x, z], ...], closed }]) in place of those there; what the card says of the pieces before it: o.said. */
@@ -102,7 +104,7 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
   const change = () => { form.result = form.goal.cut(form, form.lines); };
   const hitAt = (x, z, on) => {
     const e = els.find((y) => y.d.type === on), p = top(x, z, e), part = e.parts?.find(({ box0: b }) => p.x >= b.min.x && p.x <= b.max.x && p.z >= b.min.z && p.z <= b.max.z);
-    hit = { e: part ?? e, at: p, normal: upward() };
+    hit = { e: part ?? e, at: p, normal: upward(x, z, e) };
   };
   /** A click at a point of an Element (on), the way that faces (n); [x, y, z] each, in the file's own coordinates; the Part there, when it is cut. */
   const clickAt = (p, n, { by = null, split = false, on = 'slab' } = {}) => {

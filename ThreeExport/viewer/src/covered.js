@@ -6,11 +6,12 @@
 // A cover says what it covers: { lines: [[[x, y], [x, y]], ...] on the face's plane, among them
 // all its edges, has(q): whether it covers q }.
 // Pure: testable in Node.
-import { inFace, inRing, nearestOn, ringArea, to3, triangles } from './sketch.js';
+import { inFace, inRing, nearestOn, ringArea, triangles } from './sketch.js';
 import { CRACK } from './split.js';
 import { IN_LINE, kindOf, TINY } from './faces.js';
 import { OuterEdges, Regions, parted, sides } from './regions.js';
 import { edgesOf, cellsOf, inGap, isOnFace, middle } from './facecut.js';
+import { borderOn, laidArea, sizedOn } from './gentle.js';
 
 /** What is in front of a face starts here (metres): what lies nearer to its plane is in it. */
 export const FRONT = 0.001;
@@ -202,7 +203,7 @@ export function cutByCovers(face, covers, near = 0) {
   const around = flat.edges.reduce((t, e) => t + Math.hypot(e[0] - e[2], e[1] - e[3]), 0), wide = Math.min(Math.max(near, CRACK), SLIT);
   const slit = [wide, CRACK].find((w) => (2 * flat.area) / around > 5 * w) ?? 0;
   const cells = new Cells(outline, CRACK), lines = covers.map((c) => snapped(c.lines, outline, cells)), rims = snapped(covers.flatMap((c) => c.rims ?? []), outline, cells);
-  const all = new Regions([...outline, ...slots.flatMap(sides), ...lines.flat(), ...rims, ...(slit ? across([outline, ...lines], slit) : [])]), { list } = all;
+  const all = sizedOn(flat, new Regions([...outline, ...slots.flatMap(sides), ...lines.flat(), ...rims, ...(slit ? across([outline, ...lines], slit) : [])])), { list } = all;
   let cut = false;
   for (const r of list) {
     r.gap = gaps.findIndex((g) => inRing(r.mid, g));
@@ -241,13 +242,13 @@ export function cutByCovers(face, covers, near = 0) {
     for (const b of bitesOf(part.outline)) {
       const in_ = inside(b);
       // all of it known: nothing past the face's own edge
-      if (Math.abs(in_.reduce((t, r) => t + (r.on || r.gap >= 0 ? r.area : 0), 0) - ringArea(b)) > Math.max(TINY, 1e-3 * ringArea(b))) continue;
+      if (Math.abs(in_.reduce((t, r) => t + (r.on || r.gap >= 0 ? laidArea(r) : 0), 0) - ringArea(b)) > Math.max(TINY, 1e-3 * ringArea(b))) continue;
       in_.forEach(take);
     }
     // what stands in an opening is in it, not a spot beside it
     for (const r of spots) if (r.gap >= 0) mine[i].add(r);
     for (const k of new Set([...mine[i]].map((r) => r.gap))) {
-      for (const x of all.join((r) => r.gap === k && mine[i].has(r))) opens[i].push({ area: x.area, of: Math.abs(ringArea(gaps[k])), ring: x.outline, holes: x.holes });
+      for (const x of all.join((r) => r.gap === k && mine[i].has(r))) opens[i].push({ area: x.area, of: flat.gentle ? gaps[k].of : Math.abs(ringArea(gaps[k])), ring: x.outline, holes: x.holes });
     }
     for (const held of [false, true]) for (const x of all.join((r) => spots.has(r) && r.gap < 0 && !!covers[r.by].held === held)) {
       if (x.area > TINY) opens[i].push({ area: x.area, of: x.area, ring: x.outline, holes: x.holes, covered: true, held });
@@ -259,13 +260,13 @@ export function cutByCovers(face, covers, near = 0) {
     parts: parts.map((x, i) => {
       const { outline: ring, holes, area } = x, edges = [ring, ...holes].flatMap(sides);
       const piece = lazy({ outline: ring, holes }, 'mesh', () => triangles(ring, holes));
-      const own = lazy({ plane, area, edges: edges.map(([a, b]) => [...a, ...b]) }, 'tris', () => piece.mesh.tris.map((t) => t.flatMap((k) => piece.mesh.all[k])));
+      const own = lazy({ plane, area, edges: edges.map(([a, b]) => [...a, ...b]), gentle: flat.gentle }, 'tris', () => piece.mesh.tris.map((t) => t.flatMap((k) => piece.mesh.all[k])));
       return lazy({
         ...face, flat: own, area, whole: face, piece, cell: divided[i],
         opens: opens[i].map((o) => ({ area: o.area, of: o.of, ...kindOf(o) })), openings: opens[i].reduce((t, o) => t + o.area, 0),
         // (with holes: walls standing in a ring, a room inside)
         gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...kindOf(o) })),
-        border: edges.map(([a, b]) => [to3(plane, a), to3(plane, b)]),
+        border: borderOn(flat, edges),
       }, 'at', () => middle({ flat: own }, { outline: ring, holes, own: [] }));
     }),
   };
@@ -281,4 +282,4 @@ export const coverOfFaces = (faces, at, back) => ({
 });
 
 /** How much of a flat face (m²) a cover has. */
-export const coveredArea = (face, cover) => new Regions([...edgesOf(face), ...cover.lines]).list.reduce((t, r) => (isOnFace(face, r.mid) && cover.has(r.mid) ? t + r.area : t), 0);
+export const coveredArea = (face, cover) => sizedOn(face.flat, new Regions([...edgesOf(face), ...cover.lines])).list.reduce((t, r) => (isOnFace(face, r.mid) && cover.has(r.mid) ? t + r.area : t), 0);

@@ -15,6 +15,7 @@ import { ICONS } from './icons.js';
 import { valueText } from './ownparams.js';
 import { sides } from './regions.js';
 import { allOf, copyLine, faceAxes, nearestOn, normalOf, to2, to3 } from './sketch.js';
+import { pointOn } from './gentle.js';
 import * as U from './units.js';
 import { asOne } from './zonecut.js';
 import { NO_ZONE, ownAdds, ownShares } from './zones.js';
@@ -134,7 +135,7 @@ export function areaPanel(v, saved) {
     const { x, face } = t, type = areas.type(areas.active);
     areas.show(type.id, true);
     // a part is kept by a point well inside it: what stands against the face may move a little; a full face by the one clicked, which is its own whatever becomes of the others on it
-    const at = t.by && !t.cut && face.at ? new THREE.Vector3(...to3(face.flat.plane, face.at)).add(f.found.c) : f.at;
+    const at = t.by && !t.cut && face.at ? new THREE.Vector3(...pointOn(face.flat, face.at)).add(f.found.c) : f.at;
     const spec = { ...specOf(x, at, f.normal), cut: t.cut, shape: !!t.like?.shape, by: t.by, split: areas.split };
     // of the parts by elements on its face (not those on its Element's Parts) the ones it has the place of, once it is there
     const parts = instead.filter((id) => areas.get(id)?.by && areas.get(id).part === spec.part);
@@ -646,7 +647,7 @@ export function areaPanel(v, saved) {
     if (!goal.ok(f)) { note(f.area.shape ? 'Draw a closed shape first.' : 'Draw a line across the area first.', null, true); return; }
     const { was, model: rec, shape, spec, type } = f.area, pl = f.face.plane, n = new THREE.Vector3(...normalOf(pl));
     // to a thousandth of a millimetre: enough, and short in the file
-    const own = (q) => frames.toOwn(rec, new THREE.Vector3(...to3(pl, q)), n).p.map((x) => Math.round(x * 1e6) / 1e6);
+    const own = (q) => frames.toOwn(rec, new THREE.Vector3(...pointOn(f.face, q)), n).p.map((x) => Math.round(x * 1e6) / 1e6);
     const drawn = [...f.lines, ...(f.at.length >= 2 ? [{ points: f.at, closed: false }] : [])];
     const cut = shape || f.result.pieces.length > 1 ? drawn.map((l) => ({ ...copyLine(l), points: l.points.map(own) })) : null;
     const made = onItsSide(f, madeOf(f));
@@ -1010,10 +1011,11 @@ export function areaPanel(v, saved) {
 
   /** What a newer Version did to the Areas, until OK: which ones changed, and which are to be looked at; the button on the rail shows it too. */
   function renderChanged() {
-    const of = (its) => items.marks.filter((a) => a.items.length && its.has(a.id)), changed = of(items.changed), toLook = of(items.toLook), badge = $('#tb-areas-n');
-    badge.classList.toggle('news', changed.length + toLook.length > 0);
-    badge.title = [changed.length ? `${plural(changed.length, 'area')} changed with the model` : '', toLook.length ? `${plural(toLook.length, 'area')} to look at` : ''].filter(Boolean).join(', ');
+    const of = (its) => items.marks.filter((a) => a.items.length && its.has(a.id)), changed = of(items.changed), toLook = of(items.toLook), asOne = areas.list.filter((a) => items.asOne.has(a.id)).sort((a, b) => !!items.asOne.get(b.id).now - !!items.asOne.get(a.id).now), badge = $('#tb-areas-n');
+    badge.classList.toggle('news', changed.length + toLook.length + asOne.length > 0);
+    badge.title = [changed.length ? `${plural(changed.length, 'area')} changed with the model` : '', toLook.length ? `${plural(toLook.length, 'area')} to look at` : '', asOne.length ? `${plural(asOne.length, 'area')} changed on slightly curved tops` : ''].filter(Boolean).join(', ');
     const names = (list, text) => `${list.slice(0, 4).map(text).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}`, isOne = toLook.length === 1;
+    renderNews($('#a-tops'), asOne, items.asOne, () => `This file was saved before a slightly curved top (a deck, a road) was one face. So these areas changed: ${names(asOne, (a) => { const x = items.asOne.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; })}. Each m² counts once: look whether they are what you want.`);
     renderNews($('#a-changed'), changed, items.changed, () => `Changed with the model: ${names(changed, (a) => { const x = items.changed.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; })}.`);
     renderNews($('#a-look'), toLook, items.toLook, () => `Look at ${names(toLook, areaName)}: ${isOne ? 'its element' : 'their elements'} changed in the newer version, and may have been turned as well, or turned another way. ${isOne ? 'It is' : 'They are'} counted, but may be at the wrong place.`);
   }
@@ -1023,7 +1025,7 @@ export function areaPanel(v, saved) {
     if (!list.length) return;
     noteIn(el, text(), { label: 'Select', run: () => {
       clickModes.end(mode);
-      if (selection.set(list.flatMap((a) => a.items).filter((a) => look.of(a) === 'shown'))) selectionChanged();
+      if (selection.set(list.flatMap((a) => items.mark(a.id)?.items ?? []).filter((a) => look.of(a) === 'shown'))) selectionChanged();
       renderChanged();
     } });
     const ok = document.createElement('button');
@@ -1048,9 +1050,9 @@ export function areaPanel(v, saved) {
     v.quantities.show(['Type', ...(items.all.some((a) => a.split) ? ['Zone'] : [])], columns.map((k) => AREA_NUMBERS[k]));
   }
 
-  /** In a file saved when two Areas could count the same m²: one with nothing left now gives its numbers to those that have its m², so that they add up to what they did. */
+  /** In a file saved when two Areas could count the same m², or those on the pieces of one slightly curved top did: one with nothing left now gives its numbers to those that have its m², so that they add up to what they did. */
   function countOnce() {
-    const twice = items.countedTwice().map(({ mark, pieces }) => {
+    const twice = items.countedTwice(areas.mayCountTwice).map(({ mark, pieces }) => {
       const a = areas.get(mark.id), whole = areaKey(a), type = areas.type(a.type);
       return pieces.map(({ zone, on, face }) => ({ x: { id: a.id, type: a.type, of: mark.of, face, _c: mark._c, _at: mark._at }, key: zone == null ? whole : pieceKey(a, zone), whole, split: zone != null, zone: zone ?? (on.part ? on.zone ?? '' : null), net: measured(face, type).net, mark, face }));
     });
@@ -1059,7 +1061,7 @@ export function areaPanel(v, saved) {
 
   /** The card's buttons and fields, and those of the details panel; once, when the page is ready. */
   function setup() {
-    if (areas.mayCountTwice) v.whenPlaced(countOnce);
+    if (areas.apart.size) v.whenPlaced(countOnce);
     $('#a-close').addEventListener('click', v.card.close);
     $('#a-mark').addEventListener('click', () => { if (!clickModes.end(mode)) clickModes.start(mode); });
     $('#a-cut').addEventListener('click', () => {

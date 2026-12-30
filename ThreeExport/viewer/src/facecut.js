@@ -2,9 +2,10 @@
 // face for Zones (sketch.js sketchPieces): each piece as a face of its own, measured without the
 // openings in it, and what becomes of the Areas on the face when its lines change.
 // Pure: testable in Node.
-import { allOf, ringArea, sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, inRing, nearestOn, rayHit, segmentsOf, to3 } from './sketch.js';
+import { allOf, ringArea, sketchPieces, triangles, labelPoint, pieceArea, pieceOverlap, inFace, inRing, nearestOn, rayHit, segmentsOf } from './sketch.js';
 import { CRACK } from './split.js';
 import { kindOf } from './faces.js';
+import { borderOn, sizeOn } from './gentle.js';
 import { Regions, sides } from './regions.js';
 
 /** Whether q ([x, y]) is in a piece ({ outline, holes, also: more of it apart from that, when there is }). */
@@ -108,7 +109,7 @@ function intoGaps(lines) {
  * to the piece it borders most. Returns { opens: for each piece its own, cells: for each a number, the same for those that only openings divide, no line }.
  */
 function openingsOf(face, pieces, lines) {
-  const out = pieces.map(() => []), plane = face.flat.plane;
+  const out = pieces.map(() => []), { plane } = face.flat;
   let cells = pieces.map((_, i) => i);
   const edges = pieces.map((x) => [x.outline, ...x.holes, ...x.own].flatMap(sides).map((e) => ({ e, box: boxOf(e) }))), boxes = pieces.map((x) => boxOf(x.outline));
   const cuts = intoGaps(lines).map((l) => ({ l, box: boxOf(l.points) }));
@@ -130,7 +131,7 @@ function openingsOf(face, pieces, lines) {
       // (one beside a line that runs along the opening's edge is on the other side of that line)
       const close = by.length > 1 ? drawn.filter((x) => !apart(x.box, at)) : [], its = by.length > 1 ? new Set(by.filter((i) => sharedEdge(part.outline, edges[i].filter((x) => !apart(x.box, at) && !isAlong(x, close))) > CRACK).map((i) => cells[i])) : null;
       if (its?.size > 1) { const [first] = its; cells = cells.map((x) => (its.has(x) ? first : x)); }
-      if (!face.slots?.includes(gap)) out[best].push({ area: part.area, of, ring: part.outline, holes: [...part.holes, ...part.own], ...kindOf(gap) });
+      if (!face.slots?.includes(gap)) out[best].push({ area: face.flat.gentle ? sizeOn(face.flat, part.outline, [...part.holes, ...part.own]) : part.area, of, ring: part.outline, holes: [...part.holes, ...part.own], ...kindOf(gap) });
     }
   }
   return { opens: out, cells };
@@ -164,13 +165,13 @@ export function middle(face, x) {
 export function cutFace(face, lines) {
   const r = sketchPieces(face.flat, lines, { within: true });
   const carried = [...r.lines, ...r.extensions.map((points) => ({ points, closed: false }))];
-  const { opens, cells } = openingsOf(face, r.pieces, carried), plane = face.flat.plane;
+  const { opens, cells } = openingsOf(face, r.pieces, carried);
   const pieces = r.pieces.map((x, i) => {
     const holes = [...x.holes, ...x.own], at = middle(face, x);
     return {
-      ...face, area: x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i].map((o) => ({ area: o.area, of: o.of, ...kindOf(o) })),
+      ...face, area: face.flat.gentle ? sizeOn(face.flat, x.outline, holes) : x.area, openings: opens[i].reduce((t, o) => t + o.area, 0), opens: opens[i].map((o) => ({ area: o.area, of: o.of, ...kindOf(o) })),
       gaps: opens[i].map((o) => Object.assign([...o.ring], { of: o.of, holes: o.holes, ...kindOf(o) })), whole: face, at, ats: null, inside: inShape(r.lines, at), cell: cells[i], piece: { outline: x.outline, holes },
-      border: [x.outline, ...holes].flatMap(sides).map(([a, b]) => [to3(plane, a), to3(plane, b)]),
+      border: borderOn(face.flat, [x.outline, ...holes].flatMap(sides)),
     };
   });
   return { pieces, lines: r.lines, extensions: r.extensions };
@@ -358,7 +359,9 @@ export function matchPieces(was, now) {
 /** How much of each piece in was ([{ piece }], null: the whole face) a new one has: over(x) -> [m², ...]. */
 function overlaps(was) {
   const boxes = was.map((w) => w.piece && boxOfPiece(w.piece));
-  return (x) => { const b = boxOfPiece(x.piece); return was.map((w, i) => (!boxes[i] ? x.area : apart(boxes[i], b, 0) ? 0 : pieceOverlap(x.piece, w.piece))); };
+  // (as big as they are on the face)
+  const more = (x) => (x.flat?.gentle ? x.area / allOf(x.piece).reduce((t, y) => t + pieceArea(y.outline, y.holes), 0) : 1);
+  return (x) => { const b = boxOfPiece(x.piece), k = more(x); return was.map((w, i) => (!boxes[i] ? x.area : apart(boxes[i], b, 0) ? 0 : k * pieceOverlap(x.piece, w.piece))); };
 }
 
 const HAIR = 1e-3;   // m²: pieces that have less in common only lie beside each other

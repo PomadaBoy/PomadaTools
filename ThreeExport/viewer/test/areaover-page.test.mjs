@@ -193,7 +193,7 @@ test('a file saved when m² counted twice: opened now they count once, the kg ar
   await page.click('#panel [data-area-act="full"]');
   const file = await save(page, 'old.html'), html = fs.readFileSync(file, 'utf8'), block = /(<script id="pb-areas"[^>]*>)([\s\S]*?)(<\/script>)/;
   const saved = JSON.parse(block.exec(html)[2]);
-  assert.deepEqual([saved.version, saved.areas.map((a) => a.under ?? null)], [2, [null, null, ['a3']]]);
+  assert.deepEqual([saved.version, saved.areas.map((a) => a.under ?? null)], [3, [null, null, ['a3']]]);
   // as it was saved then: no one over another
   const then = { ...saved, version: 1, areas: saved.areas.map(({ under, ...a }) => a) };
   fs.writeFileSync(file, html.replace(block, (_, a, b, c) => a + JSON.stringify(then) + c));
