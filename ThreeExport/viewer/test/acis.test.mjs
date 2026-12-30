@@ -280,12 +280,24 @@ test('3D solid: an exact spline face that goes straight from a bow to a point or
   }
 });
 
-test('3D solid: where an exact spline face can\'t be split finely enough, its volume is told only when what is missing makes no difference', () => {
-  // a hill 40 m high on 6 × 6 m, not to be split as finely as asked: its volume would be 0.17% too much
-  const hill = Array.from({ length: 5 }, (_, j) => Array.from({ length: 5 }, (_, i) => (i % 4 && j % 4 ? 40 : 1))), high = 36 * mean(hill), top = (how) => { const m = meshAcis(readAcis(enc(splineTopSat(6, 6, hill))), how); return { ...m, off: Math.abs((volume6(m.tri) + m.bulge6) / 6 - high) / high }; };
-  for (const most of [20, 60, 300, 1000]) { const { closed, sure, tri, off } = top({ sag: 1e-8, most }); assert.ok(off > 1e-3); assert.deepEqual([closed, sure], [true, false], `${most} points`); assert.ok(tri.length > 0, 'it is still drawn'); }
-  const fine = top({ sag: 0.001 });
-  assert.ok(fine.sure && fine.off < 1e-6);
+test('3D solid: an exact spline face at coordinates of over a million, where rounding puts points of a line beside it, has the right volume to 0.1% and no gap', () => {
+  const shape = { from: { w: 0.8, y: [0, 0.8, 0] }, to: { w: 2.8, x: -0.7, y: [0, 0.3, 0] }, l: 2, share: 0.6, at: [1234567, 987654, 210], turn: 0.2 }, volume = bowsVolume(shape);   // (0.8% too little before)
+  for (const turned of [false, true]) for (const { tri, closed, bulge6, sure } of meshed(bowsSat({ ...shape, turned }))) {
+    const v = (volume6(tri) + bulge6) / 6;
+    assert.deepEqual([closed, sure, sidesPaired(tri)], [true, true, 0]);
+    assert.ok(Math.abs(v - volume) <= volume * 1e-3, `${v} m³ for ${volume}`);
+  }
+});
+
+test('3D solid: where an exact spline face can\'t be split finely enough, what is missing is worked out: its volume is right to 0.1%, or not told', () => {
+  // a hill 40 m high on 6 × 6 m, with hardly any triangles: 0.17% too much by these alone
+  const hill = Array.from({ length: 5 }, (_, j) => Array.from({ length: 5 }, (_, i) => (i % 4 && j % 4 ? 40 : 1))), high = 36 * mean(hill);
+  for (const most of [5, 20, 300]) {
+    const { tri, closed, bulge6, sure } = meshAcis(readAcis(enc(splineTopSat(6, 6, hill))), { sag: 1e-8, most }), v = (volume6(tri) + bulge6) / 6;
+    assert.ok(closed && tri.length / 9 < 1000, 'still drawn');
+    assert.ok(!sure || Math.abs(v - high) <= high * 1e-3, `${most} points: ${v} m³ for ${high}`);
+    assert.ok(sure, `${most} points: it can be worked out`);
+  }
   for (const shape of BOWS) for (const most of [10, 100, 1000]) {
     const body = readAcis(enc(bowsSat(shape))), { tri, closed, bulge6, sure } = meshAcis(body, { sag: 0.001, most }), volume = bowsVolume(shape), v = (volume6(tri) + bulge6) / 6;
     assert.ok(closed);

@@ -1046,7 +1046,8 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   missing, there twice, cut short or beside the face: left out, never guessed; one a little over 1 mm beside an
   edge that says it is no more exact than that: read, and refused when the edge says otherwise; a thin solid drawn without a volume; the same
   vaults and piers with a side that is a B-spline itself, to 0.1%, one that ends in a point too; parts of cones, and solids from one bow to
-  another, whose such side was once split without end, up to 6.5% off; no volume where it can't be split finely enough.
+  another, whose such side was once split without end, up to 6.5% off, at coordinates of over a million too; what a side that can't be split
+  finely enough lacks, worked out.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file, the same ID in the model and in a link placed
   twice), and the Tree tab (ticks, Undo, a file's tick,
