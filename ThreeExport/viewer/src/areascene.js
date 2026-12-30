@@ -1350,8 +1350,8 @@ export class AreaItems {
       this._stood.set(kept.c, now);
       this._then.set(a.p, now);
     }
-    // (a face is found by any point on it: also by one as far along the Element as its own was, but of one turned, whose own is just there)
-    const { kept } = now, there = asFar(a.p), others = there ? [{ p: there, n: a.n }] : [];
+    // (a face is found by any point on it: also by one as far along the Element as its own was)
+    const { kept } = now, there = asFar(a.p), others = there ? [{ p: there, n: way(a.n) }] : [];
     if (were) {
       this._were.set(a.id, { spots: [...were.spots.map((s) => ({ p: point(s.p), n: way(s.n) })), ...others], rings: were.rings && were.rings.map((lot) => lot.map((r) => r.map(line))), ...Object.fromEntries(['border', 'base', 'all', 'curve', 'curveOf', 'curveAll'].map((k) => [k, were[k] && { ...were[k], went: [...were[k].went, line] }])), v: now.v, p: were.p === a.p ? kept.p : null, also: were.also === (a.also ?? null) ? kept.also : were.also, went });   // (p: null: it became another piece since, not counted: that outline is not its)
     } else if (last?.v && isSame(last.v, v)) { if (last.p !== kept.p) this._were.set(a.id, { ...last, p: null, went }); }   // what it was in this Version later: points of its face

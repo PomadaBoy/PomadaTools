@@ -1010,12 +1010,12 @@ export function areaPanel(v, saved) {
 
   /** What a newer Version did to the Areas, until OK: which ones changed, and which are to be looked at; the button on the rail shows it too. */
   function renderChanged() {
-    const of = (its) => items.marks.filter((a) => a.items.length && its.has(a.id)), changed = of(items.changed), look = of(items.toLook), badge = $('#tb-areas-n');
-    badge.classList.toggle('news', changed.length + look.length > 0);
-    badge.title = [changed.length ? `${plural(changed.length, 'area')} changed with the model` : '', look.length ? `${plural(look.length, 'area')} to look at` : ''].filter(Boolean).join(', ');
-    const names = (list, text) => `${list.slice(0, 4).map(text).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}`, isOne = look.length === 1;
+    const of = (its) => items.marks.filter((a) => a.items.length && its.has(a.id)), changed = of(items.changed), toLook = of(items.toLook), badge = $('#tb-areas-n');
+    badge.classList.toggle('news', changed.length + toLook.length > 0);
+    badge.title = [changed.length ? `${plural(changed.length, 'area')} changed with the model` : '', toLook.length ? `${plural(toLook.length, 'area')} to look at` : ''].filter(Boolean).join(', ');
+    const names = (list, text) => `${list.slice(0, 4).map(text).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}`, isOne = toLook.length === 1;
     renderNews($('#a-changed'), changed, items.changed, () => `Changed with the model: ${names(changed, (a) => { const x = items.changed.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; })}.`);
-    renderNews($('#a-look'), look, items.toLook, () => `Look at ${names(look, areaName)}: ${isOne ? 'its element' : 'their elements'} changed in the newer version, and may have been turned as well, or turned another way. ${isOne ? 'It is' : 'They are'} counted, but may be at the wrong place.`);
+    renderNews($('#a-look'), toLook, items.toLook, () => `Look at ${names(toLook, areaName)}: ${isOne ? 'its element' : 'their elements'} changed in the newer version, and may have been turned as well, or turned another way. ${isOne ? 'It is' : 'They are'} counted, but may be at the wrong place.`);
   }
   /** One of those notes: el, the Areas (marks) it is about, what OK empties, what it says. */
   function renderNews(el, list, its, text) {

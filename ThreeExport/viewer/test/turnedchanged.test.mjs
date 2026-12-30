@@ -3,6 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inBodies, near, rect, scene, slabOf } from './areas-card.mjs';
+import { box } from './rooms-sample.mjs';
 import { MANY, curvedWall } from './round-sample.mjs';
 import { ALL, goes, put, state, whoHas } from './areas-tools.mjs';
 
@@ -112,4 +113,56 @@ test('a square slab turned by 90 degrees where it stands, with an opening more: 
   later.draw([-2.5, -2.4], [rect(-3, -3, -1, -2)], ALL);
   await later.replace([put(square(hole), 90)]);
   assert.equal(later.items.toLook.size, 0);
+});
+
+test('a wall made some millimetres thicker, on one side or on both: the Areas stay on their side and at their end, and there is nothing to look at', async () => {
+  // 8 m long, 0.2 m thick, 3 m high; two partitions at its front, 2 and 4 m along: the piece before the first is 2 x 3 m
+  const upright = (x0, z0, x1, z1, name) => ({ name, category: 'Walls', solid: box(x0, 0, z0, x1, 3, z1) }), parts = [upright(2, -2, 2.2, 0, 'part 1'), upright(4, -2, 4.2, 0, 'part 2')];
+  for (const [front, back] of [[0, 0.001], [0, 0.002], [0, 0.01], [0, 0.05], [0.001, 0.001], [0.005, 0.005]]) {
+    const o = await scene([upright(0, 0, 8, 0.2, 'slab'), ...parts]), said = `${front} and ${back} m`;
+    o.clickAt([1, 1, 0], [0, 0, -1], { by: 'elements' }); o.clickAt([0, 1, 0.1], [-1, 0, 0], ALL);
+    near(net(o, 'a1'), 6, 'before');
+    await o.replace([upright(0, -front, 8, 0.2 + back, 'slab'), ...parts.map((x, i) => upright(2 + 2 * i, -2, 2.2 + 2 * i, -front, x.name))]);
+    assert.ok(Math.abs(net(o, 'a1') - 6) < 1e-3 && Math.abs(net(o, 'a2') - 3 * (0.2 + front + back)) < 1e-3, `${said}: ${JSON.stringify(o.now())}`);
+    assert.deepEqual([o.items.toLook.size, o.lost(), o.areas.list.map((a) => a.n.map((v) => Math.round(v) + 0))], [0, [], [[0, 1, 0], [-1, 0, 0]]], said);
+  }
+});
+
+test('an opening moved by a centimetre is not a turn: a shape over the whole width stays on both edges, and the rest on its side', async () => {
+  for (const by of [0.01, 0.02, 0.03]) for (const to of [10, 12]) {
+    const slab = (x, z) => slabOf([0, 0, x, 1], [[8, 0.3 + z, 9, 0.7 + z]]), o = await scene([slab(10, 0)]);
+    o.draw([6, 0.5], [rect(5, 0, 7.5, 1)], ALL); o.click(2, 0.5, ALL);
+    await o.replace([slab(to, by)]);
+    assert.deepEqual([o.now().map(([id, m2]) => [id, m2]), o.items.toLook.size], [[['a1', 2.5], ['a2', 5]], 0], `by ${by}, to ${to}`);
+  }
+});
+
+test('turned, and openings closed: the long and the short side are what they were', async () => {
+  const holes = [[1, 1, 2, 2], [4, 3, 5, 5], [7, 1, 8, 3]];
+  for (const deg of [30, 45, 90]) for (const before of [2, 3]) for (const after of [0, 1]) {
+    const o = await scene([slabOf([0, 0, 10, 6], holes.slice(0, before))]);
+    o.clickAt([4, 1, 0], [0, 0, -1], ALL); o.clickAt([0, 1, 3], [-1, 0, 0], ALL);
+    await o.replace([put(slabOf([0, 0, 10, 6], holes.slice(0, after)), deg)]);
+    assert.deepEqual([o.now().map(([id, m2]) => [id, m2]), o.lost()], [[['a1', 20], ['a2', 12]], []], `${deg} degrees, ${before} to ${after}`);
+  }
+});
+
+test('a U turned and longer in one version: the inner side at the end that went is found as without the turn', async () => {
+  // arms of 8 m, 0.2 m wide, 1 m high, the piece between them at the far end
+  const u = (to) => inBodies(...[[0, 0, to, 0.2], [0, 3.8, to, 4], [to - 0.2, 0.2, to, 3.8]].map(([x0, z0, x1, z1]) => ({ name: 'slab', category: 'Floors', solid: box(x0, 0, z0, x1, 1, z1) })));
+  for (const deg of [0, 30, 90, -90]) {
+    const o = await scene([u(8)]);
+    o.clickAt([7.8, 0.5, 2], [-1, 0, 0], ALL); o.clickAt([8, 0.5, 2], [1, 0, 0], ALL);
+    const was = o.now().map(([id, m2]) => [id, m2]);
+    near(was[0][1], 3.6, 'the inner side');
+    await o.replace([put(u(10), deg)]);
+    assert.deepEqual([o.now().map(([id, m2]) => [id, m2]), o.lost()], [was, []], `${deg} degrees`);
+  }
+});
+
+test('only longer at both ends, and an opening went with one of them: a shape stays where it is, as ever', async () => {
+  const o = await scene([slabOf([0, 0, 10, 6], [[7, 2, 8, 3]])]);
+  o.draw([1.5, 1.6], [rect(1, 1, 3, 3)], ALL);
+  await o.replace([slabOf([-1, 0, 12, 6], [[9, 2, 10, 3]])]);
+  assert.deepEqual([[1.1, 2.9, 3.1].map((x) => String(whoHas(o, [x, 2, 2]))), o.items.toLook.size], [['a1', 'a1', ''], 0]);
 });

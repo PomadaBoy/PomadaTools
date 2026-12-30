@@ -8,7 +8,7 @@ export const WRONG_CELLS = {};
 /** Cases of the random tests (areas-random.mjs): the test, what is wrong, the issue, the numbers of the cases. 85: a rectangle or a square that another turn brings on the same corners, and the order of the points does not say which: counted by the smallest turn, as decided, and the card says to look at nearly all of them; 45: two lines from edge to edge that cross beyond the old edge, the wedge behind it goes to one of the Areas beside them, another one after Undo or opened again; the total is right. */
 export const WRONG_CASES = [
   ['changed', 'm²', 85, '20-21 25 34 51 72 80 84 87 100 125 127 151 159 162-163 182 193 239 289'],
-  ['changed', 'place', 85, '3 5 16-17 20-23 25 32 34 36-37 44 51 54 58 61 72 79-80 84 87 96-97 99-100 103 109 112 125 127 141 145 150-151 154 159 162-163 179 182-183 186 193 196 211 239 245 248 252-253 255 267 269 277-278 281-282 285 289 292-293 295'],
+  ['changed', 'place', 85, '3 5 16-17 20-23 25 32 34 36-37 51 54 58 61 72 79-80 84 87 99-100 103 109 112 125 127 141 145 150-151 154 159 162-163 179 182-183 186 193 196 211 239 245 248 252-253 255 267 269 277-278 281-282 285 289 292-293 295'],
   ['longer', 'place', 88, '158 1074 1627 3102'],
   ['longer', 'opened again', 45, '204 818 876 2712'],
   ['longer', 'Undo', 45, '204'],
