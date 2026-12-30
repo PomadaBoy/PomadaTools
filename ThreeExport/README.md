@@ -550,7 +550,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
 - `viewer/test/crosssections.test.mjs`: Zones cut 0 to 50 mm from a cross-section of the solid, along an axis and
   sketched: solids with one every 0.1 to 5 m, straight, curved in plan or in height, skew to the cut and with cracks
   along them, each Zone's m³ against the section times the length; a joint with corners within 2 mm of the cut; sides a
-  little further out than the face drawn on, straight, curved and round an inner corner, not shaved.
+  little further out than the face drawn on, straight, curved and round an inner corner, not shaved, nor for another bit close in front.
   `crosssections-page.test.mjs`: the same slab in the page, saved, replaced and undone.
 - `viewer/test/partscene.test.mjs`: Parts in Node (`src/partscene.js`): a wall with skewed ends
   away from the origin, a sketch's line up its front: the Parts the whole wall, each end with its

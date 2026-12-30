@@ -752,9 +752,10 @@ export function clip(s, cell, eps = ON_PLANE, shave = 0) {
  * Element's own side (a sketch drawn to the face's edge) meets it a few millimetres off where
  * Revit drew the edge's curve with other chords on the side than on the face, and would shave
  * thin wedges off it. The triangles at the wall may end before that at a cross-section of the
- * solid (a corridor's, a loft's): then it counts how far the solid goes on behind them (goesOn).
+ * solid (a corridor's, a loft's): then it counts how far the solid goes on behind them (goesOn);
+ * atWall: only the triangles at the wall count.
  */
-export function crosses(s, wall, eps = ON_PLANE, sliver = 0) {
+export function crosses(s, wall, eps = ON_PLANE, sliver = 0, atWall = false) {
   const { p, t } = s;
   const nv = p.length / 3, [nx, ny, nz] = wall.n, w = wall.w ?? null;
   const dist = new Float64Array(nv);
@@ -790,19 +791,20 @@ export function crosses(s, wall, eps = ON_PLANE, sliver = 0) {
     pos = Math.max(pos, da, db, dc);
     if (-neg > sliver && pos > sliver) return true;
   }
-  if (neg === 0 || pos === 0) return false;
+  if (atWall || neg === 0 || pos === 0) return false;
   return (-neg > sliver || goesOn(s, wall, dist, -1, sliver)) && (pos > sliver || goesOn(s, wall, dist, 1, sliver));
 }
 
 /**
  * Whether the solid goes on from the wall to more than sliver past it on one side (way: 1 above, -1
  * below; dist: each vertex's from the plane, 0 on it): its surface followed from triangle to triangle,
- * over cracks and T-junctions too, only where the wall is. A sliver of the wall at either end does not
- * count: there the solid beside it may begin, where a side of the Element drawn on ends at another.
+ * over cracks and T-junctions too, only where the wall is. A sliver of the wall at either end (of a short
+ * wall all but its middle) does not count: there the solid beside it may begin, where a side of the
+ * Element drawn on ends at another.
  */
 function goesOn(s, { n, d, w = null, ta, tb }, dist, way, sliver) {
   const { p, t } = s, N = p.length / 3;
-  const less = w ? Math.min(sliver, (tb - ta) / 4) : 0, lo = w ? ta + less : -Infinity, hi = w ? tb - less : Infinity;
+  const less = w ? Math.min(sliver, 0.49 * (tb - ta)) : 0, lo = w ? ta + less : -Infinity, hi = w ? tb - less : Infinity;
   const along = w ? (i) => w[0] * p[3 * i] + w[1] * p[3 * i + 1] + w[2] * p[3 * i + 2] : () => 0;
   // the triangles with a part past the wall where it is, those that come from it (starts) and those that go far enough
   const up = [], starts = [], far = [], edges = new Map();
@@ -827,7 +829,15 @@ function goesOn(s, { n, d, w = null, ta, tb }, dist, way, sliver) {
   const find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
   const joined = () => { const from = new Set(starts.map(find)); return far.some((x) => from.has(find(x))); };
   /** Whether a line from one point to another ([how far past the plane, along it]) is past the wall where it is, for a part of it. */
-  const isPast = (a, b) => { let f = 0, g = 1; for (const [u, v] of [[a[0], b[0]], [a[1] - lo, b[1] - lo], [hi - a[1], hi - b[1]]]) { if (u < 0 && v < 0) return false; if (u < 0) f = Math.max(f, u / (u - v)); else if (v < 0) g = Math.min(g, u / (u - v)); } return f <= g; };
+  const isPast = (a, b) => {
+    let from = 0, to = 1;
+    for (const [u, v] of [[a[0], b[0]], [a[1] - lo, b[1] - lo], [hi - a[1], hi - b[1]]]) {
+      if (u < 0 && v < 0) return false;
+      if (u < 0) from = Math.max(from, u / (u - v));
+      else if (v < 0) to = Math.min(to, u / (u - v));
+    }
+    return from <= to;
+  };
   const at = (i) => [way * dist[i], along(i)], open = [], owner = [];
   for (const [key, own] of edges) {
     const a = Math.floor(key / N), b = key - a * N;
@@ -866,6 +876,7 @@ function keptOf(shape, past) {
  * Which of an arc's walls (arc: true) the solid is to be cut at however thin the wedge: those it really crosses,
  * by more than sliver both ways, and those next to them along the arc, one after the other, as far as it meets
  * them. An arc it meets by less all along runs along the Element's own side, drawn with other chords: none.
+ * (Where its triangles end at a cross-section close by, all of an arc is not cut for one wall: cutByWalls looks at each.)
  */
 function arcsCrossed(s, walls, eps, sliver) {
   const box = boxOf(s), met = walls.filter((wall) => wall.arc && nearBox(box, wall, eps) && crosses(s, wall, eps)), ends = new Map();
@@ -873,7 +884,7 @@ function arcsCrossed(s, walls, eps, sliver) {
   const endsOf = ({ n, d, w, ta, tb }) => [ta, tb].map((t) => [0, 1, 2].map((j) => n[j] * d + w[j] * t));
   const cells = (q) => [0, 1, 2, 3, 4, 5, 6, 7].map((m) => q.map((x, j) => Math.floor(x * 1000 + (m >> j & 1 ? 0.5 : 0))).join(',') + `|${m}`);
   for (const wall of met) for (const q of endsOf(wall)) for (const c of cells(q)) ends.set(c, [...(ends.get(c) ?? []), wall]);
-  const out = new Set(met.filter((wall) => crosses(s, wall, eps, sliver)));
+  const out = new Set(met.filter((wall) => crosses(s, wall, eps, sliver, true)));
   for (const wall of out) for (const q of endsOf(wall)) for (const c of cells(q)) for (const next of ends.get(c)) out.add(next);   // (a Set gives those added meanwhile too)
   return out;
 }

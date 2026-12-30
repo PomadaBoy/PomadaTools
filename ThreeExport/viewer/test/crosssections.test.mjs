@@ -3,7 +3,7 @@
 // every Zone has the m³ of what lies in it. A wedge that really ends there is still not cut off.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { solidOf, divide, volume, isClosed, cutByWalls, CRACK, SLIVER } from '../src/split.js';
+import { solidOf, divide, volume, isClosed, merge, cutByWalls, CRACK, SLIVER } from '../src/split.js';
 import { zoneCells, zoneWalls } from '../src/zones.js';
 import { axisPlan, splitStations } from '../src/stations.js';
 import { triangles } from '../src/sketch.js';
@@ -196,4 +196,27 @@ test('an L drawn along two sides a little further out: the wedge along the one i
   for (const m of [1, 2, 4]) uncut(layered([{ y: 0, ...ell(0.004, 5) }, { y: 0.2, ...ell(0.004, m) }, { y: 0.4, ...top }]), top.outline, `${m} pieces a side halfway`);
   // and where one is, the Zone has it back
   for (const out of [0.004, 0.015, 0.028]) for (const n of [1, 2, 5]) assert.deepEqual(divide(layered([{ y: 0, ...ell(out, n) }, { y: 0.4, ...top }]), [drawn(top.outline)]), { whole: 0 }, `${out} m out, ${n} pieces a side`);
+});
+
+test('a side along an arc that ends at an inner corner, further out halfway up: not shaved, chord by chord, for the side round the corner', () => {
+  // from (-3, -2) along an arc about (0, 0) to (2, 0), then along x: an inner corner there; out: that much further out
+  const round = (k, out) => {
+    const r = 2 + out, end = Math.acos(out / r), at = (a) => [r * Math.sin(a), -r * Math.cos(a)];
+    const arc = Array.from({ length: k + 1 }, (_, i) => [at(end * i / k), i / k]), corner = arc.at(-1)[0];
+    return outlineOf([straightSide([-3, -r], [0, -r], 1), arc, straightSide(corner, [6, -out], 1), straightSide([6, -out], [6, 4], 1), straightSide([6, 4], [-3, 4], 1), straightSide([-3, 4], [-3, -r], 1)]);
+  };
+  for (const out of [0.01, 0.02, 0.028]) for (const k of [24, 48]) {
+    const face = round(k, 0), s = layered([{ y: 0, ...face }, { y: 0.13, ...round(k, out * 0.9) }, { y: 0.27, ...round(k, out * 0.8) }, { y: 0.4, ...face }]);
+    const ring = face.outline.map(([x, z]) => [x, -z]).reverse(), zone = asZone({ kind: 'sketch', plane: { ...TOP, origin: [0, 0.4, 0] }, outline: ring, holes: [], lines: [{ points: ring, closed: true }] });
+    assert.ok(zone.walls.filter((w) => w.arc).length >= k);
+    assert.equal(cutByWalls(s, zone.walls, CRACK, SLIVER).length, 1, `${out} m out, ${k} chords`);
+    assert.deepEqual(divide(s, [zone]), { whole: 0 });
+  }
+});
+
+test('a side further out halfway up is not cut off for another bit of the Element close in front of it', () => {
+  const block = (x0, x1, z0, z1) => outlineOf([straightSide([x0, z0], [x1, z0], 1), straightSide([x1, z0], [x1, z1], 1), straightSide([x1, z1], [x0, z1], 1), straightSide([x0, z1], [x0, z0], 1)]);
+  const face = block(0, 6, 0, 4), ahead = block(6.02, 7, 1, 3);
+  const s = merge([layered([{ y: 0, ...face }, { y: 0.2, ...block(0, 6.01, 0, 4) }, { y: 0.4, ...face }]), layered([{ y: 0, ...ahead }, { y: 0.4, ...ahead }])]);
+  assert.equal(cutByWalls(s, drawn(face.outline).walls, CRACK, SLIVER).length, 1);
 });
