@@ -402,7 +402,7 @@ function inTwo(d) {
  * shave > 0, nor one that reaches less than that past it either way: it is whole on its side.
  * What is left of a triangle is one flat convex shape however often it is cut: its triangles are a fan,
  * one after the other with the same number in poly, and are cut as one (each alone, they would be
- * half as many again with every cut).
+ * half as many again with every cut). open: true when a part of the cut face could not be closed.
  */
 export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
   const { p, t } = s;
@@ -505,7 +505,8 @@ export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
   // one cut face for both pieces, turned over for the one above: they cannot differ, so the
   // pieces add up even where cracks in the shape had to be bridged
   let own = count;
-  for (const [a, b, c] of cutFace(P, sides[0], onAll, [nx, ny, nz])) {
+  const face = cutFace(P, sides[0], onAll, [nx, ny, nz]);
+  for (const [a, b, c] of face.tris) {
     sides[0].poly.push(own);
     sides[1].poly.push(own++);
     sides[0].t.push(a, b, c);
@@ -517,13 +518,13 @@ export function splitByPlane(s, pl, eps = ON_PLANE, shave = 0) {
     sides[1].cut.push(1);
     sides[1].src.push(CUT_SRC);
   }
-  return { below: compact(P, sides[0]), above: compact(P, sides[1]) };
+  return { below: compact(P, sides[0]), above: compact(P, sides[1]), open: face.open };
 }
 
 /**
- * The cut face of a piece, as triangles [[a, b, c], ...]: its edges left without a neighbour on
- * the plane form loops, which are filled (with holes where loops lie inside others). facing:
- * the cut face's normal, out of the piece.
+ * The cut face of a piece, { tris: [[a, b, c], ...], open }: its edges left without a neighbour on
+ * the plane form loops, which are filled (with holes where loops lie inside others); open: some
+ * form none. facing: the cut face's normal, out of the piece.
  */
 function cutFace(P, side, onAll, facing) {
   const nv = P.length / 3, count = new Map();
@@ -550,7 +551,7 @@ function cutFace(P, side, onAll, facing) {
       edges++;
     }
   }
-  if (!edges) return [];
+  if (!edges) return { tris: [], open: false };
   // a frame on the plane: u, v with u × v = facing, so the face's outer loops go anticlockwise
   const [fx, fy, fz] = facing;
   const u = unit(Math.abs(fx) < 0.9 ? [0, -fz, fy] : [-fy, fx, 0]);
@@ -592,13 +593,14 @@ function cutFace(P, side, onAll, facing) {
   // a chain's end is joined to the nearest chain start within CRACK: over cracks and T-junctions
   const at3 = (i) => [P[3 * i], P[3 * i + 1], P[3 * i + 2]];
   const gap = (a, b) => { const x = at3(a), y = at3(b); return Math.hypot(x[0] - y[0], x[1] - y[1], x[2] - y[2]); };
+  let open = false;
   while (chains.length) {
     const c = chains.pop();
     const end = c[c.length - 1];
     let best = -1, bestGap = CRACK;
     if (gap(end, c[0]) <= bestGap) { best = chains.length; bestGap = gap(end, c[0]); }
     chains.forEach((d, i) => { const g = gap(end, d[0]); if (g < bestGap) { best = i; bestGap = g; } });
-    if (best < 0) continue;                       // a real hole: this part of the cut face stays open
+    if (best < 0) { open = true; continue; }      // a real hole: this part of the cut face stays open
     if (best === chains.length) { if (c.length >= 3) loops.push(c); continue; }
     const d = chains.splice(best, 1)[0];
     chains.push(gap(end, d[0]) === 0 ? [...c, ...d.slice(1)] : [...c, ...d]);
@@ -630,7 +632,7 @@ function cutFace(P, side, onAll, facing) {
       face.push([ids[a], ids[b], ids[c]]);
     }
   }
-  return [...face, ...unfilled(loops, face)];
+  return { tris: [...face, ...unfilled(loops, face)], open };
 }
 
 /**
@@ -904,6 +906,8 @@ function boxOf(s) {
  * divide cuts with eps = CRACK and sliver = SLIVER: a cut through a wedge thinner than a
  * crack could not close it again. Where the solid crosses an arc (arcsCrossed) its walls cut a wedge under
  * sliver too, or the walls after one, a hair off its plane, would all be passed over.
+ * With corners within eps on the plane the outline of the cut may come apart (where faces meet in a joint and one
+ * has a corner that near, the other its next one metres on): then it is cut exactly.
  */
 export function cutByWalls(s, walls, eps = ON_PLANE, sliver = 0) {
   const out = [], todo = [[s, walls]], arcs = sliver > 0 && walls.some((wall) => wall.arc) ? arcsCrossed(s, walls, eps, sliver) : null;
@@ -915,7 +919,9 @@ export function cutByWalls(s, walls, eps = ON_PLANE, sliver = 0) {
     if (k < 0) { out.push(x); continue; }
     // the walls before it do not cross this piece, so they cross neither half of it
     const rest = left.slice(k + 1);
-    const { below, above } = splitByPlane(x, left[k], eps);
+    let cut = splitByPlane(x, left[k], eps);
+    if (cut.open && eps > ON_PLANE) { const exact = splitByPlane(x, left[k]); if (!exact.open) cut = exact; }
+    const { below, above } = cut;
     if (below) todo.push([below, rest]);
     if (above) todo.push([above, rest]);
   }

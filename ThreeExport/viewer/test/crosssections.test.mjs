@@ -110,6 +110,31 @@ test('cuts 0 to 50 mm from a cross-section, one every 0.1 to 5 m: each Zone has 
   }
 });
 
+// ---------- a joint ----------
+/** Two halves of a slab (0 to 20, 4 m wide, 0.5 m thick) that meet a little skew to the cut: each has corners of its own along the joint (T-junctions), as Revit's triangles do. */
+function jointed(skew, n) {
+  const p = [], ix = [], zs = Array.from({ length: n + 1 }, (_, i) => 4 * i / n), joint = (z) => 10 + skew * (z - 2);
+  const quad = (...q) => { const k = p.length / 3; p.push(...q.flat()); ix.push(k, k + 1, k + 2, k, k + 2, k + 3); };
+  for (const y of [0, 0.5]) {
+    const face = (...q) => quad(...(y ? q : q.reverse()));
+    face([0, y, 4], [joint(4), y, 4], [joint(0), y, 0], [0, y, 0]);
+    for (let i = 0; i < n; i++) face([joint(zs[i + 1]), y, zs[i + 1]], [20, y, zs[i + 1]], [20, y, zs[i]], [joint(zs[i]), y, zs[i]]);
+  }
+  for (const z of [0, 4]) for (const [a, b] of [[0, joint(z)], [joint(z), 20]]) { const q = [[a, 0, z], [a, 0.5, z], [b, 0.5, z], [b, 0, z]]; quad(...(z ? q.reverse() : q)); }
+  quad([0, 0, 0], [0, 0, 4], [0, 0.5, 4], [0, 0.5, 0]);
+  for (let i = 0; i < n; i++) quad([20, 0, zs[i]], [20, 0.5, zs[i]], [20, 0.5, zs[i + 1]], [20, 0, zs[i + 1]]);
+  return solidOf([{ positions: Float64Array.from(p), index: Uint32Array.from(ix) }]);
+}
+
+test('a cut with corners of a joint within 2 mm of it, some of them past that: both pieces closed, each Zone what lies in it', () => {
+  for (const [kind, zones] of Object.entries(ZONES)) for (const [skew, off] of [[0.0004, 0.0015], [0.0006, 0.0015], [0.001, 0.0015]]) for (const n of [2, 4, 5]) {
+    const s = jointed(skew, n), at = 10 + off;
+    assert.ok(isClosed(s)); near(volume(s), 40, 1e-9);
+    const v = volumes(s, zones([5, at])), what = `${kind}, ${n} strips, ${skew * 4000} mm skew:`;
+    near(v[1], 2 * (at - 5), 2 * CRACK, what); near(v[2], 2 * (20 - at), 2 * CRACK, what);
+  }
+});
+
 // ---------- a side of its own ----------
 /** A slab lying flat, 0.4 m thick, through layers: outlines ([[x, z], ...], each with corners of its own) from the bottom up, joined by how far round they are. */
 function layered(layers) {
