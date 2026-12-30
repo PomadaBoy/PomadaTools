@@ -275,3 +275,16 @@ test('slabs of many shapes, turned and changed in one version: each side stays t
     }
   }
 });
+
+test('a thin post turned and higher, or wider: each side stays that side, however few centimetres its corners went', async () => {
+  const L = [[0, 0], [0.1, 0], [0.1, 0.03], [0.03, 0.03], [0.03, 0.1], [0, 0.1]], oblong = [[0, 0], [0.12, 0], [0.12, 0.06], [0, 0.06]], wider = oblong.map(([x, y]) => [x > 0.1 ? x + 0.3 : x, y]);
+  for (const [what, was, now, high] of [['square', [[0, 0], [0.08, 0], [0.08, 0.08], [0, 0.08]], null, 1.3], ['oblong', oblong, null, 1.3], ['oblong and wider', oblong, wider, 1], ['six sides', equalSides(6, 0.05), null, 1.3], ['eight sides', equalSides(8, 0.05), null, 1.3], ['L', L, null, 1.3]]) for (const deg of [20, -20, 35]) {
+    const a = plate(was, [], 1, 0), b = plate(now ?? was, [], high, deg);
+    for (const k of was.keys()) {
+      const o = await scene([a.solid]);
+      o.clickAt(a.side(k).at, a.side(k).n, ALL);
+      await o.replace([b.solid]);
+      assert.deepEqual([o.lost(), whoHas(o, b.side(k).at)], [[], ['a1']], `${what}, turned ${deg}, side ${k}`);
+    }
+  }
+});

@@ -103,7 +103,7 @@ const MOSTLY = 0.6;    // to say so alone; with fewer all of it has to lie so to
 const NEARLY = 0.75;   // the same of one with as many points as far from each other, which may be mirrored, and of one in the very same box
 const ALL = 0.95;      // to be how it went where it was not turned and its ends say something else (a curved wall, longer), and to be turned by next to nothing (LITTLE)
 const LEAD = 0.2;      // how much more a turn by a right angle has to bring there than no turn
-const LITTLE = 0.1;    // m: a turn that takes no corner farther than that is next to nothing: rather an opening that was moved
+const LITTLE = 0.1;    // m, and rad: a turn no greater, that takes no corner farther, is next to nothing: rather an opening that was moved
 const NONE = [];
 const PAIRS = 60, FEW = 500, TRIED = 2e5, WAYS = 60, PART = 32, CORNERS = 3200;   // pairs of old corners that are looked for among those of now; all of them, where they are no more than that; how much may be looked at for that; ways tried on all corners, and corners each is tried on first; Elements with more corners than that are not looked at so
 const SAID = 0.2;   // of the pairs that say the way said most often: ways said less often than that are not tried
@@ -200,8 +200,8 @@ function wentAs(a, b) {
     ways.push({ ...way, by, turn: Math.abs(by), far: farBy(p, q, way) });
   }
   // (few corners: two points in plan are enough for that, top and bottom, and so far from each other two others may be as well. Then all of it has to lie so, too)
-  const [here, there] = outlines.map(ownWays), quarter = (a) => Math.abs(a - Math.round(a / (Math.PI / 2)) * (Math.PI / 2)), liesSo = ({ by }) => here.some((u) => there.some((v) => quarter(Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]) - by) < ALIGNED));
-  for (let i = ways.length - 1; i >= 0; i--) if (ways[i].rows !== XYZ && ((ways[i].many < MOSTLY * base && !liesSo(ways[i])) || (ways[i].many < ALL * base && ways[i].turn * wide < LITTLE))) ways.splice(i, 1);
+  const [here, there] = outlines.map(ownWays), quarter = (a) => Math.abs(a - Math.round(a / (Math.PI / 2)) * (Math.PI / 2)), liesSo = ({ by }) => here.some((u) => there.some((v) => quarter(Math.atan2(v[1], v[0]) - Math.atan2(u[1], u[0]) - by) < ALIGNED)), dropped = [];
+  for (let i = ways.length - 1; i >= 0; i--) if (ways[i].rows !== XYZ && ((ways[i].many < MOSTLY * base && !liesSo(ways[i])) || (ways[i].many < ALL * base && ways[i].turn * wide < LITTLE && ways[i].turn < LITTLE))) dropped.push(...ways.splice(i, 1));
   if (!ways.length) return null;
   const isByQuarters = (w) => Math.abs(Math.sin(2 * w.by)) * wide < 4 * TURNED, still = Math.max(0, ...ways.filter((w) => w.rows === XYZ).map((w) => w.many));
   for (let i = ways.length - 1; i >= 0; i--) if (ways[i].rows !== XYZ && still > 0 && isByQuarters(ways[i]) && ways[i].many > still && ways[i].many < still + LEAD * base) ways.splice(i, 1);
@@ -217,7 +217,7 @@ function wentAs(a, b) {
   // (others: a right angle away, a turn no greater, or on the same corners, as a rectangle back to front. A round further along itself is on others: which of its ends is longer, that is, and it is the one that moved least)
   // (a slab made longer and wider may have an end of one turned by a right angle, 6 x 4 to 8 x 6: not turned, but to be looked at. Turned and longer, it is shorter one way and longer the other, 6 x 4 to 4 x 8)
   if (!isStill && isByQuarters(best) && best.many < MOSTLY * base) { const [way] = here, [l, w] = [0, 1].map((k) => widthOf(q, way, k) - widthOf(p, way, k)); if (l * w >= 0 || Math.min(Math.abs(l), Math.abs(w)) < TURNED) return { isTurned: false, isUnsure: true, share: 0, lead: 0, order: 0, agrees: isAt }; }
-  const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : first.every((w) => isSame(w, best)) ? CLEAR : SURE);
+  const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : first.every((w) => isSame(w, best)) ? CLEAR : SURE) || (!isStill && dropped.some((w) => count(w) >= most && w.turn < best.turn && !isSame(w, best)));
   // (longer, it has two ends that were turned so: it went with the one that moved least, also when the other has more of the corners)
   const went = isStill ? best : [...ways.filter((w) => isSame(w, best) && w.outer > 0), ...withAnEnd(p, q, best, here[0], tried)].reduce((x, y) => (y.far < x.far - TURNED ? y : x), best);
   return { rows: went.rows, from: went.from, to: went.to, share: best.many / base, isTurned: best.rows !== XYZ, isUnsure, lead, order: by.get(best), isPointwise: best === pointwise, agrees: isAt };
@@ -244,14 +244,14 @@ function outlineOf(points) {
 }
 /** The ways an Element with that outline lies in plan, [x, y]: along the edge that has the smallest box about it, or each of those (one with equal sides). */
 function ownWays(outline) {
-  const all = outline.flatMap((a, i) => { const b = outline[(i + 1) % outline.length], d = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(...d); if (l < 50 * TURNED) return []; const way = d.map((v) => v / l); return [{ way, size: widthOf(outline, way, 0) * widthOf(outline, way, 1) }]; }), least = Math.min(...all.map((x) => x.size));
+  const short = Math.min(50 * TURNED, 0.2 * widthOf(outline, [1, 0], 0), 0.2 * widthOf(outline, [1, 0], 1)), all = outline.flatMap((a, i) => { const b = outline[(i + 1) % outline.length], d = [b[0] - a[0], b[1] - a[1]], l = Math.hypot(...d); if (l < short) return []; const way = d.map((v) => v / l); return [{ way, size: widthOf(outline, way, 0) * widthOf(outline, way, 1) }]; }), least = Math.min(...all.map((x) => x.size));
   return all.length ? all.filter((x) => x.size <= least * 1.001).map((x) => x.way) : [[1, 0]];
 }
-/** Which of some ways has each point of box a, as the File has them, near the one of b with the same number, and clearly nearer than by any other; null: none, or it has another number of points. (One made longer or thicker keeps its points.) */
+/** Which of some ways has each point of box a, as the File has them, near the one of b with the same number, and clearly nearer than by any other; in plan, as they are all turns about the vertical; null: none, or it has another number of points. (One made longer or thicker keeps its points.) */
 function pointByPoint(a, b, ways) {
   if (a.many !== b.many) return null;
-  const off = new Map(ways.map((w) => [w, a.points.reduce((n, p, i) => { const r = putBy(w.rows, p); return n + (r[0] - b.points[i][0]) ** 2 + (r[1] - b.points[i][1]) ** 2 + (r[2] - b.points[i][2]) ** 2; }, 0)])), [first, second] = [...ways].sort((v, w) => off.get(v) - off.get(w));
-  return off.get(first) < Math.min(second ? 0.25 * off.get(second) : Infinity, (second ? 0.2 : 1e-3) * a.spread) ? first : null;
+  const off = new Map(ways.map((w) => [w, a.points.reduce((n, p, i) => { const r = putBy(w.rows, p); return n + (r[0] - b.points[i][0]) ** 2 + (r[1] - b.points[i][1]) ** 2; }, 0)])), wide = a.points.reduce((n, p) => n + p[0] ** 2 + p[1] ** 2, 0), [first, second] = [...ways].sort((v, w) => off.get(v) - off.get(w));
+  return off.get(first) < Math.min(second ? 0.25 * off.get(second) : Infinity, (second ? 0.2 : 1e-3) * wide) ? first : null;
 }
 /** Says how much of the order of the points of box a is that of b's in the File, 0 to 2, when it went one way (wentAs): of points that follow each other (its sides are written one after the other), and of its corners as they come. */
 function inOrder(a, b) {
