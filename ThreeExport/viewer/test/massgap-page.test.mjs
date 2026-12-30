@@ -139,6 +139,24 @@ test('no mass is given at all, and the densities are off: the zone\'s row, its V
   await s.close();
 });
 
+test('an element without a volume, cut by a zone: its parts have one, so its material is in the list the warning opens; with the densities off only what is missing by that counts', async () => {
+  const s = await open([boxes('Parts', [WALLS[0], { ...WALLS[1], id: 40, name: 'Cut', material: 'Stuff Q', volume: null }, { ...GUTTER, material: 'Stuff Q' }])]), { page } = s;
+  await s.heights(-1, 0.5);
+  await page.click('#z-list [data-za="values"]');
+  await page.click('#panel .mass-warn');
+  assert.equal(await active(page), 'Stuff Q');
+  await page.keyboard.type('1000');
+  await page.keyboard.press('Enter');
+  assert.deepEqual([(await inZone(page)).Mass, await text(page, '#panel .mass-warn')], ['3500 kg', null], '1 m³ of each');
+  await settings(page, false);
+  await s.close();
+  const t = await open([boxes('Few', [WALLS[0], GIVEN, GUTTER])]);
+  await t.table(['Category'], [MASS]);
+  await turn(t.page, false);
+  assert.equal(await t.page.textContent('#q-cols .q-without'), '2 without, 1 as densities are off');
+  await t.close();
+});
+
 test('the switch by Save file and in the browser: off in the saved page for someone else; a page saved with it on has it on', async () => {
   const s = await open([boxes('Kept', WALLS)]), { page } = s;
   const on = await save(page, 'on.html');

@@ -4,7 +4,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  areaOf, massOf, materialsOf, mixGiven, guessDensity, densityOf, isSet, setDensity, loadDensities, keepDensities, saveDensities, densitiesOn, setDensitiesOn, massGap, massWarning, NO_MATERIAL, AREA_FIELD, SURFACE_FIELD, MASS_FIELD,
+  areaOf, massOf, materialsOf, mixGiven, guessDensity, densityOf, isSet, setDensity, loadDensities, keepDensities, saveDensities, keepSwitch, densitiesOn, setDensitiesOn, massGap, massWarning, offWord, NO_MATERIAL, AREA_FIELD, SURFACE_FIELD, MASS_FIELD,
 } from '../src/amounts.js';
 import { fieldValue, matches, emptyFilter } from '../src/filter.js';
 import { buildQto } from '../src/qto.js';
@@ -149,9 +149,14 @@ test('the switch is kept in the browser and by Save file; a saved page\'s wins, 
   assert.equal(densitiesOn(), true, 'to begin with');
   assert.equal(saveDensities(['Beton']), null, 'nothing set, and on: nothing to write');
   setDensitiesOn(false);
-  keepDensities(s);
+  keepSwitch(s);
   loadDensities(null, s, false);
   assert.equal(densitiesOn(), false, 'the browser\'s');
+  loadDensities(null, store(), false);   // another tab, opened before: a density typed there does not turn it on again
+  keepDensities(s);
+  loadDensities(null, s, false);
+  assert.equal(densitiesOn(), false, 'only the switch writes the switch');
+  assert.deepEqual([offWord(3, 3), offWord(3, 1), offWord(3, 0)], [': densities are off', ', 1 as densities are off', '']);
   assert.deepEqual(saveDensities(['Beton']), { version: 1, values: {}, on: false });
   setDensity('Beton', 2400);
   const saved = saveDensities(['Beton', 'Material A']);

@@ -108,6 +108,8 @@ export function massGap(ds) {
 }
 /** What is said where a mass is missing because the densities are off. */
 export const DENSITIES_OFF = 'densities are off';
+/** After "3 without" or "3 have none": ": densities are off", or ", 1 as densities are off" when only 1 of the n is missing by it; '' for none. */
+export const offWord = (n, off) => (!off ? '' : off === n ? `: ${DENSITIES_OFF}` : `, ${off} as ${DENSITIES_OFF}`);
 /** "Mass is not complete: 3 materials have no density"; '' when none is without. */
 export const massWarning = ({ materials }) => (materials.length ? `Mass is not complete: ${plural(materials.length, 'material')} ${materials.length === 1 ? 'has' : 'have'} no density` : '');
 
@@ -184,12 +186,13 @@ export function loadDensities(saved = null, storage = globalThis.localStorage, s
   try { read(mine, JSON.parse(storage?.getItem(STORE) ?? 'null')); } catch { /* storage blocked, or not JSON */ }
   read(pages, saved?.values);
 }
-/** Those set here, and the switch, kept in this browser. */
+/** Those set here, kept in this browser. */
 export function keepDensities(storage = globalThis.localStorage) {
-  try {
-    storage?.setItem(STORE, JSON.stringify(Object.fromEntries(mine.values())));
-    storage?.setItem(SWITCH, mineOn ? 'on' : 'off');
-  } catch { /* private window */ }
+  try { storage?.setItem(STORE, JSON.stringify(Object.fromEntries(mine.values()))); } catch { /* private window */ }
+}
+/** The switch, kept in this browser: only when it was used, another tab may have changed it since. */
+export function keepSwitch(storage = globalThis.localStorage) {
+  try { storage?.setItem(SWITCH, mineOn ? 'on' : 'off'); } catch { /* private window */ }
 }
 /** Save file's block: the density of each of these materials that has one, once one of them was set (the guesses are in the page), and the switch when it is off; else null. */
 export function saveDensities(names) {

@@ -23,12 +23,12 @@ const byLabel = (a, b) => byText(a.label, b.label) || byText(a.e?.d.id ?? '', b.
 export const NO_LEVEL = '(no level)';
 /**
  * The level of a Revit export's Element, by its data: the one the export names; else, as exports made before
- * December 30, 2026 have none for beams and stairs, a beam's Reference Level or a stair's Base Level among its
- * parameters. null for none ("<None>" is none).
+ * December 30, 2026 have none for beams and stairs, a beam's Reference Level or a stair's or a ramp's Base Level
+ * among its parameters, as the exporter takes them now (not a railing's). null for none ("<None>" is none).
  */
 export function levelIn(d) {
   if (d.level) return d.level;
-  for (const name of ['Reference Level', 'Base Level']) {
+  for (const name of ['Reference Level', ...(/^(stairs|ramps)$/i.test(d.category) ? ['Base Level'] : [])]) {
     const v = String((Object.hasOwn(d.params ?? {}, name) && d.params[name]) || '').trim();
     if (v && !/^(<.*>|none)$/i.test(v)) return v;
   }

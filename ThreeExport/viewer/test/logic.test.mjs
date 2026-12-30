@@ -1042,7 +1042,8 @@ test('a saved page inside another: what else was made in it, in words', async ()
 });
 
 test('the level of an export\'s element: its own; else a beam\'s Reference Level or a stair\'s Base Level; none stays none', () => {
-  const of = (level, params) => levelIn({ level, params });
+  const of = (level, params, category = 'Stairs') => levelIn({ level, params, category });
+  assert.deepEqual([of(null, { 'Base Level': 'Level 1' }, 'Railings'), of(null, { 'Base Level': 'Level 1' }, 'Ramps')], [null, 'Level 1'], 'as a new export: a railing stays without');
   assert.equal(of('Level 1', { 'Reference Level': 'Level 2' }), 'Level 1', 'one that is there does not change');
   assert.deepEqual([of(null, { 'Reference Level': 'Level 1', 'Reference Level Elevation': '3.0000' }), of('', { 'Base Level': 'Level 2', 'Top Level': 'Level 3' })], ['Level 1', 'Level 2']);
   assert.deepEqual([of(null, { 'Elevation from Level': '1.2000', 'Host Id': '12', 'Schedule Level': 'Level 1' }), of(undefined, {}), levelIn({}), of(null, { 'Base Level': '' }), of(null, { 'Reference Level': '<None>' }), of(null, { 'Base Level': 'None' })],
