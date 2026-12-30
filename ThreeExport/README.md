@@ -348,7 +348,8 @@ there; else it is left out and counted. The faces of a solid meet edge to edge, 
 volume: the element's `volume_m3` (computed, as an IFC element's), for Filter, Quantities and
 Zone totals, worked out from the faces themselves rather than their triangles. A volume is never
 guessed: a solid with a face that could not be read, or so thin that the 0.3 mm of its lofted faces
-may be more than 0.1% of it, or with an exact spline face that lies so far beside its own edges, has none. Its details then say *none: a face of its solid could not be read for
+may be more than 0.1% of it, or with an exact spline face that lies so far beside its own edges, or that can't be split finely
+enough for its volume to be right to 0.1%, has none. Its details then say *none: a face of its solid could not be read for
 certain*, Files says how many such elements there are, and **Volume source** in Filter finds them.
 One with a face left out has no **Surface** either, nor have its parts, for the same reason: Files counts those
 too, and **Surface source** in Filter finds them; one whose faces are all drawn has its Surface, also
@@ -1044,7 +1045,8 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   curve into the point, and left out where the solid has no corner there; a slice across a bumpy loft whose edges have very many points; other kinds kept the same way; that B-spline
   missing, there twice, cut short or beside the face: left out, never guessed; one a little over 1 mm beside an
   edge that says it is no more exact than that: read, and refused when the edge says otherwise; a thin solid drawn without a volume; the same
-  vaults and piers with a side that is a B-spline itself, to 0.1%, one that ends in a point too.
+  vaults and piers with a side that is a B-spline itself, to 0.1%, one that ends in a point too; parts of cones, and solids from one bow to
+  another, whose such side was once split without end, up to 6.5% off; no volume where it can't be split finely enough.
 - `viewer/test/tree.test.mjs`: the model tree of an export and of an IFC (assemblies, parts,
   elements outside the structure, a looping file, the same ID in the model and in a link placed
   twice), and the Tree tab (ticks, Undo, a file's tick,

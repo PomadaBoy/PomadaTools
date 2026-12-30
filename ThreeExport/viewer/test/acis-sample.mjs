@@ -433,6 +433,29 @@ export function bulletSat({ w = 2, k = 2, l = 5, g = 1.2, exact = false, turned 
     ],
   });
 }
+/** What bowsSat holds: at each height the width there times the mean of the bow's control heights there, whose mean over the height is Simpson's. */
+export const bowsVolume = ({ from, to, l = 5, share = 1 }) => {
+  const mean = (y) => y.reduce((t, x) => t + x, 0) / y.length, at = (s) => (from.w + s * (to.w - from.w)) * (mean(from.y) + s * (mean(to.y) - mean(from.y)));
+  return (l * share * (at(0) + 4 * at(share / 2) + at(share))) / 6;
+};
+/**
+ * A solid flat at y = 0 whose round side is one exact B-spline that goes straight from a bow at z = 0 to another at z = l, cut across at `share` of
+ * that. A bow { w, x, y }: w wide, its middle at x, a Bézier curve over control points as far apart as each other, y high (0 at both ends). { w: 0, y all 0 }: a point.
+ */
+export function bowsSat({ from, to, l = 5, share = 1, turned = false }) {
+  const d = from.y.length - 1, bow = ({ w, x = 0, y }, z) => y.map((h, k) => [x + w / 2 - (w * k) / d, h, z]), low = bow(from, 0), top = bow(to, l), high = low.map((p, k) => p.map((x, i) => x + share * (top[k][i] - x)));
+  const bezier = (c) => ({ from: c[0], to: c[d], t0: 0, t1: 1, curve: ['intcurve-curve', 'forward', '{', 'exact_int_cur', 'nubs', d, 'open', `2 0 ${d} 1 ${d}`, ...c.map(v3), '0', '}', 'I I'] });
+  const net = turned ? low.flatMap((p, k) => [p, top[k]]) : [...low, ...top], degrees = turned ? [1, d] : [d, 1];
+  return satSolid({
+    edges: { low: bezier(low), high: bezier(high), front: line(low[d], low[0]), back: line(high[d], high[0]), right: line(low[0], high[0]), left: line(low[d], high[d]) },
+    faces: [
+      { surface: plane([0, 0, 0], [0, 0, -1]), loops: [[['low', true], ['front', true]]] },
+      { surface: plane([0, 0, l * share], [0, 0, 1]), loops: [[['high', false], ['back', false]]] },
+      { surface: plane([0, 0, 0], [0, -1, 0]), loops: [[['front', false], ['right', false], ['back', true], ['left', true]]] },
+      { surface: ['spline-surface', turned ? 'reversed' : 'forward', '{', 'exact_spl_sur', 'full', 'nubs', ...degrees, 'open open none none', 2, 2, ...degrees.map((x) => `0 ${x} 1 ${x}`), ...net.map(v3), '0', '}', 'I I I I'], loops: [[['low', false], ['left', false], ['high', true], ['right', true]]] },
+    ],
+  });
+}
 /** A whole cone lofted from an ellipse (half axes a and b) to a point l higher: its side is one face all the way round, with one loop; vertex: the point is there as an edge without a curve, as ACIS may keep it. down: the point below the ellipse. */
 export function spireSat({ a = 2, b = 1.5, l = 5, arcs = 4, vertex = false, down = false, ...how } = {}) {
   const z = down ? -l : l, T = [0, 0, z], base = { c: [0, 0, 0], nrm: [0, 0, 1], m: [a, 0, 0], k: [0, b, 0] }, none = 1e-300;

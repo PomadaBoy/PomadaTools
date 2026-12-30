@@ -6,7 +6,7 @@ import { readAcis, isBinaryAcis } from '../src/dwg/acis.js';
 import { meshAcis, volume6, edgePoints } from '../src/dwg/acismesh.js';
 import {
   boxSat, cylinderSat, coneSat, halfConeSat, hemisphereSat, holedBlockSat, halfTorusSat, splineTopSat, ballBlockSat, pitBlockSat, ballSat,
-  ringSat, hollowBlockSat, olderSat, toSab, vaultSat, pierSat, tipSat, spireSat, bulletSat, bulletVolume, sliceSat, sliceVolume, loftVolume,
+  ringSat, hollowBlockSat, olderSat, toSab, vaultSat, pierSat, tipSat, spireSat, bulletSat, bulletVolume, sliceSat, sliceVolume, loftVolume, bowsSat, bowsVolume,
 } from './acis-sample.mjs';
 
 const enc = (s) => new TextEncoder().encode(s);
@@ -259,6 +259,43 @@ test('3D solid: an exact spline face whose edges wave both ways between two of t
     assert.deepEqual([closed, sure, skipped], [true, true, {}]);
     assert.ok(Math.abs((volume6(tri) + bulge6) / 6 - 43.2) <= 0.0432, `${(volume6(tri) + bulge6) / 6} m³`);
   }
+});
+
+const POINT = [0, 0, 0, 0, 0, 0], BOWS = [
+  { from: { w: 11.2, y: [0, 0.6, 1.8, 0.5, 0] }, to: { w: 0, x: 4.7, y: POINT.slice(1) }, l: 8.9, share: 0.64 },   // the lower part of a cone (1.5% too little before)
+  { from: { w: 11, y: [0, 1.8, 0.3, 1.5, 0.5, 0] }, to: { w: 0, x: 4.6, y: POINT }, l: 8.6, share: 0.5 },          // (0.5% too little)
+  { from: { w: 6.1, y: [0, 0.6, 2.9, 0] }, to: { w: 1.4, x: 2.2, y: [0, 1.2, 0.9, 0] }, l: 3.9 },                 // from one bow to another (1.9% too much)
+  { from: { w: 1.2, y: [0, 2.1, 1.4, 0.5, 2.1, 0] }, to: { w: 5, x: -2.4, y: [0, 2.6, 1.4, 0.3, 2.1, 0] }, l: 0.5, share: 0.9 },   // edges that wave (3.7% too little)
+  { from: { w: 0.7, y: [0, 1.1, 1.8, 1.4, 0.8, 0] }, to: { w: 3.3, x: 4, y: [0, 0.5, 1.2, 1.1, 2.7, 0] }, l: 8.3, share: 0.5 },    // (6.5% too little)
+];
+
+test('3D solid: an exact spline face that goes straight from a bow to a point or to another bow has the right volume to 0.1%, and is not split without end', () => {
+  // by hand: a cone 8.9 high on 11.2 × (0.6 + 1.8 + 0.5) / 5 = 6.496 m², without the 0.36³ of it above the cut
+  assert.ok(Math.abs(bowsVolume(BOWS[0]) - ((6.496 * 8.9) / 3) * (1 - 0.36 ** 3)) < 1e-9);
+  for (const shape of BOWS) for (const turned of [false, true]) for (const { tri, closed, skipped, bulge6, sure } of meshed(bowsSat({ ...shape, turned }))) {
+    const say = JSON.stringify({ ...shape, turned }), volume = bowsVolume(shape), v = (volume6(tri) + bulge6) / 6;
+    assert.deepEqual([closed, sure, skipped, sidesPaired(tri)], [true, true, {}, 0], say);
+    assert.ok(Math.abs(v - volume) <= volume * 1e-3, `${say}: ${v} m³ for ${volume}`);
+    assert.ok(tri.length / 9 < 5000, `${say}: ${tri.length / 9} triangles`);
+  }
+});
+
+test('3D solid: where an exact spline face can\'t be split finely enough, its volume is told only when what is missing makes no difference', () => {
+  // a hill 40 m high on 6 × 6 m, not to be split as finely as asked: its volume would be 0.17% too much
+  const hill = Array.from({ length: 5 }, (_, j) => Array.from({ length: 5 }, (_, i) => (i % 4 && j % 4 ? 40 : 1))), high = 36 * mean(hill), top = (how) => { const m = meshAcis(readAcis(enc(splineTopSat(6, 6, hill))), how); return { ...m, off: Math.abs((volume6(m.tri) + m.bulge6) / 6 - high) / high }; };
+  for (const most of [20, 60, 300, 1000]) { const { closed, sure, tri, off } = top({ sag: 1e-8, most }); assert.ok(off > 1e-3); assert.deepEqual([closed, sure], [true, false], `${most} points`); assert.ok(tri.length > 0, 'it is still drawn'); }
+  const fine = top({ sag: 0.001 });
+  assert.ok(fine.sure && fine.off < 1e-6);
+  for (const shape of BOWS) for (const most of [10, 100, 1000]) {
+    const body = readAcis(enc(bowsSat(shape))), { tri, closed, bulge6, sure } = meshAcis(body, { sag: 0.001, most }), volume = bowsVolume(shape), v = (volume6(tri) + bulge6) / 6;
+    assert.ok(closed);
+    assert.ok(!sure || Math.abs(v - volume) <= volume * 1e-3, `${JSON.stringify(shape)}, ${most} points: ${v} m³ for ${volume}`);
+  }
+  // a wide hilly face, 1 km each way: far more triangles than there may be, and its volume right all the same, as before
+  const z = Array.from({ length: 6 }, (_, j) => Array.from({ length: 6 }, (_, i) => 20 * (3 + 2 * Math.sin(i * 2.1 + j) + 1.5 * Math.cos(j * 2.7 - i))));
+  const { tri, closed, bulge6, sure } = meshAcis(readAcis(enc(splineTopSat(1000, 1000, z))), { sag: 0.001 }), volume = 1e6 * mean(z);
+  assert.deepEqual([closed, sure], [true, true]);
+  assert.ok(Math.abs((volume6(tri) + bulge6) / 6 - volume) <= volume * 1e-6);
 });
 
 test('3D solid: an exact spline face that is not where its edges are has no volume: never guessed', () => {
