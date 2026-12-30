@@ -6,7 +6,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { pages } from './boxes-page.mjs';
-import { plan } from './rooms-sample.mjs';
+import { plan, prism } from './rooms-sample.mjs';
 
 const { up, down, boxes, open, save } = pages('movedareas');
 before(up);
@@ -203,6 +203,49 @@ test('a slab turned by 20 degrees, then by 110 in all: the shape and the rest ar
   await done(s);
   assert.deepEqual(await areas(page), { A1: [4, null], A2: [75, null], A3: [1, null] });
   await s.close();
+});
+
+test('turned by 20 degrees and an opening more in one version: the shape and the rest are at their places; a square turned by 90 degrees where it stands: the card says to look at its areas', async () => {
+  const about = (deg) => ([u, v]) => { const c = Math.cos((deg * Math.PI) / 180), k = Math.sin((deg * Math.PI) / 180); return [4 + (u - 4) * c + (v - 4) * k, 4 - (u - 4) * k + (v - 4) * c]; };
+  /** The slab, 8 m deep, turned about its middle, an opening of 1 m² in it or not. */
+  const slab = (file, long, deg, hole) => { const turn = about(deg), flat = ([x, z]) => [x, -z], g = prism([[0, 8], [long, 8], [long, 0], [0, 0]].map((q) => flat(turn(q))), hole ? [[[5, 5], [6, 5], [6, 4], [5, 4]].map((q) => flat(turn(q)))] : [], 0, 2), lay = (l) => l.map((_, i) => (i % 3 === 0 ? l[i] : i % 3 === 1 ? l[i + 1] : -l[i - 1])); return boxes('Both', [{ id: 1, name: 'slab', category: 'Floors', volume: 16 * long - (hole ? 2 : 0), solid: { positions: lay(g.positions), normals: lay(g.normals), indices: g.indices } }], { file }); };
+  for (const [name, long, deg, isTold] of [['Slab', 11, 20, false], ['Square', 8, 90, true]]) {
+    const s = await open([slab(name, long, 0, false)], { viewport: { width: 1500, height: 900 } }), { page } = s, rest = 8 * long - 4;
+    s.x0 = 0;
+    await s.look([0, 0, 0], [long, TOP, 8]);
+    await draw(s, [2, 2], [1, 1], '2x2');
+    await marking(s);
+    await at(s, 7, 7);
+    assert.deepEqual(await areas(page), { A1: [4, null], A2: [rest, null] });
+    await s.card('files');
+    await Promise.all([page.waitForEvent('filechooser').then((x) => x.setFiles(slab(`${name} 2`, long, deg, true))), page.locator('#fl-list li').first().locator('[data-a="replace"]').click()]);
+    await page.waitForFunction(() => /^Replaced/.test(document.querySelector('#fl-note').textContent));
+    assert.deepEqual(await areas(page), { A1: [4, null], A2: [rest - 1, null] }, name);
+    assert.match(await page.textContent('#fl-note'), isTold ? /1 area changed with it, 2 areas to look at: see Areas\. Undo$/ : /1 area changed with it: see Areas\. Undo$/);
+    await s.card('areas');
+    if (isTold) {
+      assert.equal(await page.textContent('#a-look'), 'Look at A1, A2: their elements changed in the newer version, and may have been turned as well, or turned another way. They are counted, but may be at the wrong place. Select OK');
+      assert.equal(await page.getAttribute('#tb-areas-n', 'title'), '1 area changed with the model, 2 areas to look at');
+      await page.click('#a-look button:has-text("Select")');
+      assert.deepEqual(await page.evaluate(() => window.viewer.areas().filter((x) => x.selected).map((x) => x.id)), ['A1', 'A2']);
+      await page.click('#a-look button:has-text("OK")');
+    } else {
+      const [u, v] = about(deg)([1.3, 2.8]);
+      await free(page);
+      for (let k = 0; k < 3; k++) await page.keyboard.press('Escape');
+      await s.look([-3, 0, -3], [long + 3, TOP, 11]);
+      await page.waitForTimeout(420);
+      await s.clickAt([u, TOP, v]);
+      assert.deepEqual(await page.evaluate(() => window.viewer.areas().filter((x) => x.selected).map((x) => x.id)), ['A1']);
+    }
+    assert.ok(await page.isHidden('#a-look'));
+    await undo(s);
+    await page.waitForFunction(() => document.querySelector('#fl-note').textContent.startsWith('Back to'));
+    await s.settled();
+    assert.deepEqual(await areas(page), { A1: [4, null], A2: [rest, null] });
+    assert.ok(await page.isHidden('#a-look'));
+    await s.close();
+  }
 });
 
 test('a piece cut with a line, taken off, the slab 2.5 m further along, clicked again: 40 and 60 m²; its line moved after that', async () => {

@@ -91,9 +91,18 @@ test('changed, and two turns do it: none at all, if that is one of them; else by
   // where it was, only longer, or longer and wider: 6 x 4 to 8 x 6 has the corners of 4 x 6 made longer
   assert.deepEqual(go(square, box([0, 0, 0], [10, 8, 1])), [q, false]);
   assert.deepEqual(go(box([0, 0, 0], [6, 4, 1]), box([0, 0, 0], [8, 6, 1])), [q, false]);
+  // moved too, by 3 m: to be looked at. But turned by 90 degrees and 2 m longer it is 4 x 8: 2, 3 -> -3, 2
+  assert.deepEqual(go(box([0, 0, 0], [6, 4, 1]), box([3, 0, 0], [11, 6, 1])), [[5, 3, 1], true]);
+  assert.deepEqual(go(box([0, 0, 0], [6, 4, 1]), turned(box([0, 0, 0], [8, 4, 1]), 90)), [[-3, 2, 1], false]);
   // turned and moved back: as it was, nothing to look at
   const back = went([slab, turned([...slab, ...hole], 20), slab]).at(-1);
   assert.deepEqual([round(back.point(q), 1e9), back.sure], [q, true]);
+});
+
+test('a bigger slab, two of whose corners happen to be as far from each other as two of the old one: not turned', () => {
+  // 10 x 10 to 10.7 x 10.8, with an opening: from its corner at 3, 0.8 to that of the slab at 10.7, 7.1803 it is 10 m
+  const x = 10.7, y = 0.8 + Math.sqrt(100 - 7.7 ** 2), [g] = went([box([0, 0, 0], [10, 10, 2]), [...box([0, 0, 0], [x, 10.8, 2]), ...box([3, 0.8, 0], [3.5, 4.4, 2]), [x, y, 0], [x, y, 2]]]);
+  assert.deepEqual([round(g.line([2, 3, 2])), round(g.way(X)), g.isDoubtful], [[2, 3, 2], X, false]);
 });
 
 test('a Version that is back: it stands as it did, and all is where it was, to the last digit; after a turn too', () => {
