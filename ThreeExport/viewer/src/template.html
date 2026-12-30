@@ -913,8 +913,13 @@
     #qto { z-index: 2; height: var(--qto-tall, 60%) !important; max-height: var(--page-h); }   /* (the height it has on a PC is not a phone's) */
     #qto .q-grip { top: -14px; height: 26px; }
     #qto .q-grip::after { margin-top: 12px; width: 48px; height: 6px; border-radius: 3px; background: var(--muted); }
-    .q-head { position: relative; padding-right: 48px; touch-action: none; }   /* dragged as the grip is */
-    #q-close { position: absolute; top: 4px; right: 6px; }   /* in sight however low it is */
+    .q-head { gap: 6px; touch-action: none; }   /* dragged as the grip is; two lines, × at the end of the first: in sight however low it is */
+    .q-head > * { order: 2; }
+    .q-head > :is(h2, #q-count, #q-of, #q-scope) { order: 0; }
+    #q-close { order: 1; margin-left: auto; }
+    .q-head > .ghost { padding-inline: 7px; }
+    .q-gap { display: none; }
+    #q-xlsx { margin-left: auto; }
     body.qto-open.sheet #side { bottom: var(--over-sheet); }
     body.sheet #settings { max-height: calc(100vh - 460px); max-height: calc(100dvh - 460px); }   /* they scroll: the tools and the details' title stay in sight under them */
     body.sheet #qto { bottom: var(--over-sheet); min-height: 0; height: var(--qto-split, calc(var(--room-h) - var(--sheet-h))) !important; max-height: calc(100% - var(--over-sheet) - var(--gap) - env(safe-area-inset-top, 0px)); }
@@ -1110,7 +1115,7 @@
     #pick, button.p-fold, body.props-off.inspecting #props-tab { display: none !important; }
     body.props-off #panel:not([hidden]) { display: flex !important; }
     body.qto-open #panel { max-height: calc(100vh - var(--vp-t) - var(--gap) - env(safe-area-inset-bottom, 0px)); }   /* Quantities ends beside it */
-    .pactions { display: flex; position: sticky; bottom: 0; z-index: 1; background: var(--card-solid); }
+    .pactions { display: flex; position: sticky; bottom: 0; z-index: 1; background: var(--card-solid); box-shadow: 0 6px 0 6px var(--card-solid); }
   }
 
   /* ---------- a small phone held sideways ----------

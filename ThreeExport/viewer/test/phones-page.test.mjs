@@ -254,16 +254,15 @@ test('375 px wide: nothing of the prompt of a section box\'s arrow is outside th
   await page.tap('#pk-menu [data-scope="box"]');
   await page.tap('#close');
   if (await page.isVisible('#cuts')) await page.tap('#tb-cuts');
-  await page.waitForTimeout(80);
+  await page.waitForTimeout(700);   // (the view flies to the box)
   const arrows = (await page.evaluate(() => window.viewer.handles())).filter((h) => h.kind === 'box' && ['min', 'max'].includes(h.side));
-  let seen = 0, last = null;
+  let seen = 0;
   for (const { axis, side, at } of arrows) {
     if (!await page.evaluate(([x, y]) => document.elementFromPoint(x, y)?.tagName === 'CANVAS', at)) continue;
     await page.touchscreen.tap(...at);
     await page.waitForTimeout(60);
     if (await page.isHidden('#cut-move')) continue;   // (behind another arrow, or the model)
     seen++;
-    if (axis !== 'y') last = at;   // (up and down there is nothing to fit to)
     assert.deepEqual(await outOfReach(page, '#cut-move, #cut-move input, #cut-move button'), [], `${axis} ${side}`);
     assert.equal(await page.$eval('#cut-move', (el) => el.scrollWidth <= el.clientWidth), true, `${axis} ${side}: nothing sticks out of it`);
     assert.ok(await page.$eval('#cut-move input', (i) => parseFloat(getComputedStyle(i).fontSize)) >= 16, 'a tap on its field does not zoom the page');
@@ -272,7 +271,8 @@ test('375 px wide: nothing of the prompt of a section box\'s arrow is outside th
   }
   assert.ok(seen >= 3, `${seen} arrows tried`);
   // its last button works
-  await page.touchscreen.tap(...last);
+  const side = arrows.find((h) => h.axis === 'x' && h.side === 'max');
+  await page.touchscreen.tap(...side.at);
   await page.touchscreen.tap(...await middle(page, '#cut-move [data-a="fit"]'));
   await page.waitForTimeout(60);
   assert.equal((await page.evaluate(() => window.viewer.align()))?.kind, 'fit');
