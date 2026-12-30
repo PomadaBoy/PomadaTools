@@ -99,6 +99,9 @@
   #settings { display: grid; gap: 8px; max-height: calc(100vh - 100px); max-height: calc(100dvh - 100px); overflow-y: auto; overscroll-behavior: contain; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); font-size: 12.5px; }
   #settings h3 { font-size: 11px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); margin: 0; font-weight: 600; }
   #settings .set-row { display: flex; align-items: center; gap: 10px; }
+  /* side by side where there is room: Settings are no taller, and leave the × of Quantities free */
+  #settings .set-ticks { flex-wrap: wrap; gap: 8px 18px; }
+  #settings .set-ticks label { display: inline-flex; align-items: center; gap: 8px; }
   #set-units { display: grid; grid-template-columns: auto minmax(0, 1fr) minmax(0, 1fr); gap: 6px 8px; align-items: center; }
   #settings .note { max-width: 46ch; }
   #densities, #numbers { margin: 0; }
@@ -1152,8 +1155,8 @@
   </div>
   <div id="settings" role="group" aria-label="Settings" hidden>
     <h3>Settings</h3>
-    <label class="set-row"><input type="checkbox" id="set-grid" checked> Show the grid</label>
-    <label class="set-row" title="Off: a mass is only the one a file gives, or an own parameter Mass"><input type="checkbox" id="set-dens" checked> Work out the mass from densities</label>
+    <div class="set-row set-ticks"><label><input type="checkbox" id="set-grid" checked> Show the grid</label>
+    <label title="Off: a mass is only the one a file gives, or an own parameter Mass"><input type="checkbox" id="set-dens" checked> Work out the mass from densities</label></div>
     <div class="set-row"><span>Theme</span><div id="set-theme" class="seg" role="group" aria-label="Theme">
       <button type="button" data-t="auto" aria-pressed="true" title="As the system is set">Auto</button><button type="button" data-t="light" aria-pressed="false">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button>
     </div></div>
