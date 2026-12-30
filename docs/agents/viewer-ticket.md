@@ -35,9 +35,9 @@ Done when every acceptance criterion has a test that was red before.
 
 - **One test browser on the whole PC.** "Another test run has the browser" is right: wait for it in the background. The browsers and programs of other chats are theirs.
 - A script of your own starts its browser with `launch()` from `ThreeExport/viewer/test/browser.mjs` and closes it in a `finally`. It has a time limit, and records no video and no trace.
-- **Areas: the long run** is needed when `areascene.js`, `areas.js`, `areapanel.js`, `faces.js`, `facecut.js`, `covered.js`, `zonecut.js`, `sketch.js`, `split.js` or `partscene.js` in `viewer/src` changed: once before the review, again after a repair there. `npm test` has the short run and the table of all combinations (`areasrandom`, `areastable`).
+- **Areas: the long run** is needed when `areascene.js`, `displacement.js`, `areas.js`, `areapanel.js`, `faces.js`, `facecut.js`, `covered.js`, `zonecut.js`, `sketch.js`, `split.js` or `partscene.js` in `viewer/src` changed: once before the review, again after a repair there. `npm test` has the short run and the table of all combinations (`areasrandom`, `areastable`).
   - What is wrong today is in `test/areas-known.mjs`, with its issue. Red with "right now": your repair did that, take it off the list. Red with anything else is a fault of the change: repair it, add nothing to the list.
-  - A rule in `areascene.js` about whose a half or a piece is, new or changed: `node test/areas-rules.mjs` says whether a test notices when it is gone (about 8 minutes).
+  - A rule in `areascene.js` about whose a half or a piece is, or in `displacement.js` about how an element went, new or changed: `node test/areas-rules.mjs` says whether a test notices when it is gone (about 8 minutes).
 - The whole suite belongs to the release (`viewer-release.md`). Until then run the files of the parts you changed.
 - The owner's models are private and read only. The prompt or your memory notes say where they are. Compare the numbers before and after your change, one file at a time, and write them as tables into a FINDINGS file beside the models.
 

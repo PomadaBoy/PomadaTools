@@ -719,7 +719,7 @@
   /* Areas */
   #areas { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; overflow: hidden; }
   #areas .f-body { display: grid; gap: 8px; overflow-y: auto; min-height: 0; }
-  #areas.sketching :is(.a-add, #a-types, #a-lost, #a-new, #a-qto) { display: none; }
+  #areas.sketching :is(.a-add, #a-types, #a-lost, #a-look, #a-new, #a-qto) { display: none; }
   #areas .a-add { flex-wrap: wrap; }
   #a-mark[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
   #areas .a-how { flex-wrap: wrap; font-size: 12px; }
@@ -1298,6 +1298,7 @@
       </div>
       <p id="a-note" class="note" role="status"></p>
       <p id="a-changed" class="note" role="status" hidden></p>
+      <p id="a-look" class="note" role="status" hidden></p>
       <ul id="a-types" aria-label="Types of area: the one picked is what clicks mark"></ul>
       <p id="a-lost" class="note" hidden></p>
       <div class="ctl-row"><button id="a-new" class="link" type="button" title="Another type of area: tiles, insulation…">+ Type</button><button id="a-qto" class="link" type="button" title="The Quantities table of the areas alone, a row for each type (and its Excel export)" hidden>Quantities of the areas</button></div>
