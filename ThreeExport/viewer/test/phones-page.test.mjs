@@ -254,7 +254,9 @@ test('375 px wide: nothing of the prompt of a section box\'s arrow is outside th
   await page.tap('#pk-menu [data-scope="box"]');
   await page.tap('#close');
   if (await page.isVisible('#cuts')) await page.tap('#tb-cuts');
-  await page.waitForTimeout(700);   // (the view flies to the box)
+  await page.waitForTimeout(700);   // (the view flies to the box: into what the details left free, small)
+  await page.tap('#fit');
+  await page.waitForTimeout(700);
   const arrows = (await page.evaluate(() => window.viewer.handles())).filter((h) => h.kind === 'box' && ['min', 'max'].includes(h.side));
   let seen = 0;
   for (const { axis, side, at } of arrows) {
