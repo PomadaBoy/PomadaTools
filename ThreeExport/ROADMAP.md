@@ -13,8 +13,11 @@ As of December 23, 2026. Each line links to the details and the decisions below.
   elements into zones as an IFC 4.3 alignment is today; that one to test on a real alignment
 - [ ] [More from an IFC](#9-more-from-an-ifc-wall-layers-openings-surfaces): wall, floor and roof
   layers as elements, sizes of openings, top, bottom and side surfaces
+- [ ] [Drawings in 2D](#10-drawings-in-2d-as-in-cad), as in CAD: first the drawing alone, seen flat from
+  above, then 2D and 3D together
 
-The last two come after the code review and the split of `viewer.js`.
+The order (December 30, 2026): first the open faults that give wrong numbers, then the owner's tests,
+then the split of `viewer.js` (issues #12 to #28), then these.
 
 **To test more, on real models**
 
@@ -683,6 +686,26 @@ outside this repository; to be fitted to the viewer as it is then, and tested on
 To go through before building: what a zone, a clash check, Areas and Quantities do with a wall that
 is now several elements (nothing may count twice); whether the splitting can be switched off for a
 file; what a page saved before keeps; and Areas' own openings beside the IFC's.
+
+## 10. Drawings in 2D, as in CAD
+
+Asked for on December 30, 2026: now that drawings open in PB Viewer, to look at them in 2D as in
+CAD. Today its model space is shown in the 3D view, at its own heights. In two steps:
+
+1. **The drawing alone, flat.** Seen straight from above without perspective: dragging moves it, the
+   wheel or two fingers zoom, nothing turns it. Its layers in a list, to switch on and off. Measure
+   and its snaps, Filter and the details work as in 3D.
+2. **2D and 3D together.** The drawing flat in one half and the model in the other: what is selected
+   in one is selected in the other. A plan of the model itself at a height, under the drawing, would
+   belong here too.
+
+Needed before it looks as in CAD: texts (#98), and points, wide polylines and filled hatches (#97).
+After them: pattern hatches, line types, dimensions, leaders and tables, all left out today.
+
+To go through before building: whether a drawing opens in 2D by itself; whether the sheets (layouts
+with their title blocks and viewports) are wanted beside model space, the biggest part (the drawing
+engine knows them, the viewer reads only model space); Civil 3D's sections and profile views, which
+are left out today as they lie far from the model; how the two halves fit on a phone.
 
 ## Smaller things noted on the way
 
