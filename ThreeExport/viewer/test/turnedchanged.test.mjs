@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inBodies, near, rect, scene, slabOf } from './areas-card.mjs';
-import { box } from './rooms-sample.mjs';
+import { box, prism } from './rooms-sample.mjs';
 import { MANY, curvedWall, element, round } from './round-sample.mjs';
 import { ALL, goes, put, state, whoHas } from './areas-tools.mjs';
 
@@ -182,5 +182,33 @@ test('a curved wall of many strips, turned and slotted: as one of few; with more
     o.clickAt([d * Math.cos(mid), 1, d * Math.sin(mid)], [Math.cos(mid), 0, Math.sin(mid)], { on: 'curved', ...ALL });
     await o.replace([put(wall([[0, 1.4], [1.6, 3]]), 30)]);
     if (n === 360) { near(net(o, 'a1'), n * 2 * 5 * Math.sin(mid) * 2.8, 'the outside'); assert.equal(o.items.toLook.size, 0); } else assert.deepEqual([...o.items.toLook], ['a1']);
+  }
+});
+
+/** A slab with an outline of any shape, and openings, [x, y] in plan, turned by deg about 0: its solid, and a point on one of its sides with the way that faces. */
+const plate = (outline, openings, high, deg) => {
+  const a = (deg * Math.PI) / 180, turned = ([x, y]) => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)], lay = (l) => l.map((_, i) => (i % 3 === 0 ? l[i] : i % 3 === 1 ? l[i + 1] : -l[i - 1])), g = prism(outline.map(turned), openings.map((h) => h.map(turned)), 0, high);
+  const side = (k) => { const [p, q] = [k, (k + 1) % outline.length].map((i) => turned(outline[i])), l = Math.hypot(q[0] - p[0], q[1] - p[1]); return { at: [p[0] * 0.55 + q[0] * 0.45, high / 2, -(p[1] * 0.55 + q[1] * 0.45)], n: [(q[1] - p[1]) / l, 0, (q[0] - p[0]) / l] }; };
+  return { solid: { name: 'slab', category: 'Floors', solid: { positions: lay(g.positions), normals: lay(g.normals), indices: g.indices } }, side };
+};
+const equalSides = (n, r) => Array.from({ length: n }, (_, i) => [r * Math.cos((2 * Math.PI * i) / n), r * Math.sin((2 * Math.PI * i) / n)]), hole = (x, y, w, h) => [[x, y], [x + w, y], [x + w, y + h], [x, y + h]];
+
+test('a slab with equal sides, turned a little and thicker: each side is where it was, not one further round', async () => {
+  for (const n of [5, 6, 8]) for (const deg of [10, -10]) {
+    const was = plate(equalSides(n, 3), [], 0.5, 0), now = plate(equalSides(n, 3), [], 0.6, deg), o = await scene([was.solid]);
+    for (const k of [0, 2]) o.clickAt(was.side(k).at, was.side(k).n, ALL);
+    await o.replace([now.solid]);
+    const m2 = 2 * 3 * Math.sin(Math.PI / n) * 0.6;
+    [0, 2].forEach((k, i) => { assert.deepEqual(whoHas(o, now.side(k).at), [`a${i + 1}`], `${n} sides, turned ${deg}`); near(net(o, `a${i + 1}`), m2, `${n} sides, turned ${deg}`); });
+  }
+});
+
+test('a slab with equal sides, turned a little and with other openings: each side is where it was, or the card names it', async () => {
+  const square = [[0, 0], [6, 0], [6, 6], [0, 6]], some = [[[], [hole(1, 1, 1, 0.6)]], [[hole(1, 1, 1, 0.6)], []], [[hole(1, 1, 1, 1)], [hole(1.5, 1, 1, 1)]], [[hole(1, 1, 1, 1), hole(4, 3, 0.5, 0.3)], [hole(1, 1.1, 1, 1), hole(4, 3, 0.5, 0.3)]], [[hole(4, 1, 0.5, 0.5)], [hole(4, 1, 0.5, 0.5), hole(1, 4, 1, 0.6)]]];
+  for (const outline of [square, equalSides(5, 3), equalSides(6, 3)]) for (const [before, after] of some) for (const wider of [1, 1.3]) for (const deg of [10, -10, 30]) {
+    const move = (list) => (outline === square ? list : list.map((h) => h.map(([x, y]) => [(x - 3) / 2, (y - 3) / 2]))), was = plate(outline, move(before), 0.5, 0), now = plate(outline.map(([x, y]) => [x > 1 ? x + (wider - 1) * 6 : x, y]), move(after), 0.5, deg), o = await scene([was.solid]);
+    for (const k of [0, 2]) o.clickAt(was.side(k).at, was.side(k).n, ALL);
+    await o.replace([now.solid]);
+    [0, 2].forEach((k, i) => { const id = `a${i + 1}`; assert.ok(whoHas(o, now.side(k).at).includes(id) || o.items.toLook.has(id) || o.items.changed.has(id) || o.lost().includes(id), `${outline.length} corners, turned ${deg}, ${before.length} to ${after.length} openings, wider ${wider}: ${id} is on another side, and nothing says so`); });
   }
 });
