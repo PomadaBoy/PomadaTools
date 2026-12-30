@@ -24,7 +24,7 @@ export function pages(name) {
     async down() { await browser?.close(); },
     /**
      * An export of boxes, metres, y up: els [{ id, name, category, at, size (or solid: another shape, with its volume), volume (null: none), params,
-     * numbers, uid, material (Concrete), open: a face of it is missing, typeRef: its type in types ([{ params, numbers }], one of
+     * numbers, uid, material (Concrete), level (L1; null: none), open: a face of it is missing, typeRef: its type in types ([{ params, numbers }], one of
      * the extras) }]; file: its file's name when that is not the document's. The path of its .glb.
      */
     boxes(document, els, { file = document, ...extras } = {}) {
@@ -36,7 +36,7 @@ export function pages(name) {
         elements: els.map((e, i) => ({
           name: e.name, category: e.category ?? 'Walls', parts: [{ geometry: i, material: 0, matrix: null }],
           extras: {
-            id: e.id, uniqueId: e.uid ?? `u-${e.id}`, category: e.category ?? 'Walls', family: 'Box', type: e.name, level: 'L1', materials: [e.material ?? 'Concrete'],
+            id: e.id, uniqueId: e.uid ?? `u-${e.id}`, category: e.category ?? 'Walls', family: 'Box', type: e.name, level: e.level === undefined ? 'L1' : e.level, materials: [e.material ?? 'Concrete'],
             ...(e.volume === null ? {} : { volume_m3: e.volume ?? e.size[0] * e.size[1] * e.size[2] }), params: e.params ?? {}, paramNumbers: e.numbers ?? {},
             ...(e.typeRef === undefined ? {} : { typeRef: e.typeRef }),
           },

@@ -13,7 +13,7 @@
 //   <script id="pb-zones" type="application/json">{ version, show, zones }</script>     Zones (zones.js)
 //   <script id="pb-areas" type="application/json">{ version, active, types, areas }</script>   Areas (areas.js)
 //   <script id="pb-clashes" type="application/json">{ version, current, checks }</script>   the clash checks (clashes.js)
-//   <script id="pb-densities" type="application/json">{ version, values }</script>     the materials' densities (amounts.js)
+//   <script id="pb-densities" type="application/json">{ version, values, on }</script> the materials' densities (amounts.js)
 //   <script id="model-glb" type="application/octet-stream" data-encoding="gzip-base64" data-key="m1">…</script>
 //   <script data-model type="application/octet-stream" data-encoding="gzip-base64" data-key="m2">…</script>
 //
@@ -146,7 +146,7 @@ function holdsOf(blocks) {
   const many = (id, list, one) => { const x = blocks.get(id)?.[list], n = Array.isArray(x) ? x.length : 0; return n ? [plural(n, one)] : []; };
   return [
     ...many('pb-zones', 'zones', 'zone'), ...many('pb-areas', 'areas', 'area'), ...many('pb-params', 'defs', 'own parameter'), ...many('rte-views', 'views', 'view'),
-    ...many('pb-clashes', 'checks', 'clash check'), ...(Object.keys(blocks.get('pb-densities')?.values ?? {}).length ? ['densities'] : []),
+    ...many('pb-clashes', 'checks', 'clash check'), ...(Object.keys(blocks.get('pb-densities')?.values ?? {}).length || blocks.get('pb-densities')?.on === false ? ['densities'] : []),
   ];
 }
 

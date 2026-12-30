@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
 using Autodesk.Revit.DB;
+using Autodesk.Revit.DB.Architecture;
 using Autodesk.Revit.DB.Structure;
 using RevitThreeExport.Core;
 
@@ -123,13 +124,33 @@ namespace RevitThreeExport
             return result;
         }
 
+        /// <summary>
+        /// The element's level; of a beam its Reference Level, of a stair its Base Level, which their
+        /// LevelId does not say, and of a stair's run or landing its stair's. Null when Revit has none.
+        /// By built-in parameter: the names shown are in Revit's own language.
+        /// </summary>
         private static string LevelName(Document doc, Element e)
+        {
+            if (e == null) return null;
+            return NameOfLevel(doc, () => e.LevelId)
+                ?? NameOfLevel(doc, () => e.get_Parameter(BuiltInParameter.INSTANCE_REFERENCE_LEVEL_PARAM)?.AsElementId())
+                ?? NameOfLevel(doc, () => (StairsOf(e) ?? e).get_Parameter(BuiltInParameter.STAIRS_BASE_LEVEL_PARAM)?.AsElementId());
+        }
+
+        /// <summary>The stair a run or a landing belongs to; null for anything else.</summary>
+        private static Element StairsOf(Element e)
+        {
+            return (e as StairsRun)?.GetStairs() ?? (e as StairsLanding)?.GetStairs();
+        }
+
+        private static string NameOfLevel(Document doc, Func<ElementId> of)
         {
             try
             {
-                var lid = e?.LevelId;
-                if (lid == null || Ids.Of(lid) <= 0) return null;
-                return doc.GetElement(lid)?.Name;
+                var id = of();
+                if (id == null || Ids.Of(id) <= 0) return null;
+                var name = doc.GetElement(id)?.Name;
+                return string.IsNullOrEmpty(name) ? null : name;
             }
             catch { return null; }
         }

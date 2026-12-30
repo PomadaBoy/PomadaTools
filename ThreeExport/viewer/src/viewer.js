@@ -32,7 +32,7 @@ import { OwnParams, KINDS, KIND_LABELS, UNITS, renameIn, valueText, DATE_FORMATS
 import { readDate, dateFormat, timeOf, momentOf } from './dates.js';
 import { readBook, sceneIndex, needsKey, rowsDiffer, planImport, applyImport, readsAs } from './ownimport.js';
 import { paramsBook, readParamsBook, planParams, previewValues, applyParams } from './ownfile.js';
-import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneShares, zoneTotals, TOTALS, VOLUME_TOTAL, AREA_TOTAL, zoneCells, solidMeets, boxAgainst, sameBox } from './zones.js';
+import { Zones, SHOW_MODES, SHOW_LABELS, splitAlong, NO_ZONE, ownShare, zoneShares, zoneTotals, TOTALS, VOLUME_TOTAL, AREA_TOTAL, MASS_TOTAL, zoneCells, solidMeets, boxAgainst, sameBox } from './zones.js';
 import { zoneLength, faceArea } from './zonesize.js';
 import { axisPlan, extentOf, splitStations, stationName, stationsOf, whyNotStations, bandOutline } from './stations.js';
 import { Parts, asBuiltSolid, surfaceOf, mixOf } from './partscene.js';
@@ -47,7 +47,7 @@ import {
 } from './sketch.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { hasDwgEngine, dwgToGlb, isDrawing } from './dwg/engine.js';
-import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
+import { buildTree, indexTree, pathTo, firstOpen, levelIn } from './tree.js';
 import { Axes } from './axes.js';
 import { Look } from './look.js';
 import { elementKeys, fileOfKey, newKey } from './keys.js';
@@ -55,7 +55,10 @@ import { ViewState, viewFeatures, measureOut, measureIn, moveMeasures } from './
 import { ClickModes } from './clickmode.js';
 import { Selection, clickHow } from './selection.js';
 import { fold, plural, nameOf } from './text.js';
-import { NO_MATERIAL, SURFACE_FIELD, MASS_FIELD, massOf, materialsOf, densityOf, guessDensity, isSet, isDensity, MOST_DENSE, setDensity, loadDensities, keepDensities, saveDensities } from './amounts.js';
+import {
+  NO_MATERIAL, SURFACE_FIELD, MASS_FIELD, massOf, massGap, massWarning, DENSITIES_OFF, materialsOf, densityOf, guessDensity, isSet, isDensity, MOST_DENSE, setDensity,
+  densitiesOn, setDensitiesOn, loadDensities, keepDensities, saveDensities,
+} from './amounts.js';
 
 const $ = (s) => document.querySelector(s);
 const viewport = $('#viewport');
@@ -349,6 +352,7 @@ async function loadModel(buf, meta = {}, root = null, packed = null) {
     }
     o.userData.file = rec.name;   // the File facet and field
     if (!(o.userData.volume_m3 > 0)) delete o.userData.volume_m3;   // the Revit export writes 0 for none: none, not a number to add up
+    if (/^revit$/i.test(rec.source)) o.userData.level = levelIn(o.userData);
     const e = {
       i: elements.length, obj: o, d: o.userData, text: searchText(o.userData), meshes: [], model: rec,
       // precise: a turned family instance's own box, turned, would be larger than the element
@@ -703,7 +707,10 @@ function densityRow(name) {
 function renderDensities() {
   if (!$('#densities').open) return;
   const list = [...materialsNow()].sort(([a], [b]) => (densityOf(a) != null) - (densityOf(b) != null) || a.localeCompare(b));
-  $('#dens-count').textContent = list.length ? plural(list.length, 'material') : 'no model yet';
+  $('#dens-count').textContent = list.length ? plural(list.length, 'material') : elements.length ? 'nothing here has a volume' : 'no model yet';
+  const on = densitiesOn();
+  $('#densities').classList.toggle('off', !on);
+  $('#dens-off').hidden = on;
   const host = $('#dens-list'), had = new Map([...host.children].map((li) => [li.dataset.m, li]));
   const rows = list.map(([name, n]) => {
     const li = had.get(name) ?? densityRow(name), field = li.querySelector('input'), set = isSet(name) ? U.exact(densityOf(name)) : '';
@@ -711,6 +718,7 @@ function renderDensities() {
     li.querySelector('small').textContent = plural(n, 'element');
     if (field.value === field.dataset.orig) field.value = set;
     field.dataset.orig = set;
+    field.disabled = !on;
     return li;
   });
   // the row with the cursor is not moved, the others go round it: a field that is moved loses the cursor, and the browser no longer says that it was changed
@@ -732,13 +740,34 @@ function showSettings(open) {
   $('#settings').hidden = !open;
   $('#settings-toggle').setAttribute('aria-expanded', String(open));
 }
-/** Settings opened at the densities. */
-function showDensities() {
+/** Settings opened at the densities: at the first without one, of these materials when there are any; at the switch while that is off. */
+function showDensities(names = []) {
   showSettings(true);
   $('#densities').open = true;
   renderDensities();
   $('#densities').scrollIntoView({ block: 'nearest' });
-  ($('#dens-list .none input') ?? $('#dens-list input'))?.focus();
+  const none = [...$('#dens-list').querySelectorAll('.none')];
+  const field = densitiesOn() ? (none.find((li) => names.includes(li.dataset.m)) ?? none[0] ?? $('#dens-list')).querySelector('input') : $('#set-dens');
+  field?.focus();
+  field?.scrollIntoView({ block: 'nearest' });
+}
+/** What an element weighs is worked out otherwise now: everything that shows a mass, once. */
+function massesChanged() {
+  keepDensities();
+  densitiesDirty = true;
+  valuesChanged({ valuesStay: true });
+  renderZones();
+  if (selection.current && !panelZone) showPanel(selection.current.obj);
+  renderViews();
+}
+/** Settings > Work out the mass from densities. */
+function switchDensities(on) {
+  if (setDensitiesOn(on)) massesChanged();
+  showDensitiesSwitch();
+}
+function showDensitiesSwitch() {
+  $('#set-dens').checked = densitiesOn();
+  renderDensities();
 }
 /** A density typed: every mass is worked out again. One that is refused stays in its field, in red, and is said. */
 function takeDensity(field) {
@@ -749,12 +778,7 @@ function takeDensity(field) {
   if (wrong || field.value === field.dataset.orig) return;
   if (!setDensity(name, value)) field.value = field.dataset.orig;   // the same number again
   else {
-    keepDensities();
-    densitiesDirty = true;
-    valuesChanged({ valuesStay: true });
-    renderZones();
-    if (selection.current && !panelZone) showPanel(selection.current.obj);
-    renderViews();
+    massesChanged();
     // the row stays where it is, so Tab goes on to the next one
     field.value = field.dataset.orig = isSet(name) ? U.exact(densityOf(name)) : '';
     field.closest('li').classList.toggle('none', densityOf(name) == null);
@@ -763,7 +787,8 @@ function takeDensity(field) {
 
 function setupSettings() {
   U.loadUnits();
-  loadDensities(savedDensities);
+  loadDensities(savedDensities, undefined, !!savedViews);
+  $('#set-dens').checked = densitiesOn();
   let t = null;
   try { t = localStorage.getItem(THEME_KEY); } catch { /* storage blocked */ }
   if (t) setTheme(t, false);
@@ -772,6 +797,10 @@ function setupSettings() {
   $('#set-grid').addEventListener('change', (ev) => {
     showGrid(ev.target.checked);
     ev.target.blur();   // the keys back to the model
+  });
+  $('#set-dens').addEventListener('change', (ev) => {
+    switchDensities(ev.target.checked);
+    ev.target.blur();
   });
   $('#set-theme').addEventListener('click', (ev) => {
     const b = ev.target.closest('button[data-t]');
@@ -1898,7 +1927,8 @@ function keyRows(d, item) {
   // a Part's Zone (none: the rest of a cut Element), or the Zone an Element lies wholly in
   const zoneRow = item?.part ? ['Zone', 'Zone', d.zone || '(none: the rest of the element)']
     : item?.zone ? ['Zone', 'Zone', zones.get(item.zone)?.name] : ['Zone', 'Zone', null];
-  const mass = massOf(d), amounts = [surfaceRow(d), ['Mass', MASS_FIELD, massText(mass, item ? massShared(item, mass) : ''), mass?.kg]];
+  const mass = massOf(d), off = !mass && massGap([d]).off;
+  const amounts = [surfaceRow(d), ['Mass', MASS_FIELD, off ? `none: ${DENSITIES_OFF}` : massText(mass, item ? massShared(item, mass) : ''), off ? '' : mass?.kg]];
   return (isIfc(item) ? [
     ['IFC class', 'Category', d.category], ['Name', 'IFC.Name', d.name], ['Type', 'Type', d.type], ['Level', 'Level', d.level],
     volumeRow(d), ...amounts, zoneRow,
@@ -2315,6 +2345,8 @@ function countMatches() {
   const active = filterActive(filter);
   const notes = active ? filter.rules.map(noteOfRule) : [];
   document.querySelectorAll('#f-rules .rule').forEach((row, i) => { const p = row.querySelector('.r-unread'); p.textContent = notes[i] ?? ''; p.hidden = !notes[i]; });
+  const byMass = filter.rules.map((r) => resolveName(r.name.trim()) === MASS_FIELD), off = byMass.includes(true) && !densitiesOn() && massGap(sceneItems().map((e) => e.d)).off;
+  document.querySelectorAll('#f-rules .r-off').forEach((p, i) => { p.hidden = !(off && byMass[i]); });
   for (const e of allItems()) e.match = !active || matches(e, filter, resolveName);
   const shown = sceneItems();
   const n = shown.reduce((k, e) => k + (e.match ? 1 : 0), 0);
@@ -3626,7 +3658,8 @@ function renderRules() {
         `<option value="${o.id}"${o.id === rule.op ? ' selected' : ''}>${esc(o.label)}</option>`).join('')}</select>` +
       `<input class="field r-val" placeholder="Value" aria-label="Value" value="${esc(rule.value)}">` +
       '<button type="button" class="icon r-del" title="Remove this rule" aria-label="Remove this rule">×</button>' +
-      '<p class="note error r-unread" role="status" hidden></p>';
+      '<p class="note error r-unread" role="status" hidden></p>' +
+      '<p class="note r-off" role="status" hidden>Densities are off: only a mass the file gives is found.</p>';
     const val = row.querySelector('.r-val');
     const syncValue = () => { val.disabled = !operatorNeedsValue(rule.op); };
     row.querySelector('.r-name').addEventListener('input', (ev) => { rule.name = ev.target.value; applyFilterSoon(); });
@@ -4681,6 +4714,7 @@ function renderLegend() {
       ? `${nValues} values: the ${MAX_VALUES} most common have their own colour, the rest are grey. ${how}`
       : `${nValues} value${nValues === 1 ? '' : 's'}, each with its own colour. ${how}`;
   }
+  const off = field === MASS_FIELD && !densitiesOn() && massGap(sceneItems().map((e) => e.d)).off > 0;
   legend.innerHTML = s.entries.map((en, i) => {
     let more = '';
     if (en.keys?.length) {
@@ -4692,7 +4726,7 @@ function renderLegend() {
     return `<li><label><input type="checkbox" checked data-entry="${i}">` +
       `<button type="button" class="sw" data-colour="${i}" style="background:${swatchBackground(toneHex(en), transparencyOf(i))}" ` +
       `title="Change the colour or its transparency" aria-label="${esc(swatchLabel(en.label, transparencyOf(i)))}" aria-haspopup="dialog" aria-expanded="false"></button>` +
-      `<span class="v">${esc(en.label)}</span>` +
+      `<span class="v">${esc(en.label)}${off && en.tone === 'none' ? ` <small>${DENSITIES_OFF}</small>` : ''}</span>` +
       `<span class="c">${en.count}</span></label>${more}</li>`;
   }).join('');
   syncLegend();
@@ -5074,9 +5108,29 @@ function renderQto() {
   more.hidden = shownRows <= QTO_ROW_LIMIT;
   more.textContent = `The first ${QTO_ROW_LIMIT} of ${shownRows} rows are shown here; the Excel and CSV files have them all.`;
   $('#q-table').innerHTML = `${head}<tbody>${body.join('')}</tbody><tfoot>${foot.join('')}</tfoot>`;
+  renderQtoMass();
+}
+/** Whether the table has a mass in it: a column, a group, or a formula with it. */
+function qtoHasMass() {
+  const is = (name) => resolveName(name) === MASS_FIELD;
+  const refs = (formula) => { try { return compileFormula(formula).refs; } catch { return []; } };
+  return qto.spec.groupBy.some(is) || qto.spec.columns.some((c) => !c.count && (c.formula != null ? refs(c.formula).some(is) : is(c.name)));
+}
+/** What is said above the table, and in the Excel file, of a mass in it that is not complete: { text, off, materials }, or null. */
+function qtoMassGap() {
+  if (!qtoHasMass()) return null;
+  const gap = massGap(qto.items.map((e) => e.d)), text = gap.off ? `Densities are off: ${gap.off} of ${qto.items.length} ${gap.off === 1 ? 'has' : 'have'} no mass from the file, and ${gap.off === 1 ? 'is' : 'are'} not in the Mass` : massWarning(gap);
+  return text ? { ...gap, text } : null;
+}
+function renderQtoMass() {
+  const host = $('#q-mass'), gap = qtoMassGap();
+  host.hidden = !gap;
+  host.innerHTML = gap ? massWarningButton(gap.text) : '';
+  if (gap) host.firstElementChild.onclick = () => showDensities(gap.materials);
 }
 
 function renderQtoChips(t) {
+  const off = !densitiesOn() && massGap(qto.items.map((e) => e.d)).off > 0;
   const x = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg>';
   $('#q-groups').innerHTML = qto.spec.groupBy.map((g, i) =>
     `<span class="q-chip" data-field="group:${i}" tabindex="0" title="Drag to move it, or into Columns (Ctrl+← →: along)"><span>${esc(resolveName(g))}</span>` +
@@ -5092,7 +5146,7 @@ function renderQtoChips(t) {
       : `<span>${esc(resolveName(c.name))}</span>`;
     const note = h?.error ? `<span class="q-warn" title="${esc(h.error)}">formula error</span>`
       : h?.mixedUnits ? '<span class="q-warn" title="The values have different units, so they are not added up">mixed units</span>'
-        : h?.without ? `<span class="q-without" title="${esc(`${h.without} of ${qto.items.length} have no ${h.name}: they are not in its total`)}">${h.without} without</span>` : '';
+        : h?.without ? `<span class="q-without" title="${esc(`${h.without} of ${qto.items.length} have no ${h.name}: they are not in its total`)}">${h.without} without${off && h.name === MASS_FIELD ? `: ${DENSITIES_OFF}` : ''}</span>` : '';
     const agg = h?.numeric
       ? `<select data-c="${i}" aria-label="${esc(c.name)}: total as">${AGGREGATES.map((a) =>
         `<option value="${a.id}"${a.id === (c.agg ?? 'sum') ? ' selected' : ''}>${a.label}</option>`).join('')}</select>`
@@ -5149,7 +5203,7 @@ function showRow() {
 function addToQto(field) {
   const name = resolveName(field);
   const def = ownParams.def(name);
-  const every = [...elements, ...areaItems.all], numeric = def ? def.kind === 'number' : describeColumn(every.map((e) => e.d), name, onlyDates(name, every)).numeric;
+  const every = [...elements, ...areaItems.all], numeric = name === MASS_FIELD || (def ? def.kind === 'number' : describeColumn(every.map((e) => e.d), name, onlyDates(name, every)).numeric);   // (a mass is one with the densities off too, when none is given)
   const same = (n) => resolveName(n) === name;
   let changed = false;
   if (numeric) {
@@ -5186,6 +5240,8 @@ function qtoMeta() {
   if (formulas.length) meta.push(['Formulas', formulas.map((c) => `${c.name} = ${c.formula}`).join('; ')]);
   const without = qto.table.head.filter((h) => h.without);
   if (without.length) meta.push(['Not in a total', without.map((h) => `${h.name}: ${h.without} of ${n} have none`).join('; ')]);
+  const gap = qtoMassGap();
+  if (gap) meta.push(['Mass', gap.materials.length ? `${gap.text}: ${gap.materials.join(', ')}` : gap.text]);
   return meta;
 }
 
@@ -5977,6 +6033,8 @@ function showZonePanel(id) {
   sheetChanged();
   $('#close').onclick = () => closeZonePanel();
 }
+/** The warning beside a mass that is not complete: a click opens the densities at the first that is missing. */
+const massWarningButton = (text) => `<button type="button" class="mass-warn" title="Open the list of densities">${ICONS.warning}<span>${esc(text)}</span></button>`;
 /** What is in the Zone the details panel shows, added up in full: how much, and of how many it is not known. */
 function renderZoneTotals({ byZone } = totalsNow()) {
   const el = panelZone && panel.querySelector('.z-in');
@@ -5986,13 +6044,17 @@ function renderZoneTotals({ byZone } = totalsNow()) {
   const n = { part: [...parts.byKey.values()].filter((p) => p.zone === panelZone).length };
   n.whole = z.n - n.part;
   const row = (name, t, some = '') => `<tr data-t="${esc(name)}"><th>${esc(name)}</th><td>${t ? esc(totalText(t)) : '–'}${some && ` <small>${some}</small>`}</td></tr>`;
-  const without = (name) => { const k = z.n - (z.sums.get(name)?.n ?? 0); return k ? `${k === z.n ? 'none has one' : `${k} of ${z.n} ${k === 1 ? 'has' : 'have'} none`}` : ''; };
+  const without = (name) => { const k = z.n - (z.sums.get(name)?.n ?? 0); return k ? `${k === z.n ? 'none has one' : `${k} of ${z.n} ${k === 1 ? 'has' : 'have'} none`}${name === MASS_TOTAL && z.gap.off ? `: ${DENSITIES_OFF}` : ''}` : ''; };
+  const warning = massWarning(z.gap);
   const names = [...z.sums.keys()].filter((k) => !(k in TOTALS)).sort((a, b) => a.localeCompare(b)), own = names.filter((k) => z.sums.get(k).own), rest = names.filter((k) => !z.sums.get(k).own);
   el.innerHTML = `<h3>In this zone: ${[n.part ? plural(n.part, 'part') : '', n.whole ? plural(n.whole, 'whole element') : ''].filter(Boolean).join(', ')}</h3>
     <table class="key">${Object.keys(TOTALS).map((k) => row(k, z.sums.get(k), without(k))).join('')}${own.map((k) => row(k, z.sums.get(k))).join('')}</table>
+    ${warning ? massWarningButton(warning) : ''}
     <div class="ctl-row"><button type="button" class="link" data-z-dens>Densities…</button></div>
     ${rest.length ? `<details${open ? ' open' : ''}><summary>Other totals <span>${rest.length}</span></summary><table>${rest.map((k) => row(k, z.sums.get(k))).join('')}</table></details>` : ''}`;
-  el.querySelector('[data-z-dens]').onclick = showDensities;
+  el.querySelector('[data-z-dens]').onclick = () => showDensities();
+  const warned = el.querySelector('.mass-warn');
+  if (warned) warned.onclick = () => showDensities(z.gap.materials);
 }
 function closeZonePanel() {
   ownBeforePanel();
@@ -6339,7 +6401,7 @@ function pickTotal(name, on) {
 /** A total (zones.js zoneTotals) as it reads: in the unit and decimals of Settings, or in the unit it is written in ("12.5 kN"). */
 const totalText = (t) => (t.mixed ? 'in different units' : t.unit ? `${U.written(t.sum, t.places)} ${t.unit}` : U.shown(t.kind, t.si));
 
-/** What the Zones hold, added up: zone id -> { n, sums }, and the names any of them has: TOTALS first, then the own parameters'. */
+/** What the Zones hold, added up: zone id -> { n, sums, gap: why some have no mass (massGap) }, and the names any of them has: TOTALS first, then the own parameters'. */
 function totalsNow() {
   const items = [];
   for (const p of parts.byKey.values()) if (p.zone) items.push({ zone: p.zone, d: p.d });
@@ -6347,6 +6409,12 @@ function totalsNow() {
   const byZone = zoneTotals(items, () => [...parts.byKey.values(), ...elements.filter((e) => !e.parts)].filter((x) => !x.zone).map((x) => x.d));
   const names = new Map(), order = Object.keys(TOTALS);   // name -> where it goes
   for (const z of byZone.values()) for (const [k, { own }] of z.sums) names.set(k, k in TOTALS ? order.indexOf(k) : own ? order.length : order.length + 1);
+  const inZone = new Map();
+  for (const { zone, d } of items) { if (!inZone.has(zone)) inZone.set(zone, []); inZone.get(zone).push(d); }
+  for (const [id, z] of byZone) {
+    z.gap = massGap(inZone.get(id));
+    if (z.gap.off) names.set(MASS_TOTAL, order.indexOf(MASS_TOTAL));   // (none has one: that is said in its place)
+  }
   return { byZone, names: [...names].sort((a, b) => a[1] - b[1] || a[0].localeCompare(b[0])).map(([k]) => k) };
 }
 
@@ -6380,8 +6448,9 @@ function renderZones() {
     const c = counts.get(z.id);
     const n = [c.parts ? plural(c.parts, 'part') : '', c.whole ? `${plural(c.whole, 'whole element')}` : ''].filter(Boolean).join(', ') || 'nothing in it';
     const held = totals.byZone.get(z.id), sums = held?.sums, without = (k) => (k in TOTALS ? held.n - sums.get(k).n : 0);
-    const tot = sums ? totals.names.filter((k) => totalsPicked.includes(k) && sums.has(k))
-      .map((k) => `${k} ${totalText(sums.get(k))}${without(k) ? ` (${without(k)} without)` : ''}`).join(' · ') : '';
+    const off = (k) => k === MASS_TOTAL && held.gap.off > 0;
+    const tot = sums ? totals.names.filter((k) => totalsPicked.includes(k) && (sums.has(k) || off(k)))
+      .map((k) => (sums.has(k) ? `${k} ${totalText(sums.get(k))}${without(k) ? ` (${without(k)} without${off(k) ? `: ${DENSITIES_OFF}` : ''})` : ''}` : `${k} none: ${DENSITIES_OFF}`)).join(' · ') : '';
     const which = z.only ? `only its ${plural(z.only.length, 'element')}` : 'every element it crosses';
     return `<li data-id="${z.id}"${z.id === zoneShown ? ' aria-current="true"' : ''}>` +
       `<input class="z-name" value="${esc(z.name)}" aria-label="Name of ${esc(z.name)}" maxlength="60" autocomplete="off">` +

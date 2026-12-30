@@ -116,6 +116,7 @@
   #dens-list input { min-width: 0; text-align: right; font-variant-numeric: tabular-nums; }
   #dens-list .none input { border-color: var(--warn, #d9480f); }
   #dens-list .unit { color: var(--muted); }
+  #densities.off #dens-list { opacity: .5; }
   #dens-note:not(:empty) { margin-top: 6px; max-width: 46ch; }
   /* the chevron that folds the model information away */
   .disclose {
@@ -412,7 +413,7 @@
   .fl .c { margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; padding-left: 8px; }
   .fl input { accent-color: var(--accent); margin: 0; flex: none; }
   .rule { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) auto; gap: 5px; padding: 7px; background: var(--well); border-radius: 8px; }
-  .rule .r-name, .rule .r-unread { grid-column: 1 / -1; margin: 0; }
+  .rule .r-name, .rule .note { grid-column: 1 / -1; margin: 0; }
   .rule button.icon { font-size: 18px; }
   .res-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-top: 8px; }
   .res-head h3 { margin: 0; }
@@ -935,6 +936,16 @@
   }
   .q-warn { color: #c4361f; font-size: 11px; font-weight: 600; white-space: nowrap; }
   .q-without { color: var(--muted); font-size: 11px; white-space: nowrap; }
+  /* a mass that is not complete: in a Zone's Values and over the table of Quantities; a click opens the densities */
+  .mass-warn {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; text-align: left; font: inherit; font-size: 12.5px; font-weight: 600; line-height: 1.35;
+    color: var(--ink); background: color-mix(in srgb, var(--warn, #d9480f) 16%, var(--card-solid)); border: 1px solid var(--warn, #d9480f); border-radius: 8px;
+  }
+  .mass-warn svg { flex: none; width: 18px; height: 18px; fill: none; stroke: var(--warn, #d9480f); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  .mass-warn span { min-width: 0; text-decoration: underline; text-underline-offset: 2px; }
+  #q-mass { flex: none; padding: 6px 10px; }
+  #panel .mass-warn { margin: 6px 0 8px; }
+  #c-legend .v small { color: var(--muted); }
   .q-add { width: 170px; padding: 3px 8px; font-size: 12px; }
   #q-fform .field { width: 190px; padding: 3px 8px; font-size: 12px; }
   #q-fform #q-fexpr { width: 260px; font-family: var(--font-mono); }
@@ -1141,6 +1152,7 @@
   <div id="settings" role="group" aria-label="Settings" hidden>
     <h3>Settings</h3>
     <label class="set-row"><input type="checkbox" id="set-grid" checked> Show the grid</label>
+    <label class="set-row" title="Off: a mass is only the one a file gives, or an own parameter Mass"><input type="checkbox" id="set-dens" checked> Work out the mass from densities</label>
     <div class="set-row"><span>Theme</span><div id="set-theme" class="seg" role="group" aria-label="Theme">
       <button type="button" data-t="auto" aria-pressed="true" title="As the system is set">Auto</button><button type="button" data-t="light" aria-pressed="false">Light</button><button type="button" data-t="dark" aria-pressed="false">Dark</button>
     </div></div>
@@ -1187,6 +1199,7 @@
     <details id="densities">
       <summary>Densities <span id="dens-count"></span></summary>
       <p class="note">An element's mass is the one its file gives, else its volume × the density of its material. Guessed from the material's name until you type one; empty: the guess again. Kept in this browser, and by Save file.</p>
+      <p id="dens-off" class="note" hidden><strong>Densities are off</strong>: a mass is only the one a file gives. Tick “Work out the mass from densities” above to use this list again.</p>
       <ul id="dens-list" aria-label="Densities of the materials"></ul>
       <p id="dens-note" class="own-note" role="status"></p>
     </details>
@@ -1452,6 +1465,7 @@
       <span id="q-ferr" class="q-err" role="alert"></span>
     </form>
   </div>
+  <div id="q-mass" hidden></div>
   <div class="q-wrap"><table id="q-table"></table></div>
   <p id="q-more" class="note" hidden></p>
 </section>

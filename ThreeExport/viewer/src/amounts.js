@@ -4,10 +4,11 @@
 // guessed from the material's name until one is set in Settings; those set are kept in this
 // browser for every page, and Save file writes the ones of the materials in the scene:
 //
-//   <script id="pb-densities" type="application/json">{ version: 1, values: { "<material>": kg per m³ } }</script>
+//   <script id="pb-densities" type="application/json">{ version: 1, values: { "<material>": kg per m³ }, on: false }</script>
 //
+// on: false: the switch in Settings is off, and a mass is only what a File gives; left out while it is on.
 // A page's own win over the browser's, so a saved file weighs the same for everyone. Pure.
-import { fold, parseNumber } from './text.js';
+import { fold, parseNumber, plural } from './text.js';
 import { toSI } from './units.js';
 
 /** What an Element without a material is called in the list of densities. */
@@ -73,13 +74,13 @@ export function mixGiven(d) {
 
 /**
  * An Element's mass: { kg, given: the parameter it is from } or { kg, density }; null when it
- * can't be told: no volume, a material without a density, or several in one shape (d.mix, the share
- * of each in it, is null) that weigh differently.
+ * can't be told: no volume, a material without a density, several in one shape (d.mix, the share
+ * of each in it, is null) that weigh differently, or the densities are off (densitiesOn).
  */
 export function massOf(d) {
   const said = given('weight', d);
   if (said) return { kg: said.si, given: said.name };
-  if (!(d.volume_m3 > 0)) return null;
+  if (!(d.volume_m3 > 0) || !densitiesOn()) return null;
   const names = materialsOf(d), each = names.map(densityOf);
   if (each.includes(null)) return null;
   let density = each[0];
@@ -90,6 +91,25 @@ export function massOf(d) {
   }
   return { kg: d.volume_m3 * density, density };
 }
+
+/**
+ * Why Elements with a volume have no mass (ds: their data): { off: how many as the densities are off,
+ * materials: the names of those without a density, in order (none while they are off) }.
+ */
+export function massGap(ds) {
+  const on = densitiesOn(), names = new Set();
+  let off = 0;
+  for (const d of ds) {
+    if (!(d.volume_m3 > 0) || given('weight', d)) continue;
+    if (!on) off++;
+    else for (const n of materialsOf(d)) if (densityOf(n) == null) names.add(n);
+  }
+  return { off, materials: [...names].sort((a, b) => a.localeCompare(b)) };
+}
+/** What is said where a mass is missing because the densities are off. */
+export const DENSITIES_OFF = 'densities are off';
+/** "Mass is not complete: 3 materials have no density"; '' when none is without. */
+export const massWarning = ({ materials }) => (materials.length ? `Mass is not complete: ${plural(materials.length, 'material')} ${materials.length === 1 ? 'has' : 'have'} no density` : '');
 
 // ---------- densities ----------
 // kg/m³ by what a material's name has in it (plain); the first that fits
@@ -119,7 +139,17 @@ export function guessDensity(name) {
   return GUESSES.find(([re]) => re.test(n))?.[1] ?? null;
 }
 
-const STORE = 'rte-densities';
+const STORE = 'rte-densities', SWITCH = 'rte-densities-on';
+let mineOn = true, pagesOn = null;   // the switch: in this browser, and as the page was saved (null: it was not)
+/** Whether a mass is worked out from densities (Settings). */
+export const densitiesOn = () => pagesOn ?? mineOn;
+/** Switches that on or off; the densities typed stay. Whether anything changed. */
+export function setDensitiesOn(on) {
+  const was = densitiesOn();
+  pagesOn = null;
+  mineOn = !!on;
+  return was !== mineOn;
+}
 const mine = new Map(), pages = new Map();   // material (any case) -> [its name, kg/m³]: set in this browser, and those the page came with
 /** A material's density, kg/m³, set or guessed; null for none. */
 export const densityOf = (name) => (pages.get(fold(name)) ?? mine.get(fold(name)))?.[1] ?? guessDensity(name);
@@ -141,20 +171,30 @@ export function setDensity(name, value) {
 function read(into, values) {
   if (values && typeof values === 'object') for (const [name, v] of Object.entries(values)) if (isDensity(v)) into.set(fold(name), [name, v]);
 }
-/** Those kept in this browser, and the ones the page was saved with (its block, or null), taken. */
-export function loadDensities(saved = null, storage = globalThis.localStorage) {
+/**
+ * Those kept in this browser, and the ones the page was saved with (its block, or null), taken; the switch too.
+ * savedPage: the page was written by Save file. Its switch counts then, on when it says nothing, as in those saved before there was one.
+ */
+export function loadDensities(saved = null, storage = globalThis.localStorage, savedPage = !!saved) {
   mine.clear();
   pages.clear();
+  mineOn = true;
+  try { mineOn = storage?.getItem(SWITCH) !== 'off'; } catch { /* storage blocked */ }
+  pagesOn = savedPage ? saved?.on !== false : null;
   try { read(mine, JSON.parse(storage?.getItem(STORE) ?? 'null')); } catch { /* storage blocked, or not JSON */ }
   read(pages, saved?.values);
 }
-/** Those set here, kept in this browser. */
+/** Those set here, and the switch, kept in this browser. */
 export function keepDensities(storage = globalThis.localStorage) {
-  try { storage?.setItem(STORE, JSON.stringify(Object.fromEntries(mine.values()))); } catch { /* private window */ }
+  try {
+    storage?.setItem(STORE, JSON.stringify(Object.fromEntries(mine.values())));
+    storage?.setItem(SWITCH, mineOn ? 'on' : 'off');
+  } catch { /* private window */ }
 }
-/** Save file's block: the density of each of these materials that has one, once one of them was set; else null (the guesses are in the page). */
+/** Save file's block: the density of each of these materials that has one, once one of them was set (the guesses are in the page), and the switch when it is off; else null. */
 export function saveDensities(names) {
-  if (!names.some(isSet)) return null;
-  const values = Object.fromEntries(names.map((n) => [n, densityOf(n)]).filter(([, v]) => v != null));
-  return { version: 1, values };
+  const set = names.some(isSet), on = densitiesOn();
+  if (!set && on) return null;
+  const values = set ? Object.fromEntries(names.map((n) => [n, densityOf(n)]).filter(([, v]) => v != null)) : {};
+  return { version: 1, values, ...(on ? {} : { on: false }) };
 }

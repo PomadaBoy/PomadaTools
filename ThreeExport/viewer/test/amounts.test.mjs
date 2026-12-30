@@ -4,7 +4,7 @@
 import { test, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  areaOf, massOf, materialsOf, mixGiven, guessDensity, densityOf, isSet, setDensity, loadDensities, keepDensities, saveDensities, NO_MATERIAL, AREA_FIELD, SURFACE_FIELD, MASS_FIELD,
+  areaOf, massOf, materialsOf, mixGiven, guessDensity, densityOf, isSet, setDensity, loadDensities, keepDensities, saveDensities, densitiesOn, setDensitiesOn, massGap, massWarning, NO_MATERIAL, AREA_FIELD, SURFACE_FIELD, MASS_FIELD,
 } from '../src/amounts.js';
 import { fieldValue, matches, emptyFilter } from '../src/filter.js';
 import { buildQto } from '../src/qto.js';
@@ -115,6 +115,55 @@ test('a density set, back to the guess, kept in the browser; a page\'s own wins 
   loadDensities({ values: 'damaged' }, { getItem: () => '{oops' });
   assert.equal(densityOf('Beton'), 2500);
   assert.deepEqual(['2500', '2.500', '2 450 kg/m3', '2450,5', '7850 kg/m³', '-3', 'heavy', ''].map(readDensity), [2500, 2.5, 2450, 2450.5, 7850, null, null, null]);
+});
+
+test('the densities switched off: only a mass the file gives, or an own one, counts; what was typed is there again when they are on', () => {
+  const given = { volume_m3: 2, materials: ['Beton'], params: { Weight: '4 t' } }, own = { volume_m3: 1, materials: ['Beton'], own: { Mass: '3 t' } };
+  const worked = { volume_m3: 1, materials: ['Beton'] }, unknown = { volume_m3: 1, materials: ['Material A'] }, noVolume = { materials: ['Material B'] };
+  const all = [given, own, worked, unknown, noVolume], kg = () => all.map((d) => massOf(d)?.kg ?? null);
+  setDensity('Beton', 2400);
+  assert.deepEqual([densitiesOn(), kg(), massGap(all)], [true, [4000, 3000, 2400, null, null], { off: 0, materials: ['Material A'] }]);
+  assert.equal(setDensitiesOn(false), true);
+  assert.equal(setDensitiesOn(false), false, 'off already');
+  assert.deepEqual([kg(), massGap(all)], [[4000, 3000, null, null, null], { off: 2, materials: [] }]);
+  assert.deepEqual([densityOf('Beton'), fieldValue(worked, MASS_FIELD)], [2400, undefined]);
+  assert.deepEqual([...zoneTotals([given, worked].map((d) => ({ zone: 'z', d }))).get('z').sums].filter(([k]) => k in TOTALS).map(([k, t]) => [k, t.si, t.n]), [['Volume', 3, 2], ['Mass', 4000, 1]]);
+  setDensitiesOn(true);
+  assert.deepEqual(kg(), [4000, 3000, 2400, null, null]);
+});
+
+test('the materials a mass is not complete for: each once, those of one shape too; none when each has a density, a density of 0 too', () => {
+  const ds = [['Material A'], ['Material A', 'Beton'], ['Material C'], []].map((materials) => ({ volume_m3: 1, materials }));
+  assert.deepEqual(massGap(ds).materials, [NO_MATERIAL, 'Material A', 'Material C']);
+  assert.equal(massWarning(massGap(ds)), 'Mass is not complete: 3 materials have no density');
+  setDensity('Material A', 1000);
+  setDensity(NO_MATERIAL, 0);
+  assert.equal(massWarning(massGap(ds)), 'Mass is not complete: 1 material has no density');
+  setDensity('Material C', 1200);
+  assert.equal(massWarning(massGap(ds)), '');
+});
+
+test('the switch is kept in the browser and by Save file; a saved page\'s wins, one saved before there was a switch has it on; a page never saved goes by the browser', () => {
+  const s = store();
+  loadDensities(null, s);
+  assert.equal(densitiesOn(), true, 'to begin with');
+  assert.equal(saveDensities(['Beton']), null, 'nothing set, and on: nothing to write');
+  setDensitiesOn(false);
+  keepDensities(s);
+  loadDensities(null, s, false);
+  assert.equal(densitiesOn(), false, 'the browser\'s');
+  assert.deepEqual(saveDensities(['Beton']), { version: 1, values: {}, on: false });
+  setDensity('Beton', 2400);
+  const saved = saveDensities(['Beton', 'Material A']);
+  assert.deepEqual(saved, { version: 1, values: { Beton: 2400 }, on: false });
+  loadDensities(saved, store());
+  assert.deepEqual([densitiesOn(), densityOf('Beton')], [false, 2400], 'opened by someone else');
+  loadDensities(null, s, true);
+  assert.equal(densitiesOn(), true, 'saved before, no density typed');
+  loadDensities({ version: 1, values: { Beton: 2300 } }, s, true);
+  assert.deepEqual([densitiesOn(), densityOf('Beton')], [true, 2300], 'saved before');
+  setDensitiesOn(false);
+  assert.equal(densitiesOn(), false, 'and it can be switched there');
 });
 
 test('Area, Surface and Mass are fields: the filter asks for them, Quantities add them up and say how many have none', () => {

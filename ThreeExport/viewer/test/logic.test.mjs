@@ -5,6 +5,7 @@ import {
   parseNumber, testRule, matches, emptyFilter, filterActive, searchText, ruleComplete, facetValues, FACETS, NONE, isDate, renameValue, ruleUnread, ruleNote, DATE_NOTE,
 } from '../src/filter.js';
 import { explodeOffsets } from '../src/explode.js';
+import { levelIn } from '../src/tree.js';
 
 const wall = {
   id: 843064, category: 'Walls', family: 'Basic Wall', type: 'Obloga od Kulira', level: 'Nula',
@@ -1037,6 +1038,15 @@ test('a saved page inside another: what else was made in it, in words', async ()
     '<script id="model-glb" data-encoding="gzip-base64">QUJDREVGR0hJSktMTU5PUA==</script>';
   assert.deepEqual(modelsInPage(page).holds, ['3 zones', '1 own parameter', '2 views', '1 clash check', 'densities']);
   assert.deepEqual(modelsInPage(tag('rte-views', { views: [] })).holds, []);
+  assert.deepEqual(modelsInPage(tag('pb-densities', { values: {}, on: false })).holds, ['densities'], 'switched off');
+});
+
+test('the level of an export\'s element: its own; else a beam\'s Reference Level or a stair\'s Base Level; none stays none', () => {
+  const of = (level, params) => levelIn({ level, params });
+  assert.equal(of('Level 1', { 'Reference Level': 'Level 2' }), 'Level 1', 'one that is there does not change');
+  assert.deepEqual([of(null, { 'Reference Level': 'Level 1', 'Reference Level Elevation': '3.0000' }), of('', { 'Base Level': 'Level 2', 'Top Level': 'Level 3' })], ['Level 1', 'Level 2']);
+  assert.deepEqual([of(null, { 'Elevation from Level': '1.2000', 'Host Id': '12', 'Schedule Level': 'Level 1' }), of(undefined, {}), levelIn({}), of(null, { 'Base Level': '' }), of(null, { 'Reference Level': '<None>' }), of(null, { 'Base Level': 'None' })],
+    [null, null, null, null, null, null]);
 });
 
 test('equals finds the rounded number the viewer shows too: a volume, an area, a surface, a mass, in the unit and decimals of Settings; what a File gives, and the other rules, as before', () => {
