@@ -875,6 +875,18 @@ function setDepthRange() {
   camera.updateProjectionMatrix();
 }
 
+/**
+ * The part of the view no panel covers, for what the camera is sent to: its middle (x, y: -1 to 1) and its share of the
+ * view (w, h: to 1). Phones: under the open card, or the tools; least: at least so many px, though the card covers some of them.
+ */
+function freeShare(least = 0) {
+  const a = freeArea(), r = viewport.getBoundingClientRect(), [W, H] = [r.width, r.height];
+  if (isPhone()) {
+    const over = document.querySelector('#side > .card:not(#tools):not([hidden])') ?? $('#tools');
+    a.t = Math.max(a.t, Math.min(a.b - least, over.getBoundingClientRect().bottom - r.top + 8));
+  }
+  return { x: (a.l + a.r) / W - 1, y: 1 - (a.t + a.b) / H, w: (a.r - a.l) / W, h: (a.b - a.t) / H, px: a.b - a.t };
+}
 function fit(obj, animate = true, keepDir = false) {
   fitted = null;
   syncSize();
@@ -883,26 +895,32 @@ function fit(obj, animate = true, keepDir = false) {
   const sphere = box.getBoundingSphere(new THREE.Sphere());
   const r = Math.max(sphere.radius, 0.5);
   // fit inside the narrower of the vertical and horizontal fields of view (portrait phones)
-  const halfV = THREE.MathUtils.degToRad(camera.fov / 2);
-  const halfH = Math.atan(Math.tan(halfV) * camera.aspect);
-  const dist = r / Math.sin(Math.min(halfV, halfH));
+  const up = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)), side = up * camera.aspect;
+  // phones: into what the panels leave of it, when that is enough to see something in
+  const share = isPhone() && freeShare(), free = share && share.px >= 80 ? share : { x: 0, y: 0, w: 1, h: 1 };
+  const dist = r / Math.sin(Math.atan(Math.min(up * free.h, side * free.w)));
   const dir = camera.position.clone().sub(controls.target);
   if ((!animate && !keepDir) || dir.lengthSq() < 1e-6) dir.set(-0.9, 0.75, 1.1);
   dir.normalize();
-  const to = sphere.center.clone().add(dir.multiplyScalar(dist));
+  const right = new THREE.Vector3(0, 1, 0).cross(dir);
+  if (right.lengthSq() < 1e-9) right.setFromMatrixColumn(camera.matrixWorld, 0);   // seen from right above
+  const above = dir.clone().cross(right.normalize());
+  const target = sphere.center.clone().addScaledVector(right, -free.x * side * dist).addScaledVector(above, -free.y * up * dist);
+  orbit.beside = free.x || free.y ? { x: free.x, y: free.y } : null;
+  const to = target.clone().add(dir.multiplyScalar(dist));
   if (!animate || reducedMotion()) {
-    controls.target.copy(sphere.center);
+    controls.target.copy(target);
     camera.position.copy(to);
     controls.update();
     invalidate(2);
     return;
   }
-  startFlight(to, sphere.center.clone());
+  startFlight(to, target);
 }
 
 /** Puts the camera at `toPos` looking at `toTgt`; animate: flies there. */
 function flyTo(toPos, toTgt, animate = true) {
-  fitted = null;
+  fitted = orbit.beside = null;
   if (!animate || reducedMotion()) {
     flight = null;
     camera.position.copy(toPos);
@@ -1191,8 +1209,10 @@ function selectionBox() {
 // until it has slowed to a stop), in every controls.update(), also those of OrbitControls' own
 // pointer handlers; a view flown to or put back is left as it is. orbit.pivot: that middle, or
 // null; found when the Selection changes and when a drag starts (explode may have moved it).
+// orbit.beside: the place in the view (x, y: -1 to 1) of what was fitted beside a phone's panels, so not in the
+// middle of it, until the camera is sent elsewhere: zoomed about, and turned about when nothing is selected.
 const orbit = {
-  pivot: null, user: false, ended: true, tgt: new THREE.Vector3(), quat: new THREE.Quaternion(),
+  pivot: null, beside: null, eye: new THREE.Vector3(), user: false, ended: true, tgt: new THREE.Vector3(), quat: new THREE.Quaternion(),
   turn: new THREE.Quaternion(), a: new THREE.Vector3(), b: new THREE.Vector3(),
 };
 function findPivot() {
@@ -1226,14 +1246,29 @@ function targetToPivot() {
 function orbitBefore() {
   orbit.tgt.copy(controls.target);
   orbit.quat.copy(camera.quaternion);
+  orbit.eye.copy(camera.position);
+}
+/** The point at orbit.beside, as deep as the target, before controls.update(). */
+function besidePoint() {
+  const up = orbit.eye.distanceTo(orbit.tgt) * Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+  return new THREE.Vector3(orbit.beside.x * up * camera.aspect, orbit.beside.y * up, 0).applyQuaternion(orbit.quat).add(orbit.tgt);
 }
 
-/** After controls.update() turned the camera by R about its target: moved by (P - target) - R (P - target), it has turned about P instead. */
+/** After controls.update(): when it turned the camera by R about its target: moved by (P - target) - R (P - target), it has turned about P instead. */
 function orbitAboutPivot() {
-  if (!orbit.pivot || flight || !(selection.size || clash.at)) return;
+  const own = orbit.pivot && (selection.size || clash.at);
+  if (flight || !(own || orbit.beside)) return;
   orbit.turn.copy(orbit.quat).invert().premultiply(camera.quaternion);
-  if (1 - Math.abs(orbit.turn.w) < 1e-12) return;   // no turn: a pan or a zoom
-  orbit.a.copy(orbit.pivot).sub(orbit.tgt);
+  if (1 - Math.abs(orbit.turn.w) < 1e-12) {   // no turn: a pan or a zoom
+    if (!orbit.beside) return;
+    // nearer or farther by k about the target: moved so that it is about the point beside the panels
+    const k = camera.position.distanceTo(controls.target) / orbit.eye.distanceTo(orbit.tgt);
+    orbit.a.copy(besidePoint()).sub(orbit.tgt).multiplyScalar(1 - k);
+    camera.position.add(orbit.a);
+    controls.target.add(orbit.a);
+    return;
+  }
+  orbit.a.copy(own ? orbit.pivot : besidePoint()).sub(orbit.tgt);
   orbit.b.copy(orbit.a).applyQuaternion(orbit.turn);
   orbit.a.sub(orbit.b);
   camera.position.add(orbit.a);
@@ -2041,6 +2076,7 @@ let entryNo = history.state?.rteSheet ?? 0;   // the last number given (one is t
 /** The sheet shows something else, or nothing: an entry for each thing in it, and room for it beside the cards (body.sheet). */
 function sheetChanged() {
   document.body.classList.toggle('sheet', !panel.hidden);
+  if (panel.hidden) for (const k of ['--sheet-tall', '--split', '--qto-split']) stretched(k, null);   // they open as they do
   const want = panel.hidden ? 0 : panelZone && selection.current ? 2 : 1, over = sheetEntries.length - want;
   try {
     if (over > 0) {
@@ -2064,10 +2100,73 @@ function closeSheet() {
   if (panelZone) closeZonePanel(); else select(null);
 }
 
+// Phones: panels are stretched with a finger, up to the whole page: the details by their header, a card by the grip on its
+// lower edge, Quantities by theirs. The heights are variables the CSS (@media --phone) keeps inside the page; a card's
+// stays for all cards while the page is open, those beside the details until these close.
+/** A height the reader stretched something to (px; null: as it opens). */
+function stretched(name, px) {
+  if (px == null) document.body.style.removeProperty(name); else document.body.style.setProperty(name, `${Math.round(px)}px`);
+}
+/** A drag on el is the page's own: else the browser takes a flick for a scroll, and the next tap (on ×) only for its stop. */
+function noFlick(el, now) { el.addEventListener('touchmove', (ev) => { if (now() && ev.cancelable) ev.preventDefault(); }, { passive: false }); }
+/** grip dragged: start() gives what follows the finger, move(dy). done(): when it is let go. */
+function dragged(grip, start, done = () => {}) {
+  let on = false;
+  noFlick(grip, () => on);
+  grip.addEventListener('pointerdown', (ev) => {
+    const move = ev.button === 0 && !ev.target.closest('button, input, label, select') && start(ev);
+    if (!move) return;
+    on = true;
+    ev.preventDefault();   // (a mouse: no text is selected)
+    grip.setPointerCapture?.(ev.pointerId);
+    const y0 = ev.clientY, to = (e) => { if (e.pointerId === ev.pointerId) move(e.clientY - y0); };
+    const up = (e) => {
+      if (e.pointerId !== ev.pointerId) return;
+      on = false;
+      grip.removeEventListener('pointermove', to);
+      grip.removeEventListener('pointerup', up);
+      grip.removeEventListener('pointercancel', up);
+      done();
+    };
+    grip.addEventListener('pointermove', to);
+    grip.addEventListener('pointerup', up);
+    grip.addEventListener('pointercancel', up);
+  });
+}
+/** A card's grip: dy lower than it was. With the details open they give or take the room, down to their title. */
+function stretchCard() {
+  const card = document.querySelector('#side > .card:not(#tools):not([hidden])');
+  if (!card) return null;
+  const body = card.querySelector('.f-body, #cut-list') ?? card, h0 = card.offsetHeight, more = Math.max(0, body.scrollHeight - body.clientHeight);
+  if (document.body.classList.contains('sheet')) {
+    const room = panel.offsetHeight + h0, d0 = panel.offsetHeight;   // (a card with nothing more to show does not grow)
+    return (dy) => stretched('--split', Math.max(74, Math.min(room - 96, d0 - Math.min(dy, more))));
+  }
+  const all = $('#side').getBoundingClientRect().bottom - card.getBoundingClientRect().top;   // as tall as it could be now
+  return (dy) => stretched('--card-h', dy >= 0 && !more ? all : Math.max(96, h0 + dy));
+}
+{
+  const grip = $('#side-grip');
+  dragged(grip, stretchCard);
+  grip.addEventListener('keydown', (ev) => {
+    if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
+    ev.preventDefault();
+    stretchCard()?.(ev.key === 'ArrowDown' ? 40 : -40);
+  });
+}
+// the page got lower, as when a phone's keyboard comes up: what is typed in stays in sight in its panel
+const keepTyped = () => { const f = document.activeElement; if (isPhone() && f?.matches('input, textarea, select') && f.closest('#side, #panel, #qto')) f.scrollIntoView({ block: 'nearest' }); };
+window.addEventListener('resize', () => requestAnimationFrame(keepTyped));
+
 let sheetDrag = null;
+noFlick(panel, () => sheetDrag);
 panel.addEventListener('pointerdown', (ev) => {
   if (!isPhone() || !ev.target.closest('.p-head') || ev.target.closest('button')) return;
-  sheetDrag = { id: ev.pointerId, y: ev.clientY, t: performance.now(), dy: 0, last: ev.clientY, lastT: performance.now(), v: 0 };
+  const h = panel.offsetHeight, tall = document.body.style.getPropertyValue('--sheet-tall');
+  stretched('--sheet-tall', null);
+  const least = panel.offsetHeight;   // as it opens
+  if (tall) document.body.style.setProperty('--sheet-tall', tall);
+  sheetDrag = { h, least, id: ev.pointerId, y: ev.clientY, t: performance.now(), dy: 0, last: ev.clientY, lastT: performance.now(), v: 0 };
   panel.setPointerCapture?.(ev.pointerId);
   panel.classList.add('dragging');
 });
@@ -2079,7 +2178,10 @@ panel.addEventListener('pointermove', (ev) => {
   g.v = (ev.clientY - g.last) / Math.max(now - g.lastT, 16);
   g.last = ev.clientY;
   g.lastT = now;
-  g.dy = Math.max(0, ev.clientY - g.y);
+  const dy = ev.clientY - g.y;
+  // taller than it opens: up and down with the finger; from the height it opens with, down closes it
+  stretched('--sheet-tall', g.h - dy > g.least ? g.h - dy : null);
+  g.dy = g.h > g.least + 4 ? 0 : Math.max(0, dy);
   panel.style.transform = g.dy ? `translateY(${g.dy}px)` : '';
 });
 const endSheetDrag = (ev) => {
@@ -3789,6 +3891,7 @@ function makesRoom(section) {
 }
 function togglePanel(button, section, open) {
   if (open && !makesRoom(section)) return;
+  if (open) stretched('--sheet-tall', null);   // it is not opened under the details
   // one tool panel at a time in the dock (Quantities, along the bottom, apart); phones: one of any
   if (open) {
     const phone = onePanel();
@@ -5222,6 +5325,12 @@ function qtoOpened(open) {
 }
 
 function setQtoHeight(h) {
+  if (isPhone()) {
+    const top = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--gap')) || 14;
+    h = Math.round(Math.max(150, Math.min(qtoEl.getBoundingClientRect().bottom - top, h)));
+    stretched(document.body.classList.contains('sheet') ? '--qto-split' : '--qto-tall', h);   // (above the details: until they close)
+    return;
+  }
   qto.height = Math.round(Math.max(150, Math.min(innerHeight - 120, h)));
   qtoEl.style.height = `${qto.height}px`;
 }
@@ -5527,21 +5636,9 @@ function setupQto() {
 
   // drag the top edge (or arrow keys on it) to make the table taller or lower
   const grip = $('#q-grip');
-  grip.addEventListener('pointerdown', (ev) => {
-    ev.preventDefault();
-    grip.setPointerCapture?.(ev.pointerId);
-    const y0 = ev.clientY, h0 = qtoEl.offsetHeight;
-    const move = (e) => setQtoHeight(h0 + (y0 - e.clientY));
-    const up = () => {
-      grip.removeEventListener('pointermove', move);
-      grip.removeEventListener('pointerup', up);
-      grip.removeEventListener('pointercancel', up);
-      saveQto(false);
-    };
-    grip.addEventListener('pointermove', move);
-    grip.addEventListener('pointerup', up);
-    grip.addEventListener('pointercancel', up);
-  });
+  const start = () => { const h0 = qtoEl.offsetHeight; return (dy) => setQtoHeight(h0 - dy); };
+  dragged(grip, start, () => saveQto(false));
+  dragged($('#qto .q-head'), () => (isPhone() ? start() : null), () => saveQto(false));   // a finger finds the header sooner
   grip.addEventListener('keydown', (ev) => {
     if (ev.key !== 'ArrowUp' && ev.key !== 'ArrowDown') return;
     ev.preventDefault();
@@ -5864,11 +5961,7 @@ const clash = clashPanel({
   filterNow: () => (filterActive(filter) ? viewState.features.find((f) => f.name === 'filter').save().filter : null), refusedRules,
   isolated: () => look.summary().isolated != null,
   survey: (at) => { const own = frames.own(new THREE.Vector3(...at)); return frames.surveyOf(own) ?? own; },
-  free: () => {
-    const a = freeArea(), r = viewport.getBoundingClientRect(), [W, H] = [r.width, r.height];
-    if (isPhone()) a.t = Math.max(a.t, Math.min(a.b - 120, $('#side').getBoundingClientRect().bottom - r.top + 8));   // under the card
-    return { x: (a.l + a.r) / W - 1, y: 1 - (a.t + a.b) / H, w: (a.r - a.l) / W, h: (a.b - a.t) / H };
-  },
+  free: () => freeShare(100),
   fly: flyTo,
   apply: () => applyVisibility(),
   unexplode: () => {

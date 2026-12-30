@@ -186,14 +186,21 @@
       --room-h: calc(100% - 2 * var(--gap) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px) - var(--head-h, 92px) - var(--tools-h, 47px) - 30px);
       --sheet-h: min(58%, max(var(--room-h) + 10px, 140px));
       --over-sheet: calc(var(--sheet-h) + var(--gap) + 10px + env(safe-area-inset-bottom, 0px));
+      --page-h: calc(100% - 2 * var(--gap) - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));   /* a panel stretched all the way */
+      /* a card alone: from under the tools to the bottom of the page is --card-room; it opens as tall as what is in it, up to
+         70% of that, with 130 px of the model left under it (less on a page made low by a keyboard); --card-h: as the reader stretched it */
+      --card-room: calc(var(--page-h) - var(--head-h, 92px) - var(--tools-h, 47px) - 20px);
+      --card-most: min(max(min(var(--card-room) * .7, var(--card-room) - 130px), 200px), var(--card-room));
+      --card-cap: min(max(var(--card-h, var(--card-most)), 96px), var(--card-room));
     }
     /* a card above them gets 200 px, or half on a low screen; Quantities 270 px, its title takes three lines */
-    body.docked { --sheet-h: min(58%, max(var(--room-h) - 200px, var(--room-h) / 2, 140px)); }
-    body.qto-open { --sheet-h: min(58%, max(var(--room-h) - 270px, 140px)); }
-    #panel { top: auto; left: calc(var(--gap) + env(safe-area-inset-left, 0px)); width: auto; height: var(--sheet-h); transition: transform .2s ease-out; }
+    /* --split: the details' height, after the card's grip was dragged with both open; their title and × stay */
+    body.docked { --sheet-h: max(min(var(--split, min(58%, max(var(--room-h) - 200px, var(--room-h) / 2, 140px))), var(--room-h) - 96px), 74px); }
+    body.qto-open { --sheet-h: min(58%, max(var(--room-h) - 270px, min(140px, var(--room-h) / 2), 74px)); }
+    #panel { z-index: 2; top: auto; left: calc(var(--gap) + env(safe-area-inset-left, 0px)); width: auto; height: min(max(var(--sheet-tall, 0px), var(--sheet-h)), var(--page-h)); transition: transform .2s ease-out; }
     #panel.dragging { transition: none; }
     #panel .p-head { touch-action: none; padding-top: 14px; cursor: grab; }
-    .p-grip { display: block; position: absolute; top: 6px; left: 50%; width: 40px; height: 4px; margin-left: -20px; border-radius: 2px; background: var(--line); }
+    .p-grip { display: block; position: absolute; top: 6px; left: 50%; width: 48px; height: 6px; margin-left: -24px; border-radius: 3px; background: var(--muted); }
     button.p-close { width: 44px; height: 44px; font-size: 28px; }
     #hint { display: none; }
   }
@@ -346,9 +353,19 @@
     body.inspecting #side { width: max(200px, calc(100vw - 380px - 3 * var(--gap))); }
   }
   @media --phone {
-    /* keep the lower part of the screen for the model */
-    #side { width: auto; right: calc(var(--gap) + env(safe-area-inset-right, 0px)); bottom: calc(40% + env(safe-area-inset-bottom, 0px)); }
+    #side { width: auto; right: calc(var(--gap) + env(safe-area-inset-right, 0px)); bottom: calc(var(--gap) + env(safe-area-inset-bottom, 0px) + var(--card-room) - var(--card-cap)); }
+    #tools { flex: none; }
+    #side > #explode { flex: 0 1 auto; min-height: 0; overflow-y: auto; }
     body.sheet #side { bottom: var(--over-sheet); }
+  }
+  /* phones: a card's lower edge, dragged with a finger, makes it taller or lower; most of it is under the card */
+  #side-grip { display: none; }
+  @media --phone {
+    body.docked #side-grip { display: block; flex: none; align-self: center; position: relative; z-index: 2; width: 120px; height: 30px; margin: -20px 0 -20px; cursor: ns-resize; touch-action: none; }
+    #side-grip::after { content: ""; position: absolute; left: 50%; top: 7px; width: 48px; height: 6px; margin-left: -24px; border-radius: 3px; background: var(--muted); box-shadow: 0 0 0 2px var(--card-solid); }
+    body.docked.sheet #side-grip { height: 18px; margin-bottom: -8px; }   /* the details' own header begins there */
+    #side-grip:focus-visible { outline: none; }
+    #side-grip:focus-visible::after { background: var(--accent); }
   }
   #tools { display: flex; flex-wrap: wrap; gap: 4px; padding: 5px; align-self: flex-start; max-width: 100%; }
   /* wide screens: the tool buttons stay on one row (the inspect panel is far enough away) */
@@ -893,10 +910,19 @@
     body.inspecting #qto { right: calc(2 * var(--gap) + min(380px, calc(100vw - 2 * var(--gap))) + env(safe-area-inset-right, 0px)); }
   }
   @media --phone {
-    #qto { height: 46%; }
+    #qto { z-index: 2; height: var(--qto-tall, 60%) !important; max-height: var(--page-h); }   /* (the height it has on a PC is not a phone's) */
+    #qto .q-grip { top: -14px; height: 26px; }
+    #qto .q-grip::after { margin-top: 12px; width: 48px; height: 6px; border-radius: 3px; background: var(--muted); }
+    .q-head { gap: 6px; touch-action: none; }   /* dragged as the grip is; two lines, × at the end of the first: in sight however low it is */
+    .q-head > * { order: 2; }
+    .q-head > :is(h2, #q-count, #q-of, #q-scope) { order: 0; }
+    #q-close { order: 1; margin-left: auto; }
+    .q-head > .ghost { padding-inline: 7px; }
+    .q-gap { display: none; }
+    #q-xlsx { margin-left: auto; }
     body.qto-open.sheet #side { bottom: var(--over-sheet); }
     body.sheet #settings { max-height: calc(100vh - 460px); max-height: calc(100dvh - 460px); }   /* they scroll: the tools and the details' title stay in sight under them */
-    body.sheet #qto { bottom: var(--over-sheet); min-height: 0; max-height: calc(var(--room-h) - var(--sheet-h)); }
+    body.sheet #qto { bottom: var(--over-sheet); min-height: 0; height: var(--qto-split, calc(var(--room-h) - var(--sheet-h))) !important; max-height: calc(100% - var(--over-sheet) - var(--gap) - env(safe-area-inset-top, 0px)); }
   }
   .q-grip { position: absolute; left: 0; right: 0; top: -6px; height: 14px; cursor: ns-resize; touch-action: none; z-index: 2; }
   .q-grip::after { content: ""; display: block; width: 44px; height: 4px; border-radius: 2px; background: var(--line); margin: 5px auto 0; }
@@ -1004,12 +1030,13 @@
   button.p-fold:hover { background: var(--well); color: var(--ink); }
   #panel .p-head .p-fold { margin-left: auto; margin-right: -6px; }
   @media --phone {
-    /* the title, Settings and Fit on the first line; Quantities, Save, .glb and what is hidden on the second */
-    #head .row { flex-wrap: wrap; row-gap: 4px; }
-    #head .row::before { content: ""; order: 2; flex-basis: 100%; }
-    #head h1 { flex: 1 1 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-    #head-acts { order: 3; }
-    #head #vis { order: 4; flex: 1 1 auto; padding: 0 0 0 4px; border: 0; background: none; }
+    /* the title, Quantities, Save, .glb, Settings and Fit (an icon; its name stays, for screen readers) on one line; what is hidden on the second */
+    #head { right: calc(var(--gap) + env(safe-area-inset-right, 0px)); max-width: none; padding: 8px 10px 8px 14px; }
+    #head .row { flex-wrap: wrap; gap: 4px 6px; }
+    #head h1 { flex: 1 1 0; font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    #settings-toggle { margin-right: 0; }
+    #fit { flex: none; font-size: 0; gap: 0; padding: 4px 7px; }
+    #head #vis { order: 4; flex: 1 1 100%; padding: 0 0 0 4px; border: 0; background: none; }
   }
 
   /* ---------- PCs and tablets (and phones held sideways): a docked workspace ----------
@@ -1082,6 +1109,14 @@
     body.props-off #props-tab:hover { color: var(--accent); }
   }
   @media --phone { button.p-fold { display: none; } }
+
+  /* a larger phone held sideways: Hide, Isolate and Cut in the details, in sight without scrolling; so those do not fold away */
+  @media --lowwide {
+    #pick, button.p-fold, body.props-off.inspecting #props-tab { display: none !important; }
+    body.props-off #panel:not([hidden]) { display: flex !important; }
+    body.qto-open #panel { max-height: calc(100vh - var(--vp-t) - var(--gap) - env(safe-area-inset-bottom, 0px)); }   /* Quantities ends beside it */
+    .pactions { display: flex; position: sticky; bottom: 0; z-index: 1; background: var(--card-solid); box-shadow: 0 6px 0 6px var(--card-solid); }
+  }
 
   /* ---------- a small phone held sideways ----------
      the layout above, where a panel and Properties have no room beside each other at their sizes: they share what is
@@ -1431,6 +1466,7 @@
       <p id="m-axes" class="note" hidden>ΔX ΔY ΔZ are along the project's axes.</p>
     </div>
   </section>
+  <div id="side-grip" role="separator" aria-orientation="horizontal" aria-label="Drag to make the panel taller or lower" tabindex="0"></div>
 </div>
 <div id="dock-grip" role="separator" aria-orientation="vertical" aria-label="Drag to make the panel wider or narrower" title="Drag to make the panel wider or narrower"></div>
 <section id="qto" class="card" aria-label="Quantity take-off" hidden>
