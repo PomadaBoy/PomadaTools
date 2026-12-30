@@ -288,3 +288,10 @@ test('a thin post turned and higher, or wider: each side stays that side, howeve
     }
   }
 });
+
+test('six equal sides, one corner far out and the opening moved, turned by 45 degrees: a turn of 15 the other way does it as well, so the card names them', async () => {
+  const was = equalSides(6, 1.2), a = plate(was, [hole(-0.72, -0.34, 1, 0.6)], 0.2, 0), b = plate(was.map(([x, y], i) => [i === 0 ? 2.6 : x, y]), [hole(-0.72, -0.31, 1, 0.6)], 0.2, 45), o = await scene([a.solid]);
+  for (const k of [2, 3]) o.clickAt(a.side(k).at, a.side(k).n, ALL);
+  await o.replace([b.solid]);
+  assert.deepEqual([...o.items.toLook].sort(), ['a1', 'a2']);
+});

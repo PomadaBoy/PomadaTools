@@ -108,7 +108,7 @@ const NONE = [];
 const PAIRS = 60, FEW = 500, TRIED = 2e5, WAYS = 60, PART = 32, CORNERS = 3200;   // pairs of old corners that are looked for among those of now; all of them, where they are no more than that; how much may be looked at for that; ways tried on all corners, and corners each is tried on first; Elements with more corners than that are not looked at so
 const SAID = 0.2;   // of the pairs that say the way said most often: ways said less often than that are not tried
 const ALIGNED = 0.005;   // rad: how near an Element has to lie to the way it would after a turn that few of its corners say
-const CLEAR = 0.25, SURE = 0.75, SOME = 0.1, KEPT = 0.75;   // how much better one way has to keep the order of the points in the File than another (inOrder): to be taken before a smaller turn, and to be sure of the smallest; to be sure of another than the smallest, or of one of two as small; to be sure that it was not turned; and how well at least, to be turned in the very same box
+const CLEAR = 0.25, SURE = 0.75, SOME = 0.1, KEPT = 0.75;   // how much better one way has to keep the order of the points in the File than another (inOrder): to be taken before a smaller turn; to be sure that it was turned so; to be sure that it was not turned; and how well at least, to be turned in the very same box
 /** How long the longest row in a list of numbers is that only goes up. */
 function risesIn(list) {
   const ends = [];
@@ -217,7 +217,7 @@ function wentAs(a, b) {
   // (others: a right angle away, a turn no greater, or on the same corners, as a rectangle back to front. A round further along itself is on others: which of its ends is longer, that is, and it is the one that moved least)
   // (a slab made longer and wider may have an end of one turned by a right angle, 6 x 4 to 8 x 6: not turned, but to be looked at. Turned and longer, it is shorter one way and longer the other, 6 x 4 to 4 x 8)
   if (!isStill && isByQuarters(best) && best.many < MOSTLY * base) { const [way] = here, [l, w] = [0, 1].map((k) => widthOf(q, way, k) - widthOf(p, way, k)); if (l * w >= 0 || Math.min(Math.abs(l), Math.abs(w)) < TURNED) return { isTurned: false, isUnsure: true, share: 0, lead: 0, order: 0, agrees: isAt }; }
-  const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : first.every((w) => isSame(w, best)) ? CLEAR : SURE) || (!isStill && dropped.some((w) => count(w) >= most && w.turn < best.turn && !isSame(w, best)));
+  const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : SURE) || (!isStill && dropped.some((w) => count(w) >= most && w.turn < best.turn && !isSame(w, best)));
   // (longer, it has two ends that were turned so: it went with the one that moved least, also when the other has more of the corners)
   const went = isStill ? best : [...ways.filter((w) => isSame(w, best) && w.outer > 0), ...withAnEnd(p, q, best, here[0], tried)].reduce((x, y) => (y.far < x.far - TURNED ? y : x), best);
   return { rows: went.rows, from: went.from, to: went.to, share: best.many / base, isTurned: best.rows !== XYZ, isUnsure, lead, order: by.get(best), isPointwise: best === pointwise, agrees: isAt };
