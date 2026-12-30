@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { inBodies, near, rect, scene, slabOf } from './areas-card.mjs';
 import { box } from './rooms-sample.mjs';
-import { MANY, curvedWall } from './round-sample.mjs';
+import { MANY, curvedWall, element, round } from './round-sample.mjs';
 import { ALL, goes, put, state, whoHas } from './areas-tools.mjs';
 
 const net = (o, id) => o.items.all.filter((a) => a.id === id).reduce((n, a) => n + a.m.net, 0), kgOf = (o) => Object.fromEntries(o.now().map(([id, , kg]) => [id, kg]));
@@ -165,4 +165,22 @@ test('only longer at both ends, and an opening went with one of them: a shape st
   o.draw([1.5, 1.6], [rect(1, 1, 3, 3)], ALL);
   await o.replace([slabOf([-1, 0, 12, 6], [[9, 2, 10, 3]])]);
   assert.deepEqual([[1.1, 2.9, 3.1].map((x) => String(whoHas(o, [x, 2, 2]))), o.items.toLook.size], [['a1', 'a1', ''], 0]);
+});
+
+test('turned, and its one square opening moved: the slab says how it was turned, not the opening, which looks the same turned by a right angle more; to be looked at when it is not clear', async () => {
+  for (const deg of [30, 45, 60]) for (const [from, to] of [[[2, 2, 4, 4], [2.5, 2, 4.5, 4]], [[2, 2, 4, 4], [6, 3, 8, 5]], [[2, 2, 4, 3], [2.5, 2, 4.5, 3]]]) {
+    const o = await scene([slabOf([0, 0, 10, 6], [from])]);
+    o.clickAt([4, 1, 0], [0, 0, -1], ALL); o.clickAt([0, 1, 3], [-1, 0, 0], ALL);
+    await o.replace([put(slabOf([0, 0, 10, 6], [to]), deg)]);
+    assert.deepEqual([o.now().map(([id, m2]) => [id, m2]), o.lost()], [[['a1', 20], ['a2', 12]], []], `${deg} degrees, to ${to}`);
+  }
+});
+
+test('a curved wall of many strips, turned and slotted: as one of few; with more corners than are looked at (3,200) its Area is to be looked at', async () => {
+  for (const n of [360, 720]) {
+    const wall = (pieces) => element('curved', 'Walls', pieces.map(([y0, y1]) => round({ a: 0, b: Math.PI / 2, n, R: 5, r: 4.7, y0, y1 }))), o = await scene([wall([[0, 3]])]), mid = Math.PI / 4 / n, d = 5 * Math.cos(mid);
+    o.clickAt([d * Math.cos(mid), 1, d * Math.sin(mid)], [Math.cos(mid), 0, Math.sin(mid)], { on: 'curved', ...ALL });
+    await o.replace([put(wall([[0, 1.4], [1.6, 3]]), 30)]);
+    if (n === 360) { near(net(o, 'a1'), n * 2 * 5 * Math.sin(mid) * 2.8, 'the outside'); assert.equal(o.items.toLook.size, 0); } else assert.deepEqual([...o.items.toLook], ['a1']);
+  }
 });

@@ -40,6 +40,7 @@ const RULES = [
   ['turned and changed: the smallest turn, where the order is not clear', 'by.get(top) > by.get(clearest(first)) + CLEAR ? top', 'true ? top'],
   ['turned and changed: a slab longer and wider is not one turned by 90 degrees', 'if (l * w >= 0 || Math.min(', 'if (false && Math.min('],
   ['turned and changed: where few corners say so, all of it lies so', '(ways[i].many < MOSTLY * base && !liesSo(ways[i]))', 'false'],
+  ['turned and changed: the corners of the outline count twice', 'const count = (w) => w.many + w.outer,', 'const count = (w) => w.many,'],
   ['turned and changed: next to nothing is no turn', ' || (ways[i].many < ALL * base && ways[i].turn * wide < LITTLE)', ''],
   ['turned and changed: no turn is always tried', 'for (const move of moves) said.unshift({ t: 0, move, n: Infinity });', ''],
   ['turned and changed: by the corners there are, where openings were closed', 'base = Math.min(p.length, q.length)', 'base = p.length'],
