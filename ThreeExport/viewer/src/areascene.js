@@ -1320,8 +1320,19 @@ export class AreaItems {
   /** Puts an Area into toLook, but not all of a top or bottom: it is that however it was turned. */
   _toLookAt(a) { if (a.cut || Math.abs(a.n[2]) < 0.999) this.toLook.add(a.id); }
 
+  /**
+   * Turned and longer: a side goes with one end of its Element or with the other, and on steps those are different faces. by: how far from where it goes (point) the other end takes it, when it is on a face of its Element only
+   * so; isElse: whether it may be on more than one.
+   */
+  _withItsEnd(a, e, { point, withEnds }, way) {
+    const at = withEnds(a.p);
+    if (!at.length) return {};
+    const here = point(a.p), on = (q) => { const { p, n } = this._from.toScene(e.model, q, way(a.n)); return this._find(e, p, n); }, found = at.map((q) => ({ q, r: on(q) })).filter((x) => x.r), isElse = new Set(found.map((x) => x.r)).size > 1;
+    return { by: found.length && !isElse && !on(here) ? found[0].q.map((x, i) => x - here[i]) : null, isElse };
+  }
+
   /** What becomes of an Area's p, n, c, cut and also (areas.js) as its Element (e) stands now (v: displacement.js standing's): { p, n, c, cut, also }. stood: _stood's of it, or null; goes(): goneSince's. cuts: Map: the lines of each face as they are then, so its pieces still have the same. */
-  _goneAlong(a, { e, v, stood, goes }, cuts) {
+  _goneAlong(a, { e, v, stood, goes: went }, cuts) {
     const { isSame } = this._displaced, past = this._past.get(a);
     if (this._were.has(a.id)) this._past.set(a, this._were.get(a.id));
     // a Version it was in before, and nothing done to it since: as it was
@@ -1337,8 +1348,8 @@ export class AreaItems {
     let now = first?.was.kept.c === a.c && first.was.kept.cut === a.cut ? first : null;
     while (now && !isSame(now.v, v)) now = this._then.get(now.kept.p);
     const last = this._were.get(a.id), were = [last, a.cut && past?.p === a.p ? past : null].find((x) => x && x.v === stood?.v) ?? null, {   // (past: back with Undo of a step from before this Version)
-      line, point, way, sure, isDoubtful, asFar } = goes(), went = sure ? true : 'turned';
-    if (isDoubtful) this._toLookAt(a);
+      way, sure, isDoubtful, asFar, ...goes } = went(), how = sure ? true : 'turned', { by, isElse } = a.cut || Math.abs(a.n[2]) > 0.999 ? {} : this._withItsEnd(a, e, goes, way), [line, point] = [goes.line, goes.point].map((f) => (by ? (q) => f(q).map((x, i) => x + by[i]) : f));
+    if (isDoubtful || isElse) this._toLookAt(a);
     if (!now) {
       if (a.cut && !cuts.has(a.cut)) {   // (the pieces of a face have the same lines still, those read from a file too)
         const key = `${e.key}\n${JSON.stringify(a.cut)}`;
@@ -1353,9 +1364,9 @@ export class AreaItems {
     // (a face is found by any point on it: also by one as far along the Element as its own was)
     const { kept } = now, there = asFar(a.p), others = there ? [{ p: there, n: way(a.n) }] : [];
     if (were) {
-      this._were.set(a.id, { spots: [...were.spots.map((s) => ({ p: point(s.p), n: way(s.n) })), ...others], rings: were.rings && were.rings.map((lot) => lot.map((r) => r.map(line))), ...Object.fromEntries(['border', 'base', 'all', 'curve', 'curveOf', 'curveAll'].map((k) => [k, were[k] && { ...were[k], went: [...were[k].went, line] }])), v: now.v, p: were.p === a.p ? kept.p : null, also: were.also === (a.also ?? null) ? kept.also : were.also, went });   // (p: null: it became another piece since, not counted: that outline is not its)
-    } else if (last?.v && isSame(last.v, v)) { if (last.p !== kept.p) this._were.set(a.id, { ...last, p: null, went }); }   // what it was in this Version later: points of its face
-    else this._were.set(a.id, { spots: others, v: now.v, p: null, went });
+      this._were.set(a.id, { spots: [...were.spots.map((s) => ({ p: point(s.p), n: way(s.n) })), ...others], rings: were.rings && were.rings.map((lot) => lot.map((r) => r.map(line))), ...Object.fromEntries(['border', 'base', 'all', 'curve', 'curveOf', 'curveAll'].map((k) => [k, were[k] && { ...were[k], went: [...were[k].went, line] }])), v: now.v, p: were.p === a.p ? kept.p : null, also: were.also === (a.also ?? null) ? kept.also : were.also, went: how });   // (p: null: it became another piece since, not counted: that outline is not its)
+    } else if (last?.v && isSame(last.v, v)) { if (last.p !== kept.p) this._were.set(a.id, { ...last, p: null, went: how }); }   // what it was in this Version later: points of its face
+    else this._were.set(a.id, { spots: others, v: now.v, p: null, went: how });
     return kept;
   }
 

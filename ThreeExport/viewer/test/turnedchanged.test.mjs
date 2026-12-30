@@ -212,3 +212,24 @@ test('a slab with equal sides, turned a little and with other openings: each sid
     [0, 2].forEach((k, i) => { const id = `a${i + 1}`; assert.ok(whoHas(o, now.side(k).at).includes(id) || o.items.toLook.has(id) || o.items.changed.has(id) || o.lost().includes(id), `${outline.length} corners, turned ${deg}, ${before.length} to ${after.length} openings, wider ${wider}: ${id} is on another side, and nothing says so`); });
   }
 });
+
+/** A stair of n steps of 0.3 x 0.17 m in plan, as an outline: longer by some from step at on. */
+const steps = (n, at = n, by = 0) => { const x = (i) => i * 0.3 + (i > at ? by : 0), out = [[0, 0], [x(n), 0]]; for (let i = n; i > 0; i--) out.push([x(i), i * 0.17], [x(i - 1), i * 0.17]); return out; };
+
+test('a stair turned and longer in its middle: a side of each of its steps stays on that step, on both sides of where it is longer', async () => {
+  for (const by of [0.6, 0.3]) for (const at of [4, 8]) for (const deg of [10, 40]) {
+    const was = plate(steps(12), [], 1, 0), now = plate(steps(12, at, by), [], 1, deg), first = [was.solid], o = await scene(first), sides = [3, 7, 11, 15, 19, 23];   // (3, 5 ...: along the stair)
+    for (const k of sides) o.clickAt(was.side(k).at, was.side(k).n, ALL);
+    await then(o, first, [now.solid], (x) => {
+      if (x !== o) return;
+      sides.forEach((k, i) => { const id = `a${i + 1}`; assert.ok(whoHas(x, now.side(k).at).includes(id) || x.items.toLook.has(id), `${by} m longer from step ${at} on, turned ${deg}: side ${k}`); });
+    });
+  }
+});
+
+test('the side of a slab in a File whose slab stands elsewhere, and was never seen where it was: it goes along, without an error', async () => {
+  const was = plate([[0, 0], [6, 0], [6, 4], [0, 4]], [], 0.5, 0), o = await scene([was.solid]);
+  o.clickAt(was.side(0).at, was.side(0).n, ALL);
+  const again = await scene([put(was.solid, 0, 20)], [], o.saved());
+  assert.deepEqual([again.now().map(([id, m2]) => [id, m2]), again.lost()], [[['a1', 3]], []]);
+});
