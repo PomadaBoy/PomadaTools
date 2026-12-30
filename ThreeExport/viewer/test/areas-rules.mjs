@@ -51,7 +51,7 @@ const RULES = [
   ['turned and changed: all pairs of corners, where they are few', '(every <= FEW && every * q.length * busiest <= 2 * TRIED)', 'false'],
   ['turned and changed: a thin one may be turned and go next to nowhere', ' && ways[i].turn < LITTLE)', ')'],
   ['turned and changed: next to nothing is no turn', ' || (ways[i].many < ALL * base && ways[i].turn * wide < LITTLE && ways[i].turn < LITTLE)', ''],
-  ['turned and changed: no turn is always tried', 'for (const move of moves) said.unshift({ t: 0, move, n: Infinity });', ''],
+  ['turned and changed: no turn is always tried', 'for (const { move } of stills) said.unshift({ t: 0, move, n: Infinity });', 'stills.length = 0;'],
   ['turned and changed: by the corners there are, where openings were closed', 'base = Math.min(p.length, q.length)', 'base = p.length'],
   ['turned and changed: point by point, where it has as many', '(w === pointwise ? 1 : 0)', '0'],
   ['turned and longer: a face as far along is looked for the way it faces now', 'n: way(a.n) }] : []', 'n: a.n }] : []'],
