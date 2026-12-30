@@ -198,7 +198,7 @@ const apart = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
 
 /**
  * Open edges over their cracks: { pts, of: vertex -> which of pts (their ends, those within tol
- * of each other one), runs: each edge as the pts along it, [from, ..., to] }.
+ * of each other one), runs: each edge as the pts along it, [from, ..., to], from: which of open each of them is }.
  */
 export function runsAlong(p, open, tol) {
   const P = (i) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]];
@@ -222,19 +222,19 @@ export function runsAlong(p, open, tol) {
   }
   // the edges cut at the points lying along them
   // (cells as big as a part of the longest edge: along one of 300 m there are thousands of small ones)
-  const G = open.reduce((l, [v, w]) => Math.max(l, apart(P(v), P(w)) / 20), 0.5), coarse = new Map(), runs = [];
+  const G = open.reduce((l, [v, w]) => Math.max(l, apart(P(v), P(w)) / 20), 0.5), coarse = new Map(), runs = [], from = [];
   pts.forEach((q, k) => {
     const key = cellKey(...q.map((x) => Math.floor(x / G)));
     if (!coarse.has(key)) coarse.set(key, []);
     coarse.get(key).push(k);
   });
-  for (const [v, w] of open) {
+  for (const [i, [v, w]] of open.entries()) {
     const A = of.get(v), B = of.get(w);
     if (A === B) continue;
     const pa = pts[A], pb = pts[B], ab = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
     const L2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-    const lo = [0, 1, 2].map((i) => Math.floor((Math.min(pa[i], pb[i]) - tol) / G));
-    const hi = [0, 1, 2].map((i) => Math.floor((Math.max(pa[i], pb[i]) + tol) / G));
+    const lo = [0, 1, 2].map((j) => Math.floor((Math.min(pa[j], pb[j]) - tol) / G));
+    const hi = [0, 1, 2].map((j) => Math.floor((Math.max(pa[j], pb[j]) + tol) / G));
     const along = [];
     for (let x = lo[0]; x <= hi[0]; x++) for (let y = lo[1]; y <= hi[1]; y++) for (let z = lo[2]; z <= hi[2]; z++) {
       for (const k of coarse.get(cellKey(x, y, z)) ?? []) {
@@ -247,8 +247,9 @@ export function runsAlong(p, open, tol) {
     }
     along.sort((x, y) => x[0] - y[0]);
     runs.push([A, ...along.map(([, k]) => k), B]);
+    from.push(i);
   }
-  return { pts, of, runs };
+  return { pts, of, runs, from };
 }
 
 /** How long the open edges are once those running along each other within tol cancel out. */
@@ -748,7 +749,8 @@ export function clip(s, cell, eps = ON_PLANE, shave = 0) {
  * With sliver > 0, only when it reaches more than that past the wall both ways: a wall along the
  * Element's own side (a sketch drawn to the face's edge) meets it a few millimetres off where
  * Revit drew the edge's curve with other chords on the side than on the face, and would shave
- * thin wedges off it.
+ * thin wedges off it. The triangles at the wall may end before that at a cross-section of the
+ * solid (a corridor's, a loft's): then it counts how far the solid goes on behind them (goesOn).
  */
 export function crosses(s, wall, eps = ON_PLANE, sliver = 0) {
   const { p, t } = s;
@@ -786,7 +788,77 @@ export function crosses(s, wall, eps = ON_PLANE, sliver = 0) {
     pos = Math.max(pos, da, db, dc);
     if (-neg > sliver && pos > sliver) return true;
   }
-  return false;
+  if (neg === 0 || pos === 0) return false;
+  return (-neg > sliver || goesOn(s, wall, dist, -1, sliver)) && (pos > sliver || goesOn(s, wall, dist, 1, sliver));
+}
+
+/**
+ * Whether the solid goes on from the wall to more than sliver past it on one side (way: 1 above, -1
+ * below; dist: each vertex's from the plane, 0 on it): its surface followed from triangle to triangle,
+ * over cracks and T-junctions too, only where the wall is. A sliver of the wall at either end does not
+ * count: there the solid beside it may begin, where a side of the Element drawn on ends at another.
+ */
+function goesOn(s, { n, d, w = null, ta, tb }, dist, way, sliver) {
+  const { p, t } = s, N = p.length / 3;
+  const less = w ? Math.min(sliver, (tb - ta) / 4) : 0, lo = w ? ta + less : -Infinity, hi = w ? tb - less : Infinity;
+  const along = w ? (i) => w[0] * p[3 * i] + w[1] * p[3 * i + 1] + w[2] * p[3 * i + 2] : () => 0;
+  // the triangles with a part past the wall where it is, those that come from it (starts) and those that go far enough
+  const up = [], starts = [], far = [], edges = new Map();
+  for (let k = 0; k < t.length; k += 3) {
+    const v = [t[k], t[k + 1], t[k + 2]], D = v.map((i) => way * dist[i]), most = Math.max(...D), least = Math.min(...D);
+    if (most <= 0 || least > sliver) continue;
+    const A = v.map(along);
+    if (Math.max(...A) < lo || Math.min(...A) > hi) continue;
+    let part = v.map((_, j) => [D[j], A[j]]);
+    for (const past of [([x]) => x, ([, a]) => a - lo, ([, a]) => hi - a]) part = keptOf(part, past);
+    if (!part.length) continue;
+    const x = up.length;
+    up.push(x);
+    if (least <= 0 && part.some(([y]) => y <= 1e-12)) starts.push(x);
+    if (part.some(([y]) => y > sliver)) far.push(x);
+    for (let j = 0; j < 3; j++) {
+      const a = v[j], b = v[(j + 1) % 3], key = Math.min(a, b) * N + Math.max(a, b);
+      if (!edges.has(key)) edges.set(key, []);
+      edges.get(key).push(x);
+    }
+  }
+  if (!starts.length || !far.length) return false;
+  const find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  const joined = () => { const from = new Set(starts.map(find)); return far.some((x) => from.has(find(x))); };
+  /** Whether a line from one point to another ([how far past the plane, along it]) is past the wall where it is, for a part of it. */
+  const isPast = (a, b) => { let f = 0, g = 1; for (const [u, v] of [[a[0], b[0]], [a[1] - lo, b[1] - lo], [hi - a[1], hi - b[1]]]) { if (u < 0 && v < 0) return false; if (u < 0) f = Math.max(f, u / (u - v)); else if (v < 0) g = Math.min(g, u / (u - v)); } return f <= g; };
+  const at = (i) => [way * dist[i], along(i)], open = [], owner = [];
+  for (const [key, own] of edges) {
+    const a = Math.floor(key / N), b = key - a * N;
+    if (!isPast(at(a), at(b))) continue;
+    if (own.length > 1) for (const x of own) up[find(x)] = find(own[0]);
+    else { open.push([a, b]); owner.push(own[0]); }
+  }
+  if (joined()) return true;
+  if (!open.length) return false;
+  // edges beside each other over a crack, or in pieces along a longer one
+  const { pts, runs, from } = runsAlong(p, open, CRACK), beside = new Map();
+  const place = pts.map((q) => [way * (n[0] * q[0] + n[1] * q[1] + n[2] * q[2] - d), w ? w[0] * q[0] + w[1] * q[1] + w[2] * q[2] : 0]);
+  runs.forEach((run, r) => {
+    for (let i = 1; i < run.length; i++) {
+      const [a, b] = [run[i - 1], run[i]], key = Math.min(a, b) * pts.length + Math.max(a, b);
+      if (!isPast(place[a], place[b])) continue;
+      const x = owner[from[r]];
+      if (beside.has(key)) up[find(x)] = find(beside.get(key)); else beside.set(key, x);
+    }
+  });
+  return joined();
+}
+
+/** What of a convex shape (its corners) lies where past(corner) is 0 or more; past must be linear. */
+function keptOf(shape, past) {
+  const out = [];
+  shape.forEach((a, i) => {
+    const b = shape[(i + 1) % shape.length], u = past(a), v = past(b);
+    if (u >= 0) out.push(a);
+    if ((u > 0 && v < 0) || (u < 0 && v > 0)) { const f = u / (u - v); out.push(a.map((x, j) => x + f * (b[j] - x))); }
+  });
+  return out;
 }
 
 /**
