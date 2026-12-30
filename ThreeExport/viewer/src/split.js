@@ -807,21 +807,20 @@ function goesOn(s, { n, d, w = null, ta, tb }, dist, way, sliver) {
   // the triangles with a part past the wall where it is, those that come from it (starts) and those that go far enough
   const up = [], starts = [], far = [], edges = new Map();
   for (let k = 0; k < t.length; k += 3) {
-    const v = [t[k], t[k + 1], t[k + 2]], D = v.map((i) => way * dist[i]), most = Math.max(...D), least = Math.min(...D);
-    if (most <= 0 || least > sliver) continue;
-    const A = v.map(along);
-    if (Math.max(...A) < lo || Math.min(...A) > hi) continue;
-    let part = v.map((_, j) => [D[j], A[j]]);
-    for (const past of [([x]) => x, ([, a]) => a - lo, ([, a]) => hi - a]) part = keptOf(part, past);
+    const a = t[k], b = t[k + 1], c = t[k + 2], da = way * dist[a], db = way * dist[b], dc = way * dist[c], least = Math.min(da, db, dc);
+    if (least > sliver || Math.max(da, db, dc) <= 0) continue;
+    const wa = along(a), wb = along(b), wc = along(c);
+    if (Math.max(wa, wb, wc) < lo || Math.min(wa, wb, wc) > hi) continue;
+    let part = [[da, wa], [db, wb], [dc, wc]];
+    for (const past of [([x]) => x, ([, x]) => x - lo, ([, x]) => hi - x]) if (part.some((x) => past(x) < 0)) part = keptOf(part, past);
     if (!part.length) continue;
     const x = up.length;
     up.push(x);
     if (least <= 0 && part.some(([y]) => y <= 1e-12)) starts.push(x);
     if (part.some(([y]) => y > sliver)) far.push(x);
-    for (let j = 0; j < 3; j++) {
-      const a = v[j], b = v[(j + 1) % 3], key = Math.min(a, b) * N + Math.max(a, b);
-      if (!edges.has(key)) edges.set(key, []);
-      edges.get(key).push(x);
+    for (const [i, j] of [[a, b], [b, c], [c, a]]) {
+      const key = Math.min(i, j) * N + Math.max(i, j), own = edges.get(key);
+      if (own) own.push(x); else edges.set(key, [x]);
     }
   }
   if (!starts.length || !far.length) return false;
