@@ -306,3 +306,13 @@ test('turned, and neither of its ends is as it was: nothing tells where a shape 
     assert.deepEqual([o.lost(), [...o.items.toLook]], [[], named], `from ${from} to ${to}, ends of ${end}`);
   }
 });
+
+test('a plain slab turned by less than a right angle, with a new opening: nobody turns it back to front instead, so no word; a square turned by 90 degrees: the card names it', async () => {
+  for (const [long, deg, named] of [[11, 20, []], [11, -35, []], [11, 70, []], [8, 90, ['a1', 'a2']]]) {
+    const was = [[0, 0], [long, 0], [long, 8], [0, 8]], a = plate(was, [], 2, 0), b = plate(was, [hole(5, 4, 1, 1)], 2, deg), o = await scene([a.solid]);
+    o.draw([1.5, -1.5], [rect(1, -2, 2, -1)], ALL); o.clickAt([3, 2, -3], [0, 1, 0], ALL);
+    await o.replace([b.solid]);
+    near(net(o, 'a1'), 1, 'the shape'); near(net(o, 'a2'), 8 * long - 2, 'the rest');
+    assert.deepEqual([o.lost(), [...o.items.toLook].sort()], [[], named], `${long} m long, turned ${deg}`);
+  }
+});

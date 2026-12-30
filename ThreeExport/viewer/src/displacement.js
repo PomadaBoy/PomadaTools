@@ -217,7 +217,9 @@ function wentAs(a, b) {
   // (others: a right angle away, a turn no greater, or on the same corners, as a rectangle back to front. A round further along itself is on others: which of its ends is longer, that is, and it is the one that moved least)
   // (a slab made longer and wider may have an end of one turned by a right angle, 6 x 4 to 8 x 6: not turned, but to be looked at. Turned and longer, it is shorter one way and longer the other, 6 x 4 to 4 x 8)
   if (!isStill && isByQuarters(best) && best.many < MOSTLY * base) { const [way] = here, [l, w] = [0, 1].map((k) => widthOf(q, way, k) - widthOf(p, way, k)); if (l * w >= 0 || Math.min(Math.abs(l), Math.abs(w)) < TURNED) return { isTurned: false, isUnsure: true, share: 0, lead: 0, order: 0, agrees: isAt }; }
-  const lead = others.length ? by.get(best) - by.get(clearest(others)) : Infinity, isUnsure = lead < (isStill ? SOME : SURE) || (!isStill && dropped.some((w) => count(w) >= most && w.turn < best.turn && !isSame(w, best)));
+  const leadOver = (list) => (list.length ? by.get(best) - by.get(clearest(list)) : Infinity), lead = leadOver(others), isSmallest = first.every((w) => isSame(w, best));
+  // (the smallest turn has to be much better than another one up to a right angle; than one nearly back to front, 160 degrees where 20 do it as well, only better)
+  const isUnsure = lead < (isStill ? SOME : isSmallest ? CLEAR : SURE) || (!isStill && leadOver(others.filter((w) => (w.turn - Math.PI / 2) * wide < 4 * TURNED)) < SURE) || (!isStill && dropped.some((w) => count(w) >= most && w.turn < best.turn && !isSame(w, best)));
   // (longer, it has two ends that were turned so: it went with the one that moved least, also when the other has more of the corners)
   const went = isStill ? best : [...ways.filter((w) => isSame(w, best) && w.outer > 0), ...withAnEnd(p, q, best, here[0], tried)].reduce((x, y) => (y.far < x.far - TURNED ? y : x), best);
   // (at neither of its ends along one of its ways: longer at both, or shorter there)
