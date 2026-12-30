@@ -3,10 +3,12 @@
 // plane joined to the one clicked (sketch.js faceOf). A curved one (a round column, a curved
 // wall) is all of its curve: Revit's say so by their normals, which turn along the face; a File
 // without such normals (IFC) draws it as a row of flat strips, all about as wide, each turned a
-// little from the one before.
+// little from the one before. A gentle one (gentle.js: a deck, a road, a ramp) is a flat one here:
+// laid on a level plane, with its heights.
 // Pure: testable in Node.
-import { faceOf, inRing, normalOf, ringArea, sketchPlane, to2, to3 } from './sketch.js';
+import { faceOf, faceOn, inRing, normalOf, ringArea, sketchPlane, to2, to3 } from './sketch.js';
 import { CRACK, runsAlong } from './split.js';
+import { borderOn, Gentle, sizeOn } from './gentle.js';
 
 const DEG = Math.PI / 180;
 /** Two triangles' normals this near at the edge they share (radians): one curve, drawn smooth. */
@@ -78,6 +80,213 @@ const cornerNormal = (s, f, v) => {
   return null;
 };
 
+// ---------- faces that are nearly flat ----------
+// A bridge deck, a road or a ramp may turn so little from triangle to triangle that none of the above sees a curve in it. The triangles in the plane of
+// the one clicked are only a piece of it then, and from another triangle it is another piece, which may lie partly on the first. So on a top or an
+// underside all that goes on with hardly a turn is one face, whichever triangle is clicked; on a side the bigger piece has what both do.
+
+/** Two triangles that turn no more than this at the edge they share go on into each other; drawn smooth, their normals there. (A little more than where stripsOf's strips begin: with nothing between the two, whatever is rounded.) */
+const HARDLY = Math.cos(0.105 * DEG);
+/** Triangles that turn more than this from the one clicked are never in its plane (sketch.js faceOf), */
+const IN_PLANE = Math.cos(1 * DEG);
+/** nor those farther from it than this (metres). */
+const OFF_PLANE = 1e-3;
+/** A face looks up or down, all of it, within this: it can be laid on a level plane (18 %; decks and ramps have less). */
+const LEVEL = Math.cos(10 * DEG);
+
+/** The normal a triangle is drawn with at q, a point on it. */
+function normalAt(s, m, f, q) {
+  const [a, b, c] = [0, 1, 2].map((k) => m.P(s.t[3 * f + k])), n = m.normal[f], part = (u, v) => dot(cross(sub(u, q), sub(v, q)), n), w = [part(b, c), part(c, a), part(a, b)];
+  const out = [0, 1, 2].map((i) => w[0] * s.n[9 * f + i] + w[1] * s.n[9 * f + 3 + i] + w[2] * s.n[9 * f + 6 + i]), l = len(out);
+  return l > 0 ? out.map((x) => x / l) : n;
+}
+/** Whether one of two triangles is in the plane of the other, as faceOf has it: then a click on that takes both. */
+function isInPlaneOf(s, m, f, g) {
+  if (dot(m.normal[f], m.normal[g]) < IN_PLANE) return false;
+  const lies = (x, y) => { const a = m.P(s.t[3 * y]); return [0, 1, 2].every((k) => Math.abs(dot(sub(m.P(s.t[3 * x + k]), a), m.normal[y])) <= OFF_PLANE); };
+  return lies(f, g) || lies(g, f);
+}
+/** Which way some triangles look on the whole, and whether all of them do within 10 degrees: { n, isOneWay }. */
+function lookOf(m, ids) {
+  const n = [0, 0, 0];
+  for (const f of ids) for (let k = 0; k < 3; k++) n[k] += m.area[f] * m.normal[f][k];
+  const l = len(n) || 1, way = n.map((x) => x / l);
+  return { n: way, isOneWay: ids.every((f) => dot(m.normal[f], way) > LEVEL || m.area[f] < 1e-6) };
+}
+/** The same of a lot, with the box around it ([lo, hi]) and whether it lies in one plane. */
+function lotLook(s, m, ids) {
+  const { n, isOneWay } = lookOf(m, ids), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const f of ids) for (let k = 0; k < 3; k++) for (let i = 0, v = 3 * s.t[3 * f + k]; i < 3; i++) { const x = s.p[v + i]; if (x < lo[i]) lo[i] = x; if (x > hi[i]) hi[i] = x; }
+  return { n, isOneWay, lo, hi, isFlat: isOneWay && isPlane(s, m, ids, n) };
+}
+/** Whether some triangles lie in one plane, as faceOf has one. */
+function isPlane(s, m, ids, n = lookOf(m, ids).n) {
+  let lo = Infinity, hi = -Infinity;
+  for (const f of ids) {
+    if (m.area[f] > TINY && dot(m.normal[f], n) < IN_PLANE) return false;
+    for (let k = 0; k < 3; k++) { const v = 3 * s.t[3 * f + k], d = s.p[v] * n[0] + s.p[v + 1] * n[1] + s.p[v + 2] * n[2]; if (d < lo) lo = d; if (d > hi) hi = d; }
+  }
+  return hi - lo <= OFF_PLANE;
+}
+
+/**
+ * A solid's triangles in lots that go on into each other over the edges they share, worked out once: { of: triangle -> its lot, all: [[triangle, ...], ...],
+ * isBent: triangle -> whether it is drawn curved }. A lot is drawn curved, all of it, or not at all.
+ */
+function lotsIn(s, m) {
+  if (m.lots) return m.lots;
+  const up = Int32Array.from({ length: m.count }, (_, f) => f), find = (f) => { while (up[f] !== f) f = up[f] = up[up[f]]; return f; };
+  const isBent = Uint8Array.from({ length: m.count }, (_, f) => (m.area[f] > 0 && curvedAt(s, m, f) ? 1 : 0));
+  const isSmooth = (f, g, a, b, cos) => [a, b].every((v) => dot(cornerNormal(s, f, v), cornerNormal(s, g, v)) > cos);
+  const goesOn = (f, g, a, b) => (isBent[f] ? dot(m.normal[f], m.normal[g]) > 0 && isSmooth(f, g, a, b, Math.cos(SMOOTH_EDGE)) : (dot(m.normal[f], m.normal[g]) > IN_PLANE && isSmooth(f, g, a, b, HARDLY)) || isInPlaneOf(s, m, f, g));
+  for (const [key, list] of edgesOf(s, m)) {
+    if (list.length < 2) continue;
+    const [a, b] = key.split(',').map(Number);
+    for (let i = 1; i < list.length; i++) for (let j = 0; j < i; j++) {
+      const f = list[i], g = list[j];
+      if (isBent[f] === isBent[g] && find(f) !== find(g) && goesOn(f, g, a, b)) up[find(f)] = find(g);
+    }
+  }
+  const at = new Map(), of = new Int32Array(m.count).fill(-1), all = [];
+  for (let f = 0; f < m.count; f++) if (m.area[f] > 0) { const r = find(f); if (!at.has(r)) { at.set(r, all.length); all.push([]); } of[f] = at.get(r); all[of[f]].push(f); }
+  /** The edges that are a lot's on one side only: [a, b, f], the triangle on their left. */
+  const rims = all.map((ids) => ids.flatMap((f) => [0, 1, 2].flatMap((k) => { const a = s.t[3 * f + k], b = s.t[3 * f + ((k + 1) % 3)]; return edgesOf(s, m).get(a < b ? `${a},${b}` : `${b},${a}`).some((g) => g !== f && of[g] === of[f]) ? [] : [[a, b, f]]; })));
+  return (m.lots = { of, all, isBent, rims, looks: new Map(), faces: new Map(), curves: new Map(), cells: null });
+}
+
+/** The lots that may touch the box of one (lotLook's), by cells of a grid over the solid. */
+function lotsNear(lots, lookAt, { lo, hi }) {
+  if (!lots.cells) {
+    const from = [Infinity, Infinity, Infinity], to = [-Infinity, -Infinity, -Infinity], boxes = lots.all.map((_, i) => lookAt(i)), n = Math.max(1, Math.min(24, Math.ceil(Math.cbrt(boxes.length))));
+    for (const x of boxes) for (let i = 0; i < 3; i++) { from[i] = Math.min(from[i], x.lo[i]); to[i] = Math.max(to[i], x.hi[i]); }
+    lots.cells = { from, n, w: from.map((x, i) => Math.max((to[i] - x) / n, 1e-9)), at: Array.from({ length: n ** 3 }, () => []) };
+    boxes.forEach((x, i) => { for (const c of cellsOf(lots.cells, x)) lots.cells.at[c].push(i); });
+  }
+  const out = new Set();
+  for (const c of cellsOf(lots.cells, { lo, hi })) for (const i of lots.cells.at[c]) out.add(i);
+  return out;
+}
+function cellsOf({ from, n, w }, { lo, hi }) {
+  const at = (x, i) => Math.max(0, Math.min(n - 1, Math.floor((x - from[i]) / w[i]))), a = lo.map((x, i) => at(x - CRACK, i)), b = hi.map((x, i) => at(x + CRACK, i)), out = [];
+  for (let x = a[0]; x <= b[0]; x++) for (let y = a[1]; y <= b[1]; y++) for (let z = a[2]; z <= b[2]; z++) out.push((x * n + y) * n + z);
+  return out;
+}
+
+/** All that goes on with hardly a turn from the lot of a triangle: the lots over edges, strips of one curve, and lots that lie along each other with other points on the line between them. The same from any of its triangles. */
+function goingOn(s, m, seed, up, few) {
+  const lots = lotsIn(s, m), { of, all, isBent, rims, looks } = lots, its = new Set([of[seed]]), done = new Set();
+  const lookAt = (i) => looks.get(i) ?? looks.set(i, lotLook(s, m, all[i])).get(i);
+  /** Of a triangle drawn curved and one that is not, at a point both have: whether they go on into each other. Only of a top or an underside: of a wall what is curved stays a face, and what is flat; and so does a flat top beside a round edge. */
+  const isMixed = (f, g, at) => {
+    const [bent, flat] = isBent[f] ? [f, g] : [g, f], C = lookAt(of[bent]), P = lookAt(of[flat]);
+    return C.isOneWay && P.isOneWay && Math.abs(dot(C.n, up)) > LEVEL && dot(C.n, P.n) > LEVEL && dot(m.normal[f], m.normal[g]) > IN_PLANE && at.every((q) => dot(normalAt(s, m, f, q), normalAt(s, m, g, q)) > HARDLY) && (!P.isFlat || isInPlaneOf(s, m, f, g));
+  };
+  for (const i of its) {
+    // a curve drawn as strips
+    if (!isBent[all[i][0]]) for (const f of all[i]) {
+      if (done.has(f)) continue;
+      const curve = curveWith(s, m, f, few);
+      for (const g of curve ?? [f]) { done.add(g); if (of[g] >= 0) its.add(of[g]); }
+    }
+    const here = lookAt(i);
+    if (!here.isOneWay) continue;
+    for (const [a, b, f] of rims[i]) for (const g of edgesOf(s, m).get(a < b ? `${a},${b}` : `${b},${a}`)) if (!its.has(of[g]) && isBent[f] !== isBent[g] && isMixed(f, g, [m.P(a), m.P(b)])) its.add(of[g]);
+    // those along its rim
+    const near = [...lotsNear(lots, lookAt, here)].filter((j) => { const x = lookAt(j); return !its.has(j) && x.isOneWay && dot(x.n, here.n) > LEVEL && [0, 1, 2].every((k) => x.lo[k] <= here.hi[k] + CRACK && x.hi[k] >= here.lo[k] - CRACK); });
+    if (!near.length) continue;
+    const rim = [...rims[i], ...near.flatMap((j) => rims[j])], { runs, of: points } = runsAlong(s.p, rim.map(([a, b]) => [a, b]), CRACK), bits = new Map(), at = new Map();
+    for (const [v, k] of points) if (!at.has(k)) at.set(k, m.P(v));
+    let k = 0;
+    for (const [a, b, f] of rim) {
+      if (points.get(a) === points.get(b)) continue;   // (runsAlong has none for it)
+      const run = runs[k++];
+      for (let j = 1; j < run.length; j++) {
+        const [u, v] = [run[j - 1], run[j]], mid = at.get(u).map((x, n) => (x + at.get(v)[n]) / 2);
+        for (const g of bits.get(`${v},${u}`) ?? []) {
+          if ((of[f] === i) === (of[g] === i)) continue;
+          const other = of[f] === i ? of[g] : of[f];
+          if (its.has(other)) continue;
+          if (isBent[f] !== isBent[g] ? isMixed(f, g, [mid]) : (dot(m.normal[f], m.normal[g]) > IN_PLANE && dot(normalAt(s, m, f, mid), normalAt(s, m, g, mid)) > HARDLY) || (!isBent[f] && isInPlaneOf(s, m, f, g))) its.add(other);
+        }
+        const key = `${u},${v}`;
+        if (bits.has(key)) bits.get(key).push(f); else bits.set(key, [f]);
+      }
+    }
+  }
+  return [...its].flatMap((i) => all[i]);
+}
+
+/**
+ * The face a triangle is on: { ids, isCurve: whether it is a curve, as it is drawn or by its strips, isGentle: whether it is one to be laid on a level
+ * plane }, or { by: the triangle whose plane it is, null: its own (main: the same of the biggest there), among: the only ones looked at, or null: any, all: those that go on into it }.
+ */
+function faceWith(s, m, seed, up, few) {
+  const { faces } = lotsIn(s, m), key = `${up}|${few}`;
+  if (!faces.has(key)) faces.set(key, new Map());
+  const known = faces.get(key);
+  if (known.has(seed)) return known.get(seed);
+  const all = goingOn(s, m, seed, up, few), sizes = all.reduce((t, f) => t + m.area[f], 0), isLevel = (ids) => { const c = dot(m.normal[ids[0]], up) > 0 ? 1 : -1; return ids.every((f) => c * dot(m.normal[f], up) > LEVEL || m.area[f] < 1e-6); };
+  const asCurve = (ids) => { const { n } = lookOf(m, ids), its = { ids, isCurve: true, isGentle: isLevel(ids) && !new Gentle(s, ids, sketchPlane(m.P(s.t[3 * ids[0]]), up.map((x) => (dot(n, up) > 0 ? x : -x)))).isDouble() }; for (const f of ids) known.set(f, its); return its; };
+  const curveAt = (f) => curveWith(s, m, f, few);
+  const own = curveAt(seed), sizeOf = (ids) => ids.reduce((t, f) => t + m.area[f], 0);
+  if (own?.length >= all.length) return asCurve(own);
+  // (what is drawn curved is a face of its own on a side, and none of a plane beside it)
+  const flats = all.filter((f) => !curveAt(f)), of = new Map(), pieces = [], list = [...all].sort((a, b) => m.area[b] - m.area[a] || a - b), first = flats.length === all.length ? planeOf(s, m, list[0], all) : null;
+  if (first && isAsGoodAs(sizes - sizeOf(first), sizes)) {   // all of it is in one plane, but for crumbs: as it always was, and the crumbs go with it
+    const has = new Set(first), is = isPlane(s, m, all), main = { by: list[0], all }, own = { by: null, all, main };
+    for (const f of all) known.set(f, has.has(f) && is ? own : main);
+    return known.get(seed);
+  }
+  if (isLevel(all)) return asCurve(all);
+  // of a side each piece has what no bigger one has: what is curved of a wall stays as big as it is. By how much there is in the very plane of each, the most first
+  const at = new Map(), m2 = new Map();
+  for (const f of all) { const n = m.normal[f], k = [...n.map((x) => Math.round(x * 1e4)), Math.round(dot(n, midOf(s, m, f)) * 1e4)].join(); at.set(f, k); m2.set(k, (m2.get(k) ?? 0) + m.area[f]); }
+  let free = Int32Array.from(flats);
+  for (const f of all.sort((a, b) => m2.get(at.get(b)) - m2.get(at.get(a)) || m.area[b] - m.area[a] || a - b)) {
+    if (of.has(f)) continue;
+    const curve = curveAt(f), among = curve ? null : nearPlane(s, m, f, free), piece = curve ? { ids: curve, isCurve: true } : { by: f, among };
+    of.set(f, piece);
+    for (const g of curve ?? planeOf(s, m, f, among)) if (!of.has(g)) of.set(g, piece);
+    if (!curve) free = free.filter((g) => !of.has(g));
+    pieces.push(piece);
+  }
+  for (const x of pieces) if (x.isCurve) asCurve(x.ids);
+  for (const [f, x] of of) if (!x.isCurve) known.set(f, x);
+  return known.get(seed);
+}
+/** Of some triangles those that may be in the plane of f: near enough all three corners (planeOf asks the rest). */
+function nearPlane({ p, t }, m, f, some) {
+  const [x, y, z] = m.normal[f], a = 3 * t[3 * f], d = x * p[a] + y * p[a + 1] + z * p[a + 2], is = (v) => Math.abs(x * p[3 * v] + y * p[3 * v + 1] + z * p[3 * v + 2] - d) < 3 * OFF_PLANE;
+  return Array.from(some.filter((g) => is(t[3 * g]) && is(t[3 * g + 1]) && is(t[3 * g + 2])));
+}
+/** Whether so little (m²) is missing of so much that it is only crumbs: triangles thin as a hair that look another way. */
+const isAsGoodAs = (less, whole) => less <= Math.max(Math.min(0.01, 0.01 * whole), 1e-5 * whole);
+/** The curve a triangle is on by itself, as it is drawn or by its strips; or null. Kept for all of its triangles. */
+function curveWith(s, m, f, few) {
+  const { curves } = lotsIn(s, m), kept = curves.get(few) ?? curves.set(few, new Map()).get(few);
+  if (!kept.has(f)) {
+    const bent = curvedAt(s, m, f), strips = bent ? [] : stripsOf(s, m, f), ids = bent ? smoothCurve(s, m, f) : strips.flatMap((x) => x.ids), curve = ids.length > 1 && (bent || strips.length >= (few ? 2 : STRIPS)) ? ids : null;
+    for (const g of curve || !bent ? ids : [f]) if (!kept.has(g)) kept.set(g, curve);
+    kept.set(f, curve);
+  }
+  return kept.get(f);
+}
+/** The flat face that a triangle ({ f, q }: its point asked for) is on; its: faceWith's. */
+function planeFace(s, m, { f, q }, its, up, few) {
+  const [at, n] = its.by == null ? [q, m.normal[f]] : [midOf(s, m, its.by), m.normal[its.by]], face = faceOf(s, at, n, its.among ?? null);
+  if (!face || its.among) return face;
+  // (from a narrow strip less than all may be in its plane: then the big ones say it; and past what goes on with it only what is in the very same plane)
+  const own = new Set(its.all), size = (ids) => ids.reduce((t, g) => t + m.area[g], 0), whole = size(its.all);
+  if (its.main && !isAsGoodAs(whole - size(face.ids.filter((g) => own.has(g))), whole)) return planeFace(s, m, { f, q }, its.main, up, few);
+  const others = new Map(face.ids.flatMap((g) => { const x = own.has(g) ? null : faceWith(s, m, g, up, few); return x ? [[g, x]] : []; })), isIn = new Map(), isSide = others.size > 0 && Math.abs(dot(m.normal[f], up)) < Math.SQRT1_2 && isPlane(s, m, face.ids);   // (the same from there: both as a whole; on a side as it always was)
+  for (const x of others.values()) if (!isIn.has(x)) isIn.set(x, !!x.all && (isSide || (x.by == null && its.by == null && isPlane(s, m, [...its.all, ...x.all]) && [[its, x], [x, its]].every(([y, z]) => planeOf(s, m, y.main.by).includes(z.main.by)))));
+  return [...others.values()].every((x) => isIn.get(x)) ? face : faceOf(s, at, n, face.ids.filter((g) => !others.has(g) || isIn.get(others.get(g)))) ?? face;
+}
+/** The middle of a triangle. */
+const midOf = (s, m, f) => [0, 1, 2].map((i) => [0, 1, 2].reduce((t, k) => t + m.P(s.t[3 * f + k])[i], 0) / 3);
+/** The triangles in the plane of one, joined to it (sketch.js faceOf). */
+const planeOf = (s, m, f, among = null) => faceOf(s, midOf(s, m, f), m.normal[f], among)?.ids ?? [f];
+
 /** Triangles reached from `seed` over shared edges that `joins(f, g, a, b)` lets through. */
 function grow(s, m, seed, joins) {
   const edges = edgesOf(s, m), got = new Set([seed]), todo = [seed];
@@ -103,12 +312,14 @@ function smoothCurve(s, m, seed) {
 }
 
 /** The curve drawn as flat strips that triangle `seed` is on, or null when it is none: of fewer than so many. */
-function stripCurve(s, m, seed, strips) {
+function stripCurve(s, m, seed, strips) { const got = stripsOf(s, m, seed); return got.length >= strips ? got.flatMap((x) => x.ids) : null; }
+/** The flat strip that triangle `seed` is on, and those beside it that may be of one curve: [{ ids, n }, ...]. */
+function stripsOf(s, m, seed) {
   const edges = edgesOf(s, m), flat = Math.cos(0.1 * DEG), turn = Math.cos(STRIP_TURN);
   const stripAt = new Map();   // triangle -> its strip { ids, n }
   const strip = (f) => {
     if (stripAt.has(f)) return stripAt.get(f);
-    const x = { ids: grow(s, m, f, (a, b) => dot(m.normal[a], m.normal[b]) > flat), n: m.normal[f] };
+    const x = { ids: grow(s, m, f, (a, b) => dot(m.normal[a], m.normal[b]) > flat && !curvedAt(s, m, b)), n: m.normal[f] };
     for (const g of x.ids) stripAt.set(g, x);
     return x;
   };
@@ -140,7 +351,7 @@ function stripCurve(s, m, seed, strips) {
       }
     }
   }
-  return got.size >= strips ? [...got].flatMap((x) => x.ids) : null;
+  return [...got];
 }
 
 /**
@@ -262,20 +473,33 @@ function seedAt(s, m, point, N, reach) {
  *     rings    a curved one's openings, each as its outline in the solid's frame, in the order of opens
  *     facing   'Up', 'Down', 'Side' (within 45° of level), or 'Mixed' }
  */
-export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0, few = false } = {}) {
+export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0, few = false, apart = false } = {}) {
   const m = meshOf(s), l = len(normal);
   if (!(l > 0)) return null;
   const N = [normal[0] / l, normal[1] / l, normal[2] / l];
   const seed = seedAt(s, m, point, N, Math.max(reach, 2 * CRACK));
   if (!seed) return null;
-  const curve = curvedAt(s, m, seed.f) ? smoothCurve(s, m, seed.f) : stripCurve(s, m, seed.f, few ? 2 : STRIPS);
-  const face = curve && curve.length > 1 ? null : faceOf(s, seed.q, m.normal[seed.f]);
-  if (!curve && !face?.ids.length) return null;
-  const ids = (face ? face.ids : curve).sort((a, b) => a - b);
+  const curve = apart ? curveWith(s, m, seed.f, few) : null, its = !apart ? faceWith(s, m, seed.f, up, few) : curve ? { ids: curve, isCurve: true } : null;
+  if (its?.isGentle) return gentleFace(s, its.ids, up);
+  const face = !its ? faceOf(s, seed.q, m.normal[seed.f]) : its.isCurve ? null : planeFace(s, m, seed, its, up, few);
+  if (!its?.isCurve && !face?.ids.length) return null;
+  const ids = (face ? face.ids : [...its.ids]).sort((a, b) => a - b);
   if (!face) return curvedFace(s, ids, up);
+  return flatFace(s, m, face, ids, up);
+}
+
+/** Triangles (ids) of a solid that look up, or down, all of them, as one flat face on a level plane, with its heights (gentle.js): what wholeFace returns, flat.gentle: those. */
+export function gentleFace(s, some, up = [0, 1, 0]) {
+  const m = meshOf(s), ids = [...some].sort((a, b) => a - b), big = ids.reduce((a, b) => (m.area[b] > m.area[a] ? b : a)), plane = sketchPlane(midOf(s, m, big), up.map((x) => (dot(m.normal[big], up) > 0 ? x : -x)));
+  const flat = faceOn(s, plane, ids), gentle = new Gentle(s, ids, plane);
+  return flatFace(s, m, Object.assign(flat, { ids, area: gentle.area, gentle }), ids, up);
+}
+
+/** A flat face (sketch.js faceOf's, or a gentle one) as wholeFace has it. */
+function flatFace(s, m, face, ids, up) {
   const out = { ids, id: ids[0], curved: false, flat: face, facing: waysOf(m, ids, up).facing }, opens = [];
   out.normal = normalOf(face.plane);
-  out.border = face.edges.map((e) => [to3(face.plane, [e[0], e[1]]), to3(face.plane, [e[2], e[3]])]);
+  out.border = borderOn(face, face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]));
   const rings = ringsOf(face.edges.map((e) => [[e[0], e[1]], [e[2], e[3]]]), (q) => `${q[0]},${q[1]}`);
   const wall = Math.abs(dot(out.normal, up)) < 0.1;
   const o = face.plane.origin, top = wall ? to2(face.plane, [o[0] + up[0], o[1] + up[1], o[2] + up[2]]) : null;
@@ -285,7 +509,8 @@ export function wholeFace(s, point, normal, { up = [0, 1, 0], reach = 0, few = f
     if (a < -TINY) out.gaps.push([...r].reverse());
     else if (a > 0 && wall) out.gaps.push(...doorRings(r, top).map((d) => (ringArea(d) < 0 ? [...d].reverse() : d)));
   }
-  for (const g of out.gaps) opens.push(ringArea(g));
+  face.gentle?.setGaps(out.gaps);
+  for (const g of out.gaps) { opens.push(sizeOn(face, g)); if (face.gentle) g.of = opens.at(-1); }
   return Object.assign(out, { area: face.area }, sizesOf(opens));
 }
 

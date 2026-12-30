@@ -113,14 +113,16 @@ function openEdges(tris, reps) {
  * cy], anticlockwise); ids, which of the solid's triangles they are; edges, its outline ([x1, y1, x2, y2], the face on the left). The face is
  * every triangle in the clicked one's plane joined to it; Revit's cracks and T-junctions do not
  * break it: corners within CRACK are one, and an edge running past a corner is cut there.
+ * among: only these triangles are looked at.
  */
-export function faceOf(s, point, normal) {
+export function faceOf(s, point, normal, among = null) {
   const { p, t } = s;
   const P = (i) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]];
   const normalAt = (f) => cross(sub(P(t[3 * f + 1]), P(t[3 * f])), sub(P(t[3 * f + 2]), P(t[3 * f])));
-  const N = unit(normal), cos5 = Math.cos(5 * ANGLE);
+  const N = unit(normal), cos5 = Math.cos(5 * ANGLE), count = among ? among.length : t.length / 3;
   let seed = -1, best = CRACK;
-  for (let f = 0; f < t.length / 3; f++) {
+  for (let i = 0; i < count; i++) {
+    const f = among ? among[i] : i;
     const fn = normalAt(f), l = Math.hypot(...fn);
     if (!(l > 0) || dot(fn, N) < cos5 * l) continue;
     const d = toTriangle(point, P(t[3 * f]), P(t[3 * f + 1]), P(t[3 * f + 2]));
@@ -130,14 +132,37 @@ export function faceOf(s, point, normal) {
   const n0 = unit(normalAt(seed)), a0 = P(t[3 * seed]);
   const off = dot(sub(point, a0), n0);
   const plane = sketchPlane(sub(point, [off * n0[0], off * n0[1], off * n0[2]]), n0);
-  const n = normalOf(plane), cosA = Math.cos(ANGLE);
+  const n = normalOf(plane), cosA = Math.cos(ANGLE), inPlane = [];
+  for (let i = 0; i < count; i++) {
+    const f = among ? among[i] : i;
+    const fn = normalAt(f), l = Math.hypot(...fn);
+    if (l > 0 && dot(fn, n) >= cosA * l && [0, 1, 2].every((k) => Math.abs(dot(sub(P(t[3 * f + k]), plane.origin), n)) <= NEAR)) inPlane.push(f);
+  }
+  const { reps, tris, clusterOf } = laidOn(s, plane, inPlane);
+  if (!inPlane.includes(seed)) return null;
+  const seedCluster = clusterOf(t[3 * seed]);
+  // joined to the clicked one: at a corner, or along a part of an edge
+  const up = reps.map((_, i) => i);
+  const find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
+  for (const [a, b, c] of tris) { up[find(b)] = find(a); up[find(c)] = find(a); }
+  if (tris.some(([a]) => find(a) !== find(seedCluster))) {
+    const bits = openEdges(tris, reps), there = new Set(bits.map(([a, b]) => `${a},${b}`));
+    for (const [a, b, of] of bits) if (there.has(`${b},${a}`)) { up[find(a)] = find(of); up[find(b)] = find(of); }
+  }
+  const root = find(seedCluster);
+  return faceFrom(plane, reps, tris.filter(([a]) => find(a) === root));
+}
 
-  // the triangles in that plane, their corners on it gathered within CRACK
-  const reps = [], grid = new Map(), cluster = new Map();
+/** Some triangles (ids) of solid s laid straight onto a plane, as faceOf has a face, whatever way and however far in front of it they are. */
+export function faceOn(s, plane, ids) { const { reps, tris } = laidOn(s, plane, ids); return faceFrom(plane, reps, tris); }
+
+/** Triangles (ids) laid on a plane, their corners on it gathered within CRACK: { reps: those points, tris: [[a, b, c, which it is], ...], clusterOf(a corner): its point }. */
+function laidOn({ p, t }, plane, ids) {
+  const reps = [], grid = new Map(), cluster = new Map(), tris = [];
   const cellKey = (x, y) => `${x},${y}`;
   const clusterOf = (id) => {
     if (cluster.has(id)) return cluster.get(id);
-    const q = to2(plane, P(id)), cx = Math.floor(q[0] / CRACK), cy = Math.floor(q[1] / CRACK);
+    const q = to2(plane, [p[3 * id], p[3 * id + 1], p[3 * id + 2]]), cx = Math.floor(q[0] / CRACK), cy = Math.floor(q[1] / CRACK);
     let found = -1;
     for (let dx = -1; dx <= 1 && found < 0; dx++) for (let dy = -1; dy <= 1 && found < 0; dy++) {
       for (const k of grid.get(cellKey(cx + dx, cy + dy)) ?? []) if (dist2(reps[k], q) <= CRACK) { found = k; break; }
@@ -152,31 +177,15 @@ export function faceOf(s, point, normal) {
     cluster.set(id, found);
     return found;
   };
-  const tris = [];   // [a, b, c] clusters, and the triangle they are
-  let seedCluster = -1;
-  for (let f = 0; f < t.length / 3; f++) {
-    const fn = normalAt(f), l = Math.hypot(...fn);
-    if (!(l > 0) || dot(fn, n) < cosA * l) continue;
-    const ids = [t[3 * f], t[3 * f + 1], t[3 * f + 2]];
-    if (ids.some((i) => Math.abs(dot(sub(P(i), plane.origin), n)) > NEAR)) continue;
-    const [a, b, c] = ids.map(clusterOf);
-    if (f === seed) seedCluster = a;
-    const A = reps[a], B = reps[b], C = reps[c];
-    if (cross2(B[0] - A[0], B[1] - A[1], C[0] - A[0], C[1] - A[1]) <= 1e-12) continue;   // a sliver gone to nothing
-    tris.push([a, b, c, f]);
+  for (const f of ids) {
+    const [a, b, c] = [t[3 * f], t[3 * f + 1], t[3 * f + 2]].map(clusterOf), A = reps[a], B = reps[b], C = reps[c];
+    if (cross2(B[0] - A[0], B[1] - A[1], C[0] - A[0], C[1] - A[1]) > 1e-12) tris.push([a, b, c, f]);   // (none: a sliver gone to nothing)
   }
-  if (seedCluster < 0) return null;
-  // joined to the clicked one: at a corner, or along a part of an edge
-  const up = reps.map((_, i) => i);
-  const find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; };
-  for (const [a, b, c] of tris) { up[find(b)] = find(a); up[find(c)] = find(a); }
-  if (tris.some(([a]) => find(a) !== find(seedCluster))) {
-    const bits = openEdges(tris, reps), there = new Set(bits.map(([a, b]) => `${a},${b}`));
-    for (const [a, b, of] of bits) if (there.has(`${b},${a}`)) { up[find(a)] = find(of); up[find(b)] = find(of); }
-  }
-  const root = find(seedCluster);
-  const mine = tris.filter(([a]) => find(a) === root);
+  return { reps, tris, clusterOf };
+}
 
+/** What faceOf returns, of triangles laid on a plane (laidOn). */
+function faceFrom(plane, reps, mine) {
   // the outline: edges with none going the other way
   const count = new Map();
   for (const [a, b] of openEdges(mine, reps)) count.set(`${a},${b}`, (count.get(`${a},${b}`) ?? 0) + 1);

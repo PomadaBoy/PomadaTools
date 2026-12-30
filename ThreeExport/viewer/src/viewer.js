@@ -45,6 +45,7 @@ import {
   edgeChain, offsetLine, trimToFace, stretchOf, parallelGap, moveStretch, deleteStretch, labelPoint,
   isSliver, joinSlivers, SLIVER_WIDTH, alongArc, cornersBy, copyLine,
 } from './sketch.js';
+import { borderOn, pointOn, rayOn, sheetOn } from './gentle.js';
 import { hasIfcEngine, ifcToGlb } from './ifc/engine.js';
 import { hasDwgEngine, dwgToGlb, isDrawing } from './dwg/engine.js';
 import { buildTree, indexTree, pathTo, firstOpen } from './tree.js';
@@ -6825,24 +6826,20 @@ function sketchPairs(points, closed = false) {
 /** The points of a sketch's line to go to: not those along an arc or a spline, its pieces' (sketch.js alongArc). */
 const cornersOf = (l) => { const curved = alongArc(l.points, l.closed, l.along); return l.points.filter((_, i) => !curved[i]); };
 
+/** Stretches of a sketch ([[a, b], ...] on its plane) as they run on its face: the numbers of a line's points. */
+const sketchLines = (f, pairs) => new THREE.Float32BufferAttribute(borderOn(f.face, pairs, 0.005).flat(2), 3);
+
 /** Where a point of the sketch ([x, y] on its plane) is on the canvas, px. */
 function sketchScreen(q) {
   const f = zoneForm, r = renderer.domElement.getBoundingClientRect();
-  const v = new THREE.Vector3(...to3(f.face.plane, q)).add(skOff(f)).project(camera);
+  const v = new THREE.Vector3(...pointOn(f.face, q)).add(skOff(f)).project(camera);
   return [((v.x + 1) / 2) * r.width, ((1 - v.y) / 2) * r.height];
 }
 
 /** The point of the sketch's plane under the pointer, [x, y]; null when the pointer is not over it. */
 function planeHit(ev) {
-  const f = zoneForm, pl = f.face.plane;
-  const ray = rayFrom(ev).ray;
-  const n = new THREE.Vector3(...normalOf(pl));
-  const o = new THREE.Vector3(...pl.origin).add(skOff(f));
-  const den = ray.direction.dot(n);
-  if (Math.abs(den) < 1e-9) return null;
-  const t = o.sub(ray.origin).dot(n) / den;
-  if (t < 0) return null;
-  return to2(pl, ray.origin.clone().addScaledVector(ray.direction, t).sub(skOff(f)).toArray());
+  const f = zoneForm, { ray } = rayFrom(ev), o = ray.origin.clone().sub(skOff(f)), t = rayOn(f.face, o.toArray(), ray.direction.toArray());
+  return t == null ? null : to2(f.face.plane, o.addScaledVector(ray.direction, t).toArray());
 }
 
 /** The face's edges and the sketch's stretches: [{ a, b, kind: 'edge' | 'line', i: the edge's index | line: the line's (-1: the one being drawn), k: the stretch's in it }]. */
@@ -7305,7 +7302,7 @@ function drawSketchGrid(f, step = null, around = null, reach = Infinity, show = 
     for (const [segs, opacity] of dark ? [[g.minor, 0.22], [g.major, 0.5]] : [[g.minor, 0.2], [g.major, 0.45]]) {
       if (!segs.length) continue;
       const geo = new THREE.BufferGeometry();
-      geo.setAttribute('position', new THREE.Float32BufferAttribute(segs.flatMap(([a, b]) => [...to3(f.face.plane, a), ...to3(f.face.plane, b)]), 3));
+      geo.setAttribute('position', sketchLines(f, segs));
       const m = new THREE.LineSegments(geo, sketchMat('line', { color: dark ? 0xffffff : ZONE_LINE, depthTest: false, transparent: true, opacity }));
       m.renderOrder = 9.5;   // the pieces' shading 9, the lines 10
       group.add(m);
@@ -7382,14 +7379,14 @@ function drawSketchAim(p, ev = null) {
   sketchTip.textContent = text;
   if (text && ev) sketchTip.style.transform = `translate(${Math.round(marksX(ev) + 16)}px, ${Math.round(marksY(ev) + 18)}px)`;
   if (!p || !f?.face) { invalidate(); return; }
-  const pl = f.face.plane, from = f.at.at(-1);
+  const from = f.at.at(-1);
   let pts = null, dashed = false;
   if (f.tool === 'modify') { invalidate(); return; }
   if (f.tool === 'dwg') {
     if (!p.chains?.length) { invalidate(); return; }
     const pairs = p.chains.flatMap((c) => sketchPairs(c.points, c.closed));
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pairs.flatMap(([a, b]) => [...to3(pl, a), ...to3(pl, b)]), 3));
+    g.setAttribute('position', sketchLines(f, pairs));
     const m = new THREE.LineSegments(g, sketchMat('line', { color: 0xeb6834, depthTest: false, transparent: true, opacity: 1 }));
     m.renderOrder = 12;
     m.position.copy(skOff(f));
@@ -7405,7 +7402,7 @@ function drawSketchAim(p, ev = null) {
     const add = (ring, closed, material) => {
       const pairs = sketchPairs(ring, closed);
       const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(pairs.flatMap(([a, b]) => [...to3(pl, a), ...to3(pl, b)]), 3));
+      g.setAttribute('position', sketchLines(f, pairs));
       const m = new THREE.LineSegments(g, material);
       if (material.isLineDashedMaterial) m.computeLineDistances();
       m.renderOrder = 12;
@@ -7422,17 +7419,17 @@ function drawSketchAim(p, ev = null) {
   }
   if (f.tool === 'rect' && from) {
     const ring = rectangle(from, p.q, f.rectX);
-    pts = ring.flatMap((q, i) => [q, ring[(i + 1) % 4]]);
+    pts = ring.map((q, i) => [q, ring[(i + 1) % 4]]);
   } else if (p.guide) {
     const { from: o, dir } = p.guide;
     const size = sketchSize(f);
     const end = rayOut(f.face, o, dir) ?? [o[0] + size * dir[0], o[1] + size * dir[1]];
-    pts = [o, end];
+    pts = [[o, end]];
     dashed = true;
   }
   if (!pts) { invalidate(); return; }
   const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pts.flatMap((q) => to3(pl, q)), 3));
+  g.setAttribute('position', sketchLines(f, pts));
   const ink = { color: darkFace(f) ? 0xffffff : ZONE_LINE, depthTest: false, transparent: true, opacity: 0.85 };
   const size = sketchSize(f);
   const m = new THREE.LineSegments(g, dashed ? sketchMat('dashed', { ...ink, dashSize: size / 80, gapSize: size / 80 }) : sketchMat('line', ink));
@@ -7453,7 +7450,7 @@ function drawSketch() {
   }
   const f = zoneForm;
   if (f?.kind !== 'sketch' || !f.face) { placeSketchDim(); invalidate(); return; }
-  const pl = f.face.plane, P = (q) => to3(pl, q);
+  const P = (q) => pointOn(f.face, q);
   const group = new THREE.Group();
   group.position.copy(skOff(f));
   const add = (o, order) => { o.renderOrder = order; group.add(o); };
@@ -7461,9 +7458,9 @@ function drawSketch() {
   f.result.pieces.forEach((piece, i) => {
     const looks = f.goal.looks(f, piece);
     if (looks === 'none') return;   // the face around an Area's shapes
-    const { all, tris } = piece.mesh ?? triangles(piece.outline, piece.holes);   // (mesh: of an Area's in several pieces)
+    const mesh = piece.mesh ?? triangles(piece.outline, piece.holes);   // (mesh: of an Area's in several pieces)
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(tris.flat().flatMap((k) => P(all[k])), 3));
+    g.setAttribute('position', new THREE.Float32BufferAttribute(sheetOn(f.face, mesh).flat(), 3));
     const sliver = f.slivers > 0 && !f.joined && isSliver(piece);   // red, to be joined or kept
     if (sliver) slivers.push(...[piece.outline, ...piece.holes].flatMap((ring) => sketchPairs(ring, true)));
     add(new THREE.Mesh(g, sketchMat('fill', sliver
@@ -7474,7 +7471,7 @@ function drawSketch() {
   const lines = (pairs, material) => {
     if (!pairs.length) return;
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pairs.flatMap(([a, b]) => [...P(a), ...P(b)]), 3));
+    g.setAttribute('position', sketchLines(f, pairs));
     const m = new THREE.LineSegments(g, material);
     if (material.isLineDashedMaterial) m.computeLineDistances();
     add(m, 10);
@@ -7488,7 +7485,7 @@ function drawSketch() {
   lines(f.result.extensions, sketchMat('dashed', { ...drawn, opacity: 1, dashSize: size / 40, gapSize: size / 60 }));
   if (slivers.length) {
     const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(slivers.flatMap(([a, b]) => [...P(a), ...P(b)]), 3));
+    g.setAttribute('position', sketchLines(f, slivers));
     add(new THREE.LineSegments(g, sketchMat('line', { color: SLIVER_FILL, depthTest: false, transparent: true, opacity: 1 })), 11);
   }
   f.dim = null;
@@ -8017,7 +8014,7 @@ const sketchMode = {
     } else {
       const p = sketchPoint(ev), last = f.at.at(-1);
       f.aim = p;
-      const anchor = (q) => ({ e: f.e, local: new THREE.Vector3(...to3(f.face.plane, q)) });
+      const anchor = (q) => ({ e: f.e, local: new THREE.Vector3(...pointOn(f.face, q)) });
       measure?.preview(p ? anchor(p.q) : null, p?.snapped, p && last && f.tool === 'line' ? anchor(last) : null);
       drawSketchAim(p, ev);
     }

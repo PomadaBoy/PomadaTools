@@ -7,12 +7,13 @@
 // A Zone here is { id, cells }: zones.js zoneCells about the solid's middle, as the face is; the
 // first one wins where two overlap. '' is the id of what is in none.
 // Pure: testable in Node.
-import { allOf, inRing, ringArea, to3, triangles } from './sketch.js';
+import { allOf, inRing, ringArea, triangles } from './sketch.js';
 import { CRACK, SLIVER } from './split.js';
 import { kindOf, TINY } from './faces.js';
 import { Regions, parted, sides } from './regions.js';
 import { boxOf, edgesOf, inGap, inPiece, isOnFace, middle, sharedEdge } from './facecut.js';
 import { Cells, snapped } from './covered.js';
+import { borderOn, sizedOn } from './gentle.js';
 
 /** A side of a Zone is along a face's plane when it turns less than this from it (radians): a roof's slope is more. */
 const LEVEL = 1e-3;
@@ -49,7 +50,7 @@ export function gapsIn(face, zones) {
   const gaps = face.gaps ?? [];
   if (!gaps.length) return [];
   const box = boxAround(gaps.flat()), covers = zones.map((z) => onPlane(z.cells, face.flat.plane, box));
-  const all = new Regions([...gaps.flatMap((g) => [g, ...(g.holes ?? [])]).flatMap(sides), ...covers.flat().flatMap(sides)]);
+  const all = sizedOn(face.flat, new Regions([...gaps.flatMap((g) => [g, ...(g.holes ?? [])]).flatMap(sides), ...covers.flat().flatMap(sides)]));
   for (const r of all.list) {
     r.gap = gaps.findIndex((g) => inGap(g, r.mid));
     r.zone = r.gap < 0 ? -1 : covers.findIndex((c) => c.some((ring) => inRing(r.mid, ring)));
@@ -81,7 +82,7 @@ export function splitFlat(face, parts, zones) {
   const outline = edgesOf(face), cells = new Cells(outline, CRACK), { plane } = face.flat, ids = parts.map((p) => p.id);
   // where the Zones end too: triangles thin as a hair may leave the edges of a Part open, and those divide nothing
   const ends = zones.filter((z) => ids.includes(z.id)).flatMap((z) => onPlane(z.cells, plane, boxAround(outline.flat()))).flatMap(sides);
-  const all = new Regions([...outline, ...snapped([...parts.flatMap((p) => p.lines), ...ends], outline, cells)]), { list } = all;
+  const all = sizedOn(face.flat, new Regions([...outline, ...snapped([...parts.flatMap((p) => p.lines), ...ends], outline, cells)])), { list } = all;
   const on = list.map((r) => isOnFace(face, r.mid)), of = list.map((r, i) => (on[i] ? parts.findIndex((p) => p.has(r.mid)) : -1));
   const total = (k) => list.reduce((t, r, i) => (on[i] && of[i] === k ? t + r.area : t), 0);
   const set = (k) => new Set(of.flatMap((x, i) => (on[i] && x === k ? [i] : [])));
@@ -100,17 +101,17 @@ export function splitFlat(face, parts, zones) {
   return addUp(left.map((k) => {
     // an opening in none of them (as a rule there is what is in no Zone): with the biggest
     const its = (g) => g.id === ids[k] || (k === big && !left.some((j) => ids[j] === g.id)), openings = openingsOf(gaps.filter(its));
-    return { id: ids[k], face: { ...face, ...joined(all, (r, i) => on[i] && of[i] === k, plane), ...openings, ...(slots ? { slots: slots.filter(its).map((x) => x.ring) } : {}) } };
+    return { id: ids[k], face: { ...face, ...joined(all, (r, i) => on[i] && of[i] === k, face.flat), ...openings, ...(slots ? { slots: slots.filter(its).map((x) => x.ring) } : {}) } };
   }), face);
 }
 
 /** The regions (Regions) wanted, as one face has them on its plane, in however many pieces: { area, piece, at, border }. */
-function joined(all, wants, plane) {
+function joined(all, wants, flat) {
   const mine = all.join(wants).sort((a, b) => b.area - a.area), rings = mine.flatMap((x) => [x.outline, ...x.holes]).flatMap(sides), { list } = all;
   const [first, ...also] = mine.map(({ outline, holes }) => ({ outline, holes }));
   return {
     area: mine.reduce((t, x) => t + x.area, 0), piece: Object.assign(first, also.length ? { also } : {}, { mesh: meshOf(mine) }),
-    at: list[mine[0].regions.reduce((a, b) => (list[b].area > list[a].area ? b : a))].mid, border: rings.map(([a, b]) => [to3(plane, a), to3(plane, b)]),
+    at: list[mine[0].regions.reduce((a, b) => (list[b].area > list[a].area ? b : a))].mid, border: borderOn(flat, rings),
   };
 }
 
@@ -124,8 +125,8 @@ export function asOne(pieces) {
 
 /** Parts of a flat face, each with a flat of its own (covered.js cutByCovers), as one that lines can cut as they cut any. */
 export function joinedParts(parts) {
-  const one = asOne(parts), { plane } = parts[0].flat, all = (k) => parts.flatMap((x) => x.flat[k]);
-  return parts.length < 2 ? one : { ...one, flat: { plane, area: one.area, edges: all('edges'), tris: all('tris') } };
+  const one = asOne(parts), { plane, gentle } = parts[0].flat, all = (k) => parts.flatMap((x) => x.flat[k]);
+  return parts.length < 2 ? one : { ...one, flat: { plane, area: one.area, edges: all('edges'), tris: all('tris'), gentle } };
 }
 
 /**
@@ -135,12 +136,12 @@ export function joinedParts(parts) {
  */
 export function restOf(face, covers) {
   const outline = edgesOf(face), gaps = face.gaps ?? [];
-  const all = new Regions([...outline, ...gaps.flatMap((g) => [g, ...(g.holes ?? [])]).flatMap(sides), ...snapped(covers.flatMap((c) => [...c.lines, ...c.rims]), outline, new Cells(outline, CRACK))]), { list } = all;
+  const all = sizedOn(face.flat, new Regions([...outline, ...gaps.flatMap((g) => [g, ...(g.holes ?? [])]).flatMap(sides), ...snapped(covers.flatMap((c) => [...c.lines, ...c.rims]), outline, new Cells(outline, CRACK))])), { list } = all;
   const on = list.map((r) => isOnFace(face, r.mid)), has = list.map((r) => covers.some((c) => c.has(r.mid)));
   const size = (is) => list.reduce((t, r, i) => (on[i] && is(i) ? t + r.area : t), 0), whole = size(() => true), left = size((i) => !has[i]);
   if (whole - left <= LEAST && !list.some((r) => r.area > TINY && gaps.some((g) => inGap(g, r.mid)) && covers.some((c) => c.opens(r.mid)))) return face;
   if (left <= LEAST) return null;
-  const { area, ...rest } = joined(all, (r, i) => on[i] && !has[i], face.flat.plane);
+  const { area, ...rest } = joined(all, (r, i) => on[i] && !has[i], face.flat);
   const openings = gaps.flatMap((g) => all.join((r, i) => !has[i] && inGap(g, r.mid) && !covers.some((c) => c.opens(r.mid))).filter((x) => x.area > TINY)
     .map((x) => ({ area: x.area, ring: Object.assign(x.outline, { of: g.of ?? Math.abs(ringArea(g)), holes: x.holes, ...kindOf(g) }) })));
   return { ...face, ...rest, area: (area * face.area) / whole, ...openingsOf(openings) };   // (a face's own area is a hair off that of its outlines: addUp)

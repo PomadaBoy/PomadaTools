@@ -24,7 +24,8 @@
 // items: its records, with what it has }.
 import * as THREE from 'three';
 import { asBuiltSolid, numbers } from './partscene.js';
-import { wholeFace, curvedFace, curvedHalves, curveOf, inHalves, sidesOf, lyingOn, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
+import { wholeFace, curvedFace, curvedHalves, curveOf, gentleFace, inHalves, sidesOf, lyingOn, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
+import { Gentle, offOn, pointOn, sizeOn } from './gentle.js';
 import { allOf, faceAxes, inFace, inRing, nearestOn, normalOf, pieceOverlap, ringArea, sketchPlane, to2, to3, triangles } from './sketch.js';
 import { CRACK, woundOut } from './split.js';
 import { apart, cutFace, edgesOf, endsAtEdge, cellsOf, inPiece, isBetween, isOnFace, middle, onToEdge, pieceAt, boxOf, boxOfPiece, slotsBetween } from './facecut.js';
@@ -101,16 +102,18 @@ const isWoundOut = (g, positions, index) => {
 };
 /** The Element an Element, or a Part, is of. */
 const hostOf = (x) => x.of ?? x;
-/** From one plane, about a, to another, about b. */
-const between = (from, a, to, b) => { const d = [0, 1, 2].map((i) => a.getComponent(i) - b.getComponent(i)); return (q) => to2(to, to3(from, q).map((v, i) => v + d[i])); };
+/** From the plane of one flat face, about a, to that of another, about b: of a gentle one (gentle.js) from where the face itself is. */
+const between = (from, a, to, b) => { const d = [0, 1, 2].map((i) => a.getComponent(i) - b.getComponent(i)); return (q) => to2(to.plane, pointOn(from, q).map((v, i) => v + d[i])); };
 /** Whether a line drawn ([[x, y], ...], closed: a ring) is between two points: the way from one to the other goes over it an odd number of times. */
 function isAcross(points, closed, p, q) {
   const side = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]) > 0, ends = closed ? [...points, points[0]] : points;
   return ends.slice(1).reduce((is, b, i) => (side(ends[i], b, p) !== side(ends[i], b, q) && side(p, q, ends[i]) !== side(p, q, b) ? !is : is), false);
 }
 /** A point well inside a mark's face, or an item's, about its solid's middle. */
-const inside = (x) => (x.face.at ? to3(x.face.flat.plane, x.face.at) : x._at);
+const inside = (x) => (x.face.at ? pointOn(x.face.flat, x.face.at) : x._at);
 const AXES = [0, 1, 2], XYZ = [[1, 0, 0], [0, 1, 0], [0, 0, 1]], dot = (p, q) => p[0] * q[0] + p[1] * q[1] + p[2] * q[2];
+/** A gentle face (gentle.js) looks so much up or down everywhere (the cosine: 11 degrees). */
+const GENTLY = 0.98;
 const SAME = 1e-4;   // metres: an edge no farther away than this is where it was
 const rounded = (v, by) => Math.round(v * by) / by;
 /** Whether the lines of two Areas are the same but for how they were rounded. */
@@ -122,7 +125,7 @@ const placeOf = (x) => `${arr(x.box0.min)},${arr(x.box0.max)}`;
 function isOn(s, { face, side }, q, n) {
   if (face.flat) {
     const { plane } = face.flat, N = normalOf(plane), d = q.map((v, i) => v - plane.origin[i]);
-    return (!n || side * (N[0] * n[0] + N[1] * n[1] + N[2] * n[2]) > 0.9999) && Math.abs(d[0] * N[0] + d[1] * N[1] + d[2] * N[2]) < 1e-3 && (face.piece ? inPiece(face.piece, to2(plane, q)) : inFace(face.flat, to2(plane, q), 1e-4));
+    return (!n || side * (N[0] * n[0] + N[1] * n[1] + N[2] * n[2]) > (face.flat.gentle ? GENTLY : 0.9999)) && Math.abs(face.flat.gentle ? offOn(face.flat, q) : d[0] * N[0] + d[1] * N[1] + d[2] * N[2]) < 1e-3 && (face.piece ? inPiece(face.piece, to2(plane, q)) : inFace(face.flat, to2(plane, q), 1e-4));
   }
   // a curved one: on one of its triangles
   const way = n && n.map((v) => side * v);
@@ -148,11 +151,11 @@ function alongBorder(ring, border) {
 const halfWith = ({ s, face }, q) => [1e-3, 1e-2].map((tol) => face.halves.find((h) => h.ids.some((f) => onTriangle(s, f, q, null, tol)))).find(Boolean);
 
 const _ray = new THREE.Ray();
-/** An Element's triangles straight in front of and behind a point q of a face, by its meshes' spatial indexes: covered.js column. */
-function columnAt(local, q) {
+/** An Element's triangles straight in front of and behind a point q of a face (rise: how high that is over its plane there), by its meshes' spatial indexes: covered.js column. */
+function columnAt(local, q, rise = 0) {
   const out = { over: 0, under: 0, above: Infinity, below: -Infinity, leaves: false, enters: false };
   for (const { tree, back, dir, size, out: way } of local) for (const s of [1, -1]) {
-    _ray.origin.set(q[0], q[1], FRONT).applyMatrix4(back);
+    _ray.origin.set(q[0], q[1], FRONT + rise).applyMatrix4(back);
     _ray.direction.copy(dir).multiplyScalar(s);
     for (const h of tree.raycast(_ray, THREE.DoubleSide)) {
       const t = h.distance * size, away = (h.face.normal.dot(dir) > 0) === way;   // it looks away from the face
@@ -192,7 +195,9 @@ export class AreaItems {
     this._curves = new WeakMap(); // a curve remembered (_remember) -> { s, curve: it laid into that solid (_curveIn) }
     this._back = new WeakMap();   // a record -> the meshes of its Element that are in such a shape again
     this._ids = new WeakMap();    // faces told apart in keys
+    this._evens = new WeakMap();  // a gentle face (gentle.js) -> another -> whether they lie on each other (_isEven)
     this._lastId = 0;
+    this.isApart = false;         // whether each piece of a slightly curved top is a face of its own, as it was in files from before (_asOneNow)
     /** What may stand against a face: list(): every Element; now(): a text that changes when one comes, goes or is moved. Set by the page. */
     this.around = { list: () => [], now: () => '' };
     /** The Zones that divide an Element, in order: [{ id, cells: zones.js zoneCells, about c }]. Set by the page. */
@@ -212,6 +217,7 @@ export class AreaItems {
     this._doubts = new Map();     // key of an Element -> displacement.js doubtOf's, as _follow saw it last
     this.toLook = new Set();      // Areas (id) that went along with an Element that was turned, where it can't be told for sure how, and that would be elsewhere by another turn: until seen
     this.changed = new Map();     // Areas (id) whose net area changed with the Files: { was, now }, m², until seen
+    this.asOne = new Map();       // Areas (id) of a file from before whose m² are others since a slightly curved top is one face (_asOneNow): { was, now }, until seen
     this._nets = new Map();
     this._scene = null;
   }
@@ -265,8 +271,8 @@ export class AreaItems {
   _beside({ x, c, face }, near) {
     const key = `${near}|${this.around.now()}`, kept = this._near.get(face);
     if (kept?.key === key) return kept.list;
-    const { plane, edges } = face.flat, box = new THREE.Box3(), host = x.of ?? x;
-    for (const [a, b] of edges) box.expandByPoint(_p.set(...to3(plane, [a, b])));
+    const { plane, edges, gentle } = face.flat, box = new THREE.Box3(), host = x.of ?? x;
+    for (const [a, b] of edges) for (const h of gentle ? [gentle.low, gentle.high] : [0]) box.expandByPoint(_p.set(...to3(plane, [a, b])).addScaledVector(V3(normalOf(plane)), h));
     box.translate(c).expandByScalar(Math.max(near, FRONT) + 0.001);
     const list = this.around.list().filter((e) => e !== host && e.meshes.length && e.box0.intersectsBox(box) && coversFaces(e.d.category));
     this._near.set(face, { key, list });
@@ -278,14 +284,14 @@ export class AreaItems {
     const { s, c, faces } = this._solid(x);
     // one object for a face, however often it is found: what is worked out for it is kept with it
     const same = (r) => {
-      const had = faces.find((f) => f.side === r.side && (f.face.id === r.face.id || ((f.face.lots || f.face.halves) && f.face.ids.includes(r.face.id))));
+      const had = faces.find((f) => f.side === r.side && (f.face.id === r.face.id || ((f.face.lots || f.face.halves || f.face.flat?.gentle) && f.face.ids.includes(r.face.id))));
       if (!had) { if (x.part) this._openPart(r, p, n); else this._addHalves(r); faces.push(r); }
       return had ?? r;
     };
     const at = [p.x - c.x, p.y - c.y, p.z - c.z], N = arr(n), back = N.map((v) => -v);
-    const face = wholeFace(s, at, N, { reach });
+    const face = wholeFace(s, at, N, { reach, apart: this.isApart });
     if (face) return same({ x, s, c, face, side: 1 });
-    const behind = wholeFace(s, at, back, { reach });
+    const behind = wholeFace(s, at, back, { reach, apart: this.isApart });
     return behind && same({ x, s, c, face: behind, side: -1 });
   }
 
@@ -307,13 +313,20 @@ export class AreaItems {
 
   /** A Part's face just found, r: its openings are its Element's face's, as far as they are in its Zone. (By itself it would take a Zone in the middle of it for one, and half a window for none.) */
   _openPart(r, p, n) {
-    const { x, s, c, face } = r, mid = face.flat ? null : this._middleOf(s, face.ids);   // (of a curved one a point on it: p may be beside a strip)
+    const { x, s, c } = r;
+    let { face } = r;
+    const mid = face.flat ? null : this._middleOf(s, face.ids);   // (of a curved one a point on it: p may be beside a strip)
     const at = (h) => this.faceAt(x.of, V3(h.q).add(c), V3(h.n));
     let host = mid ? at(mid) : this.faceAt(x.of, p, n);
-    if (!host && !mid) { const round = at(this._middleOf(s, face.ids)); if (round && !round.face.flat) host = round; }   // (a strip or two of a curve are flat, p maybe beside them)
+    if (!host && !mid) { const round = at(this._middleOf(s, face.ids)); if (round && (!round.face.flat || round.face.flat.gentle)) host = round; }   // (a strip or two of a curve are flat, p maybe beside them)
     const its = host && (host.face.halves || !host.face.flat || face.flat) && this._zoned(host)?.find((z) => z.zone === (x.zone ?? ''));
     if (!its) return;
     if (!host.face.flat) { this._openCurved(r, host, its); return; }
+    if (host.face.flat.gentle) {   // all of it that is on the Part, also where that has only a flat bit of it
+      const ids = this._lyingOnGentle(r, host);
+      if (!ids.includes(face.id)) return;
+      face = r.face = gentleFace(s, ids);
+    }
     // from its Element's plane to this one's, and back; where: the middle of its biggest triangle
     const from = host.face.flat.plane, to = face.flat.plane, d = [0, 1, 2].map((i) => host.c.getComponent(i) - r.c.getComponent(i));
     const lay = (ring) => ring.map((q) => to2(to, to3(from, q).map((v, i) => v + d[i]))), size = (t) => (t[2] - t[0]) * (t[5] - t[1]) - (t[3] - t[1]) * (t[4] - t[0]);
@@ -321,7 +334,19 @@ export class AreaItems {
     const of = its.face.lots ? { ...its.face, piece: lotsPiece(its.face) } : its.face;   // (all of it in that Zone, in lots)
     const { gaps, ...sizes } = openingsAt(of, to2(from, to3(to, where).map((v, i) => v - d[i])));
     Object.assign(face, sizes, { gaps: gaps.map((g) => Object.assign(lay(g), { of: g.of, holes: g.holes.map(lay) })) });
-    if (of.piece?.also) this._addLots(r, of, lay, (q) => to3(from, q).map((v, i) => v + d[i]));
+    if (of.piece?.also) this._addLots(r, of, lay, (q) => pointOn(host.face.flat, q).map((v, i) => v + d[i]));
+  }
+
+  /** The triangles of a Part (r: a face found on it) that are on the gentle face of its Element (host). */
+  _lyingOnGentle({ s, c }, host) {
+    const { flat } = host.face, d = AXES.map((i) => c.getComponent(i) - host.c.getComponent(i)), n = normalOf(flat.plane), out = [];
+    for (let f = 0; f < s.t.length / 3; f++) {
+      const T = [0, 1, 2].map((k) => AXES.map((i) => s.p[3 * s.t[3 * f + k] + i] + d[i])), [a, b, e] = T.map((q) => to2(flat.plane, q));
+      if (!((b[0] - a[0]) * (e[1] - a[1]) - (b[1] - a[1]) * (e[0] - a[0]) > 1e-12)) continue;   // none, or its back
+      if (T.some((q) => { const h = AXES.reduce((t, i) => t + (q[i] - flat.plane.origin[i]) * n[i], 0); return h < flat.gentle.low - FRONT || h > flat.gentle.high + FRONT; })) continue;
+      if (flat.gentle.under([(a[0] + b[0] + e[0]) / 3, (a[1] + b[1] + e[1]) / 3]) && T.every((q) => Math.abs(offOn(flat, q)) <= 1.01 * FRONT)) out.push(f);
+    }
+    return out;
   }
 
   /**
@@ -329,12 +354,13 @@ export class AreaItems {
    * side of an opening as wide as the Zone, as a rule: it is all of them then, with lots: each as covered.js cutByCovers has a part of a face.
    */
   _addLots({ s, face }, of, lay, at) {
-    const { plane } = face.flat, cells = cellsOf(allOf(of.piece), [...(of.gaps ?? []), ...(of.slots ?? [])]), lots = [];
+    const { plane, gentle } = face.flat, cells = cellsOf(allOf(of.piece), [...(of.gaps ?? []), ...(of.slots ?? [])]), lots = [];
     allOf(of.piece).forEach(({ outline, holes }, i) => {
-      const q = middle(of, { outline, holes, own: [] }), f = wholeFace(s, at(q), face.normal);
+      const q = middle(of, { outline, holes, own: [] }), its = gentle && { outline: lay(outline), holes: holes.map(lay) }, on3 = gentle && gentle.tris.filter(({ at: [a, b, e] }) => inPiece(its, [(a[0] + b[0] + e[0]) / 3, (a[1] + b[1] + e[1]) / 3])).map((t) => t.f);
+      const f = !gentle ? wholeFace(s, at(q), face.normal) : on3.length ? gentleFace(s, on3) : null;
       if (!f?.flat || lots.some((x) => x.ids[0] === f.ids[0])) return;
       const on = layerOf(f.flat.plane, plane), { gaps, ...sizes } = openingsAt(of, q);
-      lots.push({ ...f, ...sizes, flat: { plane, area: f.area, edges: on(f.flat.edges), tris: on(f.flat.tris) }, gaps: gaps.map((g) => Object.assign(lay(g), { of: g.of, holes: g.holes.map(lay) })), piece: { outline: lay(outline), holes: holes.map(lay) }, at: lay([q])[0], cell: cells[i] });
+      lots.push({ ...f, ...sizes, flat: { plane, area: f.area, edges: on(f.flat.edges), tris: on(f.flat.tris), gentle }, gaps: gaps.map((g) => Object.assign(lay(g), { of: g.of, holes: g.holes.map(lay) })), piece: { outline: lay(outline), holes: holes.map(lay) }, at: lay([q])[0], cell: cells[i] });
     });
     if (lots.length < 2 || !lots.some((x) => x.id === face.id)) return;
     this._inLots(face, lots, of.slots?.map(lay));
@@ -342,9 +368,9 @@ export class AreaItems {
 
   /** A flat face made all of these lots (parts of one: covered.js cutByCovers), on its plane. slots: what is between them that is no opening (facecut.js slotsBetween). */
   _inLots(face, lots, slots = null) {
-    const { plane } = face.flat;
+    const { plane } = face.flat, { gentle } = lots[0].flat;
     const all = (k) => lots.flatMap((x) => x[k]), sum = (k) => lots.reduce((t, x) => t + x[k], 0), ids = all('ids').sort((a, b) => a - b);
-    Object.assign(face, { ids, id: ids[0], area: sum('area'), openings: sum('openings'), opens: all('opens'), gaps: all('gaps'), border: all('border'), flat: { plane, area: sum('area'), edges: lots.flatMap((x) => x.flat.edges), tris: lots.flatMap((x) => x.flat.tris) } });
+    Object.assign(face, { ids, id: ids[0], area: sum('area'), openings: sum('openings'), opens: all('opens'), gaps: all('gaps'), border: all('border'), flat: { plane, area: sum('area'), edges: lots.flatMap((x) => x.flat.edges), tris: lots.flatMap((x) => x.flat.tris), gentle } });
     for (const x of lots) Object.assign(x, { id: face.id, whole: face });
     Object.defineProperty(face, 'lots', { value: lots });   // (not handed on to what is made of it)
     if (slots?.length) for (const x of [face, ...lots]) x.slots = slots;
@@ -356,17 +382,20 @@ export class AreaItems {
     if (all && this._addCurved(r, all.filter((g) => g.curved))) return;
     if (!groups?.length) return;
     const its = new Map([[face.id, face]]), N = normalOf(face.flat.plane);
-    const at = groups.map((g) => g.map(({ p, n }) => { const q = this._from.toScene(x.model, p, n); return dot(arr(q.n), N) > 0.999 ? wholeFace(s, arr(q.p.sub(c)), N) : null; }).filter((f) => f?.flat));
+    const at = groups.map((g) => g.map(({ p, n }) => { const q = this._from.toScene(x.model, p, n); return dot(arr(q.n), N) > (face.flat.gentle ? GENTLY : 0.999) ? wholeFace(s, arr(q.p.sub(c)), N) : null; }).filter((f) => f?.flat));
     for (let k = -1; k < its.size;) { k = its.size; for (const g of at) if (g.some((f) => its.has(f.id))) for (const f of g) if (!its.has(f.id)) its.set(f.id, f); }
     if (its.size < 2) return;
-    const { plane } = face.flat, lots = [...its.values()].sort((a, b) => a.id - b.id).map((f) => {
+    // (one of them gentle: all of them, on one level plane)
+    const found = [...its.values()].sort((a, b) => a.id - b.id), isGentle = found.some((f) => f.flat.gentle), list = isGentle ? found.map((f) => (f.flat.gentle ? f : gentleFace(s, f.ids))) : found;
+    if (isGentle && !face.flat.gentle) Object.assign(face, list.find((f) => f.id === face.id));
+    const { plane } = face.flat, gentle = isGentle ? new Gentle(s, list.flatMap((f) => f.ids), plane) : undefined, lots = list.map((f) => {
       const lay = (q) => to2(plane, to3(f.flat.plane, q)), on = layerOf(f.flat.plane, plane);
-      const flat = { plane, area: f.flat.area, edges: on(f.flat.edges), tris: on(f.flat.tris) }, all = new Regions(flat.edges.map((v) => [[v[0], v[1]], [v[2], v[3]]])), [{ outline, holes }] = all.join((r) => inFace(flat, r.mid)).sort((a, b) => b.area - a.area);
-      return { ...f, flat, gaps: f.gaps.map((g) => Object.assign(g.map(lay), { of: Math.abs(ringArea(g)), holes: [] })), piece: { outline, holes }, at: middle({ flat }, { outline, holes, own: [] }) };
+      const flat = { plane, area: f.flat.area, edges: on(f.flat.edges), tris: on(f.flat.tris), gentle }, all = new Regions(flat.edges.map((v) => [[v[0], v[1]], [v[2], v[3]]])), [{ outline, holes }] = all.join((r) => inFace(flat, r.mid)).sort((a, b) => b.area - a.area);
+      return { ...f, flat, gaps: f.gaps.map((g) => Object.assign(g.map(lay), { of: gentle ? g.of ?? sizeOn(flat, g.map(lay)) : Math.abs(ringArea(g)), holes: [] })), piece: { outline, holes }, at: middle({ flat }, { outline, holes, own: [] }) };
     });
     // (one in a hole of another, a slot all round it: that is not open there)
     for (const y of lots) y.gaps.forEach((g, i) => {
-      const in_ = lots.filter((o) => o !== y && inRing(o.at, g)), less = in_.reduce((t, o) => t + ringArea(o.piece.outline), 0);
+      const in_ = lots.filter((o) => o !== y && inRing(o.at, g)), less = in_.reduce((t, o) => t + (gentle ? sizeOn(o.flat, o.piece.outline) : ringArea(o.piece.outline)), 0);
       if (!in_.length) return;
       g.holes = in_.map((o) => [...o.piece.outline].reverse());
       g.of -= less;
@@ -510,14 +539,15 @@ export class AreaItems {
       if (!a.also && (!were || were.on === this._id(e.meshes))) continue;
       const t = this._where(a, e, toScene);
       // (a few strips left of an IFC's curve are flat, its other points are in no plane with them)
-      const isRound = t && (were?.curve || !t.r.face.flat || (!were && a.also.some((q) => { const { plane } = t.r.face.flat; return Math.abs(dot(arr(toScene(e.model, q, a.n).p.sub(t.r.c)).map((v, i) => v - plane.origin[i]), normalOf(plane))) > FRONT; })));
+      const isRound = t && !t.r.face.flat?.gentle && !were?.top && (were?.curve || !t.r.face.flat || (!were && a.also.some((q) => { const { plane } = t.r.face.flat; return Math.abs(dot(arr(toScene(e.model, q, a.n).p.sub(t.r.c)).map((v, i) => v - plane.origin[i]), normalOf(plane))) > FRONT; })));
       if (isRound) { if (this._findCurved(a, e, were, t)) { alone.delete(shape); this._halvesSeen.set(place, (this._halves.get(e.meshes) ?? []).filter((g) => g.curved)); } continue; }
       if (!t) continue;
       const { s, c, face, side } = t.r, { plane } = face.flat, n = normalOf(plane), lay = (q) => to2(plane, arr(toScene(e.model, q, a.n).p.sub(c)));
       const was = were?.all ?? were?.base ?? were?.border, old = was ? this._borderOf(was).map((l) => l.map(lay)) : null, points = [...(a.also ?? []), ...(old ? [] : (were?.spots ?? []).map((x) => x.p))].map(lay);
       if (!old && !points.length) continue;
       const box = boxOf([...(old?.flat() ?? []), ...points]), mine = new Set(face.ids), halves = [];
-      for (const f of this._facing({ s, c }, _p.set(...to3(plane, [0, 0])).add(c).clone(), V3(n), FRONT)) {
+      const isGentle = !!(face.flat.gentle || were?.top);
+      for (const f of isGentle ? this._besideGentle(t.r, were?.top, e.model, (a.also ?? []).map((q) => arr(toScene(e.model, q, a.n).p.sub(c)))) : this._facing({ s, c }, _p.set(...to3(plane, [0, 0])).add(c).clone(), V3(n), FRONT)) {
         if (mine.has(f.f) || apart(box, boxOf(f.at.map((q) => to2(plane, q))), 0)) continue;
         const other = wholeFace(s, f.mid, n);
         if (!other?.flat || other.ids.some((k) => mine.has(k))) { mine.add(f.f); continue; }
@@ -528,9 +558,22 @@ export class AreaItems {
       }
       if (!halves.length) continue;
       alone.delete(shape);
-      const N = V3(n), own = (q) => toOwn(e.model, V3(q).add(c), N), first = this._facing({ s, c }, _p.set(...to3(plane, [0, 0])).add(c).clone(), N, FRONT).filter((f) => face.ids.includes(f.f)).reduce((x, y) => (x && x.size >= y.size ? x : y), null);
+      const N = V3(n), own = (q) => toOwn(e.model, V3(q).add(c), N), first = isGentle ? { mid: this._middleOf(s, face.ids).q } : this._facing({ s, c }, _p.set(...to3(plane, [0, 0])).add(c).clone(), N, FRONT).filter((f) => face.ids.includes(f.f)).reduce((x, y) => (x && x.size >= y.size ? x : y), null);
       this._setHalves(e, [...(this._halves.get(e.meshes) ?? []), [first.mid, ...halves].map(own)]);
     }
+  }
+
+  /** For _findHalves: the triangles that lie as a gentle face found (r) does on what it was (top: _remember's, or null), or that have one of some points (about the solid's middle): as _facing's. */
+  _besideGentle(r, top, model, points) {
+    const { s, face } = r, curve = top && this._curveIn(r, top, model), its = curve && lyingOn(s, face.ids, curve), mine = new Set(face.ids), out = [];
+    for (let f = 0; f < s.t.length / 3; f++) {
+      if (mine.has(f)) continue;
+      const on = its?.area ? lyingOn(s, [f], curve) : null;
+      if (!(on?.area > 0 && Math.abs(on.off - its.off) < 0.01) && !points.some((q) => onTriangle(s, f, q))) continue;
+      const at = [0, 1, 2].map((k) => AXES.map((i) => s.p[3 * s.t[3 * f + k] + i]));
+      out.push({ f, at, mid: AXES.map((i) => (at[0][i] + at[1][i] + at[2][i]) / 3) });
+    }
+    return out;
   }
 
   /**
@@ -632,16 +675,17 @@ export class AreaItems {
     return (a, b) => { const { p, q } = way(a, b); return !isOnOne(a, b) && isNearest(a, b) && isNearest(b, a) && Array.from({ length: STEPS }, (_, i) => (i + 0.5) / STEPS).every((t) => zoneAt(p.map((v, i) => v + t * (q[i] - v))) === zone); };
   }
 
-  /** The edges and the triangles a Part has in a plane (about c), facing as it does: zonecut.js splitFlat's part. */
-  _lying(part, plane, c) {
+  /** The edges and the triangles a Part has in a plane (about c), or on the gentle face (gentle.js) laid on it, facing as it does: zonecut.js splitFlat's part. */
+  _lying(part, plane, c, gentle = null) {
     const tris = [], edges = new OuterEdges();
     for (const m of part.meshes) {
       const { index, count, u, v, n } = onPlane(m, part.offset, c, plane);
       for (let k = 0; k + 2 < count; k += 3) {
         const at = [0, 1, 2].map((j) => 3 * (index ? index[k + j] : k + j));
-        if (at.some((i) => Math.abs(n(i)) > 1.01 * FRONT)) continue;   // as even as a flat face is (sketch.js faceOf)
+        if (at.some((i) => (gentle ? n(i) < gentle.low - FRONT || n(i) > gentle.high + FRONT : Math.abs(n(i)) > 1.01 * FRONT))) continue;   // as even as a flat face is (sketch.js faceOf)
         const [a, b, d] = at.map((i) => [u(i), v(i)]);
         if (!((b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]) > 1e-12)) continue;   // none, or its back
+        if (gentle && [a, b, d].some((q, k) => Math.abs(n(at[k]) - gentle.rise(q)) > 1.01 * FRONT)) continue;
         tris.push([a, b, d]);
         edges.add([a, b, d]);
       }
@@ -666,7 +710,7 @@ export class AreaItems {
     const zones = this.zonesOf(e, c), partOf = new Map(e.parts.map((p) => [p.zone ?? '', p]));
     let list;
     if (face.flat) {
-      list = splitFlat(face, e.parts.map((p) => this._lying(p, face.flat.plane, c)), zones).map((r) => ({ zone: r.id, on: partOf.get(r.id), x: e, s, face: r.face }));
+      list = splitFlat(face, e.parts.map((p) => this._lying(p, face.flat.plane, c, face.flat.gentle)), zones).map((r) => ({ zone: r.id, on: partOf.get(r.id), x: e, s, face: r.face }));
     } else {
       list = [];
       for (const p of e.parts) {
@@ -714,13 +758,13 @@ export class AreaItems {
   _against({ x, c, face, side }, near) {
     const key = `${near}|${this.around.now()}`, kept = this._covers.get(face);
     if (kept?.key === key) return kept.covers;
-    const { plane } = face.flat, far = reachOf(near), out = [];
+    const { plane, gentle } = face.flat, far = reachOf(near), out = [], [low, high] = !gentle ? [0, 0] : side > 0 ? [gentle.low, gentle.high] : [-gentle.high, -gentle.low];
     // the face's own extent on its plane: what stands beside it covers nothing
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const [a, b] of face.flat.edges) { x0 = Math.min(x0, a); x1 = Math.max(x1, a); y0 = Math.min(y0, b); y1 = Math.max(y1, b); }
     for (const e of this._beside({ x, c, face }, near)) {
-      const tris = [], local = [];
-      let from = 0;
+      let tris = [], from = 0;
+      const local = [];
       // the big ones first, with the page's spatial index: only what is near the face, the rest asked for where it is needed
       for (const m of [...e.meshes].sort((a, b) => !!b.geometry.boundsTree - !!a.geometry.boundsTree)) {
         const { pos, index, count, u, v, n, rows } = onPlane(m, e.offset, c, plane, side);
@@ -736,7 +780,7 @@ export class AreaItems {
         const tree = m.geometry.boundsTree;
         if (!tree) { for (let k = 0; k + 2 < count; k += 3) take(k); continue; }
         const toFace = new THREE.Matrix4().set(...rows.flat(), 0, 0, 0, 1), back = toFace.clone().invert();
-        const slab = new THREE.Box3(new THREE.Vector3(x0, y0, -FRONT), new THREE.Vector3(x1, y1, far)), b = new THREE.Box3();
+        const slab = new THREE.Box3(new THREE.Vector3(x0, y0, low - FRONT), new THREE.Vector3(x1, y1, high + far)), b = new THREE.Box3();
         tree.shapecast({
           intersectsBounds: (bounds) => b.copy(bounds).applyMatrix4(toFace).intersectsBox(slab),
           intersectsTriangle: (_, i) => { take(3 * i); return false; },
@@ -744,7 +788,8 @@ export class AreaItems {
         local.push({ tree, back, out: wound, dir: new THREE.Vector3(0, 0, 1).transformDirection(back), size: 1 / new THREE.Vector3(0, 0, 1).applyMatrix4(back).sub(new THREE.Vector3().applyMatrix4(back)).length() });
         from = tris.length;
       }
-      const cover = tris.length ? coverOf(Float64Array.from(tris), near, { column: local.length ? (q) => columnAt(local, q) : null, from, box: this._extent(e, plane, c) }) : null;
+      if (gentle) { const near_ = gentle.over(tris.slice(0, from), far, side); tris = near_.concat(gentle.over(tris.slice(from), far, side)); from = near_.length; }   // as far as they are in front of the face itself
+      const cover = tris.length ? coverOf(Float64Array.from(tris), near, { column: local.length ? (q) => columnAt(local, q, gentle ? side * gentle.rise(q) : 0) : null, from, box: this._extent(e, plane, c) }) : null;
       if (cover) out.push(Object.assign(cover, { e }));
     }
     this._covers.set(face, { key, covers: out });
@@ -758,13 +803,13 @@ export class AreaItems {
    * the face.
    */
   _cutBy(found, near, before) {
-    const { x, c, face } = found, { plane } = face.flat, level = this._level(found, before), key = this._cutKey(near, level);
+    const { x, c, face } = found, level = this._level(found, before), key = this._cutKey(near, level);
     let kept = this._parts.get(face);
     if (!kept) this._parts.set(face, kept = new Map());
     if (kept.has(key)) return kept.get(key);
     const covers = [...(near == null ? [] : this._against(found, near)), ...level.map((b) => {
-      const other = b.faces[0].flat.plane;
-      return Object.assign(coverOfFaces(b.faces, between(plane, c, other, b.c), between(other, b.c, plane, c)), { a: b.a, own: hostOf(b.on) === hostOf(x) });
+      const { flat } = face, other = b.faces[0].flat;
+      return Object.assign(coverOfFaces(b.faces, between(flat, c, other, b.c), between(other, b.c, flat, c)), { a: b.a, own: hostOf(b.on) === hostOf(x) });
     })];
     const cut = cutByCovers(face, covers, near ?? 0), r = { ...cut, parts: cut.parts[0] === face ? lotsOfFace(face) : cut.parts, covers };
     if (kept.size >= CUTS) kept.delete(kept.keys().next().value);
@@ -780,11 +825,26 @@ export class AreaItems {
     return before.filter((b) => {
       // (two Parts of one Element share nothing)
       if (b.on === x || !b.faces[0]?.flat || (x.part && b.on.part && b.on.of === x.of)) return false;
-      const m = normalOf(b.faces[0].flat.plane).map((v) => b.side * v);
-      if (1 - (m[0] * N[0] + m[1] * N[1] + m[2] * N[2]) > 1e-6) return false;
+      const m = normalOf(b.faces[0].flat.plane).map((v) => b.side * v), isGentle = face.flat.gentle || b.faces[0].flat.gentle;
+      if (1 - (m[0] * N[0] + m[1] * N[1] + m[2] * N[2]) > (isGentle ? 1 - GENTLY : 1e-6)) return false;
+      if (isGentle) return b.on.box0.intersectsBox(x.box0) && b.faces.some((f) => this._isEven(face.flat, c, f.flat, b.c));
       const o = b.faces[0].flat.plane.origin.map((v, i) => v + b.c.getComponent(i) - c.getComponent(i) - plane.origin[i]);
       return Math.abs(o[0] * N[0] + o[1] * N[1] + o[2] * N[2]) <= FRONT && b.on.box0.intersectsBox(x.box0);
     });
+  }
+
+  /** Whether two faces about a and b, at least one of them gentle, lie on each other wherever both are: asked at the middles of their triangles. */
+  _isEven(f, a, g, b) {
+    const [x, y] = [f.gentle ?? f, g.gentle ?? g], kept = this._evens.get(x) ?? new WeakMap();
+    if (x === y) return true;
+    this._evens.set(x, kept);
+    if (!kept.has(y)) {
+      const d = arr(b.clone().sub(a)), middles = (h) => (h.gentle ? h.gentle.tris.map(({ at }) => at) : h.tris.map((t) => [[t[0], t[1]], [t[2], t[3]], [t[4], t[5]]])).map((at) => pointOn(h, [0, 1].map((i) => (at[0][i] + at[1][i] + at[2][i]) / 3)));
+      let isAny = false;
+      const lies = (from, to, k) => middles(from).every((p) => { const q = p.map((v, i) => v + k * d[i]), at = to2(to.plane, q); if (!(to.gentle ? to.gentle.under(at) : inFace(to, at))) return true; isAny = true; return Math.abs(offOn(to, q)) <= FRONT; });
+      kept.set(y, lies(g, f, 1) && lies(f, g, -1) && isAny);
+    }
+    return kept.get(y);
   }
 
   /** The flat face found, as an Area on it has it (its solid may have been made anew since); null when none does. */
@@ -814,7 +874,7 @@ export class AreaItems {
   /** Faces ([{ face, c: the middle it is about }]) as covers (covered.js coverOfFaces) of one in their plane, about c. */
   _covering(face, c, others) {
     const { plane } = face.flat, own = (q) => q;
-    return others.map((h) => { const to = h.face.flat.plane; return to === plane ? coverOfFaces([h.face], own, own) : coverOfFaces([h.face], between(plane, c, to, h.c), between(to, h.c, plane, c)); });
+    return others.map((h) => { const to = h.face.flat.plane; return to === plane ? coverOfFaces([h.face], own, own) : coverOfFaces([h.face], between(face.flat, c, h.face.flat, h.c), between(h.face.flat, h.c, face.flat, c)); });
   }
 
   /** Those of others ([{ face, c }]) that may have some of a flat face: not apart from it at a glance. */
@@ -846,7 +906,7 @@ export class AreaItems {
     if (!a.face.flat) return a.on === b.on ? ((its) => a.face.ids.some((f) => its.has(f)))(new Set(b.face.ids)) : [[a, b], [b, a]].some(([x, y]) => this._holds(x, _p.set(...y._at).add(y._c)));
     const of = (m) => ({ on: m.on, faces: m.items.map((x) => x.face), c: m._c, side: m.side });
     if (a.on !== b.on && !this._level({ x: a.on, c: a._c, face: a.face, side: a.side }, [of(b)]).length) return false;
-    const [p, q] = [a.face.flat.plane, b.face.flat.plane];
+    const [p, q] = [a.face.flat, b.face.flat];
     if (a.on === b.on && a.whole.id !== b.whole.id) return false;
     const cover = coverOfFaces(of(b).faces, between(p, a._c, q, b._c), between(q, b._c, p, a._c));
     return of(a).faces.some((f) => coveredArea(f, cover) > LEAST);
@@ -864,7 +924,7 @@ export class AreaItems {
   cutOf(m, near = NEAR) {
     const { plane } = m.whole.flat, at = to2(plane, m._at), parts = this.partsOf(m, near), bases = m.lined ? [...new Set(parts.map((x, i) => this._baseOf(m.whole, parts, i)))] : [];
     const mine = m.lined ? bases.flatMap((x) => this._pieces(x, m.cutLines)).filter((x) => inPiece(m.face.piece, x.at)) : parts;
-    const one = mine[pieceAt(mine, at)] ?? mine.reduce((a, b) => (a && a.area >= b.area ? a : b), null);
+    const one = (mine[0] === m.whole ? mine[0] : mine[pieceAt(mine, at)]) ?? mine.reduce((a, b) => (a && a.area >= b.area ? a : b), null);
     const its = one && (m.lined ? (x) => x.whole === one.whole : (x) => m._alsoNow && isOnFace(m.face, x.at));   // (of one with a point on each side of an opening both)
     return one && asOne([one, ...mine.filter((x) => x !== one && x.cell === one.cell && its(x))]);
   }
@@ -1093,11 +1153,36 @@ export class AreaItems {
     return m && face.flat && m.type === mark.type && this._onOneFace(mark, m) ? this._shared([face], mark._c, facesOf(m)) : 0;
   }
 
-  /** The Areas with nothing left, which a file from before (areas.js mayCountTwice) counted beside those that have their m²: [{ mark, pieces: [{ zone (null: not split), on, face }] }]. */
-  countedTwice() {
+  /**
+   * Areas of a file saved when each piece of a slightly curved top (gentle.js) was a face of its own (areas.js apart), now that their Elements are here: what
+   * they had then goes to asOne, where that is another number now. On one face now, a shape, then what lines cut out, then a part by Elements stays with what it
+   * marks beside those on what were other pieces: it came over them. laid: _lay's answer; returns that, or a new one.
+   */
+  _asOneNow(store, laid) {
+    const here = store.list.filter((a) => store.apart.has(a.id) && this._from.element(a.on)), { near } = store, m2 = (r, a) => (r.has.get(a)?.shown ?? []).reduce((t, f) => t + measured(f.face, store.type(a.type)).net, 0);
+    for (const a of here) store.apart.delete(a.id);
+    const tops = new Set([...laid.claims.values()].filter((x) => x.m.whole.flat?.gentle).map((x) => x.a.on)), list = here.filter((a) => tops.has(a.on)), first = laid, isOn = (a) => !first.claims.has(a) || first.claims.get(a).m.whole.flat?.gentle;
+    if (!list.length) return laid;
+    const then = Object.assign(new AreaItems(), { around: this.around, zonesOf: this.zonesOf, isApart: true, _from: this._from })._lay(list, near), level = (a) => (a.shape ? 3 : a.cut ? 2 : a.by ? 1 : 0);
+    /** Those that came over an Area then: on another piece of the same top (an Area on a Part, and one on all of the Element too), if is says so. */
+    const under = (a, is) => { const its = list.filter((b) => b !== a && b.type === a.type && b.on === a.on && dot(a.n, b.n) > 0 && isOn(b) && then.faceKey.get(b) !== then.faceKey.get(a) && is(b)).map((b) => b.id); return its.length ? [[a.id, { under: [...new Set([...(store.get(a.id).under ?? []), ...its])] }]] : []; };
+    const over = new Map(list.filter(isOn).flatMap((a) => under(a, (b) => level(b) > level(a))));
+    if (over.size) { store.settle(over); laid = this._lay(store.list, near); }
+    // one whose point another has now: what is left beside those before it
+    const none = new Map(list.flatMap((a, i) => (laid.claims.has(store.get(a.id)) || !(m2(then, a) > 0) ? [] : under(a, (b) => level(b) > level(a) || (level(b) === level(a) && list.indexOf(b) < i)))));
+    if (none.size) { store.settle(none); laid = this._lay(store.list, near); }
+    for (const a of list) { const was = m2(then, a), now = m2(laid, store.get(a.id)); if (Math.abs(was - now) > 0.005) this.asOne.set(a.id, { was, now }); }
+    return laid;
+  }
+
+  /**
+   * The Areas with nothing left, which a file from before counted beside those that have their m²: [{ mark, pieces: [{ zone (null: not split), on, face }] }]. all: one saved when any two
+   * could count the same (areas.js mayCountTwice); else only those that had some on a slightly curved top (asOne).
+   */
+  countedTwice(all = true) {
     const { list, near } = this._from.store, r = this._lay(list, near), same = (x, y) => y.of === x.of && y.parts.some((k) => x.parts.includes(k)) && y.cutKey === x.cutKey && y.piece === x.piece;
     // (one under a full face, or in the very same part as another, was not counted then either)
-    return [...r.claims.values()].filter((x) => x.all.shown.length && !r.has.has(x.a) && !x.line?.slice(0, x.k).some((y) => r.has.has(y.a) && (!y.rank || same(x, y))))
+    return [...r.claims.values()].filter((x) => x.all.shown.length && !r.has.has(x.a) && (this.asOne.has(x.a.id) || (all && !x.line?.slice(0, x.k).some((y) => r.has.has(y.a) && (!y.rank || same(x, y))))))
       .map((x) => ({ mark: { ...x.m, type: x.a.type }, pieces: x.all.shown.map((f) => ({ zone: x.all.pieces ? f.zone : null, on: f.on, face: f.face })) }));
   }
 
@@ -1143,7 +1228,7 @@ export class AreaItems {
   onSideOf(m, face, c) {
     const rest = this._rest(face, c, [{ face: m.base, c: m._c }]), all = !rest ? face : rest === face ? null : this._rest(face, c, [{ face: rest, c }]);
     if (!all?.piece?.also || !m.face.piece) return all;
-    const to = between(m.face.flat.plane, m._c, all.flat.plane, c), its = lotsOfPiece(m.face.piece).map(([outline, ...holes]) => ({ outline: outline.map(to), holes: holes.map((h) => h.map(to)) }));
+    const to = between(m.face.flat, m._c, all.flat, c), its = lotsOfPiece(m.face.piece).map(([outline, ...holes]) => ({ outline: outline.map(to), holes: holes.map((h) => h.map(to)) }));
     const lots = allOf(all.piece).map(({ outline, holes }) => ({ outline, holes })), off = lots.filter((x) => its.reduce((t, y) => t + pieceOverlap(x, y), 0) <= LEAST);
     return !off.length || off.length === lots.length ? all : this._rest(all, c, off.map((x) => ({ face: { ...all, piece: { ...x, mesh: triangles(x.outline, x.holes) }, gaps: [], opens: [], openings: 0 }, c })));
   }
@@ -1188,7 +1273,7 @@ export class AreaItems {
     for (const m of marks.filter((x) => !x.by && x.whole.flat)) {
       const part = this.cutOf(m, near), { plane } = m.whole.flat;
       if (!part) { none.push(m); continue; }
-      const own = (q) => toOwn(m.model, new THREE.Vector3(...to3(plane, q)).add(m._c), new THREE.Vector3(...normalOf(plane))).p;
+      const own = (q) => toOwn(m.model, new THREE.Vector3(...pointOn(m.whole.flat, q)).add(m._c), new THREE.Vector3(...normalOf(plane))).p;
       if (part.piece) { at[m.id] = own(part.at); also[m.id] = part.ats?.map(own) ?? null; }
       ids.push(m.id);
     }
@@ -1209,12 +1294,12 @@ export class AreaItems {
    * the outline and the holes of the piece of a flat one it is (lotsOfPiece), or null for all of it }, in its File's own
    * coordinates, where its own point is kept; border: null, or of all of a flat one its edges (_borderOf), but not of
    * one with very many: its spots are all over it; base: of a piece those of what it is a piece of (the whole face, or of one with lines its part up to the Elements), or null; all: of one on a Part those of its Element's face, of one with lines and Cut by elements those of the whole face; also: its points in its other pieces then (areas.js), or null.
-   * curve: of a curved one its triangles, { s, ids, at, x, y, went } (_putBy), curveOf: those of all of the face (of a Part's all its lots), where it has only some of that, curveAll: of one on a Part those of its Element's face.
+   * curve: of a curved one its triangles, { s, ids, at, x, y, went } (_putBy), curveOf: those of all of the face (of a Part's all its lots), where it has only some of that, curveAll: of one on a Part those of its Element's face. top: of one on a gentle face (gentle.js) those of all of that.
    */
   _remember(m, toOwn) {
     const { face, _s: s, _c: c } = m, own = (q, n, about = c) => toOwn(m.of.model, new THREE.Vector3(...q).add(about), new THREE.Vector3(...n));
     const mesh = face.piece && (face.piece.mesh ??= triangles(face.piece.outline, face.piece.holes)), plane = face.flat?.plane, count = mesh ? mesh.tris.length : face.ids.length;
-    const corner = (i, k) => { if (mesh) return to3(plane, mesh.all[mesh.tris[i][k]]); const v = 3 * s.t[3 * face.ids[i] + k]; return [s.p[v], s.p[v + 1], s.p[v + 2]]; };
+    const corner = (i, k) => { if (mesh) return pointOn(face.flat, mesh.all[mesh.tris[i][k]]); const v = 3 * s.t[3 * face.ids[i] + k]; return [s.p[v], s.p[v + 1], s.p[v + 2]]; };
     /** A triangle's middle, and square to it, as long as twice its area. */
     const tri = (i) => {
       const [p, q, r] = [0, 1, 2].map((k) => corner(i, k)), u = q.map((v, j) => v - p[j]), w = r.map((v, j) => v - p[j]);
@@ -1231,10 +1316,10 @@ export class AreaItems {
     const round = !plane && m.on.part ? (({ q, n: way }) => this.faceAt(m.of, new THREE.Vector3(...q).add(c), V3(way)))(this._middleOf(s, face.ids)) : null, its = round && this._zoned(round)?.find((z) => z.zone === (m.on.zone ?? ''))?.from;   // its: all the lots of the Part
     const host = plane && m.on.part ? this.faceAt(m.of, V3(m._at).add(c), V3(n).multiplyScalar(m.side)) : plane && m.lined && m.base !== m.whole ? { face: m.whole, c } : null;
     return {
-      spots, rings: face.piece ? lotsOfPiece(face.piece).map((lot) => lot.map((ring) => ring.map((q) => own(to3(plane, q), n).p))) : null,
+      spots, rings: face.piece ? lotsOfPiece(face.piece).map((lot) => lot.map((ring) => ring.map((q) => own(pointOn(face.flat, q), n).p))) : null,
       border: plane && !face.piece && face.border.length <= SIDES ? borderOf(face) : null, base: face.piece ? borderOf(m.lined ? m.base : m.whole) : null, also: m._alsoNow,
       all: host?.face.flat && host.face.border.length <= SIDES ? borderOf(host.face, host.c) : null,
-      curve: plane ? null : curved(face, s), curveOf: plane || (m.whole === face && !its) ? null : curved(its ? { ids: its } : m.whole, s), curveAll: round && !round.face.flat ? curved(round.face, round.s, round.c) : null,
+      curve: plane ? null : curved(face, s), curveOf: plane || (m.whole === face && !its) ? null : curved(its ? { ids: its } : m.whole, s), curveAll: round && !round.face.flat ? curved(round.face, round.s, round.c) : null, top: face.flat?.gentle ? curved(face.flat.gentle, s) : null,
     };
   }
 
@@ -1364,7 +1449,7 @@ export class AreaItems {
     // (a face is found by any point on it: also by one as far along the Element as its own was)
     const { kept } = now, there = asFar(a.p), others = there ? [{ p: there, n: way(a.n) }] : [];
     if (were) {
-      this._were.set(a.id, { spots: [...were.spots.map((s) => ({ p: point(s.p), n: way(s.n) })), ...others], rings: were.rings && were.rings.map((lot) => lot.map((r) => r.map(line))), ...Object.fromEntries(['border', 'base', 'all', 'curve', 'curveOf', 'curveAll'].map((k) => [k, were[k] && { ...were[k], went: [...were[k].went, line] }])), v: now.v, p: were.p === a.p ? kept.p : null, also: were.also === (a.also ?? null) ? kept.also : were.also, went: how });   // (p: null: it became another piece since, not counted: that outline is not its)
+      this._were.set(a.id, { spots: [...were.spots.map((s) => ({ p: point(s.p), n: way(s.n) })), ...others], rings: were.rings && were.rings.map((lot) => lot.map((r) => r.map(line))), ...Object.fromEntries(['border', 'base', 'all', 'curve', 'curveOf', 'curveAll', 'top'].map((k) => [k, were[k] && { ...were[k], went: [...were[k].went, line] }])), v: now.v, p: were.p === a.p ? kept.p : null, also: were.also === (a.also ?? null) ? kept.also : were.also, went: how });   // (p: null: it became another piece since, not counted: that outline is not its)
     } else if (last?.v && isSame(last.v, v)) { if (last.p !== kept.p) this._were.set(a.id, { ...last, p: null, went: how }); }   // what it was in this Version later: points of its face
     else this._were.set(a.id, { spots: others, v: now.v, p: null, went: how });
     return kept;
@@ -1443,36 +1528,48 @@ export class AreaItems {
   }
 
   /** The triangles of x (or of its _solid) that face so (n), no farther than most (m) in front of or behind a point (Vector3s, as built): [{ f: which, at: its corners, mid: its middle, about its solid's, size: m², off: how far }]. */
-  _facing(x, point, n, most) {
+  _facing(x, point, n, most, cos = 0.9999) {
     const { s, c } = x.s ? x : this._solid(x), q = [point.x - c.x, point.y - c.y, point.z - c.z], N = arr(n), at = (f, k) => AXES.map((i) => s.p[3 * s.t[3 * f + k] + i]), out = [];
     for (let f = 0; f < s.t.length / 3; f++) {
       const a = at(f, 0), off = Math.abs(dot(q.map((v, i) => v - a[i]), N));
       if (off > most) continue;
       const b = at(f, 1), d = at(f, 2), u = b.map((v, i) => v - a[i]), w = d.map((v, i) => v - a[i]), m = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...m);
-      if (l > 0 && dot(m, N) > 0.9999 * l) out.push({ f, at: [a, b, d], mid: a.map((v, i) => (v + b[i] + d[i]) / 3), size: l / 2, off });
+      if (l > 0 && dot(m, N) > cos * l) out.push({ f, at: [a, b, d], mid: a.map((v, i) => (v + b[i] + d[i]) / 3), size: l / 2, off });
+    }
+    return out;
+  }
+
+  /** The triangles of x that lie on what a gentle face was (top: _remember's), as _facing's. */
+  _onTop(x, top, model) {
+    const kept = this._solid(x), { s } = kept, curve = this._curveIn(kept, top, model), out = [];
+    for (let f = 0; f < s.t.length / 3; f++) {
+      const on = lyingOn(s, [f], curve);
+      if (!(on.area > 0)) continue;
+      const at = [0, 1, 2].map((k) => AXES.map((i) => s.p[3 * s.t[3 * f + k] + i]));
+      out.push({ f, at, mid: AXES.map((i) => (at[0][i] + at[1][i] + at[2][i]) / 3), size: on.area, off: Math.abs(on.off) });
     }
     return out;
   }
 
   /** Of the triangles of x that face so (n) and lie in the plane of a point (Vector3s, as built), or nearly, the middle of the one nearest to it; null for none. */
-  _nearestOn(x, point, n) {
+  _nearestOn(x, point, n, isGentle = false) {
     const { c } = this._solid(x), q = arr(point.clone().sub(c)), far = (t) => Math.hypot(...t.mid.map((v, i) => v - q[i]));
-    const best = this._facing(x, point, n, 0.01).reduce((a, b) => (a && far(a) <= far(b) ? a : b), null);
+    const best = (isGentle ? this._facing(x, point, n, Infinity, GENTLY) : this._facing(x, point, n, 0.01)).reduce((a, b) => (a && far(a) <= far(b) ? a : b), null);
     return best && new THREE.Vector3(...best.mid).add(c);
   }
 
   /**
    * What x still has of the flat face, or the piece of one, that an Area was (were: _remember's), when no point it is remembered by is on it any more:
-   * the middle of the biggest triangle that is in what it was, else of the one with most of that; null for none. point, n: as _facing's; lay(q): a point of were in Scene coordinates.
+   * the middle of the biggest triangle that is in what it was, else of the one with most of that; null for none. point, n: as _facing's; lay(q): a point of were in Scene coordinates; on: the triangles asked instead of _facing's.
    */
-  _leftOf(x, were, point, n, lay) {
+  _leftOf(x, were, point, n, lay, on = null) {
     const kept = this._solid(x);
     if (kept.without?.has(were)) return null;   // (asked before)
-    const edges = were.rings ? were.rings.flat().flatMap(sides) : this._borderOf(were.border);
-    const { c } = kept, plane = sketchPlane(arr(point.clone().sub(c)), arr(n)), at = (q) => to2(plane, arr(lay(q).sub(c))), old = edges.map((e) => e.map(at)), box = boxOf(old.flat());
-    const near = this._facing(x, point, n, REACH).map((t) => ({ ...t, outline: t.at.map((q) => to2(plane, q)) })).filter((t) => !apart(box, boxOf(t.outline), 0));
+    const edges = were.rings ? were.rings.flat().flatMap(sides) : were.border ? this._borderOf(were.border) : null;
+    const { c } = kept, plane = sketchPlane(arr(point.clone().sub(c)), arr(n)), at = (q) => to2(plane, arr(lay(q).sub(c))), old = edges?.map((e) => e.map(at)) ?? null, box = old ? boxOf(old.flat()) : [-Infinity, -Infinity, Infinity, Infinity];
+    const near = (on ?? this._facing(x, point, n, REACH)).map((t) => ({ ...t, outline: t.at.map((q) => to2(plane, q)) })).filter((t) => !apart(box, boxOf(t.outline), 0));
     const most = (list) => { const least = list.reduce((m, t) => Math.min(m, t.off), Infinity); return list.filter((t) => t.off < least + 0.01).reduce((a, b) => (a && a.size >= b.size ? a : b), null); };   // (in the plane nearest to its own)
-    let best = most(near.filter((t) => isBetween(old, to2(plane, t.mid))));
+    let best = most(near.filter((t) => !old || isBetween(old, to2(plane, t.mid))));
     if (!best && were.rings) { const was = pieceOfLots(were.rings.map((lot) => lot.map((r) => r.map(at)))); best = most(near.map((t) => ({ ...t, size: pieceOverlap(t, was) })).filter((t) => t.size > LEAST)); }
     if (!best) (kept.without ??= new WeakSet()).add(were);
     return best && new THREE.Vector3(...best.mid).add(c);
@@ -1488,8 +1585,8 @@ export class AreaItems {
       const { p, n } = toScene(model, (spot ?? a).p, (spot ?? a).n), r = this._find(on, p, n, REACH);
       if (r) return { r, p: at, spot: spot && { p, n: spot.n } };
     }
-    if (were?.rings || were?.border) {   // an opening where all of them were: what is left of it beside that
-      const { n } = toScene(model, a.p, a.n), p = this._leftOf(on, were, at, n, (q) => toScene(model, q, a.n).p), r = p && this._find(on, p, n, REACH);
+    if (were?.rings || were?.border || were?.top) {   // an opening where all of them were: what is left of it beside that
+      const { n } = toScene(model, a.p, a.n), p = this._leftOf(on, were, at, were.top ? V3(XYZ[1]).multiplyScalar(Math.sign(n.y) || 1) : n, (q) => toScene(model, q, a.n).p, were.top ? this._onTop(on, were.top, model) : null), r = p && this._find(on, p, n, REACH);
       if (r) return { r, p: at, spot: { p, n: a.n } };
     }
     if (were?.curve) {   // the same for a curved one: the biggest triangle on what it was, of those nearest to that
@@ -1498,7 +1595,7 @@ export class AreaItems {
       if (best) { const { q, n } = this._middleOf(kept.s, [best.f]), p = new THREE.Vector3(...q).add(kept.c), r = this._find(on, p, V3(n)); if (r) return { r, p: at, spot: { p, n: this._from.toOwn(model, p, V3(n)).n } }; }
     }
     if (were?.went === 'turned' && !on.part) {   // the Element has the same faces still: where it is nearest to its point on this one
-      const n = toScene(model, a.p, a.n).n, p = this._nearestOn(on, at, n), r = p && this._find(on, p, n, REACH);
+      const n = toScene(model, a.p, a.n).n, p = this._nearestOn(on, at, n, !!were.top), r = p && this._find(on, p, n, REACH);
       return r ? { r, p: at, spot: { p, n: a.n } } : null;
     }
     if (!were?.went || !on.part) return null;
@@ -1506,7 +1603,7 @@ export class AreaItems {
     for (const spot of [a, ...were.spots]) {
       const { p, n } = toScene(model, spot.p, spot.n), host = this._find(on.of, p, n, REACH), its = host && this._zoned(host)?.find((z) => z.zone === (on.zone ?? ''));
       if (!its) continue;
-      const { face, s } = its, q = face.at ? to3(face.flat.plane, face.at) : AXES.map((i) => AXES.reduce((t, k) => t + s.p[3 * s.t[3 * face.ids[0] + k] + i], 0) / 3), there = new THREE.Vector3(...q).add(host.c), r = this._find(on, there, n, REACH);
+      const { face, s } = its, q = face.at ? pointOn(face.flat, face.at) : AXES.map((i) => AXES.reduce((t, k) => t + s.p[3 * s.t[3 * face.ids[0] + k] + i], 0) / 3), there = new THREE.Vector3(...q).add(host.c), r = this._find(on, there, n, REACH);
       if (r) return { r, p: at, spot: { p: there, n: spot.n } };
     }
     return null;
@@ -1640,6 +1737,11 @@ export class AreaItems {
 
   /** Points of a face's (or a piece's) triangles, in front of it by lift, about its solid's middle c: { positions, normals }. */
   static sheet({ s, face, side }, lift = LIFT) {
+    if (face.piece && face.flat.gentle) {   // right on it, triangle by triangle
+      const its = face.flat.gentle.sheet(face.piece.mesh ?? triangles(face.piece.outline, face.piece.holes)), { gentle } = face.flat, way = side * Math.sign(normalOf(gentle.plane)[1] || 1);
+      const corners = its.flatMap(({ at, f }) => { const n = AXES.map((i) => side * (gentle.s.n[9 * f + i] + gentle.s.n[9 * f + 3 + i] + gentle.s.n[9 * f + 6 + i]) / 3); return (side > 0 ? at : [...at].reverse()).map((q) => ({ q: q.map((v, i) => v + (i === 1 ? way * lift : 0)), n })); });
+      return { positions: Float32Array.from(corners.flatMap((x) => x.q)), normals: Float32Array.from(corners.flatMap((x) => x.n)) };
+    }
     if (face.piece) {
       const { plane } = face.flat, n = normalOf(plane).map((x) => side * x), { all, tris } = face.piece.mesh ?? triangles(face.piece.outline, face.piece.holes);
       const at = all.map((q) => to3(plane, q).map((x, i) => x + lift * n[i]));
@@ -1689,14 +1791,14 @@ export class AreaItems {
       return were && (were.rings && pieceOfLots(were.rings.map((lot) => lot.map((r) => r.map((q) => laidOn(a, t, plane, q))))));
     };
     /** One of the pieces of its face for an Area (_pick); others: whether two Areas may be in one of them; isFull: whether it is a full face; mayBe(piece): of one with lines that went along with its Element, off its face or out of its Zone: whether it can be that, the nearest then. */
-    const pick = (a, t, pieces, plane, others, isFull = false, mayBe = null) => {
+    const pick = (a, t, pieces, { plane, gentle }, others, isFull = false, mayBe = null) => {
       const on = (q) => to2(plane, q), known = this._were.get(a.id), isIts = !!known && known.p === a.p, isElse = isIts && !!known.went && (others || t.p !== t.q || !!t.on.part);
       // (of one with lines, whose point is cut out, or that has the one of the part round it since: what the lines give it, no other piece of that part)
       const isMoved = !others && t.p !== t.q, own = on(isMoved ? t.q : t.p), isOff = isIts && !!a.cut && (isMoved || (!!t.spot && pieceAt(pieces, own) < 0));
       let i = this._pick(pieces, own, () => outlineOf(a, t, plane), (k) => others || ![...at].some(([b, u]) => b !== a && b.type === a.type && u.on === t.on && u.r.face.id === t.r.face.id && (b.by ?? null) === (a.by ?? null) && pieceAt(pieces, on(u.p)) === k), isFull, isElse, isOff);
       if (i < 0 && isFull && full.has(a)) i = this._pick(pieces, on(t.p), () => full.get(a).piece ?? null, () => true, true);
       if (i < 0 && (known?.went ? mayBe || t.on.part : isMoved && !isIts)) { const some = mayBe ? pieces.filter((x) => mayBe(x)) : pieces; i = pieces.indexOf(some[pieceAt(some, own, Infinity)]); }
-      if (i >= 0 && (t.spot || pieceAt(pieces, on(t.p)) !== i)) { t.p = to3(plane, pieces[i].at); settled.set(a.id, t); }
+      if (i >= 0 && (t.spot || pieceAt(pieces, on(t.p)) !== i)) { t.p = pointOn({ plane, gentle }, pieces[i].at); settled.set(a.id, t); }
       return i;
     };
     /**
@@ -1737,14 +1839,14 @@ export class AreaItems {
       // (what went along out of its Zone does not become a piece on the other side of a line, or the one round a shape: that it was not)
       const { plane } = base.flat, isBeside = (x) => !lines.some((l) => isAcross(l.points.map((q) => to2(plane, q)), l.closed, to2(plane, t.q), x.at));
       if (pieces.length < 2) return t.spot && this._were.get(a.id)?.went && !isBeside(pieces[0]) ? null : { piece: -1, face: base, lines };
-      const piece = pick(a, t, pieces, plane, false, false, isBeside);
+      const piece = pick(a, t, pieces, base.flat, false, false, isBeside);
       if (piece < 0) return null;
       const more = besides(a, t, pieces, piece, plane);
-      return more.length ? { piece, face: this._several(base, lines, [piece, ...more]), lines, pieces: [piece, ...more], also: alsoIn(a, t, pieces, more, plane) } : { piece, face: pieces[piece], lines };
+      return more.length ? { piece, face: this._several(base, lines, [piece, ...more]), lines, pieces: [piece, ...more], also: alsoIn(a, t, pieces, more, base.flat) } : { piece, face: pieces[piece], lines };
     };
     /** An Area's points in those pieces: its own, very array too when they are those it has, else one well inside. */
-    const alsoIn = (a, t, pieces, more, plane) => {
-      const had = (a.also ?? []).map((q) => ({ q, at: laidOn(a, t, plane, q) })), also = more.map((k) => had.find((x) => inPiece(pieces[k].piece, x.at))?.q ?? this._from.toOwn(hostOf(t.on).model, new THREE.Vector3(...to3(plane, pieces[k].at)).add(t.r.c), UP).p);
+    const alsoIn = (a, t, pieces, more, { plane, gentle }) => {
+      const had = (a.also ?? []).map((q) => ({ q, at: laidOn(a, t, plane, q) })), also = more.map((k) => had.find((x) => inPiece(pieces[k].piece, x.at))?.q ?? this._from.toOwn(hostOf(t.on).model, new THREE.Vector3(...pointOn({ plane, gentle }, pieces[k].at)).add(t.r.c), UP).p);
       return also.length === a.also?.length && also.every((q, i) => q === a.also[i]) ? a.also : also;
     };
     for (const a of [...list].sort((x, y) => (x.on < y.on ? -1 : x.on > y.on ? 1 : order.get(x) - order.get(y)))) {
@@ -1786,13 +1888,13 @@ export class AreaItems {
         const cuts = by || own.length ? this._cutBy(t.r, by ? near : null, own) : { parts: whole.halves ?? lotsOfFace(whole), covers: [] }, pieces = cuts.parts, round = whole.halves ? this._onHalves(a, t, at) : null;   // round: of a curved one in halves
         for (const c of cuts.covers) if (c.a) divide.add(c.a.id);
         parts.set(a, pieces);
-        const i = round ? round.its[0] : whole.halves ? -1 : pieces[0] === whole ? 0 : pick(a, t, pieces, whole.flat.plane, true, !by && !cut), cutKey = cut ? JSON.stringify(cut) : '';
+        const i = round ? round.its[0] : whole.halves ? -1 : pieces[0] === whole ? 0 : pick(a, t, pieces, whole.flat, true, !by && !cut), cutKey = cut ? JSON.stringify(cut) : '';
         if (!pieces[i]) continue;
         // (with lines all that only an opening divides, which those go over; else the part it is in, with those that were its before an opening came between)
         const more = pieces.length > 1 && !cut && !round ? besides(a, t, pieces, i, whole.flat.plane) : [], base = cut ? this._baseOf(whole, pieces, i) : round ? round.base : this._joined(pieces, [i, ...more].sort((x, y) => x - y));
         const its = round ? round.its : pieces.flatMap((x, k) => (k === i || more.includes(k) || (cut && (base === whole || x.cell === pieces[i].cell)) ? [k] : []));
         // the same part as before: nothing to do again
-        const keep = t.old && t.old.base === base && t.old.cutKey === cutKey && t.old.by === by, to = keep ? { piece: t.old._piece } : cut ? lined(a, t, base, this._id(base)) : { piece: -1, face: base, lines: null, own: round?.own, also: round ? round.also : more.length ? alsoIn(a, t, pieces, more, whole.flat.plane) : pieces[0] === whole && !by && a.part == null ? a.also ?? null : null };   // (one made the full face has them still, for when it is cut by Elements again)
+        const keep = t.old && t.old.base === base && t.old.cutKey === cutKey && t.old.by === by, to = keep ? { piece: t.old._piece } : cut ? lined(a, t, base, this._id(base)) : { piece: -1, face: base, lines: null, own: round?.own, also: round ? round.also : more.length ? alsoIn(a, t, pieces, more, whole.flat) : pieces[0] === whole && !by && a.part == null ? a.also ?? null : null };   // (one made the full face has them still, for when it is cut by Elements again)
         if (!to) continue;
         if (t.spot && (round || pieces[0] === whole) && to.piece < 0) { t.p = arr(t.spot.p.clone().sub(t.r.c)); settled.set(a.id, t); }   // (no piece of it: that has a point of its own, pick)
         const m = keep ? t.old : mark(a, t, cutKey, base, to), all = this._has(a, m), faces = all.shown.map((f) => f.face);
@@ -1869,6 +1971,7 @@ export class AreaItems {
     let laid = this._lay(store.list, store.near);
     // (again where one went on: what another Area is on may reach the edge only then)
     for (let k = 0; k < TRIES && this._goOn(store, laid, scene); k++) laid = this._lay(store.list, store.near);
+    if (store.apart?.size) laid = this._asOneNow(store, laid);
     this._placed = null;
     const { found, has, claims, settled } = laid;
     this._marks = new Map();
@@ -1933,7 +2036,7 @@ export class AreaItems {
       }
       this._nets.set(r.id, now);
     }
-    for (const list of [this.changed, this.toLook, this._were]) for (const id of list.keys()) if (!store.get(id)) list.delete(id);
+    for (const list of [this.changed, this.asOne, this.toLook, this._were]) for (const id of list.keys()) if (!store.get(id)) list.delete(id);
     const own = new Map([...settled].filter(([id]) => this._marks.has(id)).map(([id, t]) => [id, this._ownPoint(t, toOwn)]));
     for (const m of this.marks) if (m._alsoNow !== m._also) own.set(m.id, { ...own.get(m.id), also: m._alsoNow });
     if (own.size) {
