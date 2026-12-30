@@ -3,11 +3,12 @@
 // volumes are known by heart. The sums and what is kept: amounts.test.mjs; the level alone: logic.test.mjs.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { pages } from './boxes-page.mjs';
 import { downloaded } from './browser.mjs';
 
-const { up, down, boxes, open, save } = pages('massgap');
+const { dir: OUT, up, down, boxes, open, save } = pages('massgap');
 before(up);
 after(down);
 
@@ -87,6 +88,7 @@ test('the densities switched off: only a given mass counts, and each place where
   assert.match(await page.textContent('#z-list .z-tot'), /Mass 700 kg \(15 without: densities are off\)$/);
   assert.deepEqual(await s.rows(), [['Generic Models', 700], ['Structural Framing', null], ['Walls', null], ['Total', 700]]);
   assert.match(await text(page, '#q-mass'), OFF);
+  assert.equal(await page.locator('#q-mass .mass-warn:not(.off)').count(), 0, 'said, but no warning');
   assert.match(await page.textContent('#q-cols .q-without'), OFF);
   const [file] = await Promise.all([page.waitForEvent('download'), page.click('#q-xlsx')]), xlsx = (await downloaded(file)).toString('utf8');
   assert.match(xlsx, /Densities are off: 15 of 16 have no mass from the file/);
@@ -144,12 +146,12 @@ test('the switch by Save file and in the browser: off in the saved page for some
   await s.card('views');
   assert.match(await page.textContent('#v-note'), /densities are not in the file yet/);
   const off = await save(page, 'off.html');
-  await page.reload();
-  await page.waitForFunction(() => window.viewer.ready);
+  await page.reload();   // the page without a file
+  await page.waitForFunction(() => window.viewer);
   assert.equal(await page.isChecked('#set-dens'), false, 'kept in the browser');
   const again = await s.context.newPage();
   await again.goto(pathToFileURL(on).href);
-  await again.waitForFunction(() => window.viewer?.ready);
+  assert.equal(await again.evaluate(() => window.viewer.ready), true);
   assert.equal(await again.isChecked('#set-dens'), true, 'saved with it on, in a browser that has it off');
   await s.close();
   const other = await open(null, { url: off });
@@ -162,6 +164,7 @@ test('nothing with a volume in the scene: the list of densities says so', async 
   const s = await open([boxes('Lines', [{ ...WALLS[0], volume: null }])]), { page } = s;
   await settings(page);
   await page.click('#densities summary');
+  await page.waitForFunction(() => document.querySelector('#dens-count').textContent);
   assert.equal(await page.textContent('#dens-count'), 'nothing here has a volume');
   await s.close();
 });
@@ -170,7 +173,10 @@ for (const [name, viewport] of [['upright', { width: 390, height: 800 }], ['held
   test(`a phone ${name}: the warning in Quantities and in a zone's Values, and the switch, can be tapped`, async () => {
     const s = await open([boxes('Phone', MODEL)], { viewport, mobile: true }), { page } = s;
     const inside = async (sel) => { const b = await page.locator(sel).boundingBox(); assert.ok(b && b.x >= 0 && b.y >= 0 && b.x + b.width <= viewport.width + 1 && b.y + b.height <= viewport.height + 1, `${sel}: ${JSON.stringify(b)}`); };
+    await page.tap('#tb-qto');
+    if (await page.isHidden('#q-bar')) await page.tap('#q-setup');
     await s.table(['Level'], [MASS]);
+    await page.screenshot({ path: path.join(OUT, `qto-${viewport.width}.png`) });
     await inside('#q-mass button');
     await page.tap('#q-mass button');
     assert.equal(await active(page), 'Material A');
@@ -184,6 +190,7 @@ for (const [name, viewport] of [['upright', { width: 390, height: 800 }], ['held
     await s.heights(-1, 10);
     await page.tap('#z-list [data-za="values"]');
     await page.locator('#panel .mass-warn').scrollIntoViewIfNeeded();
+    await page.screenshot({ path: path.join(OUT, `zone-${viewport.width}.png`) });
     await page.tap('#panel .mass-warn');
     assert.equal(await active(page), 'Material A');
     await s.close();

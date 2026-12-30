@@ -5120,13 +5120,13 @@ function qtoHasMass() {
 /** What is said above the table, and in the Excel file, of a mass in it that is not complete: { text, off, materials }, or null. */
 function qtoMassGap() {
   if (!qtoHasMass()) return null;
-  const gap = massGap(qto.items.map((e) => e.d)), text = gap.off ? `Densities are off: ${gap.off} of ${qto.items.length} ${gap.off === 1 ? 'has' : 'have'} no mass from the file, and ${gap.off === 1 ? 'is' : 'are'} not in the Mass` : massWarning(gap);
+  const gap = massGap(qto.items.map((e) => e.d)), text = gap.off ? `Densities are off: ${gap.off} of ${qto.items.length} ${gap.off === 1 ? 'has' : 'have'} no mass from the file` : massWarning(gap);
   return text ? { ...gap, text } : null;
 }
 function renderQtoMass() {
   const host = $('#q-mass'), gap = qtoMassGap();
   host.hidden = !gap;
-  host.innerHTML = gap ? massWarningButton(gap.text) : '';
+  host.innerHTML = gap ? massWarningButton(gap.text, gap.off > 0) : '';
   if (gap) host.firstElementChild.onclick = () => showDensities(gap.materials);
 }
 
@@ -6034,8 +6034,8 @@ function showZonePanel(id) {
   sheetChanged();
   $('#close').onclick = () => closeZonePanel();
 }
-/** The warning beside a mass that is not complete: a click opens the densities at the first that is missing. */
-const massWarningButton = (text) => `<button type="button" class="mass-warn" title="Open the list of densities">${ICONS.warning}<span>${esc(text)}</span></button>`;
+/** The warning beside a mass that is not complete: a click opens the densities at the first that is missing. off: a quiet word that the densities are off; to the switch. */
+const massWarningButton = (text, off = false) => `<button type="button" class="mass-warn${off ? ' off' : ''}" title="Open the densities">${off ? '' : ICONS.warning}<span>${esc(text)}</span></button>`;
 /** What is in the Zone the details panel shows, added up in full: how much, and of how many it is not known. */
 function renderZoneTotals({ byZone } = totalsNow()) {
   const el = panelZone && panel.querySelector('.z-in');
