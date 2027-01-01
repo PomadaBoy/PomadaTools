@@ -552,7 +552,9 @@ export function unite(section, turns) {
   let x0 = Infinity, x1 = -Infinity;
   for (let i = 0; i < section.length; i += 2) { x0 = Math.min(x0, section[i]); x1 = Math.max(x1, section[i]); }
   // the pieces by where they are along x
-  const size = Math.max(1, Math.min(32768, count >> 1)), wide = (x1 - x0) / size || 1, lots = Array.from({ length: size }, () => []), lot = (x) => Math.max(0, Math.min(size - 1, Math.floor((x - x0) / wide)));
+  let over = 0;
+  for (let i = 0; i < section.length; i += 4) over += Math.abs(section[i + 2] - section[i]);
+  const size = Math.max(1, Math.min(32768, count >> 1, Math.ceil((8 * count * (x1 - x0)) / (over || 1)))), wide = (x1 - x0) / size || 1, lots = Array.from({ length: size }, () => []), lot = (x) => Math.max(0, Math.min(size - 1, Math.floor((x - x0) / wide)));
   for (let i = 0; i < count; i++) for (let k = lot(Math.min(section[4 * i], section[4 * i + 2]) - GAP), to = lot(Math.max(section[4 * i], section[4 * i + 2]) + GAP); k <= to; k++) lots[k].push(i);
   /** Whether a point is in any body: what goes round it, counted straight up. */
   const isIn = (x, y) => {
@@ -740,7 +742,7 @@ export function wallOut(outline, { low, edge, nose }) {
   }
   return null;
 }
-/** How high what stands at a foot goes straight up, a little way in from x: to the outline's next piece over there. */
+/** How high over the face what stands at a foot goes straight up, a little way in from x: to the outline's next piece over the foot. */
 function heightAt(outline, { from, start }, x) {
   const at = x + SHELF;
   let top = Infinity;
@@ -748,7 +750,7 @@ function heightAt(outline, { from, start }, x) {
     const [ax, ay] = outline[i - 1], [bx, by] = outline[i];
     if (ax > at === bx > at) continue;
     const y = ay + ((at - ax) / (bx - ax)) * (by - ay);
-    if (y > from + GAP && y < top) top = y;
+    if (y > outline[start][1] + GAP && y < top) top = y;
   }
   return top < Infinity ? top - from : 0;
 }

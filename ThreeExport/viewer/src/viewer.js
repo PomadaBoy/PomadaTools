@@ -4212,7 +4212,7 @@ function meshCorners(meshes) {
  *   it at its edges and don't graze small steps on the face, and curved faces don't end them
  *   early; what is cast in it (bars, a pipe) doesn't either. Where the face goes on past such an
  *   edge, a deck over its web, so do they (laserOver). An underside ends at a web that hangs
- *   from it (laserStop), a top or an upright side at a wall of the element that stands on it (wallOut). On a top that is a little rounded
+ *   from it (laserStop), a top at a wall of the element that stands on it, and the length of a wall at another one (wallOut). On a top that is a little rounded
  *   they follow it (laserWay). A cut ends them where it cuts. Rays just above the face
  *   (LASER_LIFT) and just under it stop each one sooner at another element standing in the way,
  *   as a laser on the surface would (a wall on a footing): to the element's own edges only where
@@ -4480,10 +4480,10 @@ function laserStop(e, P, n, dir, outline, most) {
   return null;
 }
 
-/** Where a top or an upright side ends at a wall of the element itself that stands on it, as laserStop says it for an underside. */
+/** Where a top, or a wall along it, ends at a wall of the element itself that stands on it, as laserStop says it for an underside. */
 function laserWall(P, n, dir, outline, most) {
   const wall = wallOut(outline, { low: KERB[1], edge: LASER_EDGE, nose: LASER_NOSE });
-  return wall && wall.d < most ? { d: wall.d, to: P.clone().addScaledVector(dir, wall.x).addScaledVector(n, wall.y) } : null;
+  return wall && wall.d >= 0 && wall.d < most ? { d: wall.d, to: P.clone().addScaledVector(dir, wall.x).addScaledVector(n, wall.y) } : null;
 }
 
 /** The laser, in the model as built (see laser): P the clicked point, n the face's normal towards the viewer, mesh: of Element e, the one clicked. False when there is nothing to measure. */
@@ -4491,9 +4491,10 @@ function laserAsBuilt({ e, mesh, P, n }) {
   const up = REVIT_AXES.Z;
   const flat = Math.abs(n.dot(up)) > 0.7;          // floors, decks, footings, roofs
   let a, face = null;
-  const corners = meshCorners(e.meshes.includes(mesh) ? e.meshes : [mesh]);
+  let read = null;
+  const corners = () => (read ??= meshCorners(e.meshes.includes(mesh) ? e.meshes : [mesh]));
   if (flat) {
-    face = faceUnder(corners, n, P);
+    face = faceUnder(corners(), n, P);
     a = faceEdgeDirection(face)
       ?? REVIT_AXES.X.clone().addScaledVector(n, -n.dot(REVIT_AXES.X)).normalize();
   } else {
@@ -4536,11 +4537,14 @@ function laserAsBuilt({ e, mesh, P, n }) {
       return Math.abs(box0.getCenter(c).dot(s) - at) <= half + 0.05;
     });
   };
+  const { min, max } = e.box0, highest = Math.max(...[0, 1, 2, 3, 4, 5, 6, 7].map((i) => new THREE.Vector3(i & 1 ? max.x : min.x, i & 2 ? max.y : min.y, i & 4 ? max.z : min.z).sub(P).dot(n)));   // m over the face
   const along = [];
   for (const [dir, colour] of [[a, LASER.a], [b, LASER.b]]) {
-    // what of the element stands on the face, or hangs from it (an underside that slopes, as that of stairs, and a really round face: not looked for)
+    // what of the element stands on the face, or hangs from it. Not looked for: on a really round face, under one that slopes (as that of stairs),
+    // up and down an upright side (the height of a web goes on beside the slab over it), where the element reaches no higher than a kerb, and on an open surface (a terrain)
     const among = face ? onWay(dir) : elements, under = flat && n.dot(up) < 0, turns = [];
-    const section = (flat && (!face || face.round)) || (under && n.dot(up) >= -LEVEL) ? null : unite(sectionOf(corners, n, P, dir, turns), turns);
+    const isAsked = flat ? face && !face.round && (!under || n.dot(up) < -LEVEL) : dir === a;
+    const section = isAsked && (under || (first && highest > KERB[1])) ? unite(sectionOf(corners(), n, P, dir, turns), turns) : null;
     const half = (sign, follow) => {
       const way = dir.clone().multiplyScalar(sign), x = laserWay(e, P, n, way, face, body, (...line) => straight(...line, among), follow);
       const outline = section && outlineFrom(section, sign), most = x?.d ?? Infinity, stop = outline && (under ? laserStop(e, P, n, way, outline, most) : laserWall(P, n, way, outline, most));
