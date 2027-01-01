@@ -552,7 +552,7 @@ export function unite(section, turns) {
   let x0 = Infinity, x1 = -Infinity;
   for (let i = 0; i < section.length; i += 2) { x0 = Math.min(x0, section[i]); x1 = Math.max(x1, section[i]); }
   // the pieces by where they are along x
-  const size = Math.max(1, Math.min(1024, count >> 1)), wide = (x1 - x0) / size || 1, lots = Array.from({ length: size }, () => []), lot = (x) => Math.max(0, Math.min(size - 1, Math.floor((x - x0) / wide)));
+  const size = Math.max(1, Math.min(32768, count >> 1)), wide = (x1 - x0) / size || 1, lots = Array.from({ length: size }, () => []), lot = (x) => Math.max(0, Math.min(size - 1, Math.floor((x - x0) / wide)));
   for (let i = 0; i < count; i++) for (let k = lot(Math.min(section[4 * i], section[4 * i + 2]) - GAP), to = lot(Math.max(section[4 * i], section[4 * i + 2]) + GAP); k <= to; k++) lots[k].push(i);
   /** Whether a point is in any body: what goes round it, counted straight up. */
   const isIn = (x, y) => {
@@ -563,20 +563,11 @@ export function unite(section, turns) {
       const ay = section[4 * i + 1];
       if (ay + ((x - ax) / (bx - ax)) * (section[4 * i + 3] - ay) > y) sum += bx > ax ? turns[i] : -turns[i];
     }
+    if (sum > 1 || sum < -1) twice = true;
     return x >= x0 && x <= x1 && sum !== 0;
   };
-  const asked = new Int32Array(count).fill(-1), out = [], known = new Map();
-  let less = false;
-  const put = (ax, ay, bx, by) => {   // (of two in one place one)
-    const i = Math.round((ax + bx) / GAP), j = Math.round((ay + by) / GAP), near = (a, b, c, d) => Math.hypot(a - c, b - d) < GAP / 2;
-    for (let k = i - 1; k <= i + 1; k++) for (let l = j - 1; l <= j + 1; l++) for (const o of known.get(`${k},${l}`) ?? []) {
-      const [cx, cy, dx, dy] = [out[o], out[o + 1], out[o + 2], out[o + 3]];
-      if ((near(ax, ay, cx, cy) && near(bx, by, dx, dy)) || (near(ax, ay, dx, dy) && near(bx, by, cx, cy))) { less = true; return; }
-    }
-    const key = `${i},${j}`, l = known.get(key);
-    if (l) l.push(out.length); else known.set(key, [out.length]);
-    out.push(ax, ay, bx, by);
-  };
+  const asked = new Int32Array(count).fill(-1), out = [];
+  let less = false, twice = false;
   for (let i = 0; i < count; i++) {
     const ax = section[4 * i], ay = section[4 * i + 1], bx = section[4 * i + 2], by = section[4 * i + 3], ex = bx - ax, ey = by - ay, l = Math.hypot(ex, ey), low = Math.min(ay, by) - GAP, high = Math.max(ay, by) + GAP;
     // where others cross it, or end at it
@@ -600,28 +591,50 @@ export function unite(section, turns) {
       const at = from + 0.4377 * (to - from), mx = ax + (ex * at) / l, my = ay + (ey * at) / l, off = (d) => isIn(mx + d * px, my + d * py), left = off(BESIDE), right = off(-BESIDE);
       if (left && right) less = true;
       else if (left !== right && off(left ? -GAP : GAP)) less = true;
-      else if (from === 0 && to === l) put(ax, ay, bx, by);
-      else put(ax + (ex * from) / l, ay + (ey * from) / l, ax + (ex * to) / l, ay + (ey * to) / l);
+      else if (from === 0 && to === l) out.push(ax, ay, bx, by);
+      else out.push(ax + (ex * from) / l, ay + (ey * from) / l, ax + (ex * to) / l, ay + (ey * to) / l);
       from = to;
     }
   }
-  return less ? out : section;
+  return less || twice ? once(out) : section;
 }
+/** The pieces of a section, of two in one place (bodies that end in one plane) only one. */
+function once(pieces) {
+  const known = new Map(), out = [], near = (a, b, c, d) => Math.hypot(a - c, b - d) < GAP / 2;
+  for (let p = 0; p < pieces.length; p += 4) {
+    const [ax, ay, bx, by] = [pieces[p], pieces[p + 1], pieces[p + 2], pieces[p + 3]], i = Math.round((ax + bx) / GAP), j = Math.round((ay + by) / GAP);
+    let isNew = true;
+    for (let k = i - 1; k <= i + 1 && isNew; k++) for (let l = j - 1; l <= j + 1 && isNew; l++) for (const o of known.get(cellKey(k, l)) ?? []) {
+      const [cx, cy, dx, dy] = [out[o], out[o + 1], out[o + 2], out[o + 3]];
+      if ((near(ax, ay, cx, cy) && near(bx, by, dx, dy)) || (near(ax, ay, dx, dy) && near(bx, by, cx, cy))) { isNew = false; break; }
+    }
+    if (!isNew) continue;
+    const key = cellKey(i, j), l = known.get(key);
+    if (l) l.push(out.length); else known.set(key, [out.length]);
+    out.push(ax, ay, bx, by);
+  }
+  return out;
+}
+/** Two whole numbers as one, for a Map. */
+const cellKey = (i, j) => (i + 2 ** 25) * 2 ** 26 + j + 2 ** 25;
+/** The ends of a section's pieces by where they are (outlineFrom asks for both ways). */
+const endsOf = new WeakMap();
 
 /**
  * The outline of a section (sectionOf) from the clicked point on, the way x grows (way 1) or falls (-1): its
  * corners [x, y] one after the other, x growing that way, as far as pieces join; null when none is at the point.
  */
 export function outlineFrom(section, way) {
-  const cell = (v) => Math.round(v / (2 * GAP)), ends = new Map(), used = new Uint8Array(section.length / 4);
+  const cell = (v) => Math.round(v / (2 * GAP)), known = endsOf.get(section), ends = known ?? new Map(), used = new Uint8Array(section.length / 4);
   let first = -1, least = GAP;
   for (let i = 0; i < section.length; i += 4) {
     const [ax, ay, bx, by] = [section[i], section[i + 1], section[i + 2], section[i + 3]];
-    for (const e of [i, i + 2]) { const k = `${cell(section[e])},${cell(section[e + 1])}`, l = ends.get(k); if (l) l.push(e); else ends.set(k, [e]); }
+    if (!known) for (const e of [i, i + 2]) { const k = cellKey(cell(section[e]), cell(section[e + 1])), l = ends.get(k); if (l) l.push(e); else ends.set(k, [e]); }
     if (ax * bx > 0 || ax === bx) continue;
     const y = Math.abs(ay + (ax / (ax - bx)) * (by - ay));
     if (y < least) { least = y; first = i; }
   }
+  endsOf.set(section, ends);
   if (first < 0) return null;
   const out = [[0, 0]];
   for (let e = way * (section[first + 2] - section[first]) > 0 ? first + 2 : first; ;) {
@@ -629,7 +642,7 @@ export function outlineFrom(section, way) {
     const x = section[e], y = section[e + 1], cx = cell(x), cy = cell(y);
     out.push([way * x, y]);
     let next = -1, near = GAP;
-    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) for (const o of ends.get(`${i},${j}`) ?? []) {
+    for (let i = cx - 1; i <= cx + 1; i++) for (let j = cy - 1; j <= cy + 1; j++) for (const o of ends.get(cellKey(i, j)) ?? []) {
       const d = Math.hypot(section[o] - x, section[o + 1] - y);
       if (!used[o >> 2] && d < near) { near = d; next = o; }
     }
