@@ -1134,6 +1134,21 @@ test('unite and wallOut: the bodies of a section joined to one, and the first wa
   // behind a plinth, a kerb, a groove; under a corbel; past a notch nothing stands
   assert.deepEqual([[block(1.9, 1.2, 3.1, 1.3), block(2, 1.3, 3, 6)], [block(1.3, 1.2, 1.6, 1.6), block(2, 1.2, 3, 6)], [block(2, 1.2, 3, 6), block(1.2, 1.5, 2, 2)]].map((b) => seen([footing, ...b], 1, 1.2)[0]), [1, 1, 1]);
   assert.deepEqual(seen([long([0, 0], [6, 0], [6, 4], [5, 4], [5, 1], [3, 1], [3, 0.2], [2, 0.2], [2, 1], [0, 1])], 1, 1), [4, null]);
+  // a thin plate on the floor of a frame is as high as it is, not up to the ceiling; a haunch at the wall's foot; round ones are no wall
+  assert.deepEqual(seen([...frame, block(5, 0.5, 5.01, 0.8)], 3, 0.5), [4.4, 2.4]);
+  for (const h of [0.25, 0.35]) assert.equal(seen([footing, long([2.5, 1.2], [4, 1.2], [4, 5], [3, 5], [3, 1.2 + h])], 1, 1.2)[0], 1.5, 'a haunch');
+  const ring = (r, n) => Array.from({ length: n }, (_, i) => [r * Math.cos(((i + 0.5) * 2 * Math.PI) / n), r * Math.sin(((i + 0.5) * 2 * Math.PI) / n)]);
+  for (const n of [12, 24, 60]) for (const r of [0.4, 1, 5]) assert.deepEqual(seen([prism(ring(r + 0.2, n), [ring(r, n)], 0, 4)], 0.003, -r * Math.cos(Math.PI / n)), [null, null], `inside a pipe of ${r} m, ${n} sides`);
+  // on a crest: a wall lower than where it was clicked, past an island that is long enough for the road to fall meanwhile
+  const y = (x) => -(x * x) / 4000, xs = Array.from({ length: 61 }, (_, i) => i), road = long(...xs.map((x) => [x, y(x) - 1]), ...xs.toReversed().map((x) => [x, y(x)]));
+  const island = long([10, y(10) - 0.5], [30, y(30) - 0.5], ...xs.slice(10, 31).toReversed().map((x) => [x, y(x) + 0.3])), { joined } = of([road, island, block(50, y(50) - 0.5, 50.5, y(50) + 0.8)], 0, 0), w = wallOut(outlineFrom(joined, 1), LOW);
+  assert.ok(Math.abs(w.d - 50.005) < 0.01 && Math.abs(w.y - y(50)) < 0.02, `${w.d}, ${w.y}`);
+  // thousands of plates over each other, or bars in a row, are joined at once
+  for (const flip of [false, true]) {
+    const many = Array.from({ length: 3000 }, (_, i) => (flip ? block(0.02 * i, 2, 0.02 * i + 0.01, 6) : block(1, 1.21 + 0.02 * i, 5, 1.22 + 0.02 * i))), t = performance.now();
+    of([footing, ...many], 0.5, 1.2);
+    assert.ok(performance.now() - t < 2000);
+  }
 });
 
 test('sidesOut: what comes out of a face along its outline, step by step, up to where the outline turns back', async () => {

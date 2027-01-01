@@ -548,6 +548,17 @@ const BESIDE = 1e-4;
  * (GAP apart at most) or that are inside another. The same list when there are none.
  */
 export function unite(section, turns) {
+  // asked along the way in which fewer of its pieces lie beside each other (bars in rows, plates over each other)
+  const share = (k) => { let low = Infinity, high = -Infinity, sum = 0; for (let i = k; i < section.length; i += 4) { low = Math.min(low, section[i], section[i + 2]); high = Math.max(high, section[i], section[i + 2]); sum += Math.abs(section[i + 2] - section[i]); } return sum / (high - low || 1); };
+  const swap = (list) => list.map((_, i) => list[i ^ 1]);
+  if (share(0) <= share(1)) return united(section, turns) ?? section;
+  const out = united(swap(section), turns);
+  return out ? swap(out) : section;
+}
+/** Of sections with more pairs of pieces beside each other than this the bodies are not joined: a click would take seconds. */
+const MANY = 1e8;
+/** What unite does, along x; null when there is nothing to leave out. */
+function united(section, turns) {
   const count = section.length / 4;
   let x0 = Infinity, x1 = -Infinity;
   for (let i = 0; i < section.length; i += 2) { x0 = Math.min(x0, section[i]); x1 = Math.max(x1, section[i]); }
@@ -556,6 +567,7 @@ export function unite(section, turns) {
   for (let i = 0; i < section.length; i += 4) over += Math.abs(section[i + 2] - section[i]);
   const size = Math.max(1, Math.min(32768, count >> 1, Math.ceil((8 * count * (x1 - x0)) / (over || 1)))), wide = (x1 - x0) / size || 1, lots = Array.from({ length: size }, () => []), lot = (x) => Math.max(0, Math.min(size - 1, Math.floor((x - x0) / wide)));
   for (let i = 0; i < count; i++) for (let k = lot(Math.min(section[4 * i], section[4 * i + 2]) - GAP), to = lot(Math.max(section[4 * i], section[4 * i + 2]) + GAP); k <= to; k++) lots[k].push(i);
+  if (lots.reduce((sum, l) => sum + l.length * l.length, 0) > MANY) return null;
   /** Whether a point is in any body: what goes round it, counted straight up. */
   const isIn = (x, y) => {
     let sum = 0;
@@ -598,7 +610,7 @@ export function unite(section, turns) {
       from = to;
     }
   }
-  return less || twice ? once(out) : section;
+  return less || twice ? once(out) : null;
 }
 /** The pieces of a section, of two in one place (bodies that end in one plane) only one. */
 function once(pieces) {
@@ -706,8 +718,10 @@ function webOf(outline, start, from, thick) {
 
 /** A wall stands on a face at this angle (40°) or more; what slopes less is no wall. */
 const UPRIGHT = Math.tan((40 * Math.PI) / 180);
-/** What rounds off a wall's foot is no longer than this along the outline (metres); what curves up slowly is the face itself (the inside of a tank). */
-const FILLET = 0.15;
+/** Two pieces that turn less than this from each other (35°, so a pipe of 12 sides is round) may be a curve drawn with chords. */
+const GRADUAL = (35 * Math.PI) / 180;
+/** What rounds off a wall's foot is no longer than this along the outline (metres); what curves up more slowly is the face itself (the inside of a tank). */
+const FILLET = 0.1;
 /** A face gone on with past something on it or cut into it is at about the level it had (metres). */
 const SAME = 0.1;
 /** Just as high or wide as a limit is not more (metres). */
@@ -715,36 +729,50 @@ const EVEN = 1e-3;
 /**
  * The first wall that stands on a face along its outline (outlineFrom): higher than `low` over where it stands, and not at the element's edge
  * with no more than `edge` of height and width and `nose` of the element past it (a parapet). { x, d: how far along the face its foot is, y:
- * the face's level there }, or null. What is lower (a step, a kerb) is gone past. Up to where the outline turns back.
+ * the face's level there }, or null. What is lower (a step, a kerb) is gone past. Its foot may be a haunch, no longer than `edge`. Up to where
+ * the outline turns back; none on a round face (a pipe, a column).
  */
 export function wallOut(outline, { low, edge, nose }) {
-  let d = 0, level = 0, foot = null, flat = 0;   // level: the face's own, whatever it goes over (a kerb, a groove)
+  const wayAt = (i) => Math.atan2(outline[i][1] - outline[i - 1][1], outline[i][0] - outline[i - 1][0]), isBend = (t) => Math.abs(t) > 0.14 && Math.abs(t) <= GRADUAL;
+  // the clicked piece is one of several that bend the same way, each about as long as the next
+  for (let i = 2, d = outline[1]?.[0]; i + 1 < outline.length; i++) {
+    const turn = wayAt(i) - wayAt(i - 1), next = wayAt(i + 1) - wayAt(i), l = Math.hypot(outline[i][0] - outline[i - 1][0], outline[i][1] - outline[i - 1][1]);
+    if (Math.abs(turn) < 0.01) { d += l; continue; }
+    if (isBend(turn) && isBend(next) && turn * next > 0 && d <= 1.5 * l && l > FILLET / 2) return null;
+    break;
+  }
+  let d = 0, off = 0, foot = null, flat = 0, bow = 0;   // off: how far over the face (a kerb) or under it (a groove) the outline is; bow: how long it has been curving up
   for (let i = 1; i < outline.length; i++) {
-    const [ax, ay] = outline[i - 1], [bx, by] = outline[i], dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
+    const [ax, ay] = outline[i - 1], [bx, by] = outline[i], dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy), turn = i > 1 ? wayAt(i) - wayAt(i - 1) : 0;
+    if (!(turn > -0.01 && turn <= GRADUAL)) bow = 0;
     if (Math.abs(dy) <= STEEP * Math.abs(dx)) {
       if (dx < 0 && l > GAP) return null;
       d += dx < 0 ? -l : l; flat += l;
+      if (turn > 0.01) bow += l;
       if (flat > SHELF) foot = null;
-      if (Math.abs(ay - level) <= SAME) level = by;
+      if (Math.abs(off) <= SAME) off = 0;
       continue;
     }
     flat = 0;
     if (dy < 0) foot = null;
     else {
-      foot ??= { x: ax, d, y: level, from: Math.max(ay, level), start: i - 1, curve: 0 };
-      if (Math.abs(dy) < UPRIGHT * Math.abs(dx)) foot.curve += l;
-      else if (foot.curve <= FILLET && Math.max(by - foot.from, heightAt(outline, foot, ax)) > low + EVEN) {
+      foot ??= { x: ax, d, y: ay - off, from: Math.max(ay, ay - off), start: i - 1, slope: 0 };
+      if (Math.abs(dy) < UPRIGHT * Math.abs(dx)) foot.slope += l;
+      else foot.curved ??= bow > FILLET;   // (as it first is upright)
+      if (foot.curved === false && foot.slope <= edge && Math.max(by - foot.from, heightAt(outline, foot, ax)) > low + EVEN) {
         const { wide, deep, behind } = webOf(outline, foot.start, foot.from, low);
         if (wide < 0 || wide > edge + EVEN || deep > edge + EVEN || behind > nose) return { x: foot.x, d: foot.d, y: foot.y };
       }
     }
+    bow += l;
+    off += dy;
     d += dx;
   }
   return null;
 }
 /** How high over the face what stands at a foot goes straight up, a little way in from x: to the outline's next piece over the foot. */
 function heightAt(outline, { from, start }, x) {
-  const at = x + SHELF;
+  const at = x + EVEN;
   let top = Infinity;
   for (let i = start + 1; i < outline.length; i++) {
     const [ax, ay] = outline[i - 1], [bx, by] = outline[i];

@@ -4541,10 +4541,10 @@ function laserAsBuilt({ e, mesh, P, n }) {
   const along = [];
   for (const [dir, colour] of [[a, LASER.a], [b, LASER.b]]) {
     // what of the element stands on the face, or hangs from it. Not looked for: on a really round face, under one that slopes (as that of stairs),
-    // up and down an upright side (the height of a web goes on beside the slab over it), where the element reaches no higher than a kerb, and on an open surface (a terrain)
+    // up and down an upright side (the height of a web goes on beside the slab over it), where the element reaches no higher than a kerb over a flat face, and on an open surface (a terrain)
     const among = face ? onWay(dir) : elements, under = flat && n.dot(up) < 0, turns = [];
     const isAsked = flat ? face && !face.round && (!under || n.dot(up) < -LEVEL) : dir === a;
-    const section = isAsked && (under || (first && highest > KERB[1])) ? unite(sectionOf(corners(), n, P, dir, turns), turns) : null;
+    const section = isAsked && (under || (first && (highest > KERB[1] || (face && !face.flat)))) ? unite(sectionOf(corners(), n, P, dir, turns), turns) : null;
     const half = (sign, follow) => {
       const way = dir.clone().multiplyScalar(sign), x = laserWay(e, P, n, way, face, body, (...line) => straight(...line, among), follow);
       const outline = section && outlineFrom(section, sign), most = x?.d ?? Infinity, stop = outline && (under ? laserStop(e, P, n, way, outline, most) : laserWall(P, n, way, outline, most));
