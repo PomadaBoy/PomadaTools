@@ -18,7 +18,7 @@ import { colourScheme, valueKey, SLOTS, BINS, MAX_VALUES, extraColour, cleanHex,
 import { PALETTE, PALETTE_COLUMNS } from './palette.js';
 import { Cuts, sideValues, normaliseAngle } from './cuts.js';
 import { Measure } from './measure.js';
-import { snapNormal, nearestWithin, faceUnder, faceEdgeDirection, alongFace, isOnFace, sectionOf, outlineFrom, sidesOut, thickOver, bestTurn, preciseBox } from './geom.js';
+import { snapNormal, nearestWithin, faceUnder, faceEdgeDirection, alongFace, isOnFace, sectionOf, unite, outlineFrom, sidesOut, wallOut, thickOver, bestTurn, preciseBox } from './geom.js';
 import * as U from './units.js';
 import { Frames, REVIT_AXES, hasSurvey, sceneFrame, sameFrame, keptTogether, normDeg, alignTwoPoints, drawnBox } from './frames.js';
 import { buildQto, isName, cellText, toCsv, toSheet, compileFormula, describeColumn, moveField, qtoSpec, countColumn, AGGREGATES, VARIES } from './qto.js';
@@ -4172,9 +4172,10 @@ const LASER = { a: '#e34948', b: '#2a78d6', clear: '#008300', thickness: '#eda10
 const LASER_LIFT = 0.01;   // m above the clicked face: the ray along it that other elements stop
 const LASER_PAST = 1;      // m past the edge of a rounded face that the laser goes straight on before it looks for the top again
 const LASER_NOSE = 0.3;    // m: the element ends at what hangs there when no more of it than this goes on past it (a nose, a drip)
-const LASER_EDGE = 1;      // m: what hangs from an underside at the element's edge, no wider and no deeper than this (a fascia, an edge beam), is measured with it
+const LASER_EDGE = 1;      // m: what hangs from an underside or stands on a face at the element's edge, no wider and no deeper than this (a fascia, an edge beam, a parapet), is measured with it
+const TOUCH = 0.002;       // m: bodies of an element this near to each other touch (as unite has it)
 const LEVEL = Math.cos((15 * Math.PI) / 180);   // an underside about as level as this ends at a web (laserStop); that of stairs slopes more
-const KERB = [0.03, 0.5];  // m: how high a kerb on a deck's edge is, and
+const KERB = [0.03, 0.5];  // m: how high a kerb on a deck's edge is (a parapet there, up to LASER_EDGE), what is higher on a face stops the laser, and
 const RIM = 0.08;          // m: how wide it is at least, and how thick the deck under it (laserOver)
 const LASER_SKIN = 0.001;  // m under it: another that comes up to the face stops it too (a column in a wall), one cast deeper in doesn't
 
@@ -4211,13 +4212,13 @@ function meshCorners(meshes) {
  *   it at its edges and don't graze small steps on the face, and curved faces don't end them
  *   early; what is cast in it (bars, a pipe) doesn't either. Where the face goes on past such an
  *   edge, a deck over its web, so do they (laserOver). An underside ends at a web that hangs
- *   from it (laserStop). On a top that is a little rounded
+ *   from it (laserStop), a top or an upright side at a wall of the element that stands on it (wallOut). On a top that is a little rounded
  *   they follow it (laserWay). A cut ends them where it cuts. Rays just above the face
  *   (LASER_LIFT) and just under it stop each one sooner at another element standing in the way,
  *   as a laser on the surface would (a wall on a footing): to the element's own edges only where
  *   nothing stands on it, so with it isolated, all the way. Shown as one total each: length,
  *   width or height.
- * - through the element: its thickness there;
+ * - through the element: its thickness there, through all of its bodies that touch (throughOf);
  * - straight out: the clear distance to the next surface in front.
  */
 /**
@@ -4233,6 +4234,42 @@ function laser(s) {
 function hitOf(e, from, dir) {
   raycaster.set(from, dir);
   return raycaster.intersectObject(e.obj, true).find((h) => h.face && h.distance >= 1e-4) ?? null;
+}
+
+/**
+ * How far an element goes on from a point on its face, the way into it (dir): through bodies of it that touch or go into each other as if they were one.
+ * { distance, point }, or null. A hollow ends it. One that is not closed there: to the first face met.
+ */
+function throughOf(e, from, dir) {
+  const first = hitOf(e, from, dir);
+  if (!first) return null;
+  const back = e.box0.min.distanceTo(e.box0.max) + from.distanceTo(e.box0.getCenter(new THREE.Vector3())), N = new THREE.Vector3();
+  /** Where the element ends past `from`, the faces counted in and out from outside it; null when they don't add up. again: two faces at one place, as where the line goes through the edge between two triangles. */
+  const endOf = (aside) => {
+    raycaster.set(from.clone().add(aside).addScaledVector(dir, -back), dir);
+    const hits = raycaster.intersectObject(e.obj, true).filter((h) => h.face).map((h) => ({ d: h.distance - back, way: N.copy(h.face.normal).transformDirection(h.object.matrixWorld).dot(dir) < 0 ? 1 : -1 }));
+    let depth = 0, end = null, again = false;
+    for (const [i, { d, way }] of hits.entries()) {
+      if (i && way === hits[i - 1].way && d - hits[i - 1].d < 1e-6) again = true;
+      const was = depth;
+      depth += way;
+      if (end != null && d - end > TOUCH) break;
+      if (!was) end = null; else if (!depth && d > 1e-4) end = d;
+    }
+    return { end: depth && end == null ? null : end, again };
+  };
+  let { end, again } = endOf(N.clone().set(0, 0, 0));
+  if (again) {   // a hair beside it each triangle is met once
+    const a = new THREE.Vector3().crossVectors(dir, Math.abs(dir.x) < 0.6 ? REVIT_AXES.X : REVIT_AXES.Z).normalize(), b = new THREE.Vector3().crossVectors(dir, a);
+    for (const [x, y] of [[1.3, 0.7], [-1.3, -0.7], [-0.7, 1.3], [0.7, -1.3]]) {
+      ({ end, again } = endOf(a.clone().multiplyScalar(x * 1e-4).addScaledVector(b, y * 1e-4)));
+      if (end != null) break;
+    }
+  }
+  if (end == null || end <= first.distance + 1e-3) return first;
+  // where the line itself meets that face
+  const last = hitOf(e, from.clone().addScaledVector(dir, end - 1e-3), dir), d = last && last.distance < TOUCH ? end - 1e-3 + last.distance : end;
+  return { distance: d, point: from.clone().addScaledVector(dir, d) };
 }
 
 /**
@@ -4391,9 +4428,9 @@ function laserOver(e, n, face, top, went, follow, { hit, far, inset, dir }) {
     // Or it ends before that side (a median), and over the side the deck's top is level with the face again
     const edge = hitOf(e, at.clone().addScaledVector(dir, 0.005).addScaledVector(up, 0.002), dir), past = edge?.point.clone().sub(was.point).dot(outward(was));
     if (!(edge?.distance >= RIM) || (steep && past <= LASER_LIFT && !(past < -LASER_LIFT && low.distance + high.distance < deep + LASER_LIFT))) return null;
-    // a kerb is low and no thin sheet, not a wall or the closed top of a panel, and what it stands on has an edge as thick as a slab's: stairs run out on a slope there
+    // a kerb or a parapet is low and no thin sheet, not a wall or the closed top of a panel, and what it stands on has an edge as thick as a slab's: stairs run out on a slope there
     const rim = edge.point.clone().addScaledVector(dir, -0.01), tall = hitOf(e, rim, up)?.distance;
-    if (!(tall >= KERB[0] && tall <= KERB[1] && hitOf(e, rim, down)?.distance >= RIM)) return null;
+    if (!(tall >= KERB[0] && (tall <= KERB[1] || (tall <= LASER_EDGE + 0.001 && edge.distance <= LASER_EDGE + 0.001)) && hitOf(e, rim, down)?.distance >= RIM)) return null;
     const inset = (deep - low.distance) / 2, hit = hitOf(e, out.addScaledVector(up, deep - inset), dir);
     return hit && { hit, inset };
   };
@@ -4443,12 +4480,18 @@ function laserStop(e, P, n, dir, outline, most) {
   return null;
 }
 
+/** Where a top or an upright side ends at a wall of the element itself that stands on it, as laserStop says it for an underside. */
+function laserWall(P, n, dir, outline, most) {
+  const wall = wallOut(outline, { low: KERB[1], edge: LASER_EDGE, nose: LASER_NOSE });
+  return wall && wall.d < most ? { d: wall.d, to: P.clone().addScaledVector(dir, wall.x).addScaledVector(n, wall.y) } : null;
+}
+
 /** The laser, in the model as built (see laser): P the clicked point, n the face's normal towards the viewer, mesh: of Element e, the one clicked. False when there is nothing to measure. */
 function laserAsBuilt({ e, mesh, P, n }) {
   const up = REVIT_AXES.Z;
   const flat = Math.abs(n.dot(up)) > 0.7;          // floors, decks, footings, roofs
   let a, face = null;
-  const corners = flat ? meshCorners(e.meshes.includes(mesh) ? e.meshes : [mesh]) : null;
+  const corners = meshCorners(e.meshes.includes(mesh) ? e.meshes : [mesh]);
   if (flat) {
     face = faceUnder(corners, n, P);
     a = faceEdgeDirection(face)
@@ -4469,8 +4512,8 @@ function laserAsBuilt({ e, mesh, P, n }) {
   const beams = [];
 
   // through the element, whatever is cast in it or lies on its other side
-  const down = n.clone().negate(), back = hitOf(e, P, down);
-  const thickness = back && back.distance <= cuts.reach(frames.drawn(e, P), down) ? back.distance : null;
+  const down = n.clone().negate(), back = throughOf(e, P, down), first = hitOf(e, P, down), uncut = cuts.reach(frames.drawn(e, P), down);
+  const thickness = back && back.distance <= uncut ? back.distance : null, body = first && first.distance <= uncut ? first.distance : null;   // body: the one clicked alone
   if (thickness != null) {
     const to = anchorAt(back.point, e);
     beams.push({ label: 'thickness', colour: LASER.thickness, from: origin, to, d: thickness, at: [origin, to, 1] });
@@ -4495,10 +4538,12 @@ function laserAsBuilt({ e, mesh, P, n }) {
   };
   const along = [];
   for (const [dir, colour] of [[a, LASER.a], [b, LASER.b]]) {
-    const among = face ? onWay(dir) : elements, section = face && !face.round && n.dot(up) < -LEVEL ? sectionOf(corners, n, P, dir) : null;
+    // what of the element stands on the face, or hangs from it (an underside that slopes, as that of stairs, and a really round face: not looked for)
+    const among = face ? onWay(dir) : elements, under = flat && n.dot(up) < 0, turns = [];
+    const section = (flat && (!face || face.round)) || (under && n.dot(up) >= -LEVEL) ? null : unite(sectionOf(corners, n, P, dir, turns), turns);
     const half = (sign, follow) => {
-      const way = dir.clone().multiplyScalar(sign), x = laserWay(e, P, n, way, face, thickness, (...line) => straight(...line, among), follow);
-      const outline = section && outlineFrom(section, sign), stop = outline && laserStop(e, P, n, way, outline, x?.d ?? Infinity);
+      const way = dir.clone().multiplyScalar(sign), x = laserWay(e, P, n, way, face, body, (...line) => straight(...line, among), follow);
+      const outline = section && outlineFrom(section, sign), most = x?.d ?? Infinity, stop = outline && (under ? laserStop(e, P, n, way, outline, most) : laserWall(P, n, way, outline, most));
       return stop ? { ...stop, cut: false, bent: !!x?.bent } : x;
     };
     let [plus, minus] = [half(1), half(-1)];

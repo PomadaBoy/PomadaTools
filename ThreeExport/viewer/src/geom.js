@@ -515,8 +515,9 @@ export function alongFace(face, dir) {
 /**
  * A mesh (as faceUnder's) cut by the plane through p along n and dir: its pieces [ax, ay, bx, by, ...], x along dir from p and y out along n.
  * (A tenth of a millimetre beside p, as the edges of triangles often lie just in that plane.)
+ * turns: gets for each piece which side of it the solid is on, 1 or -1 (for unite).
  */
-export function sectionOf({ at, count }, n, p, dir) {
+export function sectionOf({ at, count }, n, p, dir, turns = null) {
   const across = new Vector3().crossVectors(n, dir), out = [], X = [0, 0, 0], Y = [0, 0, 0], Z = [0, 0, 0];
   for (let i = 0; i + 2 < count; i += 3) {
     for (let k = 0; k < 3; k++) {
@@ -531,9 +532,80 @@ export function sectionOf({ at, count }, n, p, dir) {
       const t = Z[k] / (Z[k] - Z[j]);
       ends.push(X[k] + t * (X[j] - X[k]), Y[k] + t * (Y[j] - Y[k]));
     }
-    if (Math.hypot(ends[2] - ends[0], ends[3] - ends[1]) > 1e-6) out.push(...ends);
+    if (!(Math.hypot(ends[2] - ends[0], ends[3] - ends[1]) > 1e-6)) continue;
+    out.push(...ends);
+    if (!turns) continue;
+    const ax = X[1] - X[0], ay = Y[1] - Y[0], az = Z[1] - Z[0], bx = X[2] - X[0], by = Y[2] - Y[0], bz = Z[2] - Z[0];
+    turns.push((ends[2] - ends[0]) * (az * bx - ax * bz) > (ends[3] - ends[1]) * (ay * bz - az * by) ? 1 : -1);
   }
   return out;
+}
+
+/** How near (metres) to a piece of a section unite asks what is beside it. */
+const BESIDE = 1e-4;
+/**
+ * The section of an element of several bodies (sectionOf, and its turns) as if they were joined to one: without the pieces where bodies touch
+ * (GAP apart at most) or that are inside another. The same list when there are none.
+ */
+export function unite(section, turns) {
+  const count = section.length / 4;
+  let x0 = Infinity, x1 = -Infinity;
+  for (let i = 0; i < section.length; i += 2) { x0 = Math.min(x0, section[i]); x1 = Math.max(x1, section[i]); }
+  // the pieces by where they are along x
+  const size = Math.max(1, Math.min(1024, count >> 1)), wide = (x1 - x0) / size || 1, lots = Array.from({ length: size }, () => []), lot = (x) => Math.max(0, Math.min(size - 1, Math.floor((x - x0) / wide)));
+  for (let i = 0; i < count; i++) for (let k = lot(Math.min(section[4 * i], section[4 * i + 2]) - GAP), to = lot(Math.max(section[4 * i], section[4 * i + 2]) + GAP); k <= to; k++) lots[k].push(i);
+  /** Whether a point is in any body: what goes round it, counted straight up. */
+  const isIn = (x, y) => {
+    let sum = 0;
+    for (const i of lots[lot(x)]) {
+      const ax = section[4 * i], bx = section[4 * i + 2];
+      if (ax > x === bx > x) continue;
+      const ay = section[4 * i + 1];
+      if (ay + ((x - ax) / (bx - ax)) * (section[4 * i + 3] - ay) > y) sum += bx > ax ? turns[i] : -turns[i];
+    }
+    return x >= x0 && x <= x1 && sum !== 0;
+  };
+  const asked = new Int32Array(count).fill(-1), out = [], known = new Map();
+  let less = false;
+  const put = (ax, ay, bx, by) => {   // (of two in one place one)
+    const i = Math.round((ax + bx) / GAP), j = Math.round((ay + by) / GAP), near = (a, b, c, d) => Math.hypot(a - c, b - d) < GAP / 2;
+    for (let k = i - 1; k <= i + 1; k++) for (let l = j - 1; l <= j + 1; l++) for (const o of known.get(`${k},${l}`) ?? []) {
+      const [cx, cy, dx, dy] = [out[o], out[o + 1], out[o + 2], out[o + 3]];
+      if ((near(ax, ay, cx, cy) && near(bx, by, dx, dy)) || (near(ax, ay, dx, dy) && near(bx, by, cx, cy))) { less = true; return; }
+    }
+    const key = `${i},${j}`, l = known.get(key);
+    if (l) l.push(out.length); else known.set(key, [out.length]);
+    out.push(ax, ay, bx, by);
+  };
+  for (let i = 0; i < count; i++) {
+    const ax = section[4 * i], ay = section[4 * i + 1], bx = section[4 * i + 2], by = section[4 * i + 3], ex = bx - ax, ey = by - ay, l = Math.hypot(ex, ey), low = Math.min(ay, by) - GAP, high = Math.max(ay, by) + GAP;
+    // where others cross it, or end at it
+    const cuts = [], cut = (d) => { if (d > GAP / 4 && d < l - GAP / 4) cuts.push(d); };
+    for (let k = lot(Math.min(ax, bx)), to = lot(Math.max(ax, bx)); k <= to; k++) for (const j of lots[k]) {
+      if (asked[j] === i || j === i) continue;
+      asked[j] = i;
+      const cx = section[4 * j], cy = section[4 * j + 1], dx = section[4 * j + 2], dy = section[4 * j + 3];
+      if (Math.max(cy, dy) < low || Math.min(cy, dy) > high) continue;
+      const c = ((cy - ay) * ex - (cx - ax) * ey) / l, d = ((dy - ay) * ex - (dx - ax) * ey) / l;   // how far off it
+      if (Math.abs(c) < GAP) cut(((cx - ax) * ex + (cy - ay) * ey) / l);
+      if (Math.abs(d) < GAP) cut(((dx - ax) * ex + (dy - ay) * ey) / l);
+      if (c > 0 !== d > 0) { const t = c / (c - d); cut(((cx + t * (dx - cx) - ax) * ex + (cy + t * (dy - cy) - ay) * ey) / l); }
+    }
+    cuts.sort((a, b) => a - b);
+    const px = -ey / l, py = ex / l;
+    for (let k = 0, from = 0; k <= cuts.length; k++) {
+      const to = cuts[k] ?? l;
+      if (k < cuts.length && to - from < GAP / 4) continue;
+      // (not in its middle: that may be just over where two other pieces meet)
+      const at = from + 0.4377 * (to - from), mx = ax + (ex * at) / l, my = ay + (ey * at) / l, off = (d) => isIn(mx + d * px, my + d * py), left = off(BESIDE), right = off(-BESIDE);
+      if (left && right) less = true;
+      else if (left !== right && off(left ? -GAP : GAP)) less = true;
+      else if (from === 0 && to === l) put(ax, ay, bx, by);
+      else put(ax + (ex * from) / l, ay + (ey * from) / l, ax + (ex * to) / l, ay + (ey * to) / l);
+      from = to;
+    }
+  }
+  return less ? out : section;
 }
 
 /**
@@ -615,6 +687,57 @@ function webOf(outline, start, from, thick) {
     behind += Math.max(0, dx);
   }
   return { wide, deep, behind };
+}
+
+/** A wall stands on a face at this angle (40°) or more; what slopes less is no wall. */
+const UPRIGHT = Math.tan((40 * Math.PI) / 180);
+/** What rounds off a wall's foot is no longer than this along the outline (metres); what curves up slowly is the face itself (the inside of a tank). */
+const FILLET = 0.15;
+/** A face gone on with past something on it or cut into it is at about the level it had (metres). */
+const SAME = 0.1;
+/** Just as high or wide as a limit is not more (metres). */
+const EVEN = 1e-3;
+/**
+ * The first wall that stands on a face along its outline (outlineFrom): higher than `low` over where it stands, and not at the element's edge
+ * with no more than `edge` of height and width and `nose` of the element past it (a parapet). { x, d: how far along the face its foot is, y:
+ * the face's level there }, or null. What is lower (a step, a kerb) is gone past. Up to where the outline turns back.
+ */
+export function wallOut(outline, { low, edge, nose }) {
+  let d = 0, level = 0, foot = null, flat = 0;   // level: the face's own, whatever it goes over (a kerb, a groove)
+  for (let i = 1; i < outline.length; i++) {
+    const [ax, ay] = outline[i - 1], [bx, by] = outline[i], dx = bx - ax, dy = by - ay, l = Math.hypot(dx, dy);
+    if (Math.abs(dy) <= STEEP * Math.abs(dx)) {
+      if (dx < 0 && l > GAP) return null;
+      d += dx < 0 ? -l : l; flat += l;
+      if (flat > SHELF) foot = null;
+      if (Math.abs(ay - level) <= SAME) level = by;
+      continue;
+    }
+    flat = 0;
+    if (dy < 0) foot = null;
+    else {
+      foot ??= { x: ax, d, y: level, from: Math.max(ay, level), start: i - 1, curve: 0 };
+      if (Math.abs(dy) < UPRIGHT * Math.abs(dx)) foot.curve += l;
+      else if (foot.curve <= FILLET && Math.max(by - foot.from, heightAt(outline, foot, ax)) > low + EVEN) {
+        const { wide, deep, behind } = webOf(outline, foot.start, foot.from, low);
+        if (wide < 0 || wide > edge + EVEN || deep > edge + EVEN || behind > nose) return { x: foot.x, d: foot.d, y: foot.y };
+      }
+    }
+    d += dx;
+  }
+  return null;
+}
+/** How high what stands at a foot goes straight up, a little way in from x: to the outline's next piece over there. */
+function heightAt(outline, { from, start }, x) {
+  const at = x + SHELF;
+  let top = Infinity;
+  for (let i = start + 1; i < outline.length; i++) {
+    const [ax, ay] = outline[i - 1], [bx, by] = outline[i];
+    if (ax > at === bx > at) continue;
+    const y = ay + ((at - ax) / (bx - ax)) * (by - ay);
+    if (y > from + GAP && y < top) top = y;
+  }
+  return top < Infinity ? top - from : 0;
 }
 
 /** How thick the element is over a point [x, y] of its underside, by its outline: hollows in it count; null when the outline doesn't come back over it. */
