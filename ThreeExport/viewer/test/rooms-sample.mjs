@@ -43,7 +43,7 @@ export const ROOMS = [
   { name: 'Wall across', category: 'Walls', solid: box(17, 0, -2, 17.3, 3, 2) },
 ];
 
-/** The model as a .glb, all of it or the elements given (one of several materials: solids: [[solid, material], ...] in place of solid); changed: what a newer version has instead, by name. */
+/** The model as a .glb, all of it or the elements given (one of several materials: solids: [[solid, material], ...] in place of solid; matrix: where it is put, 16 numbers); changed: what a newer version has instead, by name. */
 export function roomsGlb({ elements = ROOMS, name = 'Rooms', changed = {} } = {}) {
   const list = elements.map((e) => ({ ...e, ...changed[e.name] })).filter((e) => e.solid || e.solids);
   const solidsOf = (e) => e.solids ?? [[e.solid, 'Concrete']], names = [...new Set(['Concrete', ...list.flatMap((e) => solidsOf(e).map(([, m]) => m))])], first = [];
@@ -52,7 +52,7 @@ export function roomsGlb({ elements = ROOMS, name = 'Rooms', changed = {} } = {}
     name, rootExtras: { document: name, revitOffsetMetres: [0, 0, 0] },
     geometries: list.flatMap((e) => solidsOf(e).map(([s]) => s)), materials: names.map((n) => ({ name: n, rgb: [190, 190, 185], alpha: 1 })),
     elements: list.map((e, i) => ({
-      name: e.name, category: e.category, parts: solidsOf(e).map(([, m], k) => ({ geometry: first[i] + k, material: names.indexOf(m), matrix: null })),
+      name: e.name, category: e.category, parts: solidsOf(e).map(([, m], k) => ({ geometry: first[i] + k, material: names.indexOf(m), matrix: e.matrix ?? null })),
       extras: { id: e.id ?? 100 + ROOMS.findIndex((x) => x.name === e.name), uniqueId: `rooms-${e.name}`, category: e.category, type: e.type ?? e.name, level: 'L1', materials: [...new Set(solidsOf(e).map(([, m]) => m))], params: e.params ?? {}, paramNumbers: e.numbers ?? {}, ...e.more },
     })),
   });

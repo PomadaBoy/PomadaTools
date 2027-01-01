@@ -49,9 +49,10 @@ export async function scene(solids, zoneSpecs = [], saved = null) {
     rec = { key: 'm1', name: 'R', info: {}, move, rotate, pivot: [0, 0], root: new THREE.Group() };
     version++;
     frames.place(rec);
-    els = list.map(({ name, category, solid, height }) => {
+    els = list.map(({ name, category, solid, height, matrix }) => {
       const g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(solid.positions, 3)).setAttribute('normal', new THREE.BufferAttribute(solid.normals, 3)).setIndex([...solid.indices]);
       const obj = new THREE.Group(), mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ name: 'Concrete' }));
+      if (matrix) mesh.applyMatrix4(matrix);
       obj.add(mesh);
       rec.root.add(obj);
       rec.root.updateMatrixWorld(true);

@@ -359,6 +359,7 @@ test('the laser on an underside ends at the web that hangs from it: an overhang 
     // the sloping underside of stairs goes on through their foot, as before: 2 m along the slope (4 in 5 across, 3 in 5 up), its ends met half way down: 2.4 m level
     ['stairs', prism([[0, -0.6], [0.8, -0.6], [0.8, 0.4], [2.4, 1.6], [2.4, 2], [2, 2], [0, 0.5]], [], 0, 24), [[1.6, 1, '3.000']]],
     ['another element sooner than the web', level, [[11, -0.4, '1.500']], post],
+    ['a web that is a body of its own', bodies(box(0, -0.4, 0, 12, 0, 24), box(2.5, -2, 0, 9.5, -0.4, 24)), [[11, -0.4, '2.500'], [1, -0.4, '2.500'], [6, -2, '7.000']]],
   ]) {
     const { page, errors } = await open(glb([{ id: 1, name: 'Deck', category: 'Roads', solid }, ...others], 'Deck'));
     // turned to be seen from below, and left so
@@ -372,6 +373,60 @@ test('the laser on an underside ends at the web that hangs from it: an overhang 
     assert.deepEqual(errors(), []);
     await page.close();
   }
+});
+
+/** Bodies of one element. */
+function bodies(...list) {
+  let from = 0;
+  const join = (k) => Float32Array.from(list.flatMap((g) => [...g[k]])), indices = Uint32Array.from(list.flatMap((g) => { const at = from; from += g.positions.length / 3; return Array.from(g.indices, (i) => i + at); }));
+  return { positions: join('positions'), normals: join('normals'), indices };
+}
+const across = (...corners) => prism(corners, [], 0, 12), block = (x0, y0, x1, y1) => box(x0, y0, 0, x1, y1, 12);
+/** An abutment 12 m long: a footing of 6 x 1.2 m, on it a layer that slopes up to 0.1 m at the wall, and a wall 1 m thick, 2 m from the edge at x = 0. */
+const ABUTMENT = [across([0, 0], [6, 0], [6, 1.2], [0, 1.2]), across([0, 1.2], [6, 1.2], [3, 1.3], [2, 1.3]), across([2, 1.3], [3, 1.3], [3, 6.3], [2, 6.3])];
+const ABUTMENT_ONE = across([0, 0], [6, 0], [6, 1.2], [3, 1.3], [3, 6.3], [2, 6.3], [2, 1.3], [0, 1.2]);
+
+test('the laser on a footing stops at the wall of its own element, and its thickness goes through the bodies that touch', async () => {
+  const t = 0.6, mirror = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 70, 0, 0, 1];
+  const el = (name, solid, more) => ({ name, category: 'Structural Foundations', solid, ...more }), turned = (x, y, z) => [30 + x * Math.cos(t) + z * Math.sin(t), y, z * Math.cos(t) - x * Math.sin(t)];
+  const { page, errors } = await open(glb([el('Three bodies', bodies(...ABUTMENT), { id: 1 }), el('Turned', placed(bodies(...ABUTMENT), 'y', t, [30, 0, 0]), { id: 2 }), el('Mirrored', bodies(...ABUTMENT), { id: 3, matrix: mirror }), el('One solid', placed(ABUTMENT_ONE, 'y', 0, [90, 0, 0]), { id: 4 })], 'Abutments'));
+  await measuring(page, 'laser');
+  const is = /^length 12\.000 · width 2\.00[0-3] · thickness 1\.25[0-2] /, all = [['three bodies', [1, 1.25, 6]], ['turned', turned(1, 1.25, 6)], ['one solid', [91, 1.25, 6]]];
+  for (const [what, p] of all) assert.match(await laser(page, p, 7), is, what);
+  // the mirrored one's other side is seen: 3 m, the layer 0.1 m in 3
+  assert.match(await laser(page, [64 + 1.5, 1.25, 6], 7), /^length 12\.000 · width 3\.00[0-3] · thickness 1\.25[0-2] /, 'mirrored');
+  assert.match(await laser(page, [2.5, 6.3, 6], 9), /^length 12\.000 · width 1\.000 · thickness 6\.300 /, 'on the wall: down through the footing');
+  // exploded: as built
+  await page.click('#tb-explode');
+  await page.fill('#explode-amount', '60');
+  await page.waitForFunction(() => window.viewer.state().explode.amount > 0 && !window.viewer.state().explode.animating);
+  await page.click('#tb-explode');
+  const by = await page.evaluate(() => { const [min] = window.viewer.drawnBox(0); return min; });   // (it began at 0, 0, 0)
+  assert.ok(Math.hypot(...by) > 1, 'moved');
+  if (await page.isHidden('#measure')) await measuring(page, 'laser');
+  assert.match(await laser(page, [1 + by[0], 1.25 + by[1], 6 + by[2]], 7), is, 'exploded');
+  assert.deepEqual(errors(), []);
+  await page.close();
+});
+
+test('the laser on a top goes past steps, kerbs and parapets at the edge, and stops at what is higher; along a wall at another one', async () => {
+  const footing = ABUTMENT[0], deck = block(0, 0, 12, 0.4), sub = (...list) => bodies(footing, ...list);
+  /** A deck whose web stands 0.3 m in from its edges, with parapets 0.5 m wide and so high. */
+  const parapets = (h) => across([0.3, -2], [11.7, -2], [11.7, -0.4], [12, -0.3], [12, h], [11.5, h], [11.5, 0], [0.5, 0], [0.5, h], [0, h], [0, -0.3], [0.3, -0.4]);
+  const shapes = [
+    ['into the footing by 1 mm', sub(block(2, 1.199, 3, 6)), [1, 1.2], '2.000'], ['by 1 m', sub(block(2, 0.2, 3, 6)), [1, 1.2], '2.000'],
+    ['a plinth before the wall', sub(block(1.9, 1.2, 3.1, 1.3), block(2, 1.3, 3, 6)), [1, 1.2], '2.000'], ['a wall that leans', sub(across([2, 1.2], [3, 1.2], [3.8, 6], [2.8, 6])), [1, 1.2], '2.000'],
+    ['a slab over it, not on it', bodies(footing, box(1, 5, 0, 5, 5.4, 1)), [1, 1.2], '6.000'], ['a wall at the far edge', sub(block(5.7, 1.2, 6, 6.2)), [1, 1.2], '5.700'],
+    ['kerbs', bodies(deck, block(0, 0.4, 0.5, 0.7), block(11.5, 0.4, 12, 0.7)), [6, 0.4], '12.000'], ['parapets', bodies(deck, block(0, 0.4, 0.3, 1.3), block(11.7, 0.4, 12, 1.3)), [6, 0.4], '12.000'],
+    ['parapets over webs', parapets(0.9), [6, 0], '12.000'], ['between two walls', bodies(block(0, 0, 8, 0.5), block(0, 0.5, 0.6, 2.5), block(7.4, 0.5, 8, 4)), [5, 0.5], '6.800'],
+  ];
+  const { page, errors } = await open(glb([...shapes.map(([name, solid], i) => ({ id: i + 1, name, category: 'Floors', solid: placed(solid, 'y', 0, [25 * i, 0, 0]) })),
+    { id: 50, name: 'Wall with a cross wall', category: 'Walls', solid: placed(bodies(box(0, 0, 0, 12, 3, 0.3), box(2, 0, 0.3, 2.3, 3, 3)), 'y', 0, [0, 0, 40]) }], 'Shapes'));
+  await measuring(page, 'laser');
+  for (const [i, [what, , [x, y], width]] of shapes.entries()) assert.match(await laser(page, [25 * i + x, y, 8], 8), new RegExp(`^length 12\\.000 · width ${width.replace('.', '\\.')} · `), what);
+  assert.match(await laser(page, [7, 1.5, 40.3], 7), /^length 9\.700 · height 3\.000 · thickness 0\.300 /, 'a cross wall');
+  assert.deepEqual(errors(), []);
+  await page.close();
 });
 
 test('the laser on a top in two materials, the line between them slanted: the way of the whole top; a small patch of another one too', async () => {

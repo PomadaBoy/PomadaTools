@@ -2,6 +2,7 @@
 // stand-in for the page (areas-card.mjs), on made-up solids. The numbers are worked out by hand.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { Matrix4 } from 'three';
 import { box, prism } from './rooms-sample.mjs';
 import { bodiesOf, solidOf } from '../src/split.js';
 import { BY, inBodies, moved, scene, slabOf, SPLIT, zone } from './areas-card.mjs';
@@ -38,6 +39,16 @@ test('a column on its footing, a wall through a slab: what the other body covers
     assert.equal(await clicked(asOne(wall, deck), [3, 4, 1.5], OUT, { put }), 13.6, 'the wall above the slab');
     assert.equal(await clicked(asOne(wall, deck), [3, 0.5, 1.5], OUT, { put }), 4, 'and below it');
     assert.equal(await clicked(asOne(deck, wall), [0.5, 1.6, 0.5], UP, { put }), 16, 'the slab’s top');
+  }
+});
+
+test('a mirrored Element, its shape wound as it was: the same m²', async () => {
+  const matrix = new Matrix4().makeScale(-1, 1, 1), flipped = (bodies) => bodies.map((b) => ({ ...b, matrix }));
+  for (const put of [null, [[5, 0, 7], 33]]) {
+    assert.equal(await clicked(flipped(asOne(footing, column)), [-0.5, 1, 0.5], UP, { put }), 27, 'the footing’s top');
+    assert.equal(await clicked(flipped(asOne(footing, column)), [-3, 1, 2], DOWN, { put }), null, 'the column’s underside');
+    assert.equal(await clicked(flipped(asOne(wall, deck)), [-3, 4, 1.5], OUT, { put }), 13.6, 'the wall above the slab');
+    assert.equal(await clicked(flipped(asOne(deck, wall)), [-0.5, 1.6, 0.5], UP, { put }), 16, 'the slab’s top');
   }
 });
 

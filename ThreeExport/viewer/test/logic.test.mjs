@@ -1098,6 +1098,44 @@ test('equals finds what the viewer shows: a very small volume, and a number writ
   assert.equal(testRule(P('−5', -5), rule('-5', 'eq', 'P')), true, 'with the number beside it, as before');
 });
 
+test('unite and wallOut: the bodies of a section joined to one, and the first wall that stands on a face', async () => {
+  const { sectionOf, unite, outlineFrom, wallOut } = await import('../src/geom.js'), { box, prism } = await import('./rooms-sample.mjs');
+  const N = new Vector3(0, 1, 0), X = new Vector3(1, 0, 0), LOW = { low: 0.5, edge: 1, nose: 0.3 }, r3 = (v) => Math.round(v * 1000) / 1000;
+  const of = (solids, x, y, mirrored = false) => {
+    const at = solids.flatMap(({ positions: p, indices }) => Array.from(indices, (i) => new Vector3().fromArray(p, 3 * i))), turns = [];
+    if (mirrored) for (const v of at) v.x *= -1;
+    const pieces = sectionOf({ at: (i) => at[i], count: at.length }, N, new Vector3(mirrored ? -x : x, y, 1.7), X, turns);
+    return { pieces, joined: unite(pieces, turns) };
+  };
+  /** How far the face goes right and left of x before a wall: null when none stands on it. */
+  const seen = (solids, x, y, mirrored) => { const { joined } = of(solids, x, y, mirrored); return [1, -1].map((way) => { const w = wallOut(outlineFrom(joined, mirrored ? -way : way), LOW); return w && r3(w.d); }); };
+  const long = (...corners) => prism(corners, [], 0, 4), block = (x0, y0, x1, y1) => box(x0, y0, 0, x1, y1, 4);
+  const footing = block(0, 0, 6, 1.2);
+  // one body, or two with a gap: the very same pieces
+  for (const solids of [[footing], [footing, block(0, 2, 6, 3)], [prism([[0, 0], [6, 0], [6, 2], [0, 2]], [[[1, 0.5], [5, 0.5], [5, 1.5], [1, 1.5]]], 0, 4)]]) { const { pieces, joined } = of(solids, 1, 1.2); assert.equal(joined, pieces); }
+  for (const into of [0, -0.0015, 0.001, 1, 1.2]) for (const mirrored of [false, true]) {
+    assert.deepEqual(seen([footing, block(2, 1.2 - into, 3, 6)], 1, 1.2, mirrored), [1, null], `a wall ${into} m into the footing`);
+    assert.deepEqual(seen([footing, block(2, 1.2 - into, 3, 6)], 4.5, 1.2, mirrored), [null, 1.5]);
+  }
+  // wide footings, and bodies that end in one plane
+  assert.deepEqual(seen([footing, block(5, 0.2, 6, 6), block(0, 0.7, 1, 6)], 3, 1.2), [2, 2]);
+  // a frame: its floor between its walls, as one body and as four
+  const frame = [block(0, 0, 8, 0.5), block(0, 0.5, 0.6, 4), block(7.4, 0.5, 8, 4), block(0, 4, 8, 4.4)];
+  for (const solids of [frame, [prism([[0, 0], [8, 0], [8, 4.4], [0, 4.4]], [[[0.6, 0.5], [7.4, 0.5], [7.4, 4], [0.6, 4]]], 0, 4)]]) assert.deepEqual(seen(solids, 3, 0.5), [4.4, 2.4]);
+  const on = (...corners) => seen([footing, long(...corners)], 1, 1.2)[0];
+  assert.equal(on([2, 1.2], [3, 1.2], [3, 1.7], [2, 1.7]), null, 'a step 0.5 m high');
+  assert.equal(on([2, 1.2], [3, 1.2], [3, 1.71], [2, 1.71]), 1, 'and one a little higher');
+  assert.equal(on([2, 1.2], [3, 1.2], [2.3, 6], [1.3, 6]), 1, 'leaning over the face');
+  assert.equal(on([2, 1.2], [3, 1.2], [5, 4], [4, 4]), 1, 'leaning away');
+  assert.equal(on([2, 1.2], [5, 1.2], [5, 3], [4.6, 3]), null, 'a slope is no wall');
+  assert.equal(on([5.1, 1.2], [6, 1.2], [6, 2.2], [5.1, 2.2]), null, 'a parapet at the edge');
+  assert.equal(on([5.1, 1.2], [6, 1.2], [6, 2.3], [5.1, 2.3]), 4.1, 'a higher one');
+  assert.equal(on([4.7, 1.2], [5.6, 1.2], [5.6, 2.2], [4.7, 2.2]), 3.7, 'as low, not at the edge');
+  // behind a plinth, a kerb, a groove; under a corbel; past a notch nothing stands
+  assert.deepEqual([[block(1.9, 1.2, 3.1, 1.3), block(2, 1.3, 3, 6)], [block(1.3, 1.2, 1.6, 1.6), block(2, 1.2, 3, 6)], [block(2, 1.2, 3, 6), block(1.2, 1.5, 2, 2)]].map((b) => seen([footing, ...b], 1, 1.2)[0]), [1, 1, 1]);
+  assert.deepEqual(seen([long([0, 0], [6, 0], [6, 4], [5, 4], [5, 1], [3, 1], [3, 0.2], [2, 0.2], [2, 1], [0, 1])], 1, 1), [4, null]);
+});
+
 test('sidesOut: what comes out of a face along its outline, step by step, up to where the outline turns back', async () => {
   const { sectionOf, outlineFrom, sidesOut, thickOver } = await import('../src/geom.js'), { prism } = await import('./rooms-sample.mjs');
   const N = new Vector3(0, -1, 0), X = new Vector3(1, 0, 0);
