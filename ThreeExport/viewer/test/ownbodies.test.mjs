@@ -197,6 +197,42 @@ test('two bodies with their tops in one plane, one partly in the other: what bot
   }
 });
 
+test('a file from before with shapes, two Areas in one shape, a Zone taken off: each is what is left of it, where it was; one with nothing left is not counted', async () => {
+  const slab = body(0, 0, 0, 10, 2, 10), on = ([x0, z0, x1, z1]) => body(x0, 2, z0, x1, 3, z1), shape = (...r) => [[[r[0], r[1]], [r[2], r[1]], [r[2], r[3]], [r[0], r[3]]]], drawn = (...r) => (o) => o.draw([9.7, 9.8], shape(...r));
+  const wall_ = ([x0, z0, x1, z1]) => ({ ...on([x0, z0, x1, z1]), name: `wall ${x0} ${z0}` });
+  const twice = (o) => { o.clickAt([9.35, 2, 5.6], UP, SPLIT); o.clickAt([1.85, 2, 2.35], UP, SPLIT); };
+  const rows = [   // what, the slab's own walls, other Elements, what was marked, m² then, now, lost, Zones, which are told (all of them)
+    ['half under a wall', [[1, 4, 4, 5]], [], drawn(0, 4, 3, 5), [3], [1], []],
+    ['half under, the face cut in two', [[0, 6, 10, 6.25], [1, 4, 4, 5]], [], drawn(0, 4, 3, 5), [3], [1], []],
+    ['a wall across it', [[4, 3, 10, 4]], [], drawn(4, 2, 5, 5), [3], [2], []],
+    ['a wall across it and the face: the bigger piece', [[0, 5, 10, 6]], [], drawn(2, 4, 4, 7.5), [7], [3], []],
+    ['all of it under a wall', [[3, 4, 4, 10]], [], drawn(3, 4, 4, 7), [3], [], ['a1']],
+    ['all of it, and the rest of the face marked too', [[3, 4, 4, 10]], [], (o) => { o.clickAt([9, 2, 9], UP, BY); drawn(3, 4, 4, 7)(o); }, [97, 3], [94], ['a2']],
+    ['a wall divides the rest of the face: the side its point is on', [[5, 0, 5.5, 10]], [], (o) => { o.clickAt([9, 2, 9], UP, BY); drawn(3, 4, 4, 7)(o); }, [97, 3], [45, 3], [], [], ['a1']],
+    ['two Areas in one shape', [[3, 6, 10, 7], [1, 8, 3, 9]], [[6, 4, 7, 8], [2, 1, 2.5, 10]], drawn(5, 5, 8, 8), [3, 3], [2, 2], []],
+    ['a Zone taken off', [[4, 0, 4.5, 4], [3, 4, 10, 5]], [[4, 8, 6, 8.5]], twice, [57.75], [51.63], [], [zone(-1, 11, -1, 4.125)]],
+  ];
+  for (const [what, own, others, mark, was, now, lost, zones = [], told = null] of rows) {
+    // as the viewer before marked them: on the slab without its walls
+    const o = await scene([slab, ...others.map(wall_)], zones);
+    mark(o);
+    assert.deepEqual(m2(o), was, what);
+    o.set(Object.fromEntries(o.areas.list.map((a) => [`slab#${a.id}`, 60])));
+    const saved = o.saved(), x = await scene([inBodies(slab, ...own.map(on)), ...others.map(wall_)], zones, { ...saved, areas: { ...saved.areas, version: 3 } });
+    assert.deepEqual([m2(x), x.lost()], [now, lost], what);
+    assert.equal(x.kept(), o.kept(), `${what}: the kg stay`);
+    assert.deepEqual([...x.items.ownBodies.keys()].sort(), told ?? o.areas.list.map((a) => a.id).sort(), `${what}: told`);
+  }
+});
+
+test('a body whose top goes on in the face, and one in the same plane: the part marked is on the face clicked', async () => {
+  const foot = { ...footing, solid: prism([[-1, 0.5], [5, 0.5], [5, 1], [1, 1], [1, 3], [-1, 3]], [], -1, 2) };
+  assert.equal(await clicked(asOne(body(0, 0, 0, 6, 1, 1), foot), [5.5, 1, 0.5], UP), 5, 'its upstand covers 1 m², its foot nothing');
+  const plates = [body(4, 1, 2, 10, 2, 5), body(0, 1, 0, 6, 2, 6)], post = body(7, 2, 3, 8, 3, 4);
+  assert.equal(await clicked(asOne(...plates, post), [9.9, 2, 4.9], UP), 17);
+  assert.equal(await clicked([...asOne(...plates), { ...post, name: 'post' }], [9.9, 2, 4.9], UP), 17);
+});
+
 test('Cut by elements in the details says so when nothing stands against the face', async () => {
   const o = await scene(asOne(footing, column));
   o.clickAt([1, 0, 2.5], DOWN);

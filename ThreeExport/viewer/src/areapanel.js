@@ -135,7 +135,7 @@ export function areaPanel(v, saved) {
     const { x, face } = t, type = areas.type(areas.active);
     areas.show(type.id, true);
     // a part is kept by a point well inside it: what stands against the face may move a little; a full face by the one clicked, which is its own whatever becomes of the others on it
-    const at = t.by && !t.cut && face.at ? new THREE.Vector3(...pointOn(face.flat, face.at)).add(f.found.c) : f.at;
+    const at = t.by && !t.cut && face.at ? items.spotIn(f.found, face) : f.at;
     const spec = { ...specOf(x, at, f.normal), cut: t.cut, shape: !!t.like?.shape, by: t.by, split: areas.split };
     // of the parts by elements on its face (not those on its Element's Parts) the ones it has the place of, once it is there
     const parts = instead.filter((id) => areas.get(id)?.by && areas.get(id).part === spec.part);

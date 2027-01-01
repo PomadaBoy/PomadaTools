@@ -79,6 +79,8 @@ const RULES = [
   ['goes on to the edge: shapes that touch in a point hang together', 'gaps ? ends(a, b) || ends(b, a) : ', ''],
   ['goes on to the edge: shapes at one opening hang together', "hangs = togetherIn(shapes, base.gaps ?? []);", 'hangs = togetherIn(shapes, []);'],
   ['goes on to the edge: in a sharp corner', ' && !isOut(face, q) ? [{', ' ? [{'],
+  ['a shape covered all over is not the face round it', 'isRound = (x) => inShape(', 'isRound = (x) => false && inShape('],
+  ['a point of two bodies\' faces in one plane: one that finds this face', 'isIts(part.at)) return at(part.at);', 'true) return at(part.at);'],
   ['goes on to the edge: what went on in a version goes no farther when that comes again', 'if (was && was.version === version)', 'if (false)'],
   ['goes on to the edge: a sliver is nothing to look at closer', 't - at[k] > CRACK && isOn(', 'isOn('],
   ['goes on to the edge: a strip with only a little on the Part', 'return some.length ? some : all;', 'return all;'],
@@ -91,7 +93,7 @@ const viewer = path.join(import.meta.dirname, '..'), copy = path.join(viewer, '.
 const name = process.argv[2] ?? '';
 /** The code the rules are in, by file. */
 const code = new Map(['areascene.js', 'displacement.js', 'facecut.js'].map((f) => [f, fs.readFileSync(path.join(viewer, 'src', f), 'utf8').replaceAll('\r\n', '\n')])), put = (f, text) => fs.writeFileSync(path.join(copy, 'src', f), text);
-const files = ['displacement', 'arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay', 'turnedchanged', 'shapecorners'].map((f) => `test/${f}.test.mjs`);
+const files = ['displacement', 'arearules', 'areastable', 'areas', 'areaby', 'areafix', 'areaover', 'areazones', 'fullface', 'movedareas', 'slot', 'roundslot', 'roundparts', 'shapesstay', 'turnedchanged', 'shapecorners', 'ownbodies'].map((f) => `test/${f}.test.mjs`);
 for (const dir of ['src', 'test']) { fs.rmSync(path.join(copy, dir), { recursive: true, force: true }); fs.cpSync(path.join(viewer, dir), path.join(copy, dir), { recursive: true }); }
 fs.copyFileSync(path.join(viewer, 'package.json'), path.join(copy, 'package.json'));
 if (!fs.existsSync(path.join(copy, 'node_modules'))) fs.symlinkSync(fs.realpathSync(path.join(viewer, 'node_modules')), path.join(copy, 'node_modules'), 'junction');

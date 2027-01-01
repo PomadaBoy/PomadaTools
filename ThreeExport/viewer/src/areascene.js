@@ -275,6 +275,14 @@ export class AreaItems {
     return beside.length > FEW || beside.reduce((t, e) => t + trianglesOf(e), 0) > DETAIL;
   }
 
+  /** A point (Vector3, as built) well inside a part of the flat face found, where a click finds this very face: another body of its Element may have one in the same plane there. */
+  spotIn({ x, c, face, side }, part) {
+    const { flat } = face, n = V3(normalOf(flat.plane)).multiplyScalar(side), at = (q) => new THREE.Vector3(...pointOn(flat, q)).add(c), isIts = (q) => this._find(x, at(q), n, REACH)?.face.id === face.id;   // (as _lay does)
+    if (!part.piece || this._bodies(x).list.length < 2 || isIts(part.at)) return at(part.at);
+    const { all, tris } = part.piece.mesh ?? triangles(part.piece.outline, part.piece.holes), some = tris.map((t) => t.map((i) => all[i])).sort((a, b) => ringArea(b) - ringArea(a)).slice(0, ASKED).map((T) => [0, 1].map((k) => (T[0][k] + T[1][k] + T[2][k]) / 3));
+    return at(some.find(isIts) ?? part.at);
+  }
+
   /** The Elements whose boxes come near the flat face found, of the kinds that cut (not x's own). */
   _beside({ x, c, face }, near) {
     const key = `${near}|${this.around.now()}`, kept = this._near.get(face);
@@ -809,13 +817,14 @@ export class AreaItems {
         const T = [[tris[i], tris[i + 1]], [tris[i + 3], tris[i + 4]], [tris[i + 6], tris[i + 7]]];
         if (Math.max(Math.abs(tris[i + 2]), Math.abs(tris[i + 5]), Math.abs(tris[i + 8])) <= 1.01 * FRONT && ringArea(T) > 0) own.push(T);
       }
-      bodies.push({ tris, box, isOwn: (q) => own.some((T) => inRing(q, T)) });
+      bodies.push({ ids, tris, box, isOwn: (q) => own.some((T) => inRing(q, T)) });
     }
     if (bodies.length < 2) return [];
     // whose the face is, by where it is (it may be a Part's); where a Zone cut through a body it is no body's, and nothing covers that
     const spots = flat.filter((_, i) => i % Math.ceil(flat.length / ASKED) === 0).map((t) => [(t[0] + t[2] + t[4]) / 3, (t[1] + t[3] + t[5]) / 3]);
     if (!spots.every((q) => bodies.some((b) => b.isOwn(q)))) return [];
-    return bodies.filter((b) => !spots.every(b.isOwn)).map(({ tris, box, isOwn }) => {
+    const isAllIts = (ids) => { const its = new Set(ids); return !x.part && face.ids.every((f) => its.has(f)); };   // (a Part's: told by isOwn alone)
+    return bodies.filter((b) => !isAllIts(b.ids)).map(({ tris, box, isOwn }) => {
       const cover = coverOf(Float64Array.from(tris), near, { box, isDeep: true });
       return { ...cover, e: hostOf(x), has: (q) => cover.has(q) && !isOwn(q) };
     });
@@ -989,9 +998,9 @@ export class AreaItems {
    * The part of its face, or with lines of its piece of it, a mark would be with Cut by elements: the
    * one its point is in, with those of it that only an opening divides from that, or where that is covered the biggest; null when all of it is covered.
    */
-  cutOf(m, near = NEAR, isIn = false) {
+  cutOf(m, near = NEAR) {
     const { plane } = m.whole.flat, at = to2(plane, m._at), parts = this.partsOf(m, near), bases = m.lined ? [...new Set(parts.map((x, i) => this._baseOf(m.whole, parts, i)))] : [];
-    const mine = m.lined ? bases.flatMap((x) => this._pieces(x, m.cutLines)).filter((x) => inPiece(m.face.piece, x.at)) : isIn ? parts.filter((x) => isOnFace(m.face, x.at)) : parts;
+    const mine = m.lined ? bases.flatMap((x) => this._pieces(x, m.cutLines)).filter((x) => inPiece(m.face.piece, x.at)) : parts;
     const one = (mine[0] === m.whole ? mine[0] : mine[pieceAt(mine, at)]) ?? mine.reduce((a, b) => (a && a.area >= b.area ? a : b), null);
     const its = one && (m.lined ? (x) => x.whole === one.whole : (x) => m._alsoNow && isOnFace(m.face, x.at));   // (of one with a point on each side of an opening both)
     return one && asOne([one, ...mine.filter((x) => x !== one && x.cell === one.cell && its(x))]);
@@ -1246,19 +1255,29 @@ export class AreaItems {
   /** The net m² of an Area (a record) in _lay's answer. */
   _netIn(laid, a) { return (laid.has.get(a)?.shown ?? []).reduce((t, f) => t + measured(f.face, this._from.store.type(a.type)).net, 0); }
 
-  /** Areas of a file saved when the other bodies of their own Element did not cut them (areas.js uncut), now that their Elements are here: what they had then goes to ownBodies, where that is another number now. One whose point is covered now has the biggest part left of what it had. laid: _lay's answer; returns that, or a new one. */
+  /**
+   * Areas of a file saved when the other bodies of their own Element did not cut them (areas.js uncut), now that their Elements are here: what they had then goes
+   * to ownBodies, where that is another number now. Those are kept in mind as they were then (_remember), so each is found again as after a newer Version in
+   * which the other bodies came. laid: _lay's answer; returns that, or a new one.
+   */
   _cutByOwn(store, laid) {
-    const here = store.list.filter((a) => store.uncut.has(a.id) && this._from.element(a.on)), ids = new Set(here.map((a) => a.on));
+    const { element, toOwn } = this._from, here = store.list.filter((a) => store.uncut.has(a.id) && element(a.on)), ids = new Set(here.map((a) => a.on));
     for (const a of here) store.uncut.delete(a.id);
-    if (![...ids].some((id) => this._bodies(this._from.element(id)).list.length > 1)) return laid;
-    const then = Object.assign(new AreaItems(), { around: this.around, zonesOf: this.zonesOf, isWhole: true, _from: this._from })._lay(store.list, store.near);
-    const had = new Map(store.list.filter((a) => ids.has(a.on) && !this.asOne.has(a.id)).map((a) => [a.id, this._netIn(then, a)])), at = new Map();
-    for (const a of here) {
-      const m = then.claims.get(a)?.m, part = had.get(a.id) > 0 && !laid.claims.has(a) && this.cutOf(m, store.near, true);
-      if (part) at.set(a.id, { p: this._from.toOwn(this._from.element(a.on).model, new THREE.Vector3(...pointOn(m.whole.flat, part.at)).add(m._c), V3(a.n)).p });
+    if (![...ids].some((id) => this._bodies(element(id)).list.length > 1)) return laid;
+    const then = Object.assign(new AreaItems(), { around: this.around, zonesOf: this.zonesOf, isWhole: true, _from: this._from })._lay(store.list, store.near), isSame = (was, a) => Math.abs(was - this._netIn(laid, a)) <= 0.005;
+    const had = new Map(store.list.filter((a) => ids.has(a.on)).map((a) => [a.id, this._netIn(then, a)])), others = here.filter((a) => had.get(a.id) > 0 && !isSame(had.get(a.id), a));
+    for (const a of others) { const e = element(a.on); this._were.set(a.id, { ...this._remember(then.claims.get(a).m, toOwn), v: this._stood.get(a.c)?.v, p: a.p, on: this._id(e.meshes) }); }
+    if (others.length) laid = this._lay(store.list, store.near);
+    // one that is not found, or where nothing of it is shown (its piece in that Zone was taken off): the part, or of one with lines the piece of it, that has most of what it showed
+    const at = new Map();
+    for (const a of others.filter((x) => !(this._netIn(laid, x) > 0))) {
+      const { m } = then.claims.get(a), was = facesOf(m, then.has.get(a).shown.map((f) => f.face)), parts = this.partsOf(m, store.near);
+      const some = m.lined ? [...new Set(parts.map((_, i) => this._baseOf(m.whole, parts, i)))].flatMap((x) => this._pieces(x, m.cutLines)).filter((x) => x.piece && inPiece(m.face.piece, x.at)) : parts;
+      const [most, part] = some.map((x) => [this._shared([x], m._c, was), x]).reduce((x, y) => (y[0] > x[0] ? y : x), [LEAST, null]);
+      if (part && most > LEAST) at.set(a.id, { p: toOwn(m.of.model, this.spotIn({ x: m.on, c: m._c, face: m.whole, side: m.side }, part), V3(a.n)).p });
     }
     if (at.size) { store.settle(at); laid = this._lay(store.list, store.near); }
-    for (const [id, was] of had) { const now = this._netIn(laid, store.get(id)); if (Math.abs(was - now) > 0.005) this.ownBodies.set(id, { was, now }); }
+    for (const [id, was] of had) { const a = store.get(id); if (!isSame(was, a)) this.ownBodies.set(id, { was, now: this._netIn(laid, a) }); }
     return laid;
   }
 
@@ -1362,8 +1381,8 @@ export class AreaItems {
       if (!part) { none.push(m); continue; }
       const parts = this.partsOf(m, near);
       if (parts[0] === m.whole || parts === m.whole.lots) free.push(m);
-      const own = (q) => toOwn(m.model, new THREE.Vector3(...pointOn(m.whole.flat, q)).add(m._c), new THREE.Vector3(...normalOf(plane))).p;
-      if (part.piece) { at[m.id] = own(part.at); also[m.id] = part.ats?.map(own) ?? null; }
+      const on = (p) => toOwn(m.model, p, new THREE.Vector3(...normalOf(plane))).p, own = (q) => on(new THREE.Vector3(...pointOn(m.whole.flat, q)).add(m._c));
+      if (part.piece) { at[m.id] = on(this.spotIn({ x: m.on, c: m._c, face: m.whole, side: m.side }, part)); also[m.id] = part.ats?.map(own) ?? null; }
       ids.push(m.id);
     }
     return { ids, at, also, none, free };
@@ -1937,7 +1956,7 @@ export class AreaItems {
       let i = this._pick(pieces, own, () => outlineOf(a, t, plane), (k) => others || ![...at].some(([b, u]) => b !== a && b.type === a.type && u.on === t.on && u.r.face.id === t.r.face.id && (b.by ?? null) === (a.by ?? null) && pieceAt(pieces, on(u.p)) === k), isFull, isElse, isOff);
       if (i < 0 && isFull && full.has(a)) i = this._pick(pieces, on(t.p), () => full.get(a).piece ?? null, () => true, true);
       if (i < 0 && (known?.went ? mayBe || t.on.part : isMoved && !isIts)) { const some = mayBe ? pieces.filter((x) => mayBe(x)) : pieces; i = pieces.indexOf(some[pieceAt(some, own, Infinity)]); }
-      if (i >= 0 && (t.spot || pieceAt(pieces, on(t.p)) !== i)) { t.p = pointOn({ plane, gentle }, pieces[i].at); settled.set(a.id, t); }
+      if (i >= 0 && (t.spot || pieceAt(pieces, on(t.p)) !== i)) { t.p = arr(this.spotIn({ ...t.r, x: t.on }, pieces[i]).sub(t.r.c)); settled.set(a.id, t); }
       return i;
     };
     /**
@@ -1977,9 +1996,12 @@ export class AreaItems {
       const pieces = this._pieces(base, lines);
       // (what went along out of its Zone does not become a piece on the other side of a line, or the one round a shape: that it was not)
       const { plane } = base.flat, isBeside = (x) => !lines.some((l) => isAcross(l.points.map((q) => to2(plane, q)), l.closed, to2(plane, t.q), x.at));
+      // (all of a shape, or of the inside of a closed line, covered: what is left is the face round it, which that Area never marked)
+      const inShape = (q) => lines.some((l) => l.closed && inRing(q, l.points.map((v) => to2(plane, v)))), isRound = (x) => inShape(to2(plane, t.q)) && !inShape(x.at ?? to2(plane, t.p));
+      if (pieces.length < 2 && isRound(pieces[0])) return null;
       if (pieces.length < 2) return t.spot && this._were.get(a.id)?.went && !isBeside(pieces[0]) ? null : { piece: -1, face: base, lines };
       const piece = pick(a, t, pieces, base.flat, false, false, isBeside);
-      if (piece < 0) return null;
+      if (piece < 0 || isRound(pieces[piece])) return null;
       const more = besides(a, t, pieces, piece, plane);
       return more.length ? { piece, face: this._several(base, lines, [piece, ...more]), lines, pieces: [piece, ...more], also: alsoIn(a, t, pieces, more, base.flat) } : { piece, face: pieces[piece], lines };
     };
@@ -2108,11 +2130,11 @@ export class AreaItems {
     this._findHalves(store.list);
     this._placed = new Map();
     let laid = this._lay(store.list, store.near);
+    if (store.uncut?.size) laid = this._cutByOwn(store, laid);
     // (again where one went on: what another Area is on may reach the edge only then)
     for (let k = 0; k < TRIES && this._goOn(store, laid, scene); k++) laid = this._lay(store.list, store.near);
     if (this._besideEnds(store, laid)) laid = this._lay(store.list, store.near);
-    if (store.apart?.size) laid = this._asOneNow(store, laid);
-    if (store.uncut?.size) laid = this._cutByOwn(store, laid);
+    if (store.apart?.size) { laid = this._asOneNow(store, laid); for (const id of this.asOne.keys()) this.ownBodies.delete(id); }   // (told once)
     this._placed = null;
     const { found, has, claims, settled } = laid;
     this._marks = new Map();
