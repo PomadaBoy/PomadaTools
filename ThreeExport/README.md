@@ -883,7 +883,7 @@ one browser takes about 14 processor cores while the view moves, on the card 0.2
   gone, a file replaced; marks that start like a number, dates that can't be read, names that differ
   in capitals; Set value's Add it.
 - `viewer/test/measure-page.test.mjs` (Playwright): the laser over things cast in an element or under
-  it, to a cut, on a curved deck, on decks with overhangs (a web, a box, an I, a beam under a slab), over a web under its kerb, on undersides, with
+  it, to a cut, on a curved deck, on decks with overhangs (a web, a box, an I, a beam under a slab), over a web under its kerb, on undersides, at walls of its own element (one of three bodies: turned, mirrored, exploded), with
   sides that lean, on roads rounded in height, curved in plan, with slanted ends, kerbs and joints, between two files when one is moved (a saved view too); Add cut on a slope; the Cuts panel and the pointer saying the same.
 - `viewer/test/quantities-page.test.mjs` (Playwright): Quantities of a Revit export and an IFC
   together: the volume to start with, how many have none, averages, what Excel says; the decimals of Volume (m³)
