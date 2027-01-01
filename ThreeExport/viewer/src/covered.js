@@ -68,9 +68,10 @@ export class Cells {
  * triangles, above, below: how far the nearest are, leaves, enters: whether the nearest in front
  * looks away from the face, and the nearest behind at it }. box: [x0, y0, x1, y1] on the plane
  * with all of the Element in it: what is outside is not asked about. (Its lines are no such box:
- * of one bigger than the face only those near it are there.)
+ * of one bigger than the face only those near it are there.) isDeep: one without a line over the
+ * face counts too: all of the face may be inside it.
  */
-export function coverOf(tris, near, { column = null, from = 0, box = null } = {}) {
+export function coverOf(tris, near, { column = null, from = 0, box = null, isDeep = false } = {}) {
   const far = reachOf(near), lines = [], fronts = new OuterEdges(), list = [];
   for (let i = 0; i < tris.length; i += 9) {
     const [ax, ay, at, bx, by, bt, cx, cy, ct] = tris.subarray(i, i + 9);
@@ -92,7 +93,7 @@ export function coverOf(tris, near, { column = null, from = 0, box = null } = {}
     if (ring.length >= 3) fronts.add(ring);
   }
   lines.push(...fronts.list);
-  if (!lines.length) return null;
+  if (!lines.length && !isDeep) return null;
   return {
     lines,
     has(q) {

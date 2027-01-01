@@ -122,6 +122,7 @@ export class Areas {
     this.list = this._known(this.list);
     this.mayCountTwice = list.length > 0 && !(saved.version >= 2);    // from a file saved when two Areas could count the same m²
     this.apart = new Set(saved?.version >= 3 ? [] : this.list.map((a) => a.id));   // those from one saved when each piece of a slightly curved top was a face of its own, till they are in the scene (areascene.js _asOneNow)
+    this.uncut = new Set(saved?.version >= 4 ? [] : this.list.filter((a) => a.by).map((a) => a.id));   // those cut by Elements from one saved when the other bodies of their own Element did not cut them, till they are in the scene (areascene.js _cutByOwn)
     this.active = this.type(saved?.active)?.id ?? this.types[0].id;   // the type clicks mark
     this.by = saved?.by === 'elements' ? 'elements' : null;           // what a click marks: the part of the face the Elements against it leave, or (null) all of it
     this.split = saved?.split === true;                               // whether the Zones divide what a click marks
@@ -437,13 +438,13 @@ export class Areas {
     this.near = step.before.near;
   }
 
-  /** For Save file: { version (2 since no two Areas count the same m², 3 since a slightly curved top is one face), active, by, split, near, types, areas }, the Areas on the Files in `present` (their keys); zones: the ids of the Zones there are, others are forgotten (a new Zone may get such an id); null when there is nothing to keep. */
+  /** For Save file: { version (2 since no two Areas count the same m², 3 since a slightly curved top is one face, 4 since an Element's other bodies cut its faces too), active, by, split, near, types, areas }, the Areas on the Files in `present` (their keys); zones: the ids of the Zones there are, others are forgotten (a new Zone may get such an id); null when there is nothing to keep. */
   save(present = null, zones = null) {
     const there = (a) => { if (!a.not || !zones) return a; const { not, ...rest } = a; return { ...rest, ...notIn(not.filter((z) => !z || zones.includes(z))) }; };
     const areas = this._known(this.list.filter((a) => !present || present.has(fileOfKey(a.on))).map(there));
     const plain = this.types.length === STARTERS.length && this.types.every((t, i) => t.name === STARTERS[i] && t.colour === AREA_COLOURS[i] && !t.transparency && !t.min);
     if (!areas.length && plain && !this.by && !this.split && this.near === NEAR) return null;
-    return { version: 3, active: this.active, ...(this.by ? { by: this.by } : {}), ...(this.split ? { split: true } : {}), ...(this.near !== NEAR ? { near: this.near } : {}), types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
+    return { version: 4, active: this.active, ...(this.by ? { by: this.by } : {}), ...(this.split ? { split: true } : {}), ...(this.near !== NEAR ? { near: this.near } : {}), types: this.types.map((t) => ({ ...t })), areas: areas.map((a) => ({ ...a })) };
   }
 }
 

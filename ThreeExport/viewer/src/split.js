@@ -337,15 +337,85 @@ function around(x, solids, volumes) {
  * the bit it is in. Only one: [s] itself.
  */
 export function bitsOf(s) {
-  const lots = lotsOf(s);
-  if (lots.length < 2) return [s];
-  const solids = lots.map((l) => pick(s, l)), volumes = solids.map((x) => volume(x)), hollows = solids.map(() => []);
-  const own = solids.filter((x, i) => {
-    const k = volumes[i] < 0 ? around(x, solids, volumes) : -1;
-    if (k >= 0) hollows[k].push(x);
+  const lots = withHollows(s, lotsOf(s));
+  return lots.length < 2 ? [s] : lots.map((l) => merge(l.map((x) => pick(s, x))));
+}
+
+/** Lots of a solid's triangles, [[f, ...], ...], each with the hollows in it: [[lot, hollow, ...], ...]. */
+function withHollows(s, lots) {
+  if (lots.length < 2) return lots.map((l) => [l]);
+  const solids = lots.map((l) => pick(s, l)), volumes = solids.map((x) => volume(x)), hollows = lots.map(() => []);
+  const own = lots.filter((l, i) => {
+    const k = volumes[i] < 0 ? around(solids[i], solids, volumes) : -1;
+    if (k >= 0) hollows[k].push(l);
     return k < 0;
   });
-  return own.map((x) => merge([x, ...hollows[solids.indexOf(x)]]));
+  return own.map((l) => [l, ...hollows[lots.indexOf(l)]]);
+}
+
+/**
+ * The bodies a solid was put together from, as lists of its triangles: [[f, ...], ...]. As bitsOf has the bits, but two that touch are two bodies also where they
+ * share corners and edges (a column as wide as its footing): welded, those hang together.
+ */
+export function bodiesOf(s) {
+  const { closed, open } = shellsOf(s), rest = open.flat();
+  // (what is not closed by itself: as bitsOf has it)
+  return withHollows(s, [...closed, ...(open.length < 2 ? open : lotsOf(pick(s, rest)).map((l) => l.map((i) => rest[i])))]).map((l) => l.flat());
+}
+
+/** A solid's triangles parted also where they share only a corner, or more than two meet in an edge: { closed: the shells closed by themselves, open: the others }, [[f, ...], ...] each. */
+function shellsOf(s) {
+  const { p, t } = s, N = p.length / 3, up = Uint32Array.from({ length: t.length / 3 }, (_, i) => i), find = (i) => { while (up[i] !== i) i = up[i] = up[up[i]]; return i; }, join = (a, b) => { up[find(a)] = find(b); };
+  /** Edges by their two ends, the lower first: the triangles that go along each, and back. */
+  const gathered = (M, list) => {
+    const edges = new Map();
+    for (const [a, b, i] of list) {
+      const key = Math.min(a, b) * M + Math.max(a, b);
+      if (!edges.has(key)) edges.set(key, [[], []]);
+      edges.get(key)[a < b ? 0 : 1].push(i);
+    }
+    return edges;
+  };
+  /** Joins the neighbours at those edges. Where more than two meet, two of one shell are neighbours; else the two that wedgeAt says. Returns what has no neighbour: [[key, [those along it, those back]], ...]. */
+  const pairUp = (edges, wedgeAt) => {
+    const alone = [];
+    for (const [to, back] of edges.values()) if (to.length === 1 && back.length === 1) join(to[0], back[0]);
+    for (let many = [...edges]; many.length;) {
+      const more = [];
+      let isNew = true;
+      for (const [key, [to, back]] of many) {
+        const b = [...back], a = to.filter((i) => { const k = b.findIndex((j) => find(j) === find(i)); if (k >= 0) b.splice(k, 1); return k < 0; });
+        if (a.length === 1 && b.length === 1) { join(a[0], b[0]); isNew = false; } else if (a.length && b.length) more.push([key, [a, b]]); else if (a.length || b.length) alone.push([key, [a, b]]);
+      }
+      if (isNew && more.length) join(...wedgeAt(more[0]));   // (the others of it the next time round)
+      many = more;
+    }
+    return alone;
+  };
+  const alone = pairUp(gathered(N, Array.from(t, (a, k) => [a, t[k % 3 === 2 ? k - 2 : k + 1], Math.floor(k / 3)])), (x) => wedge(s, x)), gap = new Map();   // gap: how long the edges of a shell are that have no neighbour
+  if (alone.length) {   // over cracks and T-junctions, as isClosed does
+    const open = alone.flatMap(([key, [to, back]]) => { const a = Math.floor(key / N), b = key - a * N; return [...to.map((i) => [a, b, i]), ...back.map((i) => [b, a, i])]; }), { pts, runs, from } = runsAlong(p, open.map(([a, b]) => [a, b]), CRACK);
+    const left = pairUp(gathered(pts.length, runs.flatMap((run, k) => run.slice(1).flatMap((b, i) => (b === run[i] ? [] : [[run[i], b, open[from[k]][2]]])))), ([, [to, back]]) => [to[0], back[0]]);
+    for (const [key, sides] of left) { const a = Math.floor(key / pts.length), long = apart(pts[a], pts[key - a * pts.length]); for (const i of sides.flat()) gap.set(find(i), (gap.get(find(i)) ?? 0) + long); }
+  }
+  const shells = new Map(), out = { closed: [], open: [] };
+  for (let f = 0; f < up.length; f++) { const r = find(f); if (shells.has(r)) shells.get(r).push(f); else shells.set(r, [f]); }
+  for (const [r, l] of shells) out[(gap.get(r) ?? 0) > CRACK ? 'open' : 'closed'].push(l);
+  return out;
+}
+
+/** Of the triangles round an edge ([key, [those along it, those back]], their numbers) two with a body between them: the narrowest. */
+function wedge({ p, t }, [key, [to, back]]) {
+  const N = p.length / 3, a = Math.floor(key / N), b = key - a * N, P = (i) => [p[3 * i], p[3 * i + 1], p[3 * i + 2]], o = P(a), d = unit(P(b).map((v, k) => v - o[k])), cross = (u, v) => [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const x = unit(cross(d, Math.abs(d[0]) < 0.6 ? [1, 0, 0] : [0, 1, 0])), y = cross(d, x);
+  const angle = (i) => { const c = [0, 1, 2].map((j) => t[3 * i + j]).find((v) => v !== a && v !== b), w = P(c).map((v, k) => v - o[k]); return Math.atan2(dot(w, y), dot(w, x)); };
+  let best = null, least = Infinity;
+  // (the body is on the far side of one that goes back along the edge, and on the near side of one that goes along it)
+  for (const i of to) for (const j of back) {
+    const turn = (angle(i) - angle(j) + 4 * Math.PI) % (2 * Math.PI), wide = turn < 1e-6 ? turn + 2 * Math.PI : turn;
+    if (wide < least) { least = wide; best = [i, j]; }
+  }
+  return best;
 }
 
 /** The solid turned inside out: its triangles and their normals look the other way. */

@@ -166,8 +166,8 @@ export function areaPanel(v, saved) {
   /** What an Area in the scene measures, all its pieces together (areas.js measured); null when nothing of it is there. */
   const measuredNow = (id) => { const all = items.mark(id)?.items ?? []; return all.length ? Object.fromEntries(Object.keys(all[0].m).map((k) => [k, all.reduce((n, x) => n + x.m[k], 0)])) : null; };
 
-  /** What covers a spot of a face (AreaItems.target covered), by name. */
-  const coverName = (c) => (c?.a ? areaName(c.a) : c?.e ? nameOf(c.e) : 'Another element');
+  /** What covers a spot of a face of x (AreaItems.target covered), by name. */
+  const coverName = (c, x) => (c?.a ? areaName(c.a) : c?.e ? (c.e === (x.of ?? x) ? 'This element itself' : nameOf(c.e)) : 'Another element');
 
   /** A click while marking: the face an Area of the type picked, or, one already, no longer. */
   let clicked = null;
@@ -184,7 +184,7 @@ export function areaPanel(v, saved) {
     else if (t.face) mark(f, t);
     else {
       // covered there, by one hidden or in the same plane: nothing to mark but all of the face, as with the switch on Full face
-      note(`${coverName(t.covered)} covers the face there.`, { label: 'Mark the full face', run: () => {
+      note(`${coverName(t.covered, t.x)} covers the face there.`, { label: 'Mark the full face', run: () => {
         const full = items.target(f.found, areas.active, f.at, { near: areas.near });
         mark(f, { ...full, face: full.face ?? full.whole, other: null });
       } }, true);
@@ -200,7 +200,7 @@ export function areaPanel(v, saved) {
     const mark = found?.mark ?? null;
     if (found && !found.face) {
       showFace(null);
-      v.tip(`${coverName(found.covered)} covers the face there`, ev);
+      v.tip(`${coverName(found.covered, found.x)} covers the face there`, ev);
       return;
     }
     if (over && (over.face !== found?.face || over.mark !== mark || over.type !== areas.type(areas.active) || (zoned && over.zoned !== zoned))) {
@@ -283,7 +283,7 @@ export function areaPanel(v, saved) {
     if (!f.found.face.flat) { note('That face is curved: shapes go on flat faces only.', null, true); return; }
     const t = items.target(f.found, areas.active, f.at, { by: areas.by, near: areas.near, toDraw: true }), there = t.mark ?? t.like;
     if (!there && !t.face) {
-      note(`${coverName(t.covered)} covers the face there.`, { label: 'Draw on the full face', run: () => { if (toDraw()) drawOnFace(f, { ...t, face: t.whole, by: null }); } }, true);
+      note(`${coverName(t.covered, t.x)} covers the face there.`, { label: 'Draw on the full face', run: () => { if (toDraw()) drawOnFace(f, { ...t, face: t.whole, by: null }); } }, true);
       return;
     }
     clearTimeout(rest);
@@ -846,8 +846,9 @@ export function areaPanel(v, saved) {
     const marks = [...new Set(list.map((a) => a.mark))];
     let r, left = '', less = null, own = null;
     if (by) {
-      const { ids: can, at, also, none } = items.byElements(marks, areas.near, (m, p, n) => frames.toOwn(m, p, n));
+      const { ids: can, at, also, none, free } = items.byElements(marks, areas.near, (m, p, n) => frames.toOwn(m, p, n));
       if (none.length) left = `${none.map((a) => areaName(a)).join(', ')} ${none.length === 1 ? 'is' : 'are'} covered all over: left as ${none.length === 1 ? 'it is' : 'they are'}`;
+      else if (free.length) left = `Nothing stands against ${free.map((a) => areaName(a)).join(', ')}: the same m²`;
       own = givenBack(itemsNow(), can);
       r = areas.setBy(can, by, { at, also });
     } else {
@@ -1011,11 +1012,12 @@ export function areaPanel(v, saved) {
 
   /** What a newer Version did to the Areas, until OK: which ones changed, and which are to be looked at; the button on the rail shows it too. */
   function renderChanged() {
-    const of = (its) => items.marks.filter((a) => a.items.length && its.has(a.id)), changed = of(items.changed), toLook = of(items.toLook), asOne = areas.list.filter((a) => items.asOne.has(a.id)).sort((a, b) => !!items.asOne.get(b.id).now - !!items.asOne.get(a.id).now), badge = $('#tb-areas-n');
-    badge.classList.toggle('news', changed.length + toLook.length + asOne.length > 0);
-    badge.title = [changed.length ? `${plural(changed.length, 'area')} changed with the model` : '', toLook.length ? `${plural(toLook.length, 'area')} to look at` : '', asOne.length ? `${plural(asOne.length, 'area')} changed on slightly curved tops` : ''].filter(Boolean).join(', ');
+    const of = (its) => items.marks.filter((a) => a.items.length && its.has(a.id)), changed = of(items.changed), toLook = of(items.toLook), asOne = areas.list.filter((a) => items.asOne.has(a.id)).sort((a, b) => !!items.asOne.get(b.id).now - !!items.asOne.get(a.id).now), ownBodies = areas.list.filter((a) => items.ownBodies.has(a.id)), badge = $('#tb-areas-n');
+    badge.classList.toggle('news', changed.length + toLook.length + asOne.length + ownBodies.length > 0);
+    badge.title = [changed.length ? `${plural(changed.length, 'area')} changed with the model` : '', toLook.length ? `${plural(toLook.length, 'area')} to look at` : '', asOne.length ? `${plural(asOne.length, 'area')} changed on slightly curved tops` : '', ownBodies.length ? `${plural(ownBodies.length, 'area')} cut by the element’s own parts` : ''].filter(Boolean).join(', ');
     const names = (list, text) => `${list.slice(0, 4).map(text).join(', ')}${list.length > 4 ? ` and ${list.length - 4} more` : ''}`, isOne = toLook.length === 1;
     renderNews($('#a-tops'), asOne, items.asOne, () => `This file was saved before a slightly curved top (a deck, a road) was one face. So these areas changed: ${names(asOne, (a) => { const x = items.asOne.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; })}. Each m² counts once: look whether they are what you want.`);
+    renderNews($('#a-own'), ownBodies, items.ownBodies, () => `This file was saved when elements were not cut by their own other parts (a pier by its footing). So these areas changed: ${names(ownBodies, (a) => { const x = items.ownBodies.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; })}.`);
     renderNews($('#a-changed'), changed, items.changed, () => `Changed with the model: ${names(changed, (a) => { const x = items.changed.get(a.id); return `${areaName(a)} ${U.area(x.was, { unit: false })} → ${U.area(x.now)}`; })}.`);
     renderNews($('#a-look'), toLook, items.toLook, () => `Look at ${names(toLook, areaName)}: ${isOne ? 'its element' : 'their elements'} changed in the newer version, and may have been turned as well, or turned another way. ${isOne ? 'It is' : 'They are'} counted, but may be at the wrong place.`);
   }

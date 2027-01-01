@@ -27,7 +27,7 @@ import { asBuiltSolid, numbers } from './partscene.js';
 import { wholeFace, curvedFace, curvedHalves, curveOf, gentleFace, inHalves, sidesOf, lyingOn, onTriangle, trianglesOn, pickTriangles, REACH } from './faces.js';
 import { Gentle, offOn, pointOn, sizeOn } from './gentle.js';
 import { allOf, faceAxes, inFace, inRing, nearestOn, normalOf, pieceOverlap, ringArea, sketchPlane, to2, to3, triangles } from './sketch.js';
-import { CRACK, woundOut } from './split.js';
+import { bodiesOf, CRACK, woundOut } from './split.js';
 import { apart, apartOn, cutFace, edgesOf, endsAtEdge, cellsOf, inPiece, isBetween, isOnFace, middle, onToEdge, pieceAt, boxOf, boxOfPiece, slotsBetween } from './facecut.js';
 import { OuterEdges, Regions, sides } from './regions.js';
 import { coverOf, coverOfFaces, coveredArea, coversFaces, cutByCovers, reachOf, FRONT } from './covered.js';
@@ -82,6 +82,8 @@ const lotsPiece = (face) => { const [first, ...also] = face.lots ? face.lots.map
 /** A flat piece's outline and holes, and those of what of it is apart from that: [[outline, ...holes], ...]; and back. */
 const lotsOfPiece = (piece) => allOf(piece).map((x) => [x.outline, ...x.holes]);
 const pieceOfLots = (lots) => { const [first, ...also] = lots.map(([outline, ...holes]) => ({ outline, holes })); return also.length ? { ...first, also } : first; };
+/** Of a flat face so many of its triangles at most are asked whose they are (_ownCovers). */
+const ASKED = 200;
 const _p = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
 /**
  * A mesh laid on a plane about c, straight from its own numbers: { pos, index, count, u, v, n: at
@@ -200,6 +202,7 @@ export class AreaItems {
     this._evens = new WeakMap();  // a gentle face (gentle.js) -> another -> whether they lie on each other (_isEven)
     this._lastId = 0;
     this.isApart = false;         // whether each piece of a slightly curved top is a face of its own, as it was in files from before (_asOneNow)
+    this.isWhole = false;         // whether the other bodies of its own Element do not cut a face, as it was in files from before (_cutByOwn)
     /** What may stand against a face: list(): every Element; now(): a text that changes when one comes, goes or is moved. Set by the page. */
     this.around = { list: () => [], now: () => '' };
     /** The Zones that divide an Element, in order: [{ id, cells: zones.js zoneCells, about c }]. Set by the page. */
@@ -220,6 +223,7 @@ export class AreaItems {
     this.toLook = new Set();      // Areas (id) that went along with an Element that was turned, where it can't be told for sure how, and that would be elsewhere by another turn: until seen
     this.changed = new Map();     // Areas (id) whose net area changed with the Files: { was, now }, m², until seen
     this.asOne = new Map();       // Areas (id) of a file from before whose m² are others since a slightly curved top is one face (_asOneNow): { was, now }, until seen
+    this.ownBodies = new Map();   // Areas (id) of a file from before whose m² are others since the other bodies of their own Element cut them (_cutByOwn): { was, now }, until seen
     this._nets = new Map();
     this._scene = null;
   }
@@ -265,6 +269,8 @@ export class AreaItems {
     const { face } = found;
     if (!face.flat || this._parts.get(face)?.has(this._cutKey(near, this._level(found, before)))) return false;
     if (face.flat.edges.length > SIDES) return true;
+    const x = hostOf(found.x), own = trianglesOf(x);
+    if (own > DETAIL && !(this._kept(x)?.bodies?.length === 1)) return true;
     const beside = this._beside(found, near);
     return beside.length > FEW || beside.reduce((t, e) => t + trianglesOf(e), 0) > DETAIL;
   }
@@ -756,7 +762,66 @@ export class AreaItems {
     return out;
   }
 
-  /** The Elements that cover some of the flat face found on x (of any File, shown or not; not x's own), within near of it: covered.js covers, each with e. Kept with the face. */
+  /** The bodies (split.js bodiesOf) the Element of x is made of, with its solid and the middle that is about: { s, c, list: [{ ids: its triangles, box }, ...] }. */
+  _bodies(x) {
+    const r = this._solid(hostOf(x));
+    r.bodies ??= bodiesOf(r.s).map((ids) => {
+      const box = new THREE.Box3();
+      for (const f of ids) for (let j = 0; j < 3; j++) box.expandByPoint(_p.fromArray(r.s.p, 3 * r.s.t[3 * f + j]));
+      return { ids, box };
+    });
+    return { s: r.s, c: r.c, list: r.bodies };
+  }
+
+  /**
+   * What the other bodies of its own Element cover of the flat face found on x (a footing, where its pier stands on it), within near of it, as _against has the
+   * other Elements: covers. A body covers nothing where the face is its own: what goes on from the face's edge and leans over it is no cover, nor is the other
+   * side of a groove.
+   */
+  _ownCovers({ x, c, face, side }, near) {
+    const { s, c: at, list } = this._bodies(x);
+    if (list.length < 2) return [];
+    const { plane, gentle, tris: flat } = face.flat, far = reachOf(near), n = normalOf(plane), reach = this._box(face), d = AXES.map((k) => at.getComponent(k) - c.getComponent(k));
+    const around = new THREE.Box3();
+    for (const a of [reach[0], reach[2]]) for (const b of [reach[1], reach[3]]) for (const h of gentle ? [gentle.low, gentle.high] : [0]) around.expandByPoint(_p.fromArray(to3(plane, [a, b]).map((v, k) => v + h * n[k] - d[k])));
+    around.expandByScalar(far + FRONT);
+    const beside = list.filter((b) => b.box.intersectsBox(around));
+    // a corner on the plane, and how far in front of it
+    const laid = new Map(), lay = (i) => {
+      if (!laid.has(i)) { const q = AXES.map((k) => s.p[3 * i + k] + d[k]); laid.set(i, [...to2(plane, q), side * dot(AXES.map((k) => q[k] - plane.origin[k]), n)]); }
+      return laid.get(i);
+    };
+    const order = side < 0 ? [0, 2, 1] : [0, 1, 2], bodies = [];
+    if (beside.length < 2) return [];
+    for (const { ids } of beside) {
+      const box = [Infinity, Infinity, -Infinity, -Infinity];
+      let tris = [];
+      for (const f of ids) {
+        const [u, v, w] = order.map((j) => lay(s.t[3 * f + j])), its = boxOf([u, v, w]);
+        box.forEach((was, i) => { box[i] = i < 2 ? Math.min(was, its[i] - FRONT) : Math.max(was, its[i] + FRONT); });
+        if (!apart(its, reach, 0)) tris.push(...u, ...v, ...w);
+      }
+      if (!tris.length) continue;
+      if (gentle) tris = gentle.over(tris, far, side);   // as far as they are in front of the face itself
+      // what of it is in the face's plane and looks the same way
+      const own = [];
+      for (let i = 0; i < tris.length; i += 9) {
+        const T = [[tris[i], tris[i + 1]], [tris[i + 3], tris[i + 4]], [tris[i + 6], tris[i + 7]]];
+        if (Math.max(Math.abs(tris[i + 2]), Math.abs(tris[i + 5]), Math.abs(tris[i + 8])) <= 1.01 * FRONT && ringArea(T) > 0) own.push(T);
+      }
+      bodies.push({ tris, box, isOwn: (q) => own.some((T) => inRing(q, T)) });
+    }
+    if (bodies.length < 2) return [];
+    // whose the face is, by where it is (it may be a Part's); where a Zone cut through a body it is no body's, and nothing covers that
+    const spots = flat.filter((_, i) => i % Math.ceil(flat.length / ASKED) === 0).map((t) => [(t[0] + t[2] + t[4]) / 3, (t[1] + t[3] + t[5]) / 3]);
+    if (!spots.every((q) => bodies.some((b) => b.isOwn(q)))) return [];
+    return bodies.filter((b) => !spots.every(b.isOwn)).map(({ tris, box, isOwn }) => {
+      const cover = coverOf(Float64Array.from(tris), near, { box, isDeep: true });
+      return { ...cover, e: hostOf(x), has: (q) => cover.has(q) && !isOwn(q) };
+    });
+  }
+
+  /** What covers some of the flat face found on x, within near of it: the Elements (of any File, shown or not), and the other bodies of its own: covered.js covers, each with e. Kept with the face. */
   _against({ x, c, face, side }, near) {
     const key = `${near}|${this.around.now()}`, kept = this._covers.get(face);
     if (kept?.key === key) return kept.covers;
@@ -794,6 +859,7 @@ export class AreaItems {
       const cover = tris.length ? coverOf(Float64Array.from(tris), near, { column: local.length ? (q) => columnAt(local, q, gentle ? side * gentle.rise(q) : 0) : null, from, box: this._extent(e, plane, c) }) : null;
       if (cover) out.push(Object.assign(cover, { e }));
     }
+    if (!this.isWhole) out.push(...this._ownCovers({ x, c, face, side }, near));
     this._covers.set(face, { key, covers: out });
     return out;
   }
@@ -923,9 +989,9 @@ export class AreaItems {
    * The part of its face, or with lines of its piece of it, a mark would be with Cut by elements: the
    * one its point is in, with those of it that only an opening divides from that, or where that is covered the biggest; null when all of it is covered.
    */
-  cutOf(m, near = NEAR) {
+  cutOf(m, near = NEAR, isIn = false) {
     const { plane } = m.whole.flat, at = to2(plane, m._at), parts = this.partsOf(m, near), bases = m.lined ? [...new Set(parts.map((x, i) => this._baseOf(m.whole, parts, i)))] : [];
-    const mine = m.lined ? bases.flatMap((x) => this._pieces(x, m.cutLines)).filter((x) => inPiece(m.face.piece, x.at)) : parts;
+    const mine = m.lined ? bases.flatMap((x) => this._pieces(x, m.cutLines)).filter((x) => inPiece(m.face.piece, x.at)) : isIn ? parts.filter((x) => isOnFace(m.face, x.at)) : parts;
     const one = (mine[0] === m.whole ? mine[0] : mine[pieceAt(mine, at)]) ?? mine.reduce((a, b) => (a && a.area >= b.area ? a : b), null);
     const its = one && (m.lined ? (x) => x.whole === one.whole : (x) => m._alsoNow && isOnFace(m.face, x.at));   // (of one with a point on each side of an opening both)
     return one && asOne([one, ...mine.filter((x) => x !== one && x.cell === one.cell && its(x))]);
@@ -1161,11 +1227,11 @@ export class AreaItems {
    * marks beside those on what were other pieces: it came over them. laid: _lay's answer; returns that, or a new one.
    */
   _asOneNow(store, laid) {
-    const here = store.list.filter((a) => store.apart.has(a.id) && this._from.element(a.on)), { near } = store, m2 = (r, a) => (r.has.get(a)?.shown ?? []).reduce((t, f) => t + measured(f.face, store.type(a.type)).net, 0);
+    const here = store.list.filter((a) => store.apart.has(a.id) && this._from.element(a.on)), { near } = store, m2 = (r, a) => this._netIn(r, a);
     for (const a of here) store.apart.delete(a.id);
     const tops = new Set([...laid.claims.values()].filter((x) => x.m.whole.flat?.gentle).map((x) => x.a.on)), list = here.filter((a) => tops.has(a.on)), first = laid, isOn = (a) => !first.claims.has(a) || first.claims.get(a).m.whole.flat?.gentle;
     if (!list.length) return laid;
-    const then = Object.assign(new AreaItems(), { around: this.around, zonesOf: this.zonesOf, isApart: true, _from: this._from })._lay(list, near), level = (a) => (a.shape ? 3 : a.cut ? 2 : a.by ? 1 : 0);
+    const then = Object.assign(new AreaItems(), { around: this.around, zonesOf: this.zonesOf, isApart: true, isWhole: true, _from: this._from })._lay(list, near), level = (a) => (a.shape ? 3 : a.cut ? 2 : a.by ? 1 : 0);
     /** Those that came over an Area then: on another piece of the same top (an Area on a Part, and one on all of the Element too), if is says so. */
     const under = (a, is) => { const its = list.filter((b) => b !== a && b.type === a.type && b.on === a.on && dot(a.n, b.n) > 0 && isOn(b) && then.faceKey.get(b) !== then.faceKey.get(a) && is(b)).map((b) => b.id); return its.length ? [[a.id, { under: [...new Set([...(store.get(a.id).under ?? []), ...its])] }]] : []; };
     const over = new Map(list.filter(isOn).flatMap((a) => under(a, (b) => level(b) > level(a))));
@@ -1174,6 +1240,25 @@ export class AreaItems {
     const none = new Map(list.flatMap((a, i) => (laid.claims.has(store.get(a.id)) || !(m2(then, a) > 0) ? [] : under(a, (b) => level(b) > level(a) || (level(b) === level(a) && list.indexOf(b) < i)))));
     if (none.size) { store.settle(none); laid = this._lay(store.list, near); }
     for (const a of list) { const was = m2(then, a), now = m2(laid, store.get(a.id)); if (Math.abs(was - now) > 0.005) this.asOne.set(a.id, { was, now }); }
+    return laid;
+  }
+
+  /** The net m² of an Area (a record) in _lay's answer. */
+  _netIn(laid, a) { return (laid.has.get(a)?.shown ?? []).reduce((t, f) => t + measured(f.face, this._from.store.type(a.type)).net, 0); }
+
+  /** Areas of a file saved when the other bodies of their own Element did not cut them (areas.js uncut), now that their Elements are here: what they had then goes to ownBodies, where that is another number now. One whose point is covered now has the biggest part left of what it had. laid: _lay's answer; returns that, or a new one. */
+  _cutByOwn(store, laid) {
+    const here = store.list.filter((a) => store.uncut.has(a.id) && this._from.element(a.on)), ids = new Set(here.map((a) => a.on));
+    for (const a of here) store.uncut.delete(a.id);
+    if (![...ids].some((id) => this._bodies(this._from.element(id)).list.length > 1)) return laid;
+    const then = Object.assign(new AreaItems(), { around: this.around, zonesOf: this.zonesOf, isWhole: true, _from: this._from })._lay(store.list, store.near);
+    const had = new Map(store.list.filter((a) => ids.has(a.on) && !this.asOne.has(a.id)).map((a) => [a.id, this._netIn(then, a)])), at = new Map();
+    for (const a of here) {
+      const m = then.claims.get(a)?.m, part = had.get(a.id) > 0 && !laid.claims.has(a) && this.cutOf(m, store.near, true);
+      if (part) at.set(a.id, { p: this._from.toOwn(this._from.element(a.on).model, new THREE.Vector3(...pointOn(m.whole.flat, part.at)).add(m._c), V3(a.n)).p });
+    }
+    if (at.size) { store.settle(at); laid = this._lay(store.list, store.near); }
+    for (const [id, was] of had) { const now = this._netIn(laid, store.get(id)); if (Math.abs(was - now) > 0.005) this.ownBodies.set(id, { was, now }); }
     return laid;
   }
 
@@ -1268,18 +1353,20 @@ export class AreaItems {
   /**
    * Marks to be the part of their face that Elements leave: { ids: of those that can be, at:
    * { id: the point such a one is found by from then on, in its File's own coordinates }, also:
-   * { id: those in its other pieces (areas.js), when it has them }, none: the marks covered all over }. toOwn: update's.
+   * { id: those in its other pieces (areas.js), when it has them }, none: the marks covered all over, free: those of ids that nothing stands against }. toOwn: update's.
    */
   byElements(marks, near, toOwn) {
-    const ids = [], at = {}, also = {}, none = [];
+    const ids = [], at = {}, also = {}, none = [], free = [];
     for (const m of marks.filter((x) => !x.by && x.whole.flat)) {
       const part = this.cutOf(m, near), { plane } = m.whole.flat;
       if (!part) { none.push(m); continue; }
+      const parts = this.partsOf(m, near);
+      if (parts[0] === m.whole || parts === m.whole.lots) free.push(m);
       const own = (q) => toOwn(m.model, new THREE.Vector3(...pointOn(m.whole.flat, q)).add(m._c), new THREE.Vector3(...normalOf(plane))).p;
       if (part.piece) { at[m.id] = own(part.at); also[m.id] = part.ats?.map(own) ?? null; }
       ids.push(m.id);
     }
-    return { ids, at, also, none };
+    return { ids, at, also, none, free };
   }
 
   /** Whether a mark has the point (Vector3, as built); n: the way the face there faces, null: any. */
@@ -2025,6 +2112,7 @@ export class AreaItems {
     for (let k = 0; k < TRIES && this._goOn(store, laid, scene); k++) laid = this._lay(store.list, store.near);
     if (this._besideEnds(store, laid)) laid = this._lay(store.list, store.near);
     if (store.apart?.size) laid = this._asOneNow(store, laid);
+    if (store.uncut?.size) laid = this._cutByOwn(store, laid);
     this._placed = null;
     const { found, has, claims, settled } = laid;
     this._marks = new Map();
@@ -2089,7 +2177,7 @@ export class AreaItems {
       }
       this._nets.set(r.id, now);
     }
-    for (const list of [this.changed, this.asOne, this.toLook, this._were]) for (const id of list.keys()) if (!store.get(id)) list.delete(id);
+    for (const list of [this.changed, this.asOne, this.ownBodies, this.toLook, this._were]) for (const id of list.keys()) if (!store.get(id)) list.delete(id);
     const own = new Map([...settled].filter(([id]) => this._marks.has(id)).map(([id, t]) => [id, this._ownPoint(t, toOwn)]));
     for (const m of this.marks) if (m._alsoNow !== m._also) own.set(m.id, { ...own.get(m.id), also: m._alsoNow });
     if (own.size) {
