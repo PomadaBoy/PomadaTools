@@ -177,6 +177,26 @@ test('a file from before: an Area cut by Elements gets the right m², and the ca
   assert.deepEqual([m2(y), y.lost(), [...y.items.ownBodies.values()]], [[], ['a1'], [{ was: 3, now: 0 }]]);
 });
 
+test('two bodies with their tops in one plane, one partly in the other: what both have goes to the Area marked first, as with two Elements; with Full face both have it', async () => {
+  const a = body(0, 0, 0, 4, 1, 4), b = body(2, 0, 1, 6, 1, 3);
+  for (const as of [asOne, asMany]) {
+    const on = as === asOne ? 'slab' : 'other 1', o = await scene(as(a, b));
+    o.clickAt([1, 1, 0.5], UP, BY);
+    o.clickAt([5, 1, 2], UP, { ...BY, on });
+    assert.deepEqual(m2(o), [16, 4]);
+    o.clickAt([1, 1, 0.5], UP, BY);
+    assert.deepEqual(m2(o), [8], 'the first taken off: all of its face');
+    o.clickAt([1, 1, 0.5], UP, BY);
+    assert.deepEqual(m2(o).sort(), [12, 8]);
+    const full = await scene(as(a, b));
+    full.clickAt([1, 1, 0.5], UP);
+    full.clickAt([5, 1, 2], UP, { on });
+    assert.deepEqual(m2(full), [16, 8]);
+    const again = await scene(as(a, b), [], o.saved());
+    assert.deepEqual(again.now(), o.now());
+  }
+});
+
 test('Cut by elements in the details says so when nothing stands against the face', async () => {
   const o = await scene(asOne(footing, column));
   o.clickAt([1, 0, 2.5], DOWN);

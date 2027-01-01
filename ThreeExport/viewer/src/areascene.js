@@ -267,7 +267,7 @@ export class AreaItems {
   /** Whether what cuts the face found (_cutBy, the same arguments) takes longer to work out than a moving pointer can wait. */
   isBusy(found, near, before) {
     const { face } = found;
-    if (!face.flat || this._parts.get(face)?.has(this._cutKey(near, this._level(found, before)))) return false;
+    if (!face.flat || this._parts.get(face)?.has(this._cutKey(near, this._level(found, before, near != null)))) return false;
     if (face.flat.edges.length > SIDES) return true;
     const x = hostOf(found.x), own = trianglesOf(x);
     if (own > DETAIL && !(this._kept(x)?.bodies?.length === 1)) return true;
@@ -871,7 +871,7 @@ export class AreaItems {
    * the face.
    */
   _cutBy(found, near, before) {
-    const { x, c, face } = found, level = this._level(found, before), key = this._cutKey(near, level);
+    const { x, c, face } = found, level = this._level(found, before, near != null), key = this._cutKey(near, level);
     let kept = this._parts.get(face);
     if (!kept) this._parts.set(face, kept = new Map());
     if (kept.has(key)) return kept.get(key);
@@ -887,12 +887,12 @@ export class AreaItems {
 
   _cutKey(near, level) { return `${near}|${near == null ? '' : this.around.now()}|${level.map((b) => b.faces.map((f) => this._id(f)).join('+'))}`; }
 
-  /** Those of the Areas before (_cutBy) in the plane of the face found, on other Elements, or on this one where that is cut into Parts: on one of them, or on all of it. */
-  _level({ x, c, face, side }, before) {
+  /** Those of the Areas before (_cutBy) in the plane of the face found, on other Elements, or on this one where that is cut into Parts: on one of them, or on all of it; isAll: on another face of x too, as two of its bodies have one in one plane. */
+  _level({ x, c, face, side }, before, isAll = false) {
     const { plane } = face.flat, N = normalOf(plane).map((v) => side * v);
     return before.filter((b) => {
       // (two Parts of one Element share nothing)
-      if (b.on === x || !b.faces[0]?.flat || (x.part && b.on.part && b.on.of === x.of)) return false;
+      if ((b.on === x && !(isAll && !this.isWhole && b.whole && b.whole.id !== face.id)) || !b.faces[0]?.flat || (x.part && b.on.part && b.on.of === x.of)) return false;
       const m = normalOf(b.faces[0].flat.plane).map((v) => b.side * v), isGentle = face.flat.gentle || b.faces[0].flat.gentle;
       if (1 - (m[0] * N[0] + m[1] * N[1] + m[2] * N[2]) > (isGentle ? 1 - GENTLY : 1e-6)) return false;
       if (isGentle) return b.on.box0.intersectsBox(x.box0) && b.faces.some((f) => this._isEven(face.flat, c, f.flat, b.c));
@@ -923,7 +923,7 @@ export class AreaItems {
 
   /** The Areas there of a type as _cutBy takes them, each with what it marks (also what one that came over it has of that). */
   _marked(type) {
-    return this.marks.filter((a) => a.type === type && a.items.length).map((a) => ({ on: a.on, faces: a.claim, c: a._c, side: a.side, a }));
+    return this.marks.filter((a) => a.type === type && a.items.length).map((a) => ({ on: a.on, faces: a.claim, c: a._c, side: a.side, whole: a.whole, a }));
   }
 
   /** Whether two marks lie on one face: the same of an Element or a Part, or one of them on a Part of the other's Element, in one plane. */
@@ -2040,7 +2040,7 @@ export class AreaItems {
         claims.set(a, { a, m, all, faces, of: pieces[0] === whole ? whole : pieces, parts: its, cutKey, piece: to.piece, pieces: m._pieces, rank: by ? (cut ? 2 : 3) : cut ? 1 : 0, line: null, k: 0 });
         if (!by && !cut) full.set(a, m.face);
         if (none.has(a)) continue;
-        const it = { on: m.on, faces, c: m._c, side: m.side, a: { id: a.id, under: a.under } };
+        const it = { on: m.on, faces, c: m._c, side: m.side, whole: m.whole, a: { id: a.id, under: a.under } };
         marked(a.type).push(it);
         marked(`${a.type} ${a.on}`).push(it);
       }
